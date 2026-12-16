@@ -997,6 +997,9 @@ _None yet._
 
 ## Deviations
 
+- Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
+  lost response carries `secret: null`; the caller deletes and recreates
+  the endpoint. Unit 16's docs say so in the `secret` description.
 - Unit 0 verification minors (verify-01.md), left as recorded here.
   V1-1: OnlyHuman's README saying the live copies moved was added on its
   plan branch after unit 0; this copy's Request links and copy path were
