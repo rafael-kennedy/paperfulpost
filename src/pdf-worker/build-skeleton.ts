@@ -70,12 +70,22 @@ function inherit(dict: PDFDictValue, from: Inherited): Inherited {
   return Object.fromEntries(Object.entries(picked).filter(([, entry]) => entry !== undefined));
 }
 
+// pdf.js and poppler show a /Rotate that is not a multiple of 90 at 0
+// degrees, PDFium turns it by whole quarters (verify-21, V21-7): such a
+// page goes to the rewrite. Multiples of 90 all agree, written back as 0,
+// 90, 180 or 270.
+function readRotate(view: XrefView, value: PDFValue | undefined): number {
+  const rotate = lookup(view, value);
+  if (typeof rotate !== 'number') return 0;
+  if (!Number.isInteger(rotate) || rotate % 90 !== 0) return refuse('broken_structure');
+  return ((rotate % 360) + 360) % 360;
+}
+
 function toPage(view: XrefView, node: { readonly ref: PDFRefValue; readonly dict: PDFDictValue }, inherited: Inherited): SurveyPage {
   const userUnit = lookup(view, node.dict.entries.get('UserUnit'));
   if (userUnit !== undefined && userUnit !== 1) refuse('user_unit');
-  const rotate = lookup(view, inherited.rotate);
   const mediaBox = readBox(view, inherited.mediaBox) ?? [0, 0, 612, 792];
-  return { ...node, mediaBox, cropBox: readBox(view, inherited.cropBox), rotate: typeof rotate === 'number' ? rotate : 0, resources: inherited.resources };
+  return { ...node, mediaBox, cropBox: readBox(view, inherited.cropBox), rotate: readRotate(view, inherited.rotate), resources: inherited.resources };
 }
 
 type Walk = { readonly view: XrefView; readonly pages: SurveyPage[]; readonly seen: Set<number> };
@@ -120,7 +130,12 @@ function readPages(view: XrefView): SurveyPage[] {
 
 // ---- the skeleton PDF ----
 
-type Role = 'any' | 'resources' | 'state_map' | 'graphics_state';
+// A stream's role comes from where it is referenced, never from its own
+// dictionary: viewers draw whatever /Contents names as content, whatever
+// its /Subtype says, and draw an XObject by its /Subtype (verify-21,
+// V21-1). Only an XObject that says it is an image is stubbed; every other
+// stream the skeleton needs must have been kept whole by the survey.
+type Role = 'any' | 'resources' | 'state_map' | 'graphics_state' | 'xobject_map' | 'xobject';
 type Writer = {
   readonly view: XrefView;
   readonly parts: Uint8Array[];
@@ -128,6 +143,9 @@ type Writer = {
   readonly offsets: Map<number, number>;
   readonly numbers: Map<number, number>;
   readonly queue: { readonly ref: PDFRefValue; readonly role: Role }[];
+  // Original numbers reached as an XObject, and reached any other way.
+  readonly asXObject: Set<number>;
+  readonly asOther: Set<number>;
   next: number;
 };
 
@@ -139,6 +157,10 @@ function put(writer: Writer, part: string | Uint8Array): void {
 }
 
 function renumber(writer: Writer, ref: PDFRefValue, role: Role): PDFRefValue {
+  // One object reached both as an XObject and as anything else would be
+  // written once, in one role: refused, since a viewer uses it in both.
+  (role === 'xobject' ? writer.asXObject : writer.asOther).add(ref.num);
+  if (writer.asXObject.has(ref.num) && writer.asOther.has(ref.num)) refuse('too_complex');
   let num = writer.numbers.get(ref.num);
   if (num === undefined) {
     num = writer.next;
@@ -165,6 +187,8 @@ function rewriteDict(writer: Writer, dict: PDFDictValue, role: Role): PDFDictVal
 function childRole(role: Role, key: string): Role {
   if (key === 'Resources') return 'resources';
   if (role === 'resources' && key === 'ExtGState') return 'state_map';
+  if (role === 'resources' && key === 'XObject') return 'xobject_map';
+  if (role === 'xobject_map') return 'xobject';
   return role === 'state_map' ? 'graphics_state' : 'any';
 }
 
@@ -186,7 +210,7 @@ function writeQueued(writer: Writer, queued: { readonly ref: PDFRefValue; readon
     put(writer, `${formatPDFValue(rewriteValue(writer, resolved?.value ?? null, queued.role))}\nendobj\n`);
     return;
   }
-  if (isNameValue(resolved.stream.dict.entries.get('Subtype'), 'Image')) {
+  if (queued.role === 'xobject' && isNameValue(resolved.stream.dict.entries.get('Subtype'), 'Image')) {
     put(writer, `${IMAGE_STUB}\nendobj\n`);
     return;
   }
@@ -219,7 +243,7 @@ function joinParts(parts: readonly Uint8Array[], size: number): Uint8Array {
 }
 
 function writeSkeleton(view: XrefView, pages: readonly SurveyPage[]): Uint8Array {
-  const writer: Writer = { view, parts: [], size: 0, offsets: new Map(), numbers: new Map(), queue: [], next: 3 + pages.length };
+  const writer: Writer = { view, parts: [], size: 0, offsets: new Map(), numbers: new Map(), queue: [], asXObject: new Set(), asOther: new Set(), next: 3 + pages.length };
   put(writer, '%PDF-1.7\n');
   const pageDicts = pages.map((page) => writePageDict(writer, page));
   pageDicts.forEach((dict, index) => {

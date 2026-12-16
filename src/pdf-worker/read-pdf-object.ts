@@ -28,6 +28,7 @@ export const PDF_MALFORMED = Symbol('pdf-malformed');
 export const PDF_TOO_COMPLEX = Symbol('pdf-too-complex');
 
 const MAX_DEPTH = 64;
+const MAX_WORD = 255;
 const END = -1;
 
 function needMore(): never {
@@ -69,10 +70,15 @@ export function skipWhitespace(cursor: PDFCursor): void {
 
 // A run of regular bytes, such as a keyword or a number. At the end of an
 // incomplete buffer it needs more, since the run may go on.
+// No keyword or number is anywhere near MAX_WORD bytes; a longer run is
+// refused before it becomes a string (verify-21, V21-8).
 export function readWord(cursor: PDFCursor): string {
   skipWhitespace(cursor);
   const start = cursor.position;
-  for (let byte = peekByte(cursor); byte !== END && !isWhitespace(byte) && !isDelimiter(byte); byte = peekByte(cursor)) cursor.position += 1;
+  for (let byte = peekByte(cursor); byte !== END && !isWhitespace(byte) && !isDelimiter(byte); byte = peekByte(cursor)) {
+    cursor.position += 1;
+    if (cursor.position - start > MAX_WORD) malformed();
+  }
   if (cursor.position === start && peekByte(cursor) !== END) cursor.position += 1;
   return String.fromCharCode(...cursor.bytes.subarray(start, cursor.position));
 }

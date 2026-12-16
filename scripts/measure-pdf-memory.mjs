@@ -5,13 +5,20 @@
 // generated 20 MB and 100 MB synthetic PDF of 30 image pages it times
 // three steps through the public API: the streaming upload (POST
 // /v1/files), the create on that file (POST /v1/signature_requests, which
-// stamps the tail), and the download of pdf_url (original then tail). For
-// each step it samples the summed resident memory and CPU ticks of every
-// workerd process, as the spike did, and prints how far the step raised
-// it, its peak above a warmed baseline, and the CPU spent. It starts the stack if nothing answers
-// on port 8787 (after pnpm setup:local and pnpm db:seed), and stops what
-// it started. Not part of pnpm test: it takes about a minute and needs
-// wrangler. The PDFs are generated: random gray images, no real data.
+// stamps the tail), and the download of pdf_url (original then tail).
+// Each step runs more than once (uploads and creates twice, downloads
+// three times), so a high-water mark workerd keeps after the first run is
+// not read as memory each request holds (verify-21, V21-10). For each run
+// it samples the resident memory and CPU ticks of every workerd process,
+// summed and split by wrangler session, and prints how far the run raised
+// it, its peak above a warmed baseline, and the CPU spent. The split is
+// as far as processes go: local R2 (miniflare's simulator) runs inside
+// each session's workerd, so the files session's numbers include its R2
+// reads; verify-21's diagnosis found the download's growth there. It
+// starts the stack if nothing answers on port 8787 (after pnpm
+// setup:local and pnpm db:seed), and stops what it started. Not part of
+// pnpm test: it takes a few minutes and needs wrangler. The PDFs are
+// generated: random gray images, no real data.
 import { readdirSync, readFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -51,41 +58,83 @@ function listWorkerd() {
   });
 }
 
-// Summed resident bytes and CPU ticks of every workerd process.
+// The wrangler session a workerd process belongs to, by the first
+// workers/<name>/wrangler.jsonc on its ancestors' command lines.
+const SESSIONS = { api: 'api+vault+pdf', files: 'files+vault+R2 reads', webhooks: 'webhooks' };
+const sessionOf = new Map();
+function readProc(pid, file) {
+  try {
+    return readFileSync(`/proc/${pid}/${file}`, 'latin1');
+  } catch {
+    return '';
+  }
+}
+
+function findSession(pid) {
+  const known = sessionOf.get(pid);
+  if (known !== undefined) return known;
+  let label = 'other';
+  for (let current = pid, hops = 0; current !== '0' && hops < 12; hops += 1) {
+    const name = /workers\/([a-z-]+)\/wrangler\.jsonc/u.exec(readProc(current, 'cmdline').replaceAll('\0', ' '))?.[1];
+    if (name !== undefined) {
+      label = SESSIONS[name] ?? name;
+      break;
+    }
+    current = /PPid:\s+(\d+)/u.exec(readProc(current, 'status'))?.[1] ?? '0';
+  }
+  sessionOf.set(pid, label);
+  return label;
+}
+
+// Resident bytes and CPU ticks of every workerd process, summed and by
+// session.
 function sample() {
-  let rss = 0;
-  let ticks = 0;
+  const total = { rss: 0, ticks: 0 };
+  const sessions = {};
   for (const pid of listWorkerd()) {
     try {
-      rss += Number(/VmRSS:\s+(\d+) kB/u.exec(readFileSync(`/proc/${pid}/status`, 'latin1'))?.[1] ?? 0) * 1024;
+      const rss = Number(/VmRSS:\s+(\d+) kB/u.exec(readFileSync(`/proc/${pid}/status`, 'latin1'))?.[1] ?? 0) * 1024;
       const fields = readFileSync(`/proc/${pid}/stat`, 'latin1').split(') ')[1]?.split(' ') ?? [];
-      ticks += Number(fields[11] ?? 0) + Number(fields[12] ?? 0);
+      const ticks = Number(fields[11] ?? 0) + Number(fields[12] ?? 0);
+      const session = (sessions[findSession(pid)] ??= { rss: 0, ticks: 0 });
+      session.rss += rss;
+      session.ticks += ticks;
+      total.rss += rss;
+      total.ticks += ticks;
     } catch {
       // The process ended between listing and reading.
     }
   }
-  return { rss, ticks };
+  return { ...total, sessions };
 }
 
 // The summed RSS once the Workers are warm; every peak is reported above
 // it. workerd keeps memory it has grown into, so a step's peak above this
 // baseline is also the most any earlier step reached.
 const warmed = { rss: 0 };
+const MB = 1024 * 1024;
 
 async function measure(name, step) {
   await new Promise((resolve) => setTimeout(resolve, 1_000));
   const start = sample();
   let peak = start.rss;
-  const timer = setInterval(() => {
-    peak = Math.max(peak, sample().rss);
-  }, 20);
+  const peaks = Object.fromEntries(Object.entries(start.sessions).map(([label, session]) => [label, session.rss]));
+  const track = (now) => {
+    peak = Math.max(peak, now.rss);
+    for (const [label, session] of Object.entries(now.sessions)) peaks[label] = Math.max(peaks[label] ?? 0, session.rss);
+  };
+  const timer = setInterval(() => track(sample()), 20);
   const began = performance.now();
   const result = await step();
   const wall = performance.now() - began;
   clearInterval(timer);
   const end = sample();
-  peak = Math.max(peak, end.rss);
-  return { name, result, stepMB: (peak - start.rss) / (1024 * 1024), peakMB: (peak - warmed.rss) / (1024 * 1024), cpuSeconds: (end.ticks - start.ticks) / TICKS_PER_SECOND, wallSeconds: wall / 1000 };
+  track(end);
+  const sessions = Object.fromEntries(Object.entries(peaks).map(([label, top]) => [label, {
+    stepMB: (top - (start.sessions[label]?.rss ?? 0)) / MB,
+    cpuSeconds: ((end.sessions[label]?.ticks ?? 0) - (start.sessions[label]?.ticks ?? 0)) / TICKS_PER_SECOND,
+  }]));
+  return { name, result, stepMB: (peak - start.rss) / MB, peakMB: (peak - warmed.rss) / MB, cpuSeconds: (end.ticks - start.ticks) / TICKS_PER_SECOND, wallSeconds: wall / 1000, sessions };
 }
 
 // A PDF of 30 pages, each drawing one uncompressed gray image, sized so
@@ -154,24 +203,38 @@ async function call(path, init) {
   return body;
 }
 
-async function runSize(megabytes, key) {
-  const pdf = makeImagePDF(megabytes);
-  const headers = { authorization: `Bearer ${key}` };
-  const upload = await measure('upload', async () => {
+async function uploadAndCreate(pdf, headers, round) {
+  const upload = await measure(`upload ${round}`, async () => {
     const form = new FormData();
     form.set('file', new Blob([pdf], { type: 'application/pdf' }), 'synthetic.pdf');
     return call('/v1/files', { method: 'POST', headers, body: form });
   });
-  const create = await measure('create', async () => call('/v1/signature_requests', {
+  const create = await measure(`create ${round}`, async () => call('/v1/signature_requests', {
     method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ file: upload.result.id, signer: { name: 'Synthetic Signer' } }),
   }));
-  const download = await measure('download', async () => {
-    const response = await fetch(create.result.pdf_url);
-    const served = Buffer.from(await response.arrayBuffer());
-    if (!served.subarray(0, pdf.length).equals(pdf)) fail('the download does not start with the original');
-    return { tailBytes: served.length - pdf.length };
-  });
-  return { megabytes, fileBytes: pdf.length, steps: [upload, create, download] };
+  return [upload, create];
+}
+
+async function runSize(megabytes, key, rounds) {
+  const pdf = makeImagePDF(megabytes);
+  const headers = { authorization: `Bearer ${key}` };
+  const steps = [];
+  for (let round = 1; round <= rounds.uploads; round += 1) steps.push(...(await uploadAndCreate(pdf, headers, round)));
+  const pdfURL = steps[1].result.pdf_url;
+  for (let round = 1; round <= rounds.downloads; round += 1) {
+    steps.push(await measure(`download ${round}`, async () => {
+      const response = await fetch(pdfURL);
+      const served = Buffer.from(await response.arrayBuffer());
+      if (!served.subarray(0, pdf.length).equals(pdf)) fail('the download does not start with the original');
+      return { tailBytes: served.length - pdf.length };
+    }));
+  }
+  return { megabytes, fileBytes: pdf.length, steps };
+}
+
+function formatSessions(sessions) {
+  return Object.entries(sessions).filter(([label]) => label !== 'other' || sessions[label].stepMB > 0)
+    .map(([label, session]) => `${label} +${session.stepMB.toFixed(0)} MB / ${session.cpuSeconds.toFixed(2)} s`).join('; ');
 }
 
 started = await startStack();
@@ -179,16 +242,17 @@ try {
   const { testKey } = JSON.parse(readFileSync('tmp/local-seed.json', 'utf8'));
   // A first, unreported run warms the Workers, so the numbers are above a
   // warmed baseline.
-  await runSize(5, testKey);
+  await runSize(5, testKey, { uploads: 1, downloads: 1 });
   await new Promise((resolve) => setTimeout(resolve, 1_000));
   warmed.rss = sample().rss;
   const runs = [];
-  for (const megabytes of SIZES_MB) runs.push(await runSize(megabytes, testKey));
+  for (const megabytes of SIZES_MB) runs.push(await runSize(megabytes, testKey, { uploads: 2, downloads: 3 }));
   for (const run of runs) {
     console.log(`${run.megabytes} MB file (${run.fileBytes} bytes, ${PAGES} pages):`);
     for (const step of run.steps) {
-      const extra = step.name === 'download' ? `, tail ${step.result.tailBytes} bytes` : '';
-      console.log(`  ${step.name.padEnd(8)} +${step.stepMB.toFixed(0)} MB over the step's start, peak +${step.peakMB.toFixed(0)} MB over the warmed baseline, CPU ${step.cpuSeconds.toFixed(2)} s, wall ${step.wallSeconds.toFixed(2)} s${extra}`);
+      const extra = step.name.startsWith('download') ? `, tail ${step.result.tailBytes} bytes` : '';
+      console.log(`  ${step.name.padEnd(10)} +${step.stepMB.toFixed(0)} MB over the step's start, peak +${step.peakMB.toFixed(0)} MB over the warmed baseline, CPU ${step.cpuSeconds.toFixed(2)} s, wall ${step.wallSeconds.toFixed(2)} s${extra}`);
+      console.log(`  ${''.padEnd(10)} by session: ${formatSessions(step.sessions)}`);
     }
   }
 } finally {

@@ -104,7 +104,7 @@ function readMultipartBody(c: APIContext, maxUploadBytes: number): ReadableStrea
 export async function readUploadBody<Schema extends z.ZodType, Received>(c: APIContext, options: UploadOptions<Schema, Received>): Promise<UploadBody<z.infer<Schema>, Received>> {
   const contentType = c.req.header('content-type') ?? '';
   if (!/^multipart\/form-data/iu.test(contentType)) return { input: parseInput(options.schema, await readJSONBody(c, contentType)), upload: null };
-  const { fields, received } = await readMultipartStream(readMultipartBody(c, options.maxUploadBytes), contentType, { receiveFile: options.receiveFile });
+  const { fields, received } = await readMultipartStream(readMultipartBody(c, options.maxUploadBytes), contentType, { receiveFile: options.receiveFile, discardFile: options.discardFile });
   try {
     return { input: parseInput(options.schema, toPlain(buildFieldTree(fields))), upload: received?.value ?? null };
   } catch (error) {

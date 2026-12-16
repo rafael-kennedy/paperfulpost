@@ -92,7 +92,8 @@ function createFakeFetcher() {
   };
 }
 
-type PDFInterceptor = (pathname: string, forward: () => Promise<Response>) => Promise<Response>;
+// request is the call as sent, for a test that reads its body itself.
+type PDFInterceptor = (pathname: string, forward: () => Promise<Response>, request: Request) => Promise<Response>;
 
 export type CallOutcome = { readonly code: string | null; readonly rows: Record<string, unknown>[] };
 
@@ -117,7 +118,7 @@ export async function setupApp() {
   let interceptPDF: PDFInterceptor | null = null;
   const forwardToPDF = async (request: Request): Promise<Response> => pdfApp.fetch(request);
   const pdf = createPDFWorkerClient(async (request) => {
-    if (interceptPDF !== null) return interceptPDF(new URL(request.url).pathname, async () => forwardToPDF(request));
+    if (interceptPDF !== null) return interceptPDF(new URL(request.url).pathname, async () => forwardToPDF(request), request);
     return forwardToPDF(request);
   });
   const tables = await listTables(pg);

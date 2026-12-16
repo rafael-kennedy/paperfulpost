@@ -10,7 +10,7 @@ import {
   createCompleteCursor, isArrayValue, isDictValue, isNameValue, PDF_TOO_COMPLEX, readPDFValue, readWord, type PDFDictValue, type PDFValue,
 } from '@/pdf-worker/read-pdf-object';
 import type { RewriteReason } from '@/pdf-worker/pdf-worker-contract';
-import type { SurveyObject, SurveyPass, SurveyStream, XrefRow, XrefTable } from '@/pdf-worker/survey-pdf-stream';
+import { SURVEY_CAPS, type SurveyObject, type SurveyPass, type SurveyStream, type XrefRow, type XrefTable } from '@/pdf-worker/survey-pdf-stream';
 
 const MAX_SECTIONS = 32;
 const STARTXREF_WINDOW = 1024;
@@ -130,25 +130,50 @@ function readStreamRow(layout: RowLayout, row: number): XrefRow {
   return toRow([type, readField(layout.bytes, at + typeWidth, secondWidth), readField(layout.bytes, at + typeWidth + secondWidth, thirdWidth)]);
 }
 
+// Widths of 0 0 0 make rows of no bytes, so no data bounds their count
+// (verify-21, V21-3).
 function readWidths(dict: PDFDictValue): readonly [number, number, number] {
   const widths = readNumbers(dict.entries.get('W'));
   if (widths?.length !== 3 || widths.some((width) => width > 8)) return refuse('broken_structure');
   const [typeWidth = 0, secondWidth = 0, thirdWidth = 0] = widths;
+  if (secondWidth === 0) refuse('broken_structure');
   return [typeWidth, secondWidth, thirdWidth];
 }
 
-function readXrefStream(object: SurveyObject): XrefTable {
+function readIndex(dict: PDFDictValue): number[] {
+  const index = readNumbers(dict.entries.get('Index')) ?? [0, readNumber(dict, 'Size', 0)];
+  if (index.length % 2 !== 0) refuse('broken_structure');
+  return index;
+}
+
+// Rows are counted against the cap, all sections together, before any
+// is read or its data inflated.
+function countRows(index: readonly number[], rowBudget: { remaining: number }): number {
+  let total = 0;
+  for (let pair = 1; pair < index.length; pair += 2) total += index[pair] ?? 0;
+  rowBudget.remaining -= total;
+  if (rowBudget.remaining < 0) refuse('too_complex');
+  return total;
+}
+
+function readXrefStream(object: SurveyObject, rowBudget: { remaining: number }): XrefTable {
   const stream = object.stream;
   if (stream === null || !isNameValue(stream.dict.entries.get('Type'), 'XRef')) return refuse('broken_structure');
   const { dict } = stream;
-  const layout: RowLayout = { bytes: unpredict(decodeFlate(stream, MAX_XREF_STREAM_BYTES), dict.entries.get('DecodeParms')), widths: readWidths(dict) };
-  const index = readNumbers(dict.entries.get('Index')) ?? [0, readNumber(dict, 'Size', 0)];
+  const widths = readWidths(dict);
+  const index = readIndex(dict);
+  const total = countRows(index, rowBudget);
+  const rowWidth = widths[0] + widths[1] + widths[2];
+  // Room for a PNG predictor's byte a row, and a little slack.
+  const decodedCap = Math.min(MAX_XREF_STREAM_BYTES, (total + 1) * (rowWidth + 1) + 1024);
+  const layout: RowLayout = { bytes: unpredict(decodeFlate(stream, decodedCap), dict.entries.get('DecodeParms')), widths };
   const rows = new Map<number, XrefRow>();
   let row = 0;
   for (let pair = 0; pair + 1 < index.length; pair += 2) {
     const first = index[pair] ?? 0;
     for (let count = 0; count < (index[pair + 1] ?? 0); count += 1, row += 1) {
-      if (!rows.has(first + count)) rows.set(first + count, readStreamRow(layout, row));
+      if (rows.has(first + count)) refuse('broken_structure');
+      rows.set(first + count, readStreamRow(layout, row));
     }
   }
   return { rows, trailer: dict };
@@ -156,12 +181,15 @@ function readXrefStream(object: SurveyObject): XrefTable {
 
 type Section = XrefTable & { readonly kind: 'table' | 'stream' };
 
-function readSection(pass: SurveyPass, offset: number): Section {
-  const table = pass.tables.get(offset);
-  if (table !== undefined) return { ...table, kind: 'table' };
-  const object = pass.objects.get(offset);
+function readSection(pass: SurveyPass, at: { readonly offset: number; readonly rowBudget: { remaining: number } }): Section {
+  const table = pass.tables.get(at.offset);
+  if (table !== undefined) {
+    countRows([0, table.rows.size], at.rowBudget);
+    return { ...table, kind: 'table' };
+  }
+  const object = pass.objects.get(at.offset);
   if (object === undefined) return refuse('broken_structure');
-  return { ...readXrefStream(object), kind: 'stream' };
+  return { ...readXrefStream(object, at.rowBudget), kind: 'stream' };
 }
 
 function readChain(pass: SurveyPass): Section[] {
@@ -169,10 +197,11 @@ function readChain(pass: SurveyPass): Section[] {
   if (start === null || pass.size - start.keywordOffset > STARTXREF_WINDOW) return refuse('broken_structure');
   const sections: Section[] = [];
   const seen = new Set<number>();
+  const rowBudget = { remaining: SURVEY_CAPS.objects };
   for (let offset: number | null = start.value; offset !== null;) {
     if (seen.has(offset) || seen.size >= MAX_SECTIONS) refuse('broken_structure');
     seen.add(offset);
-    const section = readSection(pass, offset);
+    const section = readSection(pass, { offset, rowBudget });
     if (section.trailer.entries.has('XRefStm')) refuse('hybrid_xref');
     sections.push(section);
     const previous = section.trailer.entries.get('Prev');

@@ -686,6 +686,29 @@ describe('memory caps', () => {
 // taken up to 15 MB.
 const SCRIPT = '<< /S /JavaScript /JS (synthetic-script) >>';
 const grayImage = (bytes: number): RawObject => ({ dictionary: '/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray', data: new Uint8Array(bytes) });
+const BOUNDARY = 'synthetic-boundary';
+const latin1 = new TextDecoder('latin1');
+
+// Parts sent one by one, as a body arrives.
+function chunked(parts: readonly Uint8Array[]): ReadableStream<Uint8Array> {
+  let next = 0;
+  return new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      const part = parts[next];
+      next += 1;
+      if (part === undefined) controller.close();
+      else controller.enqueue(part);
+    },
+  });
+}
+
+async function postMultipart(rawKey: string, body: ReadableStream<Uint8Array>): Promise<Response> {
+  const init: RequestInit & { duplex: 'half' } = {
+    method: 'POST', body, duplex: 'half', headers: { authorization: `Bearer ${rawKey}`, 'content-type': `multipart/form-data; boundary=${BOUNDARY}` },
+  };
+  return app.api.request('https://api.paperfulpost.test/v1/files', init);
+}
+
 const filesState = 'select (select count(*) from files)::int as files, (select count(*) from files where skeleton_object_key is not null)::int as skeletons';
 
 describe('streaming upload', () => {
@@ -720,6 +743,63 @@ describe('streaming upload', () => {
     form.set('signer[name]', 'Test Signer');
     expect((await client.post('/v1/signature_requests', { form })).status).toBe(201);
   });
+
+  // verify-21, V21-5: every refusal after the file part was stored.
+  it('removes the stored upload when the body after the file part is refused', async () => {
+    const context = startScenario(app, 102);
+    await seedPriceList(context);
+    const account = await seedAccount(context);
+    const pdf = latin1.decode(makePlainPDF(1));
+    const filePart = `--${BOUNDARY}\r\ncontent-disposition: form-data; name="file"; filename="document.pdf"\r\ncontent-type: application/pdf\r\n\r\n${pdf}\r\n`;
+    const field = (name: string, value: string) => `--${BOUNDARY}\r\ncontent-disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+    const bodies = {
+      secondFile: `${filePart}${filePart}--${BOUNDARY}--\r\n`,
+      noClosingBoundary: `${filePart}${field('purpose', 'synthetic')}`,
+      oversizeField: `${filePart}${field('purpose', 'x'.repeat(300 * 1024))}--${BOUNDARY}--\r\n`,
+      noDisposition: `${filePart}--${BOUNDARY}\r\ncontent-type: text/plain\r\n\r\nsynthetic\r\n--${BOUNDARY}--\r\n`,
+    };
+    const outcomes: Record<string, unknown> = {};
+    for (const [name, body] of Object.entries(bodies)) {
+      const response = await postMultipart(account.testKey.raw, chunked([encodeLatin1(body)]));
+      outcomes[name] = [response.status, app.blobs.objects.size];
+    }
+    expect(outcomes).toEqual({ secondFile: [400, 0], noClosingBoundary: [400, 0], oversizeField: [400, 0], noDisposition: [400, 0] });
+    expect(await app.sql(filesState)).toEqual([{ files: 0, skeletons: 0 }]);
+  });
+
+  // verify-21, V21-4: the multipart reader copies each byte about once,
+  // whatever the chunk sizes the caller sends.
+  it('reads a 200 KB field sent a byte at a time quickly', async () => {
+    const context = startScenario(app, 104);
+    await seedPriceList(context);
+    const account = await seedAccount(context);
+    const field = encodeLatin1(`--${BOUNDARY}\r\ncontent-disposition: form-data; name="purpose"\r\n\r\n${' '.repeat(200 * 1024)}document\r\n`);
+    const filePart = encodeLatin1(`--${BOUNDARY}\r\ncontent-disposition: form-data; name="file"; filename="document.pdf"\r\ncontent-type: application/pdf\r\n\r\n${latin1.decode(makePlainPDF(1))}\r\n--${BOUNDARY}--\r\n`);
+    const started = performance.now();
+    const response = await postMultipart(account.testKey.raw, chunked([...Array.from(field, (byte) => Uint8Array.of(byte)), filePart]));
+    expect([response.status, performance.now() - started < 1500]).toEqual([400, true]);
+  });
+
+  // verify-21, V21-6 (A1): the API's own size cap, not only the pdf
+  // Worker's, refuses an upload past 100 MB.
+  it('refuses an upload past 100 MB by its own count, whatever the pdf Worker reads', async () => {
+    const context = startScenario(app, 103);
+    await seedPriceList(context);
+    const account = await seedAccount(context);
+    // A pdf Worker that reads everything it is sent and then fails.
+    app.setPDFInterceptor(async (pathname, forward, request) => {
+      if (pathname !== '/survey') return forward();
+      const reader = request.body?.getReader();
+      for (let next = await reader?.read(); next !== undefined && !next.done; next = await reader?.read());
+      return new Response('', { status: 503 });
+    });
+    const zeros = new Uint8Array(64 * 1024);
+    const head = encodeLatin1(`--${BOUNDARY}\r\ncontent-disposition: form-data; name="file"; filename="document.pdf"\r\ncontent-type: application/pdf\r\n\r\n%PDF-1.4\n`);
+    const parts = [head, ...Array.from({ length: Math.ceil((100 * 1024 * 1024) / zeros.length) + 16 }, () => zeros), encodeLatin1(`\r\n--${BOUNDARY}--\r\n`)];
+    const response = await postMultipart(account.testKey.raw, chunked(parts));
+    app.setPDFInterceptor(null);
+    expect([response.status, await response.json(), app.blobs.objects.size]).toMatchObject([400, { error: { code: 'file_too_large' } }, 0]);
+  }, 60_000);
 
   // A breakage alarm: an upload buffered whole again anywhere on its way
   // stores its first sealed bytes only after the last byte has arrived.

@@ -14,7 +14,10 @@ const HEADER_END = Uint8Array.of(0x0d, 0x0a, 0x0d, 0x0a);
 const latin1 = new TextDecoder('latin1');
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
-type BodyCursor = { readonly reader: ReadableStreamDefaultReader<Uint8Array>; buffer: Uint8Array; ended: boolean };
+// buffer is the unread bytes, a view of store, which has room after it
+// for more: appending copies each byte once, whatever the chunk sizes
+// (verify-21, V21-4).
+type BodyCursor = { readonly reader: ReadableStreamDefaultReader<Uint8Array>; buffer: Uint8Array; store: Uint8Array; ended: boolean };
 
 function indexOfBytes(haystack: Uint8Array, needle: Uint8Array, from = 0): number {
   const [first] = needle;
@@ -40,23 +43,38 @@ async function fill(cursor: BodyCursor): Promise<boolean> {
     cursor.ended = true;
     return false;
   }
-  const joined = new Uint8Array(cursor.buffer.length + next.value.length);
-  joined.set(cursor.buffer);
-  joined.set(next.value, cursor.buffer.length);
-  cursor.buffer = joined;
+  append(cursor, next.value);
   return true;
+}
+
+function append(cursor: BodyCursor, chunk: Uint8Array): void {
+  const start = cursor.buffer.byteOffset - cursor.store.byteOffset;
+  const end = start + cursor.buffer.length;
+  const length = cursor.buffer.length + chunk.length;
+  if (cursor.buffer.buffer === cursor.store.buffer && end + chunk.length <= cursor.store.length) {
+    cursor.store.set(chunk, end);
+    cursor.buffer = cursor.store.subarray(start, end + chunk.length);
+    return;
+  }
+  const store = new Uint8Array(Math.max(2 * length, 64 * 1024));
+  store.set(cursor.buffer);
+  store.set(chunk, cursor.buffer.length);
+  cursor.store = store;
+  cursor.buffer = store.subarray(0, length);
 }
 
 // The bytes up to marker, at most limit of them, and drops the marker.
 async function readUntil(cursor: BodyCursor, marker: Uint8Array, limit: number): Promise<Uint8Array> {
-  for (;;) {
-    const at = indexOfBytes(cursor.buffer, marker);
+  for (let from = 0; ;) {
+    const at = indexOfBytes(cursor.buffer, marker, from);
     if (at >= 0) {
       if (at > limit) malformed();
       const taken = cursor.buffer.slice(0, at);
       cursor.buffer = cursor.buffer.subarray(at + marker.length);
       return taken;
     }
+    // The next search starts where this one could not have found a match.
+    from = Math.max(0, cursor.buffer.length - marker.length + 1);
     if (cursor.buffer.length > limit + marker.length || !(await fill(cursor))) malformed();
   }
 }
@@ -110,6 +128,8 @@ export type MultipartField = { readonly name: string; readonly value: string };
 
 export type MultipartHandlers<Received> = {
   readonly receiveFile: (stream: ReadableStream<Uint8Array>) => Promise<Received>;
+  // Undoes receiveFile when the body is refused after the file part.
+  readonly discardFile: (received: Received) => Promise<void>;
 };
 
 function readBoundary(contentType: string): Uint8Array {
@@ -149,16 +169,24 @@ export async function readMultipartStream<Received>(body: ReadableStream<Uint8Ar
   const delimiter = new Uint8Array(CRLF.length + boundary.length);
   delimiter.set(CRLF);
   delimiter.set(boundary, CRLF.length);
-  const cursor: BodyCursor = { reader: body.getReader(), buffer: new Uint8Array(0), ended: false };
+  const store = new Uint8Array(0);
+  const cursor: BodyCursor = { reader: body.getReader(), buffer: store, store, ended: false };
   const collected: Collected<Received> = { fields: [], received: null, fieldBytes: 0 };
-  // The preamble, if any, ends at the first boundary.
-  await readUntil(cursor, boundary, MAX_HEADER_BYTES);
-  for (;;) {
-    const after = latin1.decode(await readBytes(cursor, 2));
-    if (after === '--') break;
-    if (after !== '\r\n') malformed();
-    await readPart(cursor, { delimiter, handlers, collected });
+  try {
+    // The preamble, if any, ends at the first boundary.
+    await readUntil(cursor, boundary, MAX_HEADER_BYTES);
+    for (;;) {
+      const after = latin1.decode(await readBytes(cursor, 2));
+      if (after === '--') break;
+      if (after !== '\r\n') malformed();
+      await readPart(cursor, { delimiter, handlers, collected });
+    }
+  } catch (error) {
+    // Any refusal after the file was stored removes it (verify-21, V21-5).
+    if (collected.received !== null) await handlers.discardFile(collected.received.value);
+    throw error;
+  } finally {
+    await cursor.reader.cancel().catch(() => undefined);
   }
-  await cursor.reader.cancel().catch(() => undefined);
   return collected;
 }

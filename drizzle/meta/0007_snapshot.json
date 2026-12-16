@@ -1,6 +1,6 @@
 {
   "id": "5b4c05e2-5bce-4b1b-a4ed-c585be00126f",
-  "prevId": "0a83dd6c-c840-4081-910a-c87a71924fb6",
+  "prevId": "982d3540-f93e-48ca-8361-a060efb3f3f4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1135,12 +1135,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "skeleton_object_key": {
-          "name": "skeleton_object_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "sha256": {
           "name": "sha256",
           "type": "text",
@@ -1188,6 +1182,12 @@
         "deleted_at": {
           "name": "deleted_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "skeleton_object_key": {
+          "name": "skeleton_object_key",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         }
@@ -1389,6 +1389,222 @@
         "idempotency_keys_key_length": {
           "name": "idempotency_keys_key_length",
           "value": "length(\"idempotency_keys\".\"key\") between 1 and 255"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.intake_pages": {
+      "name": "intake_pages",
+      "schema": "",
+      "columns": {
+        "intake_id": {
+          "name": "intake_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scan_page": {
+          "name": "scan_page",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "page": {
+          "name": "page",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "match_method": {
+          "name": "match_method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "crop_sha256": {
+          "name": "crop_sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "intake_pages_intake_id_intakes_id_fk": {
+          "name": "intake_pages_intake_id_intakes_id_fk",
+          "tableFrom": "intake_pages",
+          "tableTo": "intakes",
+          "columnsFrom": [
+            "intake_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "intake_pages_request_id_requests_id_fk": {
+          "name": "intake_pages_request_id_requests_id_fk",
+          "tableFrom": "intake_pages",
+          "tableTo": "requests",
+          "columnsFrom": [
+            "request_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "intake_pages_intake_id_scan_page_pk": {
+          "name": "intake_pages_intake_id_scan_page_pk",
+          "columns": [
+            "intake_id",
+            "scan_page"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "intake_pages_scan_page": {
+          "name": "intake_pages_scan_page",
+          "value": "\"intake_pages\".\"scan_page\" between 1 and 50"
+        },
+        "intake_pages_page": {
+          "name": "intake_pages_page",
+          "value": "\"intake_pages\".\"page\" >= 1"
+        },
+        "intake_pages_method": {
+          "name": "intake_pages_method",
+          "value": "(\"intake_pages\".\"match_method\" = 'qr' and \"intake_pages\".\"crop_sha256\" is not null) or (\"intake_pages\".\"match_method\" = 'manual_code' and \"intake_pages\".\"crop_sha256\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.intakes": {
+      "name": "intakes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'test'"
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'open'"
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "data_key_wrapped": {
+          "name": "data_key_wrapped",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "key_version": {
+          "name": "key_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "sources": {
+          "name": "sources",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scan_page_count": {
+          "name": "scan_page_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "intakes_request_id_requests_id_fk": {
+          "name": "intakes_request_id_requests_id_fk",
+          "tableFrom": "intakes",
+          "tableTo": "requests",
+          "columnsFrom": [
+            "request_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "intakes_id_prefix": {
+          "name": "intakes_id_prefix",
+          "value": "\"intakes\".\"id\" like 'itk\\_%'"
+        },
+        "intakes_mode": {
+          "name": "intakes_mode",
+          "value": "\"intakes\".\"mode\" = 'test'"
+        },
+        "intakes_state": {
+          "name": "intakes_state",
+          "value": "\"intakes\".\"state\" in ('open', 'completed', 'missing_page', 'discarded')"
+        },
+        "intakes_scan_pages": {
+          "name": "intakes_scan_pages",
+          "value": "\"intakes\".\"scan_page_count\" between 1 and 50"
+        },
+        "intakes_closed": {
+          "name": "intakes_closed",
+          "value": "(\"intakes\".\"state\" = 'open') = (\"intakes\".\"closed_at\" is null) and (\"intakes\".\"state\" = 'open') = (\"intakes\".\"data_key_wrapped\" is not null)"
         }
       },
       "isRLSEnabled": false
@@ -1921,13 +2137,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "stamped_layout": {
-          "name": "stamped_layout",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'whole'"
-        },
         "data_key_wrapped": {
           "name": "data_key_wrapped",
           "type": "text",
@@ -2001,6 +2210,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "letter_object_key": {
+          "name": "letter_object_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mail_tracking_id": {
+          "name": "mail_tracking_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "api_version": {
           "name": "api_version",
           "type": "text",
@@ -2050,6 +2271,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "stamped_layout": {
+          "name": "stamped_layout",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'whole'"
         }
       },
       "indexes": {
@@ -2238,17 +2466,21 @@
           "name": "requests_scan_retention",
           "value": "\"requests\".\"scan_retention_days\" between 30 and 2555"
         },
-        "requests_stamped_layout": {
-          "name": "requests_stamped_layout",
-          "value": "\"requests\".\"stamped_layout\" = 'whole' or (\"requests\".\"stamped_layout\" = 'incremental' and \"requests\".\"file_id\" is not null)"
-        },
         "requests_page_count": {
           "name": "requests_page_count",
           "value": "\"requests\".\"page_count\" between 1 and 30"
         },
+        "requests_letter": {
+          "name": "requests_letter",
+          "value": "(\"requests\".\"letter_object_key\" is null and \"requests\".\"mail_tracking_id\" is null) or \"requests\".\"delivery\" in ('mail', 'mail_with_return_envelope')"
+        },
         "requests_deleted_data": {
           "name": "requests_deleted_data",
           "value": "\"requests\".\"data_deleted_at\" is null or (\n    \"requests\".\"signer_name_sealed\" is null and \"requests\".\"signer_address_sealed\" is null and \"requests\".\"metadata_sealed\" is null\n    and \"requests\".\"name_hmac\" is null and \"requests\".\"address_hmac\" is null and \"requests\".\"signer_token_hmac\" is null\n    and \"requests\".\"signer_link_hmac\" is null and \"requests\".\"pdf_token_hmac\" is null)"
+        },
+        "requests_stamped_layout": {
+          "name": "requests_stamped_layout",
+          "value": "\"requests\".\"stamped_layout\" = 'whole' or (\"requests\".\"stamped_layout\" = 'incremental' and \"requests\".\"file_id\" is not null)"
         }
       },
       "isRLSEnabled": false

@@ -85,6 +85,7 @@ type PassState = {
   startxref: { value: number; keywordOffset: number } | null;
   dictionaryBytes: number;
   keptBytes: number;
+  tableRows: number;
 };
 
 const BROKEN = Symbol('broken');
@@ -98,16 +99,17 @@ function tooComplex(state: PassState): never {
   return broken();
 }
 
-// Parses one item at the queue's position, reading more while it needs
-// more, up to maxBytes.
+// Parses one item at the queue's position: first over the chunk at hand,
+// and while it needs more, over twice as many joined bytes, up to
+// maxBytes. Each retry costs at most what was read before it, so an item
+// costs a small multiple of its size whatever the chunks.
 async function parseItem<T>(state: PassState, parse: (cursor: PDFCursor) => T, maxBytes: number): Promise<T> {
   const before = state.budget.remaining;
-  for (let want = 4096; ; want *= 2) {
-    await state.queue.fill(want);
+  for (;;) {
     const cursor = state.queue.cursor(state.onName, state.budget);
     try {
       const parsed = parse(cursor);
-      // The queue may hold far more than was asked for.
+      // The chunk may hold far more than the cap.
       if (cursor.position > maxBytes) tooComplex(state);
       state.queue.advance(cursor.position);
       return parsed;
@@ -116,8 +118,8 @@ async function parseItem<T>(state: PassState, parse: (cursor: PDFCursor) => T, m
       if (error !== NEED_MORE) throw error;
       // A retry reads the same values again.
       state.budget.remaining = before;
-      if (state.queue.done()) malformed();
-      if (want > maxBytes) tooComplex(state);
+      if (cursor.bytes.length > maxBytes) tooComplex(state);
+      await state.queue.gather(Math.max(4096, cursor.bytes.length * 2));
     }
   }
 }
@@ -217,21 +219,49 @@ async function readObject(state: PassState): Promise<void> {
   state.objects.set(offset, { num: head.num, gen: head.gen, value: head.value, stream });
 }
 
+// A table row is exactly 20 bytes (ISO 32000-1, 7.5.4). Viewers read
+// other spellings differently (PDFium only through its repair), so any
+// other is a damaged table.
+const TABLE_ROW = /^(\d{10}) (\d{5}) ([fn])(?: \r| \n|\r\n)$/u;
+
+function readTableRow(cursor: PDFCursor): XrefRow {
+  if (peekByte(cursor, 19) === -1) malformed();
+  const match = TABLE_ROW.exec(String.fromCharCode(...cursor.bytes.subarray(cursor.position, cursor.position + 20)));
+  if (match === null) return malformed();
+  cursor.position += 20;
+  return match[3] === 'n' ? { type: 1, offset: Number(match[1]), gen: Number(match[2]) } : { type: 0 };
+}
+
+// The end of a subsection header: spaces, then one end of line.
+function readLineEnd(cursor: PDFCursor): void {
+  while (peekByte(cursor) === 0x20) cursor.position += 1;
+  const byte = peekByte(cursor);
+  if (byte !== 0x0a && byte !== 0x0d) malformed();
+  cursor.position += 1;
+  if (byte === 0x0d && peekByte(cursor) === 0x0a) cursor.position += 1;
+}
+
+// pdf.js and poppler renumber a subsection "1 N" whose first row is free
+// from 0, and PDFium does not (verify-21, V21-2); object 0 in use and a
+// number listed twice are read differently too. All are refused.
+function readSubsection(cursor: PDFCursor, at: { readonly first: number; readonly rows: Map<number, XrefRow> }): void {
+  const count = readInteger(cursor);
+  if (at.first + count > SURVEY_CAPS.objects || at.rows.size + count > SURVEY_CAPS.objects) malformed();
+  readLineEnd(cursor);
+  for (let index = 0; index < count; index += 1) {
+    const num = at.first + index;
+    const row = readTableRow(cursor);
+    if (at.rows.has(num) || (num === 0 && row.type !== 0) || (index === 0 && at.first === 1 && row.type === 0)) malformed();
+    at.rows.set(num, row);
+  }
+}
+
 function readTableRows(cursor: PDFCursor, rows: Map<number, XrefRow>): void {
   for (;;) {
     const word = readWord(cursor);
     if (word === 'trailer') return;
     if (!/^\d{1,7}$/u.test(word)) malformed();
-    const first = Number(word);
-    const count = readInteger(cursor);
-    if (first + count > SURVEY_CAPS.objects) malformed();
-    for (let index = 0; index < count; index += 1) {
-      const offset = readInteger(cursor);
-      const gen = readInteger(cursor);
-      const kind = readWord(cursor);
-      if (kind !== 'n' && kind !== 'f') malformed();
-      if (!rows.has(first + index)) rows.set(first + index, kind === 'n' ? { type: 1, offset, gen } : { type: 0 });
-    }
+    readSubsection(cursor, { first: Number(word), rows });
   }
 }
 
@@ -260,6 +290,14 @@ function readKeyword(cursor: PDFCursor): string {
   return readWord(cursor);
 }
 
+// Rows of every table count against one cap, as an xref stream's do
+// (verify-21, V21-3).
+function readTableItem(state: PassState, offset: number, table: XrefTable): void {
+  state.tableRows += table.rows.size;
+  if (state.tableRows > SURVEY_CAPS.objects) tooComplex(state);
+  state.tables.set(offset, table);
+}
+
 async function readItems(state: PassState): Promise<void> {
   for (;;) {
     const first = await parseItem(state, peekItem, SURVEY_CAPS.objectBytes);
@@ -274,7 +312,7 @@ async function readItems(state: PassState): Promise<void> {
       cursor.position = 0;
       return word;
     }, 64);
-    if (keyword === 'xref') state.tables.set(offset, await parseItem(state, readTable, SURVEY_CAPS.xrefSection));
+    if (keyword === 'xref') readTableItem(state, offset, await parseItem(state, readTable, SURVEY_CAPS.xrefSection));
     else if (keyword === 'startxref') state.startxref = { value: await parseItem(state, readStartxref, 64), keywordOffset: offset };
     else broken();
   }
@@ -283,7 +321,7 @@ async function readItems(state: PassState): Promise<void> {
 const PDF_MAGIC = '%PDF-';
 
 async function checkHeader(queue: ByteQueue): Promise<boolean> {
-  await queue.fill(1024 + PDF_MAGIC.length);
+  await queue.gather(1024 + PDF_MAGIC.length);
   const head = queue.cursor(() => undefined).bytes.subarray(0, 1024 + PDF_MAGIC.length);
   const text = String.fromCharCode(...head);
   const at = text.indexOf(PDF_MAGIC);
@@ -299,7 +337,7 @@ export async function surveyPass(body: ReadableStream<Uint8Array>, maxBytes: num
   const reasons = new Set<RewriteReason>();
   const budget = { remaining: SURVEY_CAPS.values };
   const state: PassState = {
-    queue, objects: new Map(), tables: new Map(), reasons, budget, startxref: null, dictionaryBytes: 0, keptBytes: 0,
+    queue, objects: new Map(), tables: new Map(), reasons, budget, startxref: null, dictionaryBytes: 0, keptBytes: 0, tableRows: 0,
     onName: createNameCheck(reasons),
   };
   try {
