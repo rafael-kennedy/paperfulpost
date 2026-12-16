@@ -15,6 +15,7 @@ import { createAPIApp } from '@/server/create-api-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { createVaultClient } from '@/vault/vault-contract';
 import { createKVMarkerStore } from '@/events/events-contract';
+import { createFakeMailProvider } from '@/mail/mail-contract';
 import { createBindingQueue } from '@/queues/queues-contract';
 import type { WebhookMessage } from '@/webhooks/webhooks-contract';
 
@@ -29,13 +30,17 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
   const assets = readBinding<Fetcher>(env, 'ASSETS', hasMethods('fetch'));
   const vault = readBinding<Fetcher>(env, 'VAULT', hasMethods('fetch'));
   const pdf = readBinding<Fetcher>(env, 'PDF', hasMethods('fetch'));
+  const vaultClient = createVaultClient(async (request) => vault.fetch(request));
+  const blobs = createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list')));
   return {
     database: database.database,
     publicDatabase: publicDatabase.database,
     assets: async (request) => assets.fetch(request),
-    vault: createVaultClient(async (request) => vault.fetch(request)),
+    vault: vaultClient,
     pdf: createPDFWorkerClient(async (request) => pdf.fetch(request)),
-    blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list'))),
+    blobs,
+    // Test mode only until plan C adds Lob for live mode.
+    mail: createFakeMailProvider({ vault: vaultClient, blobs }),
     clock: systemClock,
     rateLimiter: readRateLimitBindings(env, ['RL_API_CONNECTION', 'RL_API_KEY', 'RL_API_POLLING', 'RL_SIGNER_CONNECTION']),
     fetcher: async (request) => fetch(request),
@@ -47,6 +52,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
       signerLinkPepper: readRequiredSecret(env['SIGNER_LINK_PEPPER']),
       signerSessionKey: readRequiredSecret(env['SIGNER_SESSION_KEY']),
       filesLinkSigningKey: readRequiredSecret(env['FILES_LINK_SIGNING_KEY']),
+      pageCodePepper: readRequiredSecret(env['PAGE_CODE_PEPPER']),
     },
   };
 }

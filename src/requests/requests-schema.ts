@@ -47,6 +47,12 @@ export const requestsTable = pgTable('requests', {
   addressHMAC: text('address_hmac'),
   metadataSealed: text('metadata_sealed'),
   resultScanFileID: text('result_scan_file_id').references(() => filesTable.id),
+  // The mailed letter (unit 5p's fake mail in test mode, plan C's Lob
+  // later): the stamped PDF with its cover sheet, sealed under the request
+  // key as kind letter, and the tracking ID the provider gave. delete_data
+  // removes the object like the stamped PDF.
+  letterObjectKey: text('letter_object_key'),
+  mailTrackingID: text('mail_tracking_id'),
   apiVersion: text('api_version').notNull(),
   expiresAt: timestamp('expires_at', timestamps).notNull(),
   receivedAt: timestamp('received_at', timestamps),
@@ -81,6 +87,8 @@ export const requestsTable = pgTable('requests', {
     or (${t.disposition} = 'hold' and ${t.holdDays} between 30 and 2555)`),
   check('requests_scan_retention', sql`${t.scanRetentionDays} between 30 and 2555`),
   check('requests_page_count', sql`${t.pageCount} between 1 and 30`),
+  // Only a mailed request has a letter or a tracking ID.
+  check('requests_letter', sql`(${t.letterObjectKey} is null and ${t.mailTrackingID} is null) or ${t.delivery} in ('mail', 'mail_with_return_envelope')`),
   // Deleted data leaves no personal data, no links and no index HMACs (R3-2).
   // stamped_object_key may outlive it until the object is removed (V3-4);
   // with pdf_token_hmac gone nothing serves it meanwhile.
@@ -121,6 +129,8 @@ export const requestsClassified = classifyTable(requestsTable, {
   addressHMAC: { classification: 'internal' },
   metadataSealed: { classification: 'confidential' },
   resultScanFileID: { classification: 'internal' },
+  letterObjectKey: { classification: 'internal' },
+  mailTrackingID: { classification: 'internal' },
   apiVersion: { classification: 'internal' },
   expiresAt: { classification: 'internal' },
   receivedAt: { classification: 'internal' },

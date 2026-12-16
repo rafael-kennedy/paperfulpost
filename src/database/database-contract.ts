@@ -16,10 +16,11 @@ export function openPostgresDatabase(connectionString: string): OpenDatabase {
   return { database: drizzle({ client: pool }), close: async () => pool.end() };
 }
 
-// The request roles (plan 0002, role table). pfp_admin_dev is local only
-// and kept out of this list so no Worker code path can name it.
+// The request roles (plan 0002, role table). pfp_admin_dev and
+// pfp_intake_dev (the dev intake Worker, unit 5p) are local only and kept
+// out of this list; only src/intake/ names the intake role (a test checks).
 export const DB_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_purge'] as const;
-export type DBRole = (typeof DB_ROLES)[number] | 'pfp_admin_dev';
+export type DBRole = (typeof DB_ROLES)[number] | 'pfp_admin_dev' | 'pfp_intake_dev';
 
 export type TransactionOptions = {
   readonly role: DBRole;

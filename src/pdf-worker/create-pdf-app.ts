@@ -9,10 +9,14 @@
 import { Hono, type Context } from 'hono';
 import { AppError, createAppError, createParamError } from '@/errors/app-error';
 import { inspectPDF } from '@/pdf-worker/inspect-pdf';
-import { PDF_FIELDS_HEADER, PDF_PARAM, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readRequestedFieldsHeader, readStampHeader } from '@/pdf-worker/pdf-worker-contract';
+import {
+  PDF_FIELDS_HEADER, PDF_PARAM, PDF_SCAN_HEADER, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readRequestedFieldsHeader, readScanHeader, readStampHeader,
+} from '@/pdf-worker/pdf-worker-contract';
 import { readPDFLayout } from '@/pdf-worker/read-pdf-layout';
 import { resolveSignatureFields } from '@/pdf-worker/resolve-signature-fields';
 import { stampPDF } from '@/pdf-worker/stamp-pdf';
+import { buildScanResult, type ScanSource } from '@/pdf-worker/build-scan-result';
+import { loadScanPDF } from '@/pdf-worker/inspect-pdf';
 import { respondToError } from '@/server/http-security';
 
 async function readPDFBody(c: Context): Promise<Uint8Array> {
@@ -60,6 +64,29 @@ export function createPDFApp() {
       throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
     }
     return new Response(new Uint8Array(stamped), { status: 200, headers: { 'content-type': 'application/pdf' } });
+  });
+
+  // A returned scan (unit 5p): its page count, then its result file.
+  app.post(PDF_WORKER_PATHS.scanInspect, async (c) => c.json({ pageCount: (await loadScanPDF(await readPDFBody(c), PDF_PARAM)).getPageCount() }));
+
+  app.post(PDF_WORKER_PATHS.scanResult, async (c) => {
+    const instructions = readScanHeader(c.req.header(PDF_SCAN_HEADER));
+    const body = await readPDFBody(c);
+    if (body.length !== instructions.sources.reduce((sum, source) => sum + source.length, 0)) throw createAppError('ERR_INVALID_REQUEST');
+    let offset = 0;
+    const sources: ScanSource[] = instructions.sources.map((source) => {
+      const bytes = body.subarray(offset, offset + source.length);
+      offset += source.length;
+      return { kind: source.kind, bytes };
+    });
+    let result: Uint8Array;
+    try {
+      result = await buildScanResult(sources, instructions.pages);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+    }
+    return new Response(new Uint8Array(result), { status: 200, headers: { 'content-type': 'application/pdf' } });
   });
 
   return app;

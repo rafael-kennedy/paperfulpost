@@ -28,8 +28,8 @@ create trigger requests_audit after update on requests
 -- wrapped data key and sealed metadata go in the same transaction, so its
 -- stored document can no longer be opened (crypto-shredding, V3-4). The
 -- custody chain stays and gains an entry.
--- Returns the object keys still stored: the files' objects and the stamped
--- document. object_key and stamped_object_key stay set until the API has
+-- Returns the object keys still stored: the files' objects, the stamped
+-- document and a mailed request's letter (unit 5p). object_key and stamped_object_key stay set until the API has
 -- removed each object and called request_object_removed, so a repeat call
 -- returns what a failed attempt left behind. Runs as the caller's API key,
 -- held to its own account and mode like every pfp_app read.
@@ -77,7 +77,9 @@ begin
       and f.account_id = v_request.account_id and f.mode = v_request.mode
       and f.deleted_at is not null and f.object_key is not null
     union all
-    select r.stamped_object_key from requests r where r.id = v_request.id and r.stamped_object_key is not null;
+    select r.stamped_object_key from requests r where r.id = v_request.id and r.stamped_object_key is not null
+    union all
+    select r.letter_object_key from requests r where r.id = v_request.id and r.letter_object_key is not null;
 end
 $$;
 
@@ -101,6 +103,7 @@ begin
     and f.account_id = v_request.account_id and f.mode = v_request.mode
     and f.deleted_at is not null and f.object_key = p_object_key;
   update requests set stamped_object_key = null where id = v_request.id and stamped_object_key = p_object_key;
+  update requests set letter_object_key = null where id = v_request.id and letter_object_key = p_object_key;
 end
 $$;
 

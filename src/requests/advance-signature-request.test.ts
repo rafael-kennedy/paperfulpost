@@ -68,8 +68,9 @@ describe('advance', () => {
     const magic = await createRequestThroughAPI(client, { fields: mailedFields('00001') });
     const stopped = await client.post(advancePath(magic), { json: { status: 'completed' } });
     expect(stopped.body).toMatchObject({ status: 'requires_action', status_detail: 'undeliverable', result: null });
-    // The unused scan is not left behind.
-    expect(app.blobs.objects.size).toBe(objectsBefore + 2);
+    // The unused scan is not left behind: only the original, the stamped
+    // PDF and the fake mail's letter (unit 5p) are stored.
+    expect(app.blobs.objects.size).toBe(objectsBefore + 3);
   });
 
   // Plan 0001, Billing (decision 13): expiry does not refund the base, and

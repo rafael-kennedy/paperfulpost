@@ -42,9 +42,11 @@ language sql immutable set search_path = public, pg_temp as $$
   )), 'UTF8')), 'hex')
 $$;
 
--- Appends to the request's chain as the current API key. Two appends racing
--- on one chain serialize on an advisory lock; (chain, seq) is unique as
--- the backstop. Returns the new seq.
+-- Appends to the request's chain as the current API key, or as the dev
+-- intake (unit 5p) for the one test request its current intake matched
+-- (src/intake/intake-functions.sql). Two appends racing on one chain
+-- serialize on an advisory lock; (chain, seq) is unique as the backstop.
+-- Returns the new seq.
 create or replace function custody_append(p_request_id text, p_type text, p_body jsonb) returns integer
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -54,7 +56,9 @@ declare
   v_row custody_events;
 begin
   select * into v_request from requests
-  where id = p_request_id and account_id = app_current_account_id() and mode = app_current_mode();
+  where id = p_request_id and (
+    (account_id = app_current_account_id() and mode = app_current_mode())
+    or (id = app_current_intake_request_id() and mode = 'test'));
   if v_request.id is null then
     perform app_raise('ERR_NOT_FOUND');
   end if;
@@ -70,7 +74,7 @@ begin
   v_row.account_id := v_request.account_id;
   v_row.mode := v_request.mode;
   v_row.type := p_type;
-  v_row.actor := 'api_key:' || app_current_api_key_id();
+  v_row.actor := coalesce('api_key:' || app_current_api_key_id(), 'intake_dev:' || app_current_intake_id());
   v_row.body := p_body;
   v_row.prev_hash := coalesce(v_last.hash, repeat('0', 64));
   v_row.created_at := app_now();

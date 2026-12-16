@@ -11,6 +11,7 @@ describe('migrations', () => {
     const runner = createPGliteRunner(pg);
     try {
       await applyDatabase(runner, { local: false });
+      await rollbackMigration(runner, '0006_prototype_loop');
       await rollbackMigration(runner, '0005_webhook_delivery_claims');
       await rollbackMigration(runner, '0004_signer_link_id');
       await rollbackMigration(runner, '0003_signature_field_deletion');
@@ -22,7 +23,7 @@ describe('migrations', () => {
       expect(left[0]?.n).toBe(0);
       await applyMigrations(runner);
       const tables = await runner.query<{ n: number }>(`select count(*)::int as n from pg_tables where schemaname = 'public' and tablename <> '__migrations'`);
-      expect(tables[0]?.n).toBe(19);
+      expect(tables[0]?.n).toBe(21);
     } finally {
       await pg.close();
     }

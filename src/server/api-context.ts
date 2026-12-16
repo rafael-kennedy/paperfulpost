@@ -12,6 +12,7 @@ import type { RateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { PDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import type { VaultClient } from '@/vault/vault-contract';
 import type { MarkerStore } from '@/events/events-contract';
+import type { MailProvider } from '@/mail/mail-contract';
 import type { WebhookQueue } from '@/webhooks/webhooks-contract';
 
 export type APIDeps = {
@@ -36,7 +37,14 @@ export type APIDeps = {
   readonly queue: WebhookQueue;
   // KV, holding only outbox:last_write, the idle sweeper's gate (unit 4).
   readonly outboxMarker: MarkerStore;
-  readonly secrets: { readonly apiKeyPepper: string; readonly signerLinkPepper: string; readonly signerSessionKey: string; readonly filesLinkSigningKey: string };
+  // Outbound letters: the fake provider for test mode (unit 5p).
+  readonly mail: MailProvider;
+  readonly secrets: {
+    readonly apiKeyPepper: string; readonly signerLinkPepper: string; readonly signerSessionKey: string; readonly filesLinkSigningKey: string;
+    // Page codes and hints (unit 5p): their own key, shared only with the
+    // intake, which never holds the signer link pepper.
+    readonly pageCodePepper: string;
+  };
 };
 
 // The authenticated key: its row ID and HMAC, and the account and mode the
