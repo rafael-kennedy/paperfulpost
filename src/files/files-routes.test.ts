@@ -52,7 +52,7 @@ async function upload(client: TestClient, pdf: Uint8Array) {
 }
 
 describe('page content caps', () => {
-  it('refuse a page of 300,000 runs and a form drawn 10,000 times quickly, and accept a dense 30-page contract', async () => {
+  it('refuse a page of 300,000 runs and a form drawn 10,000 times, however spelled, quickly, and accept a dense 30-page contract', async () => {
     const context = startScenario(app, 92);
     await seedPriceList(context);
     const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
@@ -60,11 +60,22 @@ describe('page content caps', () => {
     const manyRuns = makePDF([{ texts: scatterRuns(300_000, 'ab') }], { compress: true });
     // 2.7 MB, under the byte cap: refused for its 61,000 strings.
     const manyStrings = makePDF([{ texts: scatterRuns(61_000, 'ab') }], { compress: true });
-    const manyDraws = makePDF([{ form: { texts: scatterRuns(1_000, 'ab'), draws: 10_000 } }], { compress: true });
-    for (const pdf of [manyRuns, manyStrings, manyDraws]) {
+    const form = { texts: scatterRuns(1_000, 'ab'), draws: 10_000 };
+    const manyDraws = makePDF([{ form }], { compress: true });
+    // Spellings of "/Fm0 Do" that pdfjs draws but a name match misses
+    // (verify-07, V7-1): a comment between name and operator, NUL as
+    // whitespace, a #xx escape in the name, and the name and its Do in two
+    // streams of a /Contents array.
+    const hiddenDraws = [
+      makePDF([{ form: { ...form, drawWith: '/Fm0%hidden\nDo\n' } }], { compress: true }),
+      makePDF([{ form: { ...form, drawWith: '/Fm0\u0000Do\n' } }], { compress: true }),
+      makePDF([{ form: { ...form, drawWith: '/F#6d0 Do\n' } }], { compress: true }),
+      makePDF([{ form: { ...form, draws: 1_000, splitDraws: true } }]),
+    ];
+    for (const [index, pdf] of [manyRuns, manyStrings, manyDraws, ...hiddenDraws].entries()) {
       const started = performance.now();
       const refused = await upload(client, pdf);
-      expect([refused.status, errorCode(refused), performance.now() - started < 2_000]).toEqual([400, 'pdf_unprocessable', true]);
+      expect([refused.status, errorCode(refused), performance.now() - started < 2_000], `case ${String(index)}`).toEqual([400, 'pdf_unprocessable', true]);
     }
     expect(await app.sql('select id from files')).toEqual([]);
 

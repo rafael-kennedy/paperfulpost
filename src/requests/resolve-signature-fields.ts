@@ -49,7 +49,10 @@ const EDGE_TOLERANCE = 0.01;
 // not, so {{sign} } is seen as an unclosed {{sign.
 const BRACED_PATTERN = /\{\{(?!\{)([^{}]{0,200})(\}\})?/gu;
 const MAX_LABEL_LENGTH = 100;
-const NEAR_MISS_KEYWORDS: ReadonlySet<string> = new Set(['sign', 'date', 'signature', 'signhere', 'sign_here']);
+const NEAR_MISS_KEYWORDS: ReadonlySet<string> = new Set(['sign', 'date', 'signature', 'signhere']);
+// Other vendors' tags name the field kind in a later ":" part, as in
+// Adobe Sign's {{Sig_es_:signer1:signature}}.
+const NEAR_MISS_PARTS: ReadonlySet<string> = new Set(['signature', 'sign', 'date']);
 
 type Tag = { readonly kind: FieldKind; readonly label: string | null };
 
@@ -65,11 +68,17 @@ function isOneEditApart(a: string, b: string): boolean {
   return swapped === b || restA === restB || restA === b.slice(prefix) || a.slice(prefix) === restB;
 }
 
-// Nearly a tag: the keyword, with whitespace removed and in lower case,
-// is sign, date, signature, signhere or sign_here, or one edit from sign.
-function isNearMiss(keyword: string): boolean {
-  const compact = keyword.replace(/\s+/gu, '').toLowerCase();
-  return NEAR_MISS_KEYWORDS.has(compact) || isOneEditApart(compact, 'sign');
+// Nearly a tag (verify-07, V7-2): the keyword, in lower case without
+// whitespace, digits, "_" or "-", is sign, date, signature or signhere, or
+// one edit from sign or date; or any later ":" part, trimmed and in lower
+// case, is signature, sign or date. So {{signature1}}, {{sign-here}},
+// {{dtae}} and {{Dte_es_:signer1:date}} are refused, while
+// {{signer_name}} and {{date_of_birth}} are not.
+function isNearMiss(inner: string): boolean {
+  const [keyword = '', ...parts] = inner.split(':');
+  const compact = keyword.replace(/[\s\d_-]+/gu, '').toLowerCase();
+  if (NEAR_MISS_KEYWORDS.has(compact) || isOneEditApart(compact, 'sign') || isOneEditApart(compact, 'date')) return true;
+  return parts.some((part) => NEAR_MISS_PARTS.has(part.trim().toLowerCase()));
 }
 
 // The label after "sign:", null without one, false when empty or too long.
@@ -85,7 +94,7 @@ function readTag(inner: string, closed: boolean): Tag | 'not_a_tag' | 'near_miss
   const label = readLabel(rest.length === 0 ? undefined : rest.join(':'));
   if (closed && keyword === 'date' && label === null) return { kind: 'date', label: null };
   if (closed && keyword === 'sign' && label !== false) return { kind: 'sign', label };
-  return isNearMiss(keyword) ? 'near_miss' : 'not_a_tag';
+  return isNearMiss(inner) ? 'near_miss' : 'not_a_tag';
 }
 
 function round(value: number): number {

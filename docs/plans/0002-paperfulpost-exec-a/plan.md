@@ -829,7 +829,9 @@ breakage.
 - Placement on `/Rotate` 0, 90, 180 and 270 and a CropBox matches
   hand-worked rectangles (verify-06, V6-4).
 - Near misses of a tag (`{{Sign}}`, `{{signature}}`, `{{date:x}}`,
-  `{{si gn}}`, `{{sign} }`, `{{sign:}}`, a tag split by a gap) are
+  `{{si gn}}`, `{{sign} }`, `{{sign:}}`, a tag split by a gap, and from
+  V7-2 `{{signature1}}`, `{{sign_here_1}}`, `{{sign-here}}`, `{{dtae}}`,
+  `{{dates}}` and two Adobe Sign style tags) are
   refused; `{{ sign }}`, a split and a wrapped tag are placed;
   `{{signer_name}}`, `{{date_of_birth}}` and `{{signed_at}}` are ignored
   (V6-5, V6-6).
@@ -837,7 +839,9 @@ breakage.
   verifier's 32,000-tag page fails at the 101st in under 250 ms (V6-1).
 - A page of 300,000 runs, a page of 61,000 runs under the byte cap and a
   form drawn 10,000 times are refused at upload with `pdf_unprocessable`
-  in under 2 s each, and a dense 30-page
+  in under 2 s each, also when each draw hides behind a comment, NUL, a
+  `#xx`-escaped name or a split across two content streams (V7-1), and
+  nothing is stored; a dense 30-page
   contract with every glyph placed on its own is accepted (V6-2). The
   test builds about 20 MB of synthetic content, so it runs past the
   1-second budget (about 2 s).
@@ -1279,14 +1283,20 @@ _None yet._
     be 1 to 100 characters. A closed `date` with no label and a closed
     `sign` with or without a valid label are tags, so `{{ sign }}`, a tag
     wrapped onto two lines and a tag split into adjacent runs are found.
-    Anything else is a near miss, refused, when its keyword with all
-    whitespace removed and in lower case is `sign`, `date`, `signature`,
-    `signhere` or `sign_here`, or one edit (insert, delete, replace or
-    swap of neighbors) from `sign`: `{{Sign}}`, `{{si gn}}`,
-    `{{signature}}`, `{{date:x}}`, `{{sign:}}`, and `{{sign} }` (seen as an
-    unclosed `{{sign`). Every other candidate is left alone, so a
-    template's `{{signer_name}}`, `{{date_of_birth}}` or `{{signed_at}}`
-    does not fail the create. A tag on two lines keeps one white-out box
+    Anything else is a near miss, refused, when its keyword in lower case
+    with all whitespace, digits, `_` and `-` removed is `sign`, `date`,
+    `signature` or `signhere`, or one edit (insert, delete, replace or
+    swap of neighbors) from `sign` or `date`, or when any later
+    `:`-separated part, trimmed and in lower case, is `signature`, `sign`
+    or `date` (verify-07, V7-2): `{{Sign}}`, `{{si gn}}`,
+    `{{signature}}`, `{{signature1}}`, `{{sign_here_1}}`, `{{sign-here}}`,
+    `{{dtae}}`, `{{dates}}`, `{{date:x}}`, `{{sign:}}`, Adobe Sign's
+    `{{Sig_es_:signer1:signature}}` and `{{Dte_es_:signer1:date}}`, and
+    `{{sign} }` (seen as an unclosed `{{sign`). The edit from `date` also
+    refuses a few unrelated words such as `{{data}}` and `{{rate}}`, which
+    `errors.md` names. Every other candidate is left alone, so a
+    template's `{{signer_name}}`, `{{date_of_birth}}`, `{{signed_at}}` or
+    `{{name}}` does not fail the create. A tag on two lines keeps one white-out box
     per line (`tagBoxes`), and its field starts at the first. `errors.md`
     states the rule for callers.
   - "A missing tag". No request parameter names a tag, so a tag the
@@ -1325,10 +1335,20 @@ _None yet._
   - Content caps (verify-06, V6-2). `inspectPDF` charges each page, in
     `src/files/measure-content-streams.ts`, the decoded bytes and the
     string operands (every `(`, and every `<` not part of `<<`, an upper
-    bound) of its content streams, plus the charge of a form XObject for
-    every `Do` that draws it (forms inherit the caller's resources, a form
-    that draws itself is refused), plus each Type3 font's glyph
-    procedures once per document. Caps: 4 MiB and 60,000 strings a page,
+    bound) of its content streams, plus, for every `Do`, one string and the
+    charge of the largest form XObject its resources reach, plus each
+    Type3 font's glyph procedures once per document. Draws are counted,
+    not matched to names (verify-07, V7-1): a page's content streams are
+    joined in order with a line feed after each, as pdfjs reads them; `%`
+    comments, literal and hex strings and names are skipped, all six PDF
+    whitespace bytes (NUL, HT, LF, FF, CR, SP) separate tokens, and every
+    `Do` inside a run of regular bytes counts, since pdfjs splits `qDo`
+    into `q` and `Do`. From the first inline image (`BI`) on, every `Do`
+    counts, strings and comments included. A form is charged the same
+    way inside, with its own resources or else its caller's, and a form
+    reached again while it is being charged is refused. This can only
+    overcharge: a `Do` of an image, or of a small form beside a large
+    one, is charged as the large form. Caps: 4 MiB and 60,000 strings a page,
     16 MiB and 300,000 strings a document; above either, or for a stream
     pdf-lib cannot decode, `pdf_unprocessable` before pdfjs runs. Both
     caps are needed: text costs per string (about 3 microseconds each in
@@ -1339,11 +1359,16 @@ _None yet._
     5,600 strings and 0.25 MB a page, 167,000 strings and 7.5 MB in all,
     accepted with 1.8x headroom on strings. Measured locally (Node 22,
     one Xeon 2.3 GHz core, pdfjs 6.5.438), worst accepted inputs, from
-    inspect to resolved fields: 300,000 `(a)'` strings on 5 pages 0.9 s
-    wall (1.4 s process CPU, GC threads included); the verifier's run
-    shape at 299,500 strings on 5 pages (12.5 MB) 1.5 s (2.2 s); the same
-    plus 3 MB of path drawing 1.6 s (2.0 s); 16 MiB of path drawing 0.7 s
-    (0.7 s). Refusals take 20 to 70 ms. Before the caps and the V6-1
+    inspect to resolved fields: one string of about 4 MB a page on 4
+    pages, which the string cap does not bite on, 2.9 to 3.0 s wall (3.2
+    to 3.3 s process CPU, GC threads included) with `30 Tc`, 2.3 to 2.5 s
+    (2.6 to 2.7 s) with `50 Tw`, and 2.9 to 3.1 s (3.1 to 3.4 s) as
+    262,000 `{{signer_name}}` placeholders (verify-07, V7-3): per-glyph
+    work inside one string is bounded only by the byte cap. Then 300,000
+    `(a)'` strings on 5 pages 0.9 s (1.4 s); the verifier's run shape at
+    299,500 strings on 5 pages (12.5 MB) 1.5 s (2.2 s); the same plus 3 MB
+    of path drawing 1.6 s (2.0 s); 16 MiB of path drawing 0.7 s (0.7 s);
+    59,000 draws of an empty form 0.15 s of layout. Refusals take 20 to 70 ms. Before the caps and the V6-1
     layout fix, 1 MB of `(a)'` took 15.5 s in `readPDFLayout`, and one
     1,000-run form drawn 10,000 times (a 0.12 MB file) took 60 s of
     pdfjs. Not bounded here: work that text extraction does not do

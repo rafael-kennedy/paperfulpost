@@ -120,6 +120,10 @@ describe('signature fields', () => {
       [{ text: '{{Sign}}', x: 72, y: 100 }], [{ text: '{{signature}}', x: 72, y: 100 }], [{ text: '{{date:x}}', x: 72, y: 100 }],
       [{ text: '{{si gn}}', x: 72, y: 100 }], [{ text: '{{sign} }', x: 72, y: 100 }], [{ text: '{{sign:}}', x: 72, y: 100 }],
       [{ text: '{{si', x: 72, y: 100 }, { text: 'gn}}', x: 90.98, y: 100 }],
+      // verify-07, V7-2: numbered, hyphenated and misspelled tags, and
+      // Adobe Sign style tags a caller migrating templates leaves behind.
+      ...['{{signature1}}', '{{sign_here_1}}', '{{sign-here}}', '{{dtae}}', '{{dates}}', '{{Sig_es_:signer1:signature}}', '{{Dte_es_:signer1:date}}']
+        .map((text) => [{ text, x: 72, y: 100 }]),
     ];
     for (const texts of nearMisses) {
       const refused = await create(client, makePDF([{ texts }]));
