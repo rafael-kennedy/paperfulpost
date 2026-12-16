@@ -150,3 +150,12 @@ every piece size from 1 byte to whole, does not alias caller memory, and
 is linear (24 MB in about 85 ms each way, from about 1.5 s). The stamp
 test fails when the stamper inlines caller content. V19-1 and V19-2 are
 test gaps that do not block the merge.
+
+## Response
+
+- **V19-1:** fixed. The tamper test now covers a trailing byte and a
+  repeated final record after the final record. Making `leftover` return 0
+  fails it.
+- **V19-2:** fixed. A new test opens a document from views of one shared
+  buffer that is overwritten before each piece. Restoring the early return
+  in `concatBytes` fails it.

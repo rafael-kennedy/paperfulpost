@@ -207,9 +207,40 @@ describe('vault', () => {
       cutMidRecord: sealed.slice(0, sealed.length - 100),
       alteredByte: join([header, first, second, third, altered]),
       noRecords: header,
+      trailingByte: join([sealed, Uint8Array.of(0)]),
+      trailingRecord: join([sealed, last]),
     };
     const opened = await Promise.all(Object.entries(tampered).map(async ([name, bytes]) => `${name}: ${String(await openToBytes(context, bytes))}`));
     expect(opened).toEqual(Object.keys(tampered).map((name) => `${name}: ERR_VAULT_OPEN_FAILED`));
+  });
+
+  it('opens correctly when the caller reuses one buffer for every piece', async () => {
+    // A caller (or runtime) may hand over views of one buffer it then
+    // overwrites. A record held between pieces must not change under it
+    // (verify-19 V19-2).
+    const context = await contextFor({ accountID: 'acct_A', mode: 'test', subjectID: 'sr_one' });
+    const document = makeDocument(2 * DOCUMENT_CHUNK_BYTES + 321);
+    const sealed = await seal(context, document);
+    const pieceSize = 5_000;
+    const shared = new Uint8Array(pieceSize);
+    let offset = 0;
+    const reused = new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) => {
+          if (offset >= sealed.length) {
+            controller.close();
+            return;
+          }
+          const piece = sealed.subarray(offset, offset + pieceSize);
+          shared.fill(0xff);
+          shared.set(piece);
+          controller.enqueue(shared.subarray(0, piece.length));
+          offset += pieceSize;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    expect(await readAll(await app.vault.openDocument(context, reused))).toEqual(document);
   });
 
   it('seals fields that open only under their own request and field name', async () => {
