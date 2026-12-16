@@ -1,0 +1,158 @@
+// Breakage alarms for the database's access rules: every privilege a
+// request role holds is listed here or in function-grants.json, so a new
+// table, grant or function fails until someone looks at it (plan 0002,
+// Tests, account isolation and identity).
+import { readFile, writeFile } from 'node:fs/promises';
+import { describe, expect, it } from 'vitest';
+import { useTestApp } from '@/test-utils/setup-app';
+import { DEFINITION_FILES } from '@/database/definitions-registry';
+
+const app = useTestApp();
+
+const REQUEST_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_purge'];
+const ROLES_PARAM = `{${REQUEST_ROLES.join(',')}}`;
+
+const ISOLATION = '((account_id = app_current_account_id()) AND (mode = app_current_mode()))';
+
+// Table writes a request role may make without a definer function. pfp_app
+// writes caller data directly, held to its own account and mode by RLS.
+const DIRECT_WRITE_ALLOWLIST = [
+  'pfp_app DELETE idempotency_keys', 'pfp_app DELETE metadata_index',
+  'pfp_app INSERT event_outbox', 'pfp_app INSERT events', 'pfp_app INSERT files', 'pfp_app INSERT idempotency_keys',
+  'pfp_app INSERT metadata_index', 'pfp_app INSERT page_codes', 'pfp_app INSERT request_charges', 'pfp_app INSERT request_logs',
+  'pfp_app INSERT requests', 'pfp_app INSERT signature_fields', 'pfp_app INSERT webhook_endpoints',
+  'pfp_app UPDATE files', 'pfp_app UPDATE idempotency_keys', 'pfp_app UPDATE request_charges', 'pfp_app UPDATE requests',
+  'pfp_app UPDATE webhook_endpoints',
+  'pfp_purge DELETE audit_events', 'pfp_purge DELETE custody_events',
+];
+
+// app_ helpers a request role may call directly: the identity reads its
+// policies use.
+const HELPER_GRANTS: Record<string, string> = {
+  app_current_account_id: 'pfp_app',
+  app_current_api_key_id: 'pfp_app',
+  app_current_mode: 'pfp_app',
+  app_now: 'pfp_app',
+};
+
+describe('database catalog', () => {
+  it('forces row level security on every table', async () => {
+    const rows = await app.sql<{ name: string }>(`
+      select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where c.relkind = 'r' and n.nspname = 'public' and c.relname <> '__migrations'
+        and not (c.relrowsecurity and c.relforcerowsecurity)`);
+    expect(rows).toEqual([]);
+  });
+
+  it('gives every account-and-mode table exactly the isolation policy for pfp_app', async () => {
+    const scoped = await app.sql<{ name: string }>(`
+      select table_name as name from information_schema.columns
+      where table_schema = 'public' and column_name in ('account_id', 'mode')
+      group by table_name having count(*) = 2 order by 1`);
+    const policies = await app.sql<{ name: string; qual: string; check: string; cmd: string }>(`
+      select tablename as name, qual, with_check as check, cmd from pg_policies
+      where schemaname = 'public' and 'pfp_app' = any(roles) order by 1`);
+    // audit_events carries account and mode for evidence, and pfp_app reads none of it.
+    const expected = scoped.map((row) => row.name).filter((name) => name !== 'audit_events');
+    expect(expected.length).toBeGreaterThan(12);
+    const byTable = new Map(policies.map((row) => [row.name, row]));
+    expect(expected.filter((name) => {
+      const policy = byTable.get(name);
+      return policy?.cmd !== 'ALL' || policy.qual !== ISOLATION || policy.check !== ISOLATION;
+    })).toEqual([]);
+    // The only other pfp_app policies: its own account row and the public price list.
+    expect(policies.filter((row) => !expected.includes(row.name)).map((row) => `${row.name} ${row.cmd} ${row.qual}`)).toEqual([
+      'accounts SELECT (id = app_current_account_id())',
+      'price_list SELECT true',
+    ]);
+  });
+
+  it('grants no function to PUBLIC and app_ helpers only as listed', async () => {
+    const publicGrants = await app.sql<{ name: string }>(`
+      select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.prokind = 'f'
+        and (p.proacl is null or exists (select 1 from aclexplode(p.proacl) a where a.grantee = 0 and a.privilege_type = 'EXECUTE'))`);
+    expect(publicGrants).toEqual([]);
+    const helperGrants = await app.sql<{ name: string; roles: string }>(`
+      select p.proname as name, string_agg(r.rolname, ',' order by r.rolname) as roles from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      cross join lateral aclexplode(p.proacl) a join pg_roles r on r.oid = a.grantee
+      where n.nspname = 'public' and p.proname like 'app\\_%' and r.rolname = any($1::text[])
+      group by p.proname`, [ROLES_PARAM]);
+    expect(Object.fromEntries(helperGrants.map((row) => [row.name, row.roles]))).toEqual(HELPER_GRANTS);
+  });
+
+  it('grants each entry function to the roles recorded in function-grants.json', async () => {
+    // Regenerate with UPDATE_FUNCTION_GRANTS=1 and review the diff.
+    const rows = await app.sql<{ name: string; roles: string }>(`
+      select p.proname as name, string_agg(distinct r.rolname, ',' order by r.rolname) as roles from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+      cross join lateral aclexplode(p.proacl) a join pg_roles r on r.oid = a.grantee
+      where n.nspname = 'public' and p.proname not like 'app\\_%' and r.rolname = any($1::text[])
+      group by p.proname order by p.proname`, [ROLES_PARAM]);
+    const actual = Object.fromEntries(rows.map((row) => [row.name, row.roles]));
+    const file = new URL('./function-grants.json', import.meta.url);
+    if (process.env['UPDATE_FUNCTION_GRANTS'] === '1') {
+      await writeFile(file, `${JSON.stringify(actual, null, 2)}\n`);
+    }
+    expect(actual).toEqual(JSON.parse(await readFile(file, 'utf8')));
+  });
+
+  it('runs every security definer function as definer_owner with a pinned search_path', async () => {
+    const rows = await app.sql<{ name: string }>(`
+      select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.prosecdef
+        and (pg_get_userbyid(p.proowner) <> 'definer_owner'
+          or not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%'))`);
+    expect(rows).toEqual([]);
+  });
+
+  it('defines every security definer function exactly once, in a registered file', async () => {
+    const definedIn = new Map<string, string[]>();
+    for (const file of DEFINITION_FILES) {
+      const text = await readFile(new URL(`../../${file}`, import.meta.url), 'utf8');
+      for (const match of text.matchAll(/create or replace function\s+(?:public\.)?([a-z_0-9]+)\s*\(/giu)) {
+        const name = match[1] ?? '';
+        definedIn.set(name, [...(definedIn.get(name) ?? []), file]);
+      }
+    }
+    const definers = await app.sql<{ name: string }>(`
+      select distinct p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.prosecdef order by 1`);
+    expect(definers.filter((row) => definedIn.get(row.name)?.length !== 1).map((row) => `${row.name}: ${String(definedIn.get(row.name) ?? 'nowhere')}`)).toEqual([]);
+  });
+
+  it('allows direct table writes only on the allowlist', async () => {
+    const tableWrites = await app.sql<{ grant: string }>(`
+      select r.rolname || ' ' || a.privilege_type || ' ' || c.relname as grant
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      cross join lateral aclexplode(c.relacl) a join pg_roles r on r.oid = a.grantee
+      where n.nspname = 'public' and a.privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+        and r.rolname = any($1::text[])`, [ROLES_PARAM]);
+    const columnWrites = await app.sql<{ grant: string }>(`
+      select grantee || ' ' || privilege_type || ' ' || table_name || '.' || column_name as grant
+      from information_schema.column_privileges
+      where table_schema = 'public' and privilege_type in ('INSERT', 'UPDATE')
+        and grantee = any($1::text[])
+        and not exists (select 1 from information_schema.table_privileges t where t.grantee = column_privileges.grantee
+          and t.table_name = column_privileges.table_name and t.privilege_type = column_privileges.privilege_type)`, [ROLES_PARAM]);
+    expect([...tableWrites, ...columnWrites].map((row) => row.grant).sort()).toEqual([...DIRECT_WRITE_ALLOWLIST].sort());
+  });
+
+  it('never lets a request role read an API key HMAC or a wrapped endpoint secret', async () => {
+    const readable = await app.sql<{ grant: string }>(`
+      select r.role || ' ' || c.table_name || '.' || c.column_name as grant
+      from information_schema.columns c cross join (values ('pfp_app'), ('pfp_public'), ('pfp_queue_webhooks')) r(role)
+      where c.table_schema = 'public' and c.column_name in ('key_hmac', 'secret_wrapped')
+        and has_column_privilege(r.role, format('public.%I', c.table_name), c.column_name, 'select')`);
+    expect(readable).toEqual([]);
+  });
+
+  it('lets no role update the custody chain or the audit log, and only pfp_purge delete from them', async () => {
+    const rows = await app.sql<{ grant: string }>(`
+      select r.rolname || ' ' || a.privilege_type || ' ' || c.relname as grant from pg_class c
+      cross join lateral aclexplode(c.relacl) a join pg_roles r on r.oid = a.grantee
+      where c.relname in ('audit_events', 'custody_events') and a.privilege_type in ('UPDATE', 'DELETE', 'TRUNCATE')
+        and r.rolname <> (select rolname from pg_roles where oid = c.relowner) order by 1`);
+    expect(rows.map((row) => row.grant)).toEqual(['pfp_purge DELETE audit_events', 'pfp_purge DELETE custody_events']);
+  });
+});

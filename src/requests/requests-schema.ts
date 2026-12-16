@@ -1,0 +1,220 @@
+import { sql } from 'drizzle-orm';
+import { boolean, check, index, integer, pgTable, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { classifyTable } from '@/database/classification';
+import { accountsTable } from '@/accounts/accounts-schema';
+import { filesTable } from '@/files/files-schema';
+import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';
+
+const timestamps = { withTimezone: true } as const;
+
+// A signature request. Personal data (signer name and address, metadata) is
+// stored only sealed under the request's data key, which the vault alone
+// can unwrap (R1-4, R1-9). Links are stored only as token HMACs.
+export const requestsTable = pgTable('requests', {
+  id: text('id').primaryKey(),
+  accountID: text('account_id').notNull().references(() => accountsTable.id),
+  mode: text('mode').notNull(),
+  status: text('status').notNull(),
+  statusDetail: text('status_detail'),
+  outcome: text('outcome'),
+  delivery: text('delivery').notNull().default('link'),
+  branding: text('branding').notNull().default('standard'),
+  attestation: boolean('attestation').notNull().default(false),
+  disposition: text('disposition').notNull().default('destroy'),
+  holdDays: integer('hold_days'),
+  scanRetentionDays: integer('scan_retention_days').notNull().default(365),
+  keepEnvelopeImage: boolean('keep_envelope_image').notNull().default(false),
+  legalHold: boolean('legal_hold').notNull().default(false),
+  fileID: text('file_id').references(() => filesTable.id),
+  webhookEndpointID: text('webhook_endpoint_id').references(() => webhookEndpointsTable.id),
+  pageCount: integer('page_count').notNull(),
+  stampedObjectKey: text('stamped_object_key'),
+  dataKeyWrapped: text('data_key_wrapped').notNull(),
+  keyVersion: integer('key_version').notNull().default(1),
+  signerTokenHMAC: text('signer_token_hmac'),
+  pdfTokenHMAC: text('pdf_token_hmac'),
+  // When the current signer and PDF links were issued; a test-mode link
+  // lives 24 hours from here (decision A4).
+  linksIssuedAt: timestamp('links_issued_at', timestamps),
+  signerNameSealed: text('signer_name_sealed'),
+  signerAddressSealed: text('signer_address_sealed'),
+  nameHMAC: text('name_hmac'),
+  addressHMAC: text('address_hmac'),
+  metadataSealed: text('metadata_sealed'),
+  resultScanFileID: text('result_scan_file_id').references(() => filesTable.id),
+  apiVersion: text('api_version').notNull(),
+  expiresAt: timestamp('expires_at', timestamps).notNull(),
+  receivedAt: timestamp('received_at', timestamps),
+  completedAt: timestamp('completed_at', timestamps),
+  canceledAt: timestamp('canceled_at', timestamps),
+  dataDeletedAt: timestamp('data_deleted_at', timestamps),
+  createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', timestamps).notNull().defaultNow(),
+}, (t) => [
+  index('requests_account_idx').on(t.accountID, t.mode, t.createdAt, t.id),
+  uniqueIndex('requests_signer_token_unique').on(t.signerTokenHMAC),
+  uniqueIndex('requests_pdf_token_unique').on(t.pdfTokenHMAC),
+  check('requests_mode', sql`${t.mode} in ('test', 'live')`),
+  check('requests_id_prefix', sql`${t.id} like 'sr\\_%'`),
+  check('requests_status_detail', sql`(${t.status}, coalesce(${t.statusDetail}, '')) in (
+    ('awaiting_signer', 'printing'), ('awaiting_signer', 'in_mail'), ('awaiting_signer', 'delivered'), ('awaiting_signer', 'return_in_mail'),
+    ('processing', 'received'), ('processing', 'checking'), ('processing', 'attesting'),
+    ('requires_action', 'content_mismatch'), ('requires_action', 'missing_page'), ('requires_action', 'blank_field'),
+    ('requires_action', 'undeliverable'), ('requires_action', 'unreadable'),
+    ('completed', ''), ('expired', ''),
+    ('canceled', 'by_caller'), ('canceled', 'by_staff'), ('canceled', 'lob_failure'), ('canceled', 'account_closed'))`),
+  // completed always fills the outcome, and only completed has one.
+  check('requests_outcome', sql`(${t.status} = 'completed') = (${t.outcome} is not null)
+    and (${t.outcome} is null or ${t.outcome} in ('signed', 'refused', 'rejected'))`),
+  check('requests_delivery', sql`${t.delivery} in ('link', 'mail', 'mail_with_return_envelope', 'email')`),
+  check('requests_branding', sql`${t.branding} in ('standard', 'unbranded')`),
+  check('requests_disposition', sql`(${t.disposition} = 'destroy' and ${t.holdDays} is null)
+    or (${t.disposition} = 'hold' and ${t.holdDays} between 30 and 2555)`),
+  check('requests_scan_retention', sql`${t.scanRetentionDays} between 30 and 2555`),
+  check('requests_page_count', sql`${t.pageCount} between 1 and 30`),
+  // Deleted data leaves no personal data, no links and no index HMACs (R3-2).
+  check('requests_deleted_data', sql`${t.dataDeletedAt} is null or (
+    ${t.signerNameSealed} is null and ${t.signerAddressSealed} is null and ${t.metadataSealed} is null
+    and ${t.nameHMAC} is null and ${t.addressHMAC} is null and ${t.signerTokenHMAC} is null
+    and ${t.pdfTokenHMAC} is null and ${t.stampedObjectKey} is null)`),
+]);
+
+export const requestsClassified = classifyTable(requestsTable, {
+  id: { classification: 'internal' },
+  accountID: { classification: 'internal' },
+  mode: { classification: 'internal' },
+  status: { classification: 'internal' },
+  statusDetail: { classification: 'internal' },
+  outcome: { classification: 'internal' },
+  delivery: { classification: 'internal' },
+  branding: { classification: 'internal' },
+  attestation: { classification: 'internal' },
+  disposition: { classification: 'internal' },
+  holdDays: { classification: 'internal' },
+  scanRetentionDays: { classification: 'internal' },
+  keepEnvelopeImage: { classification: 'internal' },
+  legalHold: { classification: 'internal' },
+  fileID: { classification: 'internal' },
+  webhookEndpointID: { classification: 'internal' },
+  pageCount: { classification: 'internal' },
+  stampedObjectKey: { classification: 'internal' },
+  dataKeyWrapped: { classification: 'restricted' },
+  keyVersion: { classification: 'internal' },
+  signerTokenHMAC: { classification: 'restricted' },
+  pdfTokenHMAC: { classification: 'restricted' },
+  linksIssuedAt: { classification: 'internal' },
+  signerNameSealed: { classification: 'confidential' },
+  signerAddressSealed: { classification: 'confidential' },
+  nameHMAC: { classification: 'internal' },
+  addressHMAC: { classification: 'internal' },
+  metadataSealed: { classification: 'confidential' },
+  resultScanFileID: { classification: 'internal' },
+  apiVersion: { classification: 'internal' },
+  expiresAt: { classification: 'internal' },
+  receivedAt: { classification: 'internal' },
+  completedAt: { classification: 'internal' },
+  canceledAt: { classification: 'internal' },
+  dataDeletedAt: { classification: 'internal' },
+  createdAt: { classification: 'internal' },
+  updatedAt: { classification: 'internal' },
+});
+
+// Where the signer signs (replaces plan 0006's signature_blocks). source
+// says how the caller placed it; x, y, width and height are the resolved
+// rectangle in PDF points from the page's lower left corner (unit 2b).
+export const signatureFieldsTable = pgTable('signature_fields', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requestID: text('request_id').notNull().references(() => requestsTable.id),
+  accountID: text('account_id').notNull().references(() => accountsTable.id),
+  mode: text('mode').notNull(),
+  position: integer('position').notNull(),
+  source: text('source').notNull(),
+  kind: text('kind').notNull().default('sign'),
+  label: text('label'),
+  anchorText: text('anchor_text'),
+  page: integer('page').notNull(),
+  x: real('x').notNull(),
+  y: real('y').notNull(),
+  width: real('width').notNull(),
+  height: real('height').notNull(),
+  // Filled at intake (plan B): signed, blank or unclear.
+  result: text('result'),
+  createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('signature_fields_position_unique').on(t.requestID, t.position),
+  check('signature_fields_mode', sql`${t.mode} in ('test', 'live')`),
+  check('signature_fields_source', sql`${t.source} in ('tag', 'anchor', 'rect', 'appended')`),
+  check('signature_fields_kind', sql`${t.kind} in ('sign', 'date')`),
+  check('signature_fields_anchor', sql`(${t.source} = 'anchor') = (${t.anchorText} is not null)`),
+  check('signature_fields_rect', sql`${t.page} >= 1 and ${t.width} > 0 and ${t.height} > 0 and ${t.x} >= 0 and ${t.y} >= 0`),
+  check('signature_fields_result', sql`${t.result} is null or ${t.result} in ('signed', 'blank', 'unclear')`),
+]);
+
+export const signatureFieldsClassified = classifyTable(signatureFieldsTable, {
+  id: { classification: 'internal' },
+  requestID: { classification: 'internal' },
+  accountID: { classification: 'internal' },
+  mode: { classification: 'internal' },
+  position: { classification: 'internal' },
+  source: { classification: 'internal' },
+  kind: { classification: 'internal' },
+  // Caller-chosen text from the document; may name a person.
+  label: { classification: 'confidential' },
+  anchorText: { classification: 'confidential' },
+  page: { classification: 'internal' },
+  x: { classification: 'internal' },
+  y: { classification: 'internal' },
+  width: { classification: 'internal' },
+  height: { classification: 'internal' },
+  result: { classification: 'internal' },
+  createdAt: { classification: 'internal' },
+});
+
+// One per stamped page. The printed code is a bearer value for intake, so
+// only keyed HMACs of it and of its typed hint are stored.
+export const pageCodesTable = pgTable('page_codes', {
+  codeHMAC: text('code_hmac').primaryKey(),
+  requestID: text('request_id').notNull().references(() => requestsTable.id),
+  accountID: text('account_id').notNull().references(() => accountsTable.id),
+  mode: text('mode').notNull(),
+  page: integer('page').notNull(),
+  hintHMAC: text('hint_hmac').notNull(),
+  createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('page_codes_page_unique').on(t.requestID, t.page),
+  check('page_codes_mode', sql`${t.mode} in ('test', 'live')`),
+  check('page_codes_page', sql`${t.page} >= 1`),
+]);
+
+export const pageCodesClassified = classifyTable(pageCodesTable, {
+  codeHMAC: { classification: 'restricted' },
+  requestID: { classification: 'internal' },
+  accountID: { classification: 'internal' },
+  mode: { classification: 'internal' },
+  page: { classification: 'internal' },
+  hintHMAC: { classification: 'restricted' },
+  createdAt: { classification: 'internal' },
+});
+
+// Top-level string metadata, as HMAC(account index key,
+// JSON.stringify(["metadata", key, value])) computed by the vault (R2-10).
+// List filters match here, never on ciphertext.
+export const metadataIndexTable = pgTable('metadata_index', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requestID: text('request_id').notNull().references(() => requestsTable.id),
+  accountID: text('account_id').notNull().references(() => accountsTable.id),
+  mode: text('mode').notNull(),
+  entryHMAC: text('entry_hmac').notNull(),
+}, (t) => [
+  uniqueIndex('metadata_index_entry_unique').on(t.requestID, t.entryHMAC),
+  index('metadata_index_lookup_idx').on(t.accountID, t.mode, t.entryHMAC),
+  check('metadata_index_mode', sql`${t.mode} in ('test', 'live')`),
+]);
+
+export const metadataIndexClassified = classifyTable(metadataIndexTable, {
+  id: { classification: 'internal' },
+  requestID: { classification: 'internal' },
+  accountID: { classification: 'internal' },
+  mode: { classification: 'internal' },
+  entryHMAC: { classification: 'internal' },
+});

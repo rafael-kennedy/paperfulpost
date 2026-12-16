@@ -1,0 +1,160 @@
+// Arranges state directly as the database owner (tests and local seed
+// only), with real vault keys and real HMACs, so the app can open and
+// resolve what is seeded. Behavior under test always goes through the app.
+import { API_KEY_PREFIXES, type Mode } from '@/accounts/accounts-shared';
+import { accountsTable, apiKeysTable, embedOriginsTable } from '@/accounts/accounts-schema';
+import { generateAccount } from '@/accounts/generate-account';
+import { generateAPIKey } from '@/accounts/generate-api-key';
+import { requestChargesTable } from '@/billing/billing-schema';
+import { generateRequestCharge } from '@/billing/generate-request-charge';
+import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
+import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
+import { generatePageCode } from '@/requests/generate-page-code';
+import { generateRequest, type RequestRow } from '@/requests/generate-request';
+import { generateSignatureField } from '@/requests/generate-signature-field';
+import type { RequestStatus } from '@/requests/requests-shared';
+import { createRng, type Rng } from '@/seed/create-rng';
+import { pickFakeAddress, pickFakeName } from '@/seed/fake-people';
+import { generateOpaqueText, generateTypedID } from '@/seed/generate-random-text';
+import { insertGeneratedRow, type OwnerSQL } from '@/seed/insert-generated-row';
+import type { AccountIndexKey, IndexLabel, SealingContext, VaultClient } from '@/vault/vault-contract';
+import { generateWebhookEndpoint } from '@/webhooks/generate-webhook-endpoint';
+import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';
+
+// What a scenario needs beyond the database: the vault for keys and sealed
+// fields, and the peppers' HMACs (TEST_SECRETS in tests, .dev.vars locally).
+export type ScenarioDeps = {
+  readonly vault: VaultClient;
+  readonly hashAPIKey: (rawKey: string) => Promise<string>;
+  readonly hashLinkToken: (token: string) => Promise<string>;
+};
+
+export type ScenarioContext = { readonly sql: OwnerSQL; readonly rng: Rng; readonly now: Date; readonly deps: ScenarioDeps };
+
+export function createScenarioContext(sql: OwnerSQL, deps: ScenarioDeps, options: { seed: number; now: Date }): ScenarioContext {
+  return { sql, deps, rng: createRng(options.seed), now: options.now };
+}
+
+export type SeededKey = { readonly id: string; readonly raw: string; readonly hmac: string; readonly mode: Mode };
+export type SeededAccount = { readonly accountID: string; readonly indexKey: AccountIndexKey; readonly testKey: SeededKey };
+
+// Inserts a key row with a real HMAC. Live keys exist only for tests that
+// show the database refuses them; no plan A path creates one.
+export async function seedAPIKey(context: ScenarioContext, account: { readonly accountID: string }, mode: Mode): Promise<SeededKey> {
+  const raw = `${API_KEY_PREFIXES[mode]}${generateOpaqueText(context.rng, 32)}`;
+  const hmac = await context.deps.hashAPIKey(raw);
+  const row = generateAPIKey({ accountID: account.accountID, mode, keyHMAC: hmac, keyHint: raw.slice(-4), createdAt: context.now }, context.rng);
+  await insertGeneratedRow(context.sql, apiKeysTable, row);
+  return { id: row.id, raw, hmac, mode };
+}
+
+export async function seedAccount(context: ScenarioContext, overrides: { supportContact?: string | null } = {}): Promise<SeededAccount> {
+  const accountID = generateTypedID(context.rng, 'acct');
+  const { indexKeyWrapped, keyVersion } = await context.deps.vault.createAccountIndexKey(accountID);
+  const row = generateAccount({ id: accountID, indexKeyWrapped, indexKeyVersion: keyVersion, closedAt: null, createdAt: context.now, ...overrides }, context.rng);
+  await insertGeneratedRow(context.sql, accountsTable, row);
+  const testKey = await seedAPIKey(context, { accountID }, 'test');
+  return { accountID, indexKey: { accountID, indexKeyWrapped, keyVersion }, testKey };
+}
+
+export async function seedEmbedOrigin(context: ScenarioContext, account: { readonly accountID: string; readonly mode: Mode; readonly origin: string }): Promise<void> {
+  await insertGeneratedRow(context.sql, embedOriginsTable, { id: context.rng.uuid(), ...account, createdAt: context.now });
+}
+
+export async function seedWebhookEndpoint(
+  context: ScenarioContext,
+  account: { readonly accountID: string; readonly mode: Mode },
+): Promise<{ readonly endpointID: string; readonly secret: string }> {
+  const endpointID = generateTypedID(context.rng, 'we');
+  const issued = await context.deps.vault.issueWebhookSecret({ accountID: account.accountID, mode: account.mode, subjectID: endpointID });
+  const row = generateWebhookEndpoint({
+    ...account, id: endpointID, secretWrapped: issued.secretWrapped, secretKeyVersion: issued.keyVersion, enabledEvents: [], createdAt: context.now, updatedAt: context.now,
+  }, context.rng);
+  await insertGeneratedRow(context.sql, webhookEndpointsTable, row);
+  return { endpointID, secret: issued.secret };
+}
+
+export type SeededRequest = {
+  readonly requestID: string;
+  readonly mode: Mode;
+  readonly context: SealingContext;
+  readonly signerToken: string | null;
+  readonly pdfToken: string | null;
+};
+
+type RequestOptions = {
+  readonly status: RequestStatus;
+  readonly mode?: Mode;
+  readonly metadata?: Readonly<Record<string, string>>;
+  readonly overrides?: Partial<RequestRow>;
+};
+
+async function sealSignerFields(context: ScenarioContext, sealing: SealingContext, metadata: Readonly<Record<string, string>>) {
+  const name = pickFakeName(context.rng);
+  const address = JSON.stringify(pickFakeAddress(context.rng));
+  const sealed = await context.deps.vault.sealFields(sealing, { signer_name: name, signer_address: address, metadata: JSON.stringify(metadata) });
+  return { sealed, name, address };
+}
+
+async function computeRequestHMACs(context: ScenarioContext, indexKey: AccountIndexKey, signer: { name: string; address: string; metadata: Readonly<Record<string, string>> }) {
+  const metadataLabels: IndexLabel[] = Object.entries(signer.metadata).map(([key, value]) => ['metadata', key, value]);
+  const [nameHMAC, addressHMAC, ...metadataHMACs] = await context.deps.vault.computeIndexHMACs(indexKey, [
+    ['name', signer.name], ['address', signer.address], ...metadataLabels,
+  ]);
+  return { nameHMAC: nameHMAC ?? null, addressHMAC: addressHMAC ?? null, metadataHMACs };
+}
+
+// Signer and PDF links, only for statuses whose links may be live.
+async function issueLinks(context: ScenarioContext, status: RequestStatus) {
+  if (!['awaiting_signer', 'processing', 'requires_action'].includes(status)) {
+    return { tokens: { signerToken: null, pdfToken: null }, columns: { signerTokenHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null } };
+  }
+  const signerToken = generateOpaqueText(context.rng);
+  const pdfToken = generateOpaqueText(context.rng);
+  return {
+    tokens: { signerToken, pdfToken },
+    columns: {
+      signerTokenHMAC: await context.deps.hashLinkToken(signerToken), pdfTokenHMAC: await context.deps.hashLinkToken(pdfToken), linksIssuedAt: context.now,
+    },
+  };
+}
+
+// A request with every field sealed under its own data key, index HMACs
+// under the account's key, one signature field, a page code per page and
+// its base charge. Links are issued for statuses that allow them.
+export async function seedRequest(context: ScenarioContext, account: SeededAccount, options: RequestOptions): Promise<SeededRequest> {
+  const mode = options.mode ?? 'test';
+  const requestID = generateTypedID(context.rng, 'sr');
+  const subject = { accountID: account.accountID, mode, subjectID: requestID };
+  const sealing: SealingContext = { ...subject, ...(await context.deps.vault.createDataKey(subject)) };
+  const metadata = options.metadata ?? { caller_ref: `ref-${String(context.rng.integer(1000, 9999))}` };
+  const signer = await sealSignerFields(context, sealing, metadata);
+  const hmacs = await computeRequestHMACs(context, account.indexKey, { ...signer, metadata });
+  const links = await issueLinks(context, options.status);
+  const row = generateRequest({
+    id: requestID, accountID: account.accountID, mode, status: options.status, pageCount: 3,
+    dataKeyWrapped: sealing.dataKeyWrapped, keyVersion: sealing.keyVersion,
+    signerNameSealed: signer.sealed['signer_name'] ?? null, signerAddressSealed: signer.sealed['signer_address'] ?? null,
+    metadataSealed: signer.sealed['metadata'] ?? null, nameHMAC: hmacs.nameHMAC, addressHMAC: hmacs.addressHMAC,
+    ...links.columns,
+    createdAt: context.now, updatedAt: context.now, expiresAt: new Date(context.now.getTime() + 60 * 86_400_000),
+    ...options.overrides,
+  }, context.rng);
+  await insertGeneratedRow(context.sql, requestsTable, row);
+  await seedRequestChildren(context, { requestID, accountID: account.accountID, mode }, hmacs.metadataHMACs);
+  return { requestID, mode, context: sealing, ...links.tokens };
+}
+
+async function seedRequestChildren(context: ScenarioContext, parent: { requestID: string; accountID: string; mode: Mode }, metadataHMACs: readonly string[]) {
+  for (const entryHMAC of metadataHMACs) {
+    await insertGeneratedRow(context.sql, metadataIndexTable, generateMetadataIndexEntry({ ...parent, entryHMAC }, context.rng));
+  }
+  await insertGeneratedRow(context.sql, signatureFieldsTable, generateSignatureField({ ...parent, source: 'appended', page: 3, position: 1 }, context.rng));
+  for (let page = 1; page <= 3; page += 1) {
+    const codeHMAC = await context.deps.hashLinkToken(generateOpaqueText(context.rng, 26));
+    await insertGeneratedRow(context.sql, pageCodesTable, generatePageCode({ ...parent, page, codeHMAC, createdAt: context.now }, context.rng));
+  }
+  await insertGeneratedRow(context.sql, requestChargesTable, generateRequestCharge({
+    ...parent, line: 'pages', quantity: 3, unitCents: 50, cents: 200, state: 'refundable', settledAt: null, refundedAt: null, createdAt: context.now,
+  }, context.rng));
+}

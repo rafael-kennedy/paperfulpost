@@ -1,0 +1,12 @@
+{
+  "admin_create_account": "pfp_admin_dev",
+  "admin_create_api_key": "pfp_admin_dev",
+  "admin_revoke_api_key": "pfp_admin_dev",
+  "custody_append": "pfp_app",
+  "delivery_record": "pfp_queue_webhooks",
+  "outbox_mark_dispatched": "pfp_queue_webhooks",
+  "outbox_pending": "pfp_queue_webhooks",
+  "outbox_targets": "pfp_queue_webhooks",
+  "pdf_resolve": "pfp_public",
+  "signer_resolve": "pfp_public"
+}

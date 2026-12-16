@@ -1,0 +1,130 @@
+// The integration harness (testing.md): a real database with every role,
+// policy and function, and the real vault app. Unit 2 adds the API app,
+// unit 3 the signer and files apps, unit 4 the queue consumer.
+import { afterAll, beforeAll, beforeEach, inject } from 'vitest';
+import type { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import { createTestClock } from '@/clock/clock-contract';
+import { computeHMAC, encodeBase64URL } from '@/crypto/crypto-contract';
+import { runInTransaction, type AppDatabase, type AppTransaction, type DBRole } from '@/database/database-contract';
+import type { ScenarioDeps } from '@/seed/scenarios/scenario-builders';
+import { openSnapshot, seedBaseline } from '@/test-utils/test-database';
+import { createVaultApp } from '@/vault/create-vault-app';
+import { createVaultClient } from '@/vault/vault-contract';
+import { importAESKey, type VaultKeys } from '@/vault/vault-crypto';
+
+export const TEST_START = new Date('2026-01-05T15:00:00Z');
+
+// Fake, low-entropy test secrets built at load time: nothing here looks
+// like a real key to a secrets scanner.
+function testKey(fill: number): string {
+  return encodeBase64URL(new Uint8Array(32).fill(fill));
+}
+
+export const TEST_SECRETS = {
+  apiKeyPepper: `test-api-key-pepper-${'0'.repeat(16)}`,
+  signerLinkPepper: `test-signer-link-pepper-${'0'.repeat(16)}`,
+  documentKEK: testKey(1),
+  accountKeyKEK: testKey(2),
+  webhookSecretKEK: testKey(3),
+} as const;
+
+export async function importTestVaultKeys(fills: { document: number; account: number; webhook: number }): Promise<VaultKeys> {
+  return {
+    documentKEK: await importAESKey(testKey(fills.document)),
+    accountKeyKEK: await importAESKey(testKey(fills.account)),
+    webhookSecretKEK: await importAESKey(testKey(fills.webhook)),
+  };
+}
+
+export type CallOutcome = { readonly code: string | null; readonly rows: Record<string, unknown>[] };
+
+export type TestApp = Awaited<ReturnType<typeof setupApp>>;
+
+export async function setupApp() {
+  const pg = await openSnapshot(inject('testDatabaseSnapshot'));
+  const db: AppDatabase = drizzle({ client: pg });
+  const clock = createTestClock(TEST_START);
+  const vaultKeys = await importTestVaultKeys({ document: 1, account: 2, webhook: 3 });
+  const vaultApp = createVaultApp({ resolveKeys: async () => vaultKeys });
+  const vault = createVaultClient(async (request) => vaultApp.fetch(request));
+  const tables = await listTables(pg);
+  const sql = async <Row,>(text: string, params: unknown[] = []): Promise<Row[]> => (await pg.query<Row>(text, params)).rows;
+  const hashAPIKey = async (rawKey: string): Promise<string> => computeHMAC(TEST_SECRETS.apiKeyPepper, rawKey);
+  const hashLinkToken = async (token: string): Promise<string> => computeHMAC(TEST_SECRETS.signerLinkPepper, token);
+
+  return {
+    pg,
+    db,
+    clock,
+    vault,
+    // Superuser access for arranging state and asserting on it. Never used
+    // to exercise behavior under test.
+    sql,
+    hashAPIKey,
+    hashLinkToken,
+    // What seed scenarios need: the test vault and the test peppers.
+    scenarioDeps: { vault, hashAPIKey, hashLinkToken } satisfies ScenarioDeps,
+    // The Workers' own path: runInTransaction as a role, with the key HMAC
+    // and the test clock set the way every Worker sets them.
+    transact: async <T,>(options: { role: DBRole; apiKeyHMAC: string | null }, work: (tx: AppTransaction) => Promise<T>): Promise<T> =>
+      runInTransaction(db, { ...options, clockOverride: clock.now() }, work),
+    // Raw SQL as a role with pfp.api_key set to any value (a real HMAC, a
+    // forged one or a signer token's), rolled back unless told to commit.
+    // Returns the ERR code the database raised, or the rows.
+    callAs: async (call: { role: DBRole; apiKeyHMAC?: string | null; commit?: boolean; text: string; params?: unknown[] }): Promise<CallOutcome> => {
+      await pg.exec('begin');
+      try {
+        await pg.query(`select set_config('pfp.api_key', $1, true), set_config('pfp.now', $2, true)`, [call.apiKeyHMAC ?? '', clock.now().toISOString()]);
+        await pg.exec(`set local role ${call.role}`);
+        const rows = (await pg.query<Record<string, unknown>>(call.text, call.params ?? [])).rows;
+        await pg.exec(call.commit === true ? 'commit' : 'rollback');
+        return { code: null, rows };
+      } catch (error) {
+        await pg.exec('rollback');
+        const message = error instanceof Error ? error.message : String(error);
+        return { code: /^ERR_[A-Z_]+/u.exec(message)?.[0] ?? `UNEXPECTED ${message}`, rows: [] };
+      }
+    },
+    reset: async (): Promise<void> => {
+      await pg.exec(`truncate ${tables.join(', ')} restart identity cascade`);
+      await seedBaseline(pg);
+      clock.set(TEST_START);
+    },
+    close: async (): Promise<void> => {
+      await pg.close();
+    },
+  };
+}
+
+async function listTables(pg: PGlite): Promise<string[]> {
+  const result = await pg.query<{ name: string }>(
+    `select format('%I.%I', schemaname, tablename) as name from pg_tables
+     where schemaname = 'public' and tablename <> '__migrations' order by 1`,
+  );
+  return result.rows.map((row) => row.name);
+}
+
+// One app per test file, state reset before each test.
+export function useTestApp(): TestApp {
+  let app: TestApp | undefined;
+  beforeAll(async () => {
+    app = await setupApp();
+  });
+  beforeEach(async () => {
+    await app?.reset();
+  });
+  afterAll(async () => {
+    await app?.close();
+  });
+  // Waiver (rule 6): the app exists only once beforeAll has run, but tests
+  // take it at collection time. A Proxy forwards to it; tests only.
+  /* eslint-disable no-restricted-globals, @typescript-eslint/consistent-type-assertions, @typescript-eslint/no-unsafe-return -- forwarding proxy for the test app, see the comment above */
+  return new Proxy({} as TestApp, {
+    get: (_target, property) => {
+      if (app === undefined) throw new TypeError('useTestApp: used outside a test');
+      return Reflect.get(app, property);
+    },
+  });
+  /* eslint-enable no-restricted-globals, @typescript-eslint/consistent-type-assertions, @typescript-eslint/no-unsafe-return -- end of the proxy waiver */
+}

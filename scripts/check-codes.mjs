@@ -29,6 +29,9 @@ for (const file of files.filter((path) => path.endsWith('.sql'))) {
   for (const [, code] of readFileSync(file, 'utf8').matchAll(/app_raise\('(ERR_[A-Z0-9_]+)'/gu)) {
     if (!definitions.has(code)) failures.push(`${file}: raises ${code}, which src/errors/errors-shared.ts does not define`);
   }
+  for (const [, code] of readFileSync(file, 'utf8').matchAll(/app_audit\('(AUDIT_[A-Z0-9_]+)'/gu)) {
+    if (!definitions.has(code)) failures.push(`${file}: audits ${code}, which src/audit/audit-shared.ts does not define`);
+  }
 }
 if (failures.length > 0) {
   console.error(`${failures.join('\n')}\nSee docs/architecture/conventions.md#greppability rule 9.`);

@@ -1,0 +1,133 @@
+// generators.md: every generator's output is valid for a few hundred
+// seeds. Rows must insert under the real constraints and foreign keys.
+// One table-driven file keeps the suite fast (one database for all).
+import { describe, expect, it } from 'vitest';
+import type { Table } from 'drizzle-orm';
+import { createRng, type Rng } from '@/seed/create-rng';
+import { insertGeneratedRow } from '@/seed/insert-generated-row';
+import { useTestApp } from '@/test-utils/setup-app';
+import { startScenario } from '@/test-utils/scenario';
+import { seedAccount, seedRequest, seedWebhookEndpoint } from '@/seed/scenarios/scenario-builders';
+import { accountsTable, apiKeysTable, embedOriginsTable } from '@/accounts/accounts-schema';
+import { generateAccount } from '@/accounts/generate-account';
+import { generateAPIKey, generateRevokedAPIKey } from '@/accounts/generate-api-key';
+import { generateEmbedOrigin } from '@/accounts/generate-embed-origin';
+import { auditEventsTable } from '@/audit/audit-schema';
+import { generateAuditEvent } from '@/audit/generate-audit-event';
+import { priceListTable, requestChargesTable } from '@/billing/billing-schema';
+import { generatePriceLine } from '@/billing/generate-price-line';
+import { generateRequestCharge } from '@/billing/generate-request-charge';
+import { eventOutboxTable, eventsTable } from '@/events/events-schema';
+import { generateEvent, generateOutboxRow } from '@/events/generate-event';
+import { filesTable } from '@/files/files-schema';
+import { generateFile } from '@/files/generate-file';
+import { idempotencyKeysTable } from '@/idempotency/idempotency-schema';
+import { generateIdempotencyKey } from '@/idempotency/generate-idempotency-key';
+import { requestLogsTable } from '@/request-logs/request-logs-schema';
+import { generateRequestLog } from '@/request-logs/generate-request-log';
+import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
+import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
+import { generatePageCode } from '@/requests/generate-page-code';
+import { generateRequest, generateRequestWithDeletedData } from '@/requests/generate-request';
+import { generateSignatureField } from '@/requests/generate-signature-field';
+import { webhookDeliveriesTable, webhookEndpointsTable } from '@/webhooks/webhooks-schema';
+import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
+import { generateWebhookEndpoint } from '@/webhooks/generate-webhook-endpoint';
+import { generateCustodyEntry } from '@/custody/generate-custody-entry';
+
+const app = useTestApp();
+const SEEDS = 300;
+
+type Parents = {
+  readonly accountID: string; readonly apiKeyID: string; readonly apiKeyHMAC: string; readonly requestID: string;
+  readonly endpointID: string; readonly eventID: string; readonly outboxID: string;
+  // An event with no outbox row yet (event_id is unique in the outbox).
+  readonly spareEventID: string;
+};
+type RowGenerator = { readonly name: string; readonly table: Table; readonly build: (parents: Parents, rng: Rng) => Record<string, unknown> };
+
+const ROW_GENERATORS: readonly RowGenerator[] = [
+  { name: 'generateAccount', table: accountsTable, build: (_p, rng) => generateAccount({}, rng) },
+  { name: 'generateAPIKey', table: apiKeysTable, build: (p, rng) => generateAPIKey({ accountID: p.accountID }, rng) },
+  { name: 'generateRevokedAPIKey', table: apiKeysTable, build: (p, rng) => generateRevokedAPIKey({ accountID: p.accountID }, rng) },
+  { name: 'generateEmbedOrigin', table: embedOriginsTable, build: (p, rng) => generateEmbedOrigin({ accountID: p.accountID }, rng) },
+  { name: 'generateRequest', table: requestsTable, build: (p, rng) => generateRequest({ accountID: p.accountID }, rng) },
+  { name: 'generateRequestWithDeletedData', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID }, rng) },
+  { name: 'generateSignatureField', table: signatureFieldsTable, build: (p, rng) => generateSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
+  { name: 'generatePageCode', table: pageCodesTable, build: (p, rng) => generatePageCode({ accountID: p.accountID, requestID: p.requestID, page: 9 }, rng) },
+  { name: 'generateMetadataIndexEntry', table: metadataIndexTable, build: (p, rng) => generateMetadataIndexEntry({ accountID: p.accountID, requestID: p.requestID }, rng) },
+  { name: 'generateFile', table: filesTable, build: (p, rng) => generateFile({ accountID: p.accountID }, rng) },
+  { name: 'generateEvent', table: eventsTable, build: (p, rng) => generateEvent({ accountID: p.accountID, requestID: p.requestID }, rng) },
+  { name: 'generateOutboxRow', table: eventOutboxTable, build: (p, rng) => generateOutboxRow({ accountID: p.accountID, eventID: p.spareEventID }, rng) },
+  { name: 'generateWebhookEndpoint', table: webhookEndpointsTable, build: (p, rng) => generateWebhookEndpoint({ accountID: p.accountID }, rng) },
+  { name: 'generateWebhookDelivery', table: webhookDeliveriesTable, build: (p, rng) => generateWebhookDelivery({ accountID: p.accountID, outboxID: p.outboxID, endpointID: p.endpointID, eventID: p.eventID }, rng) },
+  { name: 'generateIdempotencyKey', table: idempotencyKeysTable, build: (p, rng) => generateIdempotencyKey({ accountID: p.accountID }, rng) },
+  { name: 'generateAuditEvent', table: auditEventsTable, build: (_p, rng) => generateAuditEvent({}, rng) },
+  { name: 'generatePriceLine', table: priceListTable, build: (_p, rng) => generatePriceLine({}, rng) },
+  { name: 'generateRequestCharge', table: requestChargesTable, build: (p, rng) => generateRequestCharge({ accountID: p.accountID, requestID: p.requestID, line: 'attestation' }, rng) },
+  { name: 'generateRequestLog', table: requestLogsTable, build: (p, rng) => generateRequestLog({ accountID: p.accountID, apiKeyID: p.apiKeyID }, rng) },
+];
+
+async function arrangeParents(): Promise<Parents> {
+  // A seed outside 1..SEEDS so parent IDs never equal a generated row's.
+  const context = startScenario(app, 1_000_003);
+  const account = await seedAccount(context);
+  const request = await seedRequest(context, account, { status: 'awaiting_signer' });
+  const endpoint = await seedWebhookEndpoint(context, { accountID: account.accountID, mode: 'test' });
+  const event = generateEvent({ accountID: account.accountID, requestID: request.requestID }, context.rng);
+  await insertGeneratedRow(context.sql, eventsTable, event);
+  const outbox = generateOutboxRow({ accountID: account.accountID, eventID: event.id }, context.rng);
+  await insertGeneratedRow(context.sql, eventOutboxTable, outbox);
+  const spare = generateEvent({ accountID: account.accountID, requestID: request.requestID }, context.rng);
+  await insertGeneratedRow(context.sql, eventsTable, spare);
+  return {
+    accountID: account.accountID, apiKeyID: account.testKey.id, apiKeyHMAC: account.testKey.hmac, requestID: request.requestID,
+    endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id,
+  };
+}
+
+// Each row is inserted alone and rolled back, so seeds never collide on
+// unique keys and every row meets the constraints on its own.
+async function firstInvalidSeed(generator: RowGenerator, parents: Parents): Promise<string | null> {
+  await app.sql('begin');
+  try {
+    for (let seed = 1; seed <= SEEDS; seed += 1) {
+      await app.sql('savepoint generated_row');
+      try {
+        await insertGeneratedRow(app.sql, generator.table, generator.build(parents, createRng(seed)));
+      } catch (error) {
+        return `seed ${String(seed)}: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      await app.sql('rollback to savepoint generated_row');
+    }
+    return null;
+  } finally {
+    await app.sql('rollback');
+  }
+}
+
+describe('generators', () => {
+  it(`insert valid rows for ${String(SEEDS)} seeds each`, async () => {
+    const parents = await arrangeParents();
+    const failures: string[] = [];
+    for (const generator of ROW_GENERATORS) {
+      const failure = await firstInvalidSeed(generator, parents);
+      if (failure !== null) failures.push(`${generator.name} ${failure}`);
+    }
+    expect(failures).toEqual([]);
+  }, 120_000);
+
+  it(`make custody entries custody_append accepts for ${String(SEEDS)} seeds`, async () => {
+    const parents = await arrangeParents();
+    const refused: string[] = [];
+    for (let seed = 1; seed <= SEEDS; seed += 1) {
+      const entry = generateCustodyEntry({}, createRng(seed));
+      const outcome = await app.callAs({
+        role: 'pfp_app', apiKeyHMAC: parents.apiKeyHMAC, text: 'select custody_append($1, $2, $3::jsonb)',
+        params: [parents.requestID, entry.type, JSON.stringify(entry.body)],
+      });
+      if (outcome.code !== null) refused.push(`seed ${String(seed)}: ${outcome.code}`);
+    }
+    expect(refused).toEqual([]);
+  }, 60_000);
+});

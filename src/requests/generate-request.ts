@@ -1,0 +1,90 @@
+import type { requestsTable } from '@/requests/requests-schema';
+import { BRANDING_STYLES, DELIVERY_METHODS, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUS_DETAILS, REQUEST_STATUSES, type RequestStatus } from '@/requests/requests-shared';
+import type { Rng } from '@/seed/create-rng';
+import { generateOpaqueText, generateTypedID } from '@/seed/generate-random-text';
+import { daysAfterSeed, SEED_DAY_MS } from '@/seed/seed-instant';
+
+export type RequestRow = typeof requestsTable.$inferInsert & { readonly id: string; readonly status: RequestStatus };
+
+// Statuses whose signer and PDF links may be live (plan 0006 lifetime rule).
+const LINKED_STATUSES: readonly RequestStatus[] = ['awaiting_signer', 'processing', 'requires_action'];
+
+function pickDetail(status: RequestStatus, rng: Rng): string | null {
+  const details: readonly string[] = REQUEST_STATUS_DETAILS[status];
+  return details.length === 0 ? null : rng.pick(details);
+}
+
+function pickOptions(rng: Rng) {
+  const disposition = rng.pick(ORIGINAL_DISPOSITIONS);
+  const hold = disposition === 'hold';
+  return {
+    delivery: rng.chance(0.6) ? 'link' : rng.pick(DELIVERY_METHODS),
+    branding: rng.pick(BRANDING_STYLES),
+    attestation: rng.chance(0.15),
+    disposition,
+    holdDays: hold ? rng.integer(30, 2555) : null,
+    scanRetentionDays: rng.pick([30, 90, 365, 365, 2555]),
+    keepEnvelopeImage: rng.chance(0.1),
+  };
+}
+
+function pickTimeline(status: RequestStatus, rng: Rng) {
+  return {
+    receivedAt: status === 'processing' || status === 'completed' ? daysAfterSeed(-rng.integer(0, 3)) : null,
+    completedAt: status === 'completed' ? daysAfterSeed(0) : null,
+    canceledAt: status === 'canceled' ? daysAfterSeed(0) : null,
+  };
+}
+
+// A request at any public status (or the one asked for), with sealed
+// fields and HMACs as opaque stand-ins. Links exist only where the status
+// allows them. Scenarios that open or resolve them seal real values.
+export function generateRequest(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
+  const status = overrides.status ?? rng.pick(REQUEST_STATUSES);
+  const createdAt = daysAfterSeed(-rng.integer(0, 20));
+  const linked = LINKED_STATUSES.includes(status);
+  const mailed = rng.chance(0.4);
+  return {
+    id: generateTypedID(rng, 'sr'),
+    mode: 'test',
+    status,
+    statusDetail: pickDetail(status, rng),
+    outcome: status === 'completed' ? rng.pick(REQUEST_OUTCOMES) : null,
+    ...pickOptions(rng),
+    legalHold: false,
+    fileID: null,
+    webhookEndpointID: null,
+    pageCount: rng.integer(1, 30),
+    stampedObjectKey: `stamped/${generateOpaqueText(rng, 20)}`,
+    dataKeyWrapped: generateOpaqueText(rng, 80),
+    keyVersion: 1,
+    signerTokenHMAC: linked ? generateOpaqueText(rng) : null,
+    pdfTokenHMAC: linked ? generateOpaqueText(rng) : null,
+    linksIssuedAt: linked ? createdAt : null,
+    signerNameSealed: `v1.${generateOpaqueText(rng, 60)}`,
+    signerAddressSealed: mailed ? `v1.${generateOpaqueText(rng, 140)}` : null,
+    nameHMAC: generateOpaqueText(rng),
+    addressHMAC: mailed ? generateOpaqueText(rng) : null,
+    metadataSealed: rng.chance(0.7) ? `v1.${generateOpaqueText(rng, 90)}` : null,
+    resultScanFileID: null,
+    apiVersion: '2027-01-15',
+    expiresAt: new Date(createdAt.getTime() + rng.integer(7, 180) * SEED_DAY_MS),
+    ...pickTimeline(status, rng),
+    dataDeletedAt: null,
+    createdAt,
+    updatedAt: createdAt,
+    ...overrides,
+  };
+}
+
+// After delete_data (R3-2): no documents, signer fields, metadata, links
+// or index HMACs remain. Only canceled or final requests get here.
+export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
+  return generateRequest({
+    status: rng.pick(['completed', 'canceled', 'expired'] as const),
+    stampedObjectKey: null, signerTokenHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null,
+    signerNameSealed: null, signerAddressSealed: null, nameHMAC: null, addressHMAC: null, metadataSealed: null,
+    dataDeletedAt: daysAfterSeed(0),
+    ...overrides,
+  }, rng);
+}
