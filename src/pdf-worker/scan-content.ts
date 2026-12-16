@@ -2,16 +2,22 @@
 // execution graph (build-execution-graph.ts) and charged by
 // measure-content-streams.ts (verify-06, V6-2; verify-28).
 //
-// Draws are counted, not matched to names (verify-07, V7-1): a name can
-// be spelled with #xx escapes, split from its Do by a comment, NUL or a
-// stream boundary, so any match on the operand misses draws pdf.js makes.
-// The same holds for gs, which runs a soft mask group each time it sets
-// a graphics state that has one (verify-28, V28-2).
+// A Do or gs is matched to its operand only when it is a token of its
+// own right after a name token, with nothing but whitespace between
+// (verify-29, V29-3): pdf.js then runs the resource of that name, which
+// is decoded as pdf.js decodes it (#xx escapes included). Every other Do
+// or gs is counted, not matched (verify-07, V7-1): one glued to other
+// bytes ("qDo"), after a comment, a number or a bracket, or anywhere from
+// an inline image on may take an operand pdf.js left over from an earlier
+// operator, so it may run any form or soft mask group in reach. gs runs a
+// soft mask group each time it sets a graphics state that has one
+// (verify-28, V28-2).
 import { MAX_STRING_BYTES } from '@/pdf-worker/canonicalize-content';
-import { readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worker/read-content-token';
+import { decodeNameBytes, readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worker/read-content-token';
 
-// strings: string operands, bounded above. draws: Do operators. states:
-// gs operators. text: the string operands' bytes, decoded. operators: at
+// strings: string operands, bounded above. draws: Do operators not
+// matched to a name; namedDraws: the others, by name. states and
+// namedStates: the same for gs. text: the string operands' bytes, decoded. operators: at
 // most how many operators pdf.js reads. selectsPattern: scn or SCN
 // anywhere. namesResource: a solidus anywhere: every operator that reads
 // a resource takes a name, and pdf.js's lexer makes a name only from a
@@ -19,6 +25,7 @@ import { readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worke
 // string past MAX_STRING_BYTES, which building the copy refuses.
 export type ContentScan = {
   readonly strings: number; readonly draws: number; readonly states: number; readonly text: number; readonly operators: number;
+  readonly namedDraws: ReadonlyMap<string, number>; readonly namedStates: ReadonlyMap<string, number>;
   readonly selectsPattern: boolean; readonly namesResource: boolean; readonly overlong: boolean;
 };
 
@@ -77,7 +84,10 @@ function selectsPattern(content: Uint8Array): boolean {
   return false;
 }
 
-type Counts = { strings: number; draws: number; states: number; text: number; operators: number; longest: number };
+type Counts = {
+  strings: number; draws: number; states: number; text: number; operators: number; longest: number;
+  readonly namedDraws: Map<string, number>; readonly namedStates: Map<string, number>;
+};
 
 // The rest of content from an inline image on: image data is skipped by
 // heuristics this does not follow, so every Do and gs there counts,
@@ -93,8 +103,30 @@ function countAfterImage(content: Uint8Array, counts: Counts, start: number): vo
 // pdf.js ends a command early once it is a known operator and the next
 // byte would not extend it, so "qDo" and "DoDo" draw: every "Do" (and
 // "gs") inside a run of regular bytes counts.
+function isPair(content: Uint8Array, token: ContentToken, pair: BytePair): boolean {
+  return token.end - token.start === 2 && content[token.start] === pair[0] && content[token.start + 1] === pair[1];
+}
+
+function addName(names: Map<string, number>, name: string): void {
+  names.set(name, (names.get(name) ?? 0) + 1);
+}
+
+// A Do or gs token right after a name token: matched to the name.
+function countOperator(content: Uint8Array, counts: Counts, at: { readonly token: ContentToken; readonly previous: ContentToken | undefined }): void {
+  const { token, previous } = at;
+  const named = previous?.kind === 'name' ? { start: previous.start + 1, end: previous.end } : undefined;
+  if (named !== undefined && isPair(content, token, DO_OPERATOR)) addName(counts.namedDraws, decodeNameBytes(content, named));
+  else if (named !== undefined && isPair(content, token, GS_OPERATOR)) addName(counts.namedStates, decodeNameBytes(content, named));
+  else {
+    counts.draws += countPairs(content, token, DO_OPERATOR);
+    counts.states += countPairs(content, token, GS_OPERATOR);
+  }
+  counts.operators += countOperators(content, token);
+}
+
 function countTokens(content: Uint8Array): Counts {
-  const counts: Counts = { strings: 0, draws: 0, states: 0, text: 0, operators: 0, longest: 0 };
+  const counts: Counts = { strings: 0, draws: 0, states: 0, text: 0, operators: 0, longest: 0, namedDraws: new Map(), namedStates: new Map() };
+  let previous: ContentToken | undefined;
   for (let index = content.indexOf(OPEN_PARENTHESIS); index !== -1; index = content.indexOf(OPEN_PARENTHESIS, index + 1)) counts.strings += 1;
   for (let index = skipWhitespace(content, 0); index < content.length;) {
     const token = readContentToken(content, index);
@@ -106,17 +138,14 @@ function countTokens(content: Uint8Array): Counts {
       countAfterImage(content, counts, token.start);
       return counts;
     }
-    if (token.kind === 'regular') {
-      counts.draws += countPairs(content, token, DO_OPERATOR);
-      counts.states += countPairs(content, token, GS_OPERATOR);
-      counts.operators += countOperators(content, token);
-    }
+    if (token.kind === 'regular') countOperator(content, counts, { token, previous });
+    previous = token;
     index = skipWhitespace(content, token.end);
   }
   return counts;
 }
 
 export function scanContent(content: Uint8Array): ContentScan {
-  const { strings, draws, states, text, operators, longest } = countTokens(content);
-  return { strings, draws, states, text, operators, selectsPattern: selectsPattern(content), namesResource: content.includes(SOLIDUS), overlong: longest > MAX_STRING_BYTES };
+  const { strings, draws, states, text, operators, longest, namedDraws, namedStates } = countTokens(content);
+  return { strings, draws, states, text, operators, namedDraws, namedStates, selectsPattern: selectsPattern(content), namesResource: content.includes(SOLIDUS), overlong: longest > MAX_STRING_BYTES };
 }

@@ -2734,17 +2734,39 @@ What changes, and why it is acceptable:
      selector's, built once per operator list that selects them), and
      Type 3 glyph procedures (once per document per font, with the font's
      own resources or each context that names the font). Its edges are
-     those draws, with multiplicity: a `Do` or `gs` may run any form or
-     group its resources name (names are counted, not matched), a stream
-     that may select a pattern builds every cell its resources name, and
-     a context that names a font loads its glyphs. Content with no
-     solidus names no resource (pdf.js's lexer makes names only from
-     `/`), so it is one node in every context, with no edges. Resource
-     maps are listed once each, however many contexts share them
-     (V28-3). The graph is refused as `too_complex` past 8,192 nodes or
-     262,144 listed entries. The charge, the context rule and the cell
-     pages all come from it, so a new kind of edge reaches every rule at
-     once.
+     those draws, with multiplicity: a `Do` or `gs` whose operand is a
+     plain name token right before it (only whitespace between) runs the
+     form or group of that name, the name decoded as pdf.js decodes `#xx`
+     escapes (V29-3: LibreOffice gives every page and form one resources
+     dict, and counted edges made two transparency groups that each draw
+     an image a cycle pdf.js never runs, so an offer letter with a faded
+     logo was refused on both paths); any other `Do` or `gs` (glued to
+     other bytes, after a comment, number or bracket, or from an inline
+     image on) may take an operand pdf.js left over from an earlier
+     operator, so it may run any form or group its resources name. A
+     stream that may select a pattern builds every cell its resources
+     name, and a context that names a font loads its glyphs. Content with
+     no solidus names no resource (pdf.js's lexer makes names only from
+     `/`), so it is one node in every context, with no edges. A resource
+     map is read once however many contexts share it (V28-3), but its
+     entries count against the entry cap each time a context reads it, so
+     the cap bounds every node's edges in all (V29-5). The graph is
+     refused as `too_complex` past 8,192 nodes or 262,144 listed entries;
+     past 200 distinct fonts of any type that one page may set (through
+     everything it may run) or 1,000 in all (V29-2: pdf.js translates
+     and keeps each font it sets for the whole document, about 20 KB of
+     heap each with its program emptied, and 10,000 Type 1 fonts on a
+     page took the survey past 128 MB; the real-shaped files reach 4);
+     and when a stream may select a tiling cell pdf.js 6.5.438 builds and
+     then rejects (`getTilingPatternIR`: a `/BBox` that is not four
+     numbers enclosing an area, an `/XStep` or `/YStep` that is not a
+     number, a `/PaintType` or `/TilingType` that is not an integer) or
+     that its map names other than by reference (V29-1: pdf.js keeps no
+     such cell, so it builds it again at every `scn` and then draws
+     nothing for it; a 900 KiB cell selected 1,000 times took 175 s).
+     On the analysis copy the same caps refuse the file at upload. The
+     charge, the context rule and the cell pages all come from the
+     graph, so a new kind of edge reaches every rule at once.
    - **The walk.** pdf.js's `getOperatorList` for each page (with
      `page.cleanup()` after it), and the glyph lists of each Type 3 font
      the page sets (by `setFont` or by a graphics state's `/Font`, V26-2;
@@ -2822,8 +2844,10 @@ What changes, and why it is acceptable:
      `too_complex`. Real pages measured 2 to 520 KB; the dense 30-page
      file counts 839,000 operators. Emptied shading data leaves pdf.js
      nothing to parse at `sh`. The charge is taken over the execution
-     graph: each node once per run, each `Do` or `gs` as the costliest
-     form or soft mask group in reach times the operators counted, each
+     graph: each node once per run, each `Do` or `gs` as the form or
+     soft mask group its plain name operand names, or, for one whose
+     operand is not a plain name, the costliest in reach, times the
+     operators counted, each
      tiling cell inside the charge of each stream whose content may
      select it (`scn` or `SCN` anywhere in it), so a form's draws
      multiply its cells and a group's (V27-3, V28-2), and each glyph
@@ -2851,10 +2875,19 @@ What changes, and why it is acceptable:
      built anyway, context-bound glyphs and deep nests are refused)
      rather than by simulating pdf.js more closely. What is left is a
      data stream's bytes or a per-document cache changing which
-     operators pdf.js emits for content it has already read; we know of
-     none in 6.5.438. One found later is a correctness risk (a stamp
-     pdf.js does not draw goes to `requires_action` at intake), not a
-     disclosure.
+     operators pdf.js emits for content it has already read. One such
+     cache is known in 6.5.438 (V29-5): a Type 3 font's glyph lists are
+     built once per document with the ancestor chain (`seenRefs`) of the
+     stream that loads the font first, for a font with resources of its
+     own too, so a glyph that draws the form that first loads its font is
+     cut there and nowhere else. The glyph evaluator does not ignore
+     errors, so a cut empties the whole glyph, never part of it: a viewer
+     draws less, never pops, and the probe, missing the glyph's sentinel,
+     refuses the file. A form that draws itself is refused the same way,
+     by the walk rather than the charge: pdf.js adds the form's begin
+     before the circular reference stops it, so the frame has no end.
+     Another found later is a correctness risk (a stamp pdf.js does not
+     draw goes to `requires_action` at intake), not a disclosure.
    A pushed state too many costs only a `q`/`Q` pair; one too few would
    misplace the stamp in pdf.js, a correctness risk (a misplaced QR goes
    to `requires_action` at intake), not a disclosure.
@@ -3227,6 +3260,23 @@ once (a separate commit, since main's rewrite has the same path). The
 charge, the cell search, the context rule and the cell pages now read
 one execution graph (Security analysis, item 4). Real-shaped files: 13
 of 15 stay incremental; the dense 30-page files survey in 3.2 s.
+
+**Verify-29 fixes (2026-12-16).** Verification 29 failed the branch on
+three majors (V29-1: a tiling cell pdf.js builds and then rejects was
+built again at every `scn`, 175 s of CPU for a small upload; V29-2:
+fonts pdf.js keeps for the probe were not charged, 10,000 Type 1 fonts
+past 128 MB; V29-3: counted `Do` edges made LibreOffice's shared
+resources a false cycle, refusing a letter with a faded logo on both
+paths) and two minors (V29-4: graphics state fonts and cell page packing
+unpinned; V29-5: the plan's listing sentence, the `chargeDocument`
+comment and the residual risk statement); the fixes are in
+`verify-29.md`, "Response". The graph matches a `Do` or `gs` to its
+plain name operand, caps distinct fonts a page and in all, and refuses a
+cell pdf.js would not keep. Real-shaped files: 13 of 15 stay
+incremental, the other two go to the rewrite and are stamped there, and
+the two LibreOffice exports from verify-29 are stamped through the
+rewrite (their `/OpenAction` sends them there); the dense 30-page files
+survey in 2.5 to 2.9 s.
 
 ## Token actuals
 

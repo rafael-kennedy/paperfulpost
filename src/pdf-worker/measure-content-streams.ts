@@ -4,9 +4,10 @@
 // run many times is interpreted each time. So the execution graph of the
 // document (build-execution-graph.ts, verify-28) is charged: each page
 // its content's decoded bytes, string operands, string bytes and
-// operators, plus for every Do or gs the costliest form or soft mask
-// group in reach (names are not matched, so this can only overcharge),
-// for content that may select a pattern every tiling cell in reach, and
+// operators, plus for every Do or gs the form or soft mask group its
+// plain name operand names, or, when the operand is not a plain name, the
+// costliest in reach (which can only overcharge; verify-29, V29-3), for
+// content that may select a pattern every tiling cell in reach, and
 // each Type 3 glyph procedure once for the document (pdf.js caches
 // fonts), at its costliest context. A page or document over a cap is
 // refused before pdf.js runs. Caps and timings: plan 0002, Deviations,
@@ -14,8 +15,9 @@
 //
 // Every stream run is charged as often as pdf.js runs it (runs, the
 // product of the multiplicities on the way), the graph must have no
-// cycle but a stream naming itself, and no path may nest more than MAX_NESTING_DEPTH streams or
-// MAX_PATTERN_DEPTH tiling cells (verify-27, V27-3).
+// cycle but a stream naming itself, and no path may nest more than
+// MAX_NESTING_DEPTH streams or MAX_PATTERN_DEPTH tiling cells (verify-27,
+// V27-3).
 //
 // Since verify-08 the text caps run on the analysis copy
 // (build-analysis-copy.ts), the bytes pdfjs reads, not on the caller's
@@ -201,8 +203,10 @@ function chargeGraph(graph: ExecutionGraph, caps: ContentCaps | undefined): Char
 }
 
 // Refuses (by throwing) a document whose text work passes a cap, any
-// stream that cannot be decoded, or a stream that runs itself: pdfjs
-// would stop at either with stopAtErrors anyway.
+// stream that cannot be decoded, a graph past its caps (nodes, entries,
+// fonts), or a cycle of two or more streams. A stream that names itself
+// is charged without that edge, as pdf.js ignores the circular
+// reference (verify-29, V29-5).
 export function chargeDocument(document: PDFDocument): void {
   chargeGraph(buildExecutionGraph(document.context, listPageRoots(document)), undefined);
 }

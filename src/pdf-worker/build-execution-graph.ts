@@ -26,22 +26,33 @@
 //   stream's resources name (directly or as a graphics state's /Font),
 //   with the font's /Resources or, lacking them, the resources of the
 //   stream that loads it first.
+// - fonts: every font a stream's resources name, directly or as a
+//   graphics state's /Font, whatever its type: pdf.js translates and keeps
+//   each one it sets for the whole document (loadFont), about 20 KB of
+//   heap each with its program emptied, so their number is capped a page
+//   and in all (verify-29, V29-2).
 // Content with no solidus names no resource (scan-content.ts), so it runs
 // the same everywhere: such a node has no resources and no edges, and is
 // one node however many contexts reach it.
 //
-// Edges are counted, not matched to names (verify-07): each Do may draw
-// any form its resources name, each gs set any soft mask group, and a
-// stream that may select a pattern builds every cell its resources name.
-// That can only overcharge, and it can only select more cells. A stream
-// a resource map lists that is the same in every context (resources of
-// its own, or naming none) becomes a node when the map is read, whether
-// or not content runs it: its cells are selected and its fonts' contexts
-// counted, which can only refuse more.
+// A Do or gs whose operand is a plain name token right before it is an
+// edge to the form or soft mask group of that name, as pdf.js looks it up
+// (verify-29, V29-3: LibreOffice gives every page and form one resources
+// dict, and counted edges made each transparency group a caller of every
+// other, a cycle pdf.js never runs). Every other Do or gs is counted, not
+// matched (verify-07, scan-content.ts): it may draw any form or set any
+// soft mask group its resources name. A stream that may select a pattern
+// builds every cell its resources name. That can only overcharge, and it
+// can only select more cells. A stream a resource map lists that is the
+// same in every context (resources of its own, or naming none) becomes a
+// node when the map is read, whether or not content runs it: its cells
+// are selected and its fonts' contexts counted, which can only refuse
+// more.
 import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRawStream, type PDFContext, type PDFDocument, type PDFObject } from 'pdf-lib';
 import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
+import { isKeptTilingCell } from '@/pdf-worker/is-kept-tiling-cell';
 import { createResourceMerger, mergePatternResources, type ResourceMerger } from '@/pdf-worker/merge-pattern-resources';
-import { LINE_FEED } from '@/pdf-worker/read-content-token';
+import { decodeNameBytes, LINE_FEED } from '@/pdf-worker/read-content-token';
 import { scanContent, type ContentScan } from '@/pdf-worker/scan-content';
 
 export type StreamKind = 'page' | 'form' | 'mask_group' | 'cell' | 'glyph';
@@ -52,13 +63,15 @@ export type StreamKind = 'page' | 'form' | 'mask_group' | 'cell' | 'glyph';
 export type EdgeGroup = { readonly mode: 'any' | 'each'; readonly times: number; readonly lists: readonly (readonly GraphNode[])[] };
 
 // selector: for a cell, resources that name it and the name, so the probe
-// can select it as pdf.js would build it.
+// can select it as pdf.js would build it. fonts: every font its resources
+// name, of any type.
 export type GraphNode = {
   readonly kind: StreamKind;
   readonly content: Uint8Array;
   readonly scan: ContentScan;
   readonly resources: PDFDict | undefined;
   readonly groups: EdgeGroup[];
+  readonly fonts: PDFDict[];
   readonly selector: { readonly resources: PDFDict; readonly name: PDFName } | null;
 };
 
@@ -81,6 +94,14 @@ export const GRAPH_REFUSED = Symbol('graph-refused');
 // add one a glyph.
 const MAX_GRAPH_NODES = 8192;
 const MAX_GRAPH_EDGES = 262_144;
+// Distinct font dictionaries the graph reaches, of any type, from one
+// page and in all (verify-29, V29-2: 10,000 Type 1 fonts on one page,
+// 1.1 MB or 190 KB with object streams, held pdf.js past 128 MB of heap).
+// The real-shaped files measured reach at most 4 a page and 4 in all;
+// a file merged from many sources may carry a few dozen subsets a page.
+// 1,000 fonts at about 20 KB each hold about 20 MB.
+export const MAX_PAGE_FONTS = 200;
+export const MAX_GRAPH_FONTS = 1000;
 // Every stream is decoded at most this far: the page content cap.
 const MAX_STREAM_BYTES = 4 * 1024 * 1024;
 
@@ -95,6 +116,7 @@ const NAMES = {
 type MapStreams = { readonly fixed: GraphNode[]; readonly bound: PDFRawStream[] };
 type MapCells = { readonly fixed: GraphNode[]; readonly bound: (readonly [PDFName, PDFRawStream])[] };
 type StateMap = { readonly groups: MapStreams; readonly fonts: PDFDict[] };
+type Listed = { readonly map: PDFDict; readonly entries: readonly (readonly [PDFName, PDFObject | undefined])[]; readonly byName: ReadonlyMap<string, PDFObject | undefined> };
 
 type Build = {
   readonly context: PDFContext;
@@ -107,6 +129,8 @@ type Build = {
   readonly states: Map<PDFDict, StateMap>;
   readonly patterns: Map<PDFDict, MapCells>;
   readonly fontMaps: Map<PDFDict, PDFDict[]>;
+  readonly listed: Map<PDFDict, Listed>;
+  readonly allFonts: Set<PDFDict>;
   readonly pending: GraphNode[];
   count: number;
   edges: number;
@@ -147,10 +171,10 @@ function readStream(build: Build, stream: PDFRawStream): { readonly content: Uin
   return read;
 }
 
-function createNode(build: Build, at: Omit<GraphNode, 'groups'>): GraphNode {
+function createNode(build: Build, at: Omit<GraphNode, 'groups' | 'fonts'>): GraphNode {
   build.count += 1;
   if (build.count > MAX_GRAPH_NODES) refuseGraph();
-  const node: GraphNode = { ...at, groups: [] };
+  const node: GraphNode = { ...at, groups: [], fonts: [] };
   build.pending.push(node);
   if (node.kind === 'cell') build.graph.cells.push(node);
   return node;
@@ -173,12 +197,33 @@ function ownResources(build: Build, dict: PDFDict): PDFDict | undefined {
   return lookupDict(build.context, dict.get(NAMES.Resources));
 }
 
-function listEntries(build: Build, resources: PDFDict, category: PDFName): { readonly map: PDFDict; readonly entries: [PDFName, PDFObject | undefined][] } | undefined {
+const encodeASCII = (text: string): number[] => Array.from(text, (character) => character.charCodeAt(0));
+
+// A resource map's entries, resolved, and by name as pdf.js reads the
+// key pdf-lib writes (its encoded form), read once per map.
+function readListing(build: Build, resources: PDFDict, category: PDFName): Listed | undefined {
   const map = lookupDict(build.context, resources.get(category));
   if (map === undefined) return undefined;
-  const entries = map.entries();
-  addEdges(build, entries.length);
-  return { map, entries: entries.map(([name, value]) => [name, build.context.lookup(value)]) };
+  const known = build.listed.get(map);
+  if (known !== undefined) return known;
+  const entries = map.entries().map(([name, value]) => [name, build.context.lookup(value)] as const);
+  const byName = new Map(entries.map(([name, value]) => {
+    const encoded = encodeASCII(name.asString());
+    return [decodeNameBytes(encoded, { start: 1, end: encoded.length }), value] as const;
+  }));
+  const listed = { map, entries, byName };
+  build.listed.set(map, listed);
+  return listed;
+}
+
+// The listing, counted against the entry cap each time a context reads
+// it, so the cap bounds the entries every node's edges hold in all, and
+// so every walk of them (verify-29, V29-5: per context and map, not per
+// map).
+function listEntries(build: Build, resources: PDFDict, category: PDFName): Listed | undefined {
+  const listed = readListing(build, resources, category);
+  addEdges(build, listed?.entries.length ?? 0);
+  return listed;
 }
 
 function sortStreams(build: Build, streams: readonly PDFRawStream[], kind: StreamKind): MapStreams {
@@ -197,13 +242,21 @@ function readForms(build: Build, resources: PDFDict): MapStreams {
   if (listed === undefined) return { fixed: [], bound: [] };
   const known = build.forms.get(listed.map);
   if (known !== undefined) return known;
-  const forms = listed.entries.flatMap(([, value]) => (value instanceof PDFRawStream && build.context.lookup(value.dict.get(NAMES.Subtype)) === NAMES.Form ? [value] : []));
+  const forms = listed.entries.flatMap(([, value]) => (isForm(build, value) ? [value] : []));
   const sorted = sortStreams(build, forms, 'form');
   build.forms.set(listed.map, sorted);
   return sorted;
 }
 
-// Soft mask groups and fonts of a resources dict's graphics states.
+// The soft mask group a graphics state runs at gs, if any.
+function readMaskGroup(build: Build, state: PDFObject | undefined): PDFRawStream | undefined {
+  if (!(state instanceof PDFDict)) return undefined;
+  const group = build.context.lookup(lookupDict(build.context, state.get(NAMES.SMask))?.get(NAMES.G));
+  return group instanceof PDFRawStream ? group : undefined;
+}
+
+// Soft mask groups and fonts (of any type) of a resources dict's
+// graphics states.
 function readStates(build: Build, resources: PDFDict): StateMap {
   const listed = listEntries(build, resources, NAMES.ExtGState);
   if (listed === undefined) return { groups: { fixed: [], bound: [] }, fonts: [] };
@@ -213,11 +266,11 @@ function readStates(build: Build, resources: PDFDict): StateMap {
   const fonts: PDFDict[] = [];
   for (const [, state] of listed.entries) {
     if (!(state instanceof PDFDict)) continue;
-    const group = build.context.lookup(lookupDict(build.context, state.get(NAMES.SMask))?.get(NAMES.G));
-    if (group instanceof PDFRawStream) groups.push(group);
+    const group = readMaskGroup(build, state);
+    if (group !== undefined) groups.push(group);
     const stateFont = build.context.lookup(state.get(NAMES.Font));
     const font = stateFont instanceof PDFArray ? lookupDict(build.context, stateFont.get(0)) : undefined;
-    if (font !== undefined && lookupDict(build.context, font.get(NAMES.CharProcs)) !== undefined) fonts.push(font);
+    if (font !== undefined) fonts.push(font);
   }
   const read = { groups: sortStreams(build, groups, 'mask_group'), fonts };
   build.states.set(listed.map, read);
@@ -239,6 +292,7 @@ function readCells(build: Build, resources: PDFDict): MapCells {
   const cells: MapCells = { fixed: [], bound: [] };
   for (const [name, cell] of listed.entries) {
     if (!isTilingCell(cell) || seen.has(cell)) continue;
+    if (!isKeptTilingCell(build.context, { cell, entry: listed.map.get(name) })) refuseGraph();
     seen.add(cell);
     if (readStream(build, cell).scan.namesResource) cells.bound.push([name, cell]);
     else cells.fixed.push(readNode(build, { kind: 'cell', stream: cell, resources: undefined, selector: { resources, name } }));
@@ -252,7 +306,7 @@ function readFonts(build: Build, resources: PDFDict): PDFDict[] {
   if (listed === undefined) return [];
   const known = build.fontMaps.get(listed.map);
   if (known !== undefined) return known;
-  const fonts = listed.entries.flatMap(([, font]) => (font instanceof PDFDict && lookupDict(build.context, font.get(NAMES.CharProcs)) !== undefined ? [font] : []));
+  const fonts = listed.entries.flatMap(([, font]) => (font instanceof PDFDict ? [font] : []));
   build.fontMaps.set(listed.map, fonts);
   return fonts;
 }
@@ -300,21 +354,80 @@ function bindCells(build: Build, cells: MapCells, resources: PDFDict): (readonly
   }))];
 }
 
+function isForm(build: Build, value: PDFObject | undefined): value is PDFRawStream {
+  return value instanceof PDFRawStream && build.context.lookup(value.dict.get(NAMES.Subtype)) === NAMES.Form;
+}
+
+function readForm(build: Build, value: PDFObject | undefined): PDFRawStream | undefined {
+  return isForm(build, value) ? value : undefined;
+}
+
+// Each Do or gs matched to a name: an edge to the stream of that name,
+// run with its own resources or the caller's, as many times as named.
+function addNamedEdges(build: Build, node: GraphNode, at: { readonly kind: 'form' | 'mask_group'; readonly resources: PDFDict }): void {
+  const named = at.kind === 'form' ? node.scan.namedDraws : node.scan.namedStates;
+  if (named.size === 0) return;
+  const listed = readListing(build, at.resources, at.kind === 'form' ? NAMES.XObject : NAMES.ExtGState);
+  addEdges(build, named.size);
+  for (const [name, times] of named) {
+    const value = listed?.byName.get(name);
+    const stream = at.kind === 'form' ? readForm(build, value) : readMaskGroup(build, value);
+    if (stream === undefined) continue;
+    const target = readNode(build, { kind: at.kind, stream, resources: ownResources(build, stream.dict) ?? at.resources });
+    node.groups.push({ mode: 'each', times, lists: [[target]] });
+  }
+}
+
+function addFonts(build: Build, node: GraphNode, at: { readonly resources: PDFDict; readonly states: StateMap }): void {
+  const fonts = [...readFonts(build, at.resources), ...at.states.fonts];
+  addEdges(build, fonts.length);
+  for (const font of fonts) {
+    node.fonts.push(font);
+    build.allFonts.add(font);
+    if (lookupDict(build.context, font.get(NAMES.CharProcs)) !== undefined) addFont(build, font, at.resources);
+  }
+  if (build.allFonts.size > MAX_GRAPH_FONTS) refuseGraph();
+}
+
 // A node's edges, from what its content asks and its resources name.
 function expandNode(build: Build, node: GraphNode): void {
   const { resources, scan } = node;
   if (resources === undefined) return;
   if (scan.draws > 0) node.groups.push({ mode: 'any', times: scan.draws, lists: bindStreams(build, readForms(build, resources), { kind: 'form', resources }) });
+  addNamedEdges(build, node, { kind: 'form', resources });
   const states = readStates(build, resources);
   if (scan.states > 0) node.groups.push({ mode: 'any', times: scan.states, lists: bindStreams(build, states.groups, { kind: 'mask_group', resources }) });
+  addNamedEdges(build, node, { kind: 'mask_group', resources });
   if (scan.selectsPattern) node.groups.push({ mode: 'each', times: 1, lists: bindCells(build, readCells(build, resources), resources) });
-  const fonts = [...readFonts(build, resources), ...states.fonts];
-  addEdges(build, fonts.length);
-  for (const font of fonts) addFont(build, font, resources);
+  addFonts(build, node, { resources, states });
 }
 
 function expandPending(build: Build): void {
   for (let node = build.pending.pop(); node !== undefined; node = build.pending.pop()) expandNode(build, node);
+}
+
+function pushUnseen(walk: { readonly seen: Set<GraphNode>; readonly stack: GraphNode[] }, nodes: Iterable<GraphNode>): void {
+  for (const node of nodes) {
+    if (walk.seen.has(node)) continue;
+    walk.seen.add(node);
+    walk.stack.push(node);
+  }
+}
+
+// The distinct fonts one page may set, through everything it may run,
+// glyph procedures of its Type 3 fonts included (verify-29, V29-2). Each
+// node's edges are counted against the entry cap, which bounds this walk.
+function checkPageFonts(build: Build, page: GraphNode): void {
+  const walk = { seen: new Set([page]), stack: [page] };
+  const fonts = new Set<PDFDict>();
+  for (let node = walk.stack.pop(); node !== undefined; node = walk.stack.pop()) {
+    for (const font of node.fonts) {
+      fonts.add(font);
+      for (const glyphs of build.graph.fonts.get(font)?.glyphs.values() ?? []) pushUnseen(walk, glyphs);
+    }
+    if (fonts.size > MAX_PAGE_FONTS) refuseGraph();
+    for (const group of node.groups) pushUnseen(walk, group.lists.flat());
+  }
 }
 
 export type PageRoot = { readonly content: Uint8Array; readonly resources: PDFDict | undefined };
@@ -355,7 +468,7 @@ export function listPageRoots(document: PDFDocument): PageRoot[] {
 export function buildExecutionGraph(context: PDFContext, roots: readonly PageRoot[]): ExecutionGraph {
   const build: Build = {
     context, merger: createResourceMerger(context), graph: { pages: [], cells: [], fonts: new Map() }, ids: new WeakMap(), nodes: new Map(), decoded: new Map(),
-    forms: new Map(), states: new Map(), patterns: new Map(), fontMaps: new Map(), pending: [], count: 0, edges: 0, nextID: 0,
+    forms: new Map(), states: new Map(), patterns: new Map(), fontMaps: new Map(), listed: new Map(), allFonts: new Set(), pending: [], count: 0, edges: 0, nextID: 0,
   };
   for (const root of roots) {
     const scan = scanContent(root.content);
@@ -363,6 +476,7 @@ export function buildExecutionGraph(context: PDFContext, roots: readonly PageRoo
     build.graph.pages.push(createNode(build, { kind: 'page', content: root.content, scan, resources: scan.namesResource ? root.resources : undefined, selector: null }));
   }
   expandPending(build);
+  for (const page of build.graph.pages) checkPageFonts(build, page);
   return build.graph;
 }
 
@@ -370,5 +484,5 @@ export function buildExecutionGraph(context: PDFContext, roots: readonly PageRoo
 // (the probe's cell pages): its edges are the cells, not what its
 // content names.
 export function addCellPage(graph: ExecutionGraph, at: { readonly content: Uint8Array; readonly cells: readonly GraphNode[] }): void {
-  graph.pages.push({ kind: 'page', content: at.content, scan: scanContent(at.content), resources: undefined, groups: [{ mode: 'each', times: 1, lists: [at.cells] }], selector: null });
+  graph.pages.push({ kind: 'page', content: at.content, scan: scanContent(at.content), resources: undefined, groups: [{ mode: 'each', times: 1, lists: [at.cells] }], fonts: [], selector: null });
 }

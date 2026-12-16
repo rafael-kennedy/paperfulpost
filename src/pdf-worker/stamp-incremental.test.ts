@@ -112,12 +112,14 @@ const TILING_CELL = (cell: string) => ({ dictionary: '/Type /Pattern /PatternTyp
 // pops past it. pdf.js builds the glyph with the page it loads first.
 const TYPE3_WITHOUT_RESOURCES = TYPE3_FONT.replace('/Resources << >> ', '');
 // cell: a tiling cell (object 11) both pages draw, with resources of its
-// own, so pdf.js builds it with a merged set.
-function sharedType3PDF(glyph: string, forms: readonly string[], cell?: string): Uint8Array {
+// own, so pdf.js builds it with a merged set. setBy: whether the pages
+// set the font by Tf or by a graphics state's /Font.
+function sharedType3PDF(glyph: string, forms: readonly string[], cell?: string, setBy: 'tf' | 'state' = 'tf'): Uint8Array {
   const hatch = cell === undefined ? '' : '/Pattern cs /P1 scn 0 0 10 10 re f ';
-  const text = { dictionary: '', data: latin1Bytes(SQUARE, `${hatch}BT /F1 12 Tf 10 10 Td (a) Tj ET`) };
+  const text = { dictionary: '', data: latin1Bytes(SQUARE, `${hatch}BT ${setBy === 'tf' ? '/F1 12 Tf' : '/GS1 gs'} 10 10 Td (a) Tj ET`) };
   const patterns = cell === undefined ? '' : ' /Pattern << /P1 11 0 R >>';
-  const page = (form: number, contents: number) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /X0 ${String(form)} 0 R >>${patterns} >> /Contents ${String(contents)} 0 R >>`;
+  const fonts = setBy === 'tf' ? '/Font << /F1 5 0 R >>' : '/ExtGState << /GS1 << /Font [5 0 R 12] >> >>';
+  const page = (form: number, contents: number) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << ${fonts} /XObject << /X0 ${String(form)} 0 R >>${patterns} >> /Contents ${String(contents)} 0 R >>`;
   const cells = cell === undefined ? [] : [{ dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << /ProcSet [/PDF] >>', data: encodeLatin1(cell) }];
   return makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>', page(7, 4), text, TYPE3_WITHOUT_RESOURCES,
     { dictionary: '', data: encodeLatin1(glyph) }, ...forms.map((form) => ({ dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1(form) })), page(8, 10), text, ...cells]);
@@ -229,6 +231,10 @@ const ROUTED_PROBES: Readonly<Record<string, Uint8Array>> = {
     TYPE3_FONT.replace('/Resources << >> /CharProcs << /a 6 0 R >>', '/Resources << /ColorSpace << /CSP /Pattern >> /Pattern << /P1 7 0 R >> >> /CharProcs << /a 6 0 R >>'),
     { dictionary: '', data: encodeLatin1('1000 0 d0 /CSP cs /P1 scn 0 0 1 1 re f') }, BARE_ID_CELL]),
   cellInMergedCellResources: NESTED_CELL_PDF,
+  // verify-29, V29-4 (a): the font of V27-2 set by a graphics state's
+  // /Font on both pages, not by Tf: a viewer that opens page 2 first
+  // builds its glyph with the popping /X0.
+  type3SharedByStateFont: sharedType3PDF('1000 0 d0 /X0 Do', ['0 0 1 1 re f', 'Q Q Q Q 0 0 1 1 re W n'], undefined, 'state'),
 };
 // Where the stamp is drawn on a letter page with a free bottom right.
 const STAMP_BOX = { x: 462, y: 0, width: 150, height: 80 };
@@ -326,13 +332,53 @@ describe('the incremental stamp', () => {
   // every page's resources, so it is selected once, not once a page: a
   // 30-page file whose pages each fill with one 40 KiB pattern was
   // refused when every use went on one probe page.
-  it('keeps incremental 30 pages that each fill with one shared 40 KiB tiling pattern', async () => {
+  // verify-29, V29-4 (b): thirty distinct 40 KiB cells, 1.2 MiB in all,
+  // are more than one cell page holds, so the probe packs them on pages
+  // under its 1 MiB page cap.
+  it('keeps incremental 30 pages that each fill with one 40 KiB tiling pattern, shared or each its own', async () => {
     const kids = Array.from({ length: 30 }, (_, index) => `${String(5 + 2 * index)} 0 R`).join(' ');
-    const cell = { dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >> /Filter /FlateDecode', data: deflate('1 2 m 3 4 l S\n'.repeat(Math.floor(40 * 1024 / 14))) };
-    const pages = Array.from({ length: 30 }, (_, index) => [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Pattern << /P1 3 0 R >> >> /Contents ${String(6 + 2 * index)} 0 R >>`,
-      { dictionary: '', data: latin1Bytes(SQUARE, 'q /Pattern cs /P1 scn 0 0 612 100 re f Q') }] as const).flat();
-    const answer = await survey(makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count 30 >>`, cell, '<< >>', ...pages]));
-    expect(answer.verdict).toBe('incremental');
+    const cell = (index: number) => ({
+      dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >> /Filter /FlateDecode',
+      data: deflate(`${String(index)} 0 m\n${'1 2 m 3 4 l S\n'.repeat(Math.floor(40 * 1024 / 14))}`),
+    });
+    const fills = (shared: boolean) => {
+      const pages = Array.from({ length: 30 }, (_, index) => [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Pattern << /P1 ${shared ? '3' : String(65 + index)} 0 R >> >> /Contents ${String(6 + 2 * index)} 0 R >>`,
+        { dictionary: '', data: latin1Bytes(SQUARE, 'q /Pattern cs /P1 scn 0 0 612 100 re f Q') }] as const).flat();
+      return makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count 30 >>`, cell(0), '<< >>', ...pages, ...(shared ? [] : Array.from({ length: 30 }, (_, index) => cell(index + 1)))]);
+    };
+    const answers = await Promise.all([true, false].map(async (shared) => survey(fills(shared))));
+    expect(answers.map((answer) => answer.verdict)).toEqual(['incremental', 'incremental']);
+  });
+
+  // verify-29, V29-3: LibreOffice writes one resources dict for every
+  // page and form, and wraps each semi-transparent image in a
+  // transparency group form whose content draws the image by name. Each
+  // Do names an image, so no form runs another: two such forms are no
+  // cycle (before: too_complex at upload, and refused on the rewrite).
+  // The same holds for two soft masks whose groups each set a plain
+  // graphics state by name.
+  it('stamps a LibreOffice letter whose pages share one resources dict with two transparency groups that each draw an image', async () => {
+    const group = (image: string) => ({ dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources 3 0 R /Group << /S /Transparency /CS /DeviceRGB /K true >>', data: encodeLatin1(`/Figure << /MCID 0 >> BDC q 85 0 0 56 56 728 cm /${image} Do Q EMC`) });
+    const content = (page: number) => ({ dictionary: '', data: latin1Bytes(SQUARE, `q /EGS${String(page)} gs /Tr${String(page)} Do Q BT /F1 12 Tf 72 700 Td (Synthetic letter) Tj ET`) });
+    const page = (contents: number) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources 3 0 R /Contents ${String(contents)} 0 R >>`;
+    const bytes = makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>',
+      '<< /Font << /F1 8 0 R >> /XObject << /Im1 9 0 R /Tr1 10 0 R /Tr2 11 0 R >> /ExtGState << /EGS1 12 0 R /EGS2 12 0 R >> >>',
+      page(5), content(1), page(7), content(2), HELVETICA,
+      { dictionary: '/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8', data: Uint8Array.of(0) },
+      group('Im1'), group('Im#31'), '<< /CA 0.3 /ca 0.3 >>']);
+    const mask = (group: number) => `<< /SMask << /S /Luminosity /G ${String(group)} 0 R >> >>`;
+    const maskGroup = { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceGray >>', data: encodeLatin1('q /EGS0 gs 1 g 0 0 612 792 re f Q') };
+    const masked = makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>',
+      '<< /XObject << /Im1 8 0 R >> /ExtGState << /EGS0 9 0 R /EGS1 10 0 R /EGS2 11 0 R >> >>',
+      page(5), { dictionary: '', data: latin1Bytes(SQUARE, 'q /EGS1 gs /Im1 Do Q') }, page(7), { dictionary: '', data: latin1Bytes(SQUARE, 'q /EGS2 gs /Im1 Do Q') },
+      { dictionary: '/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8', data: Uint8Array.of(0) },
+      '<< /CA 0.5 /ca 0.5 >>', mask(12), mask(13), maskGroup, maskGroup]);
+    const results = await Promise.all([bytes, masked].map(async (file) => {
+      const stamped = await stampAppended(file, { codes: codes(3) });
+      const drawn = await Promise.all([2, 3].map(async (number) => (await countDarkPixels(stamped, number, STAMP_BOX)) > 300));
+      return { drawn, pushes: (await client.resolvePDFFields(file, { requested: [], param: 'file' })).pushes };
+    }));
+    expect(results).toEqual([{ drawn: [true, true], pushes: [0, 0] }, { drawn: [true, true], pushes: [0, 0] }]);
   });
 
   // verify-25, V25-7: the tail restores every state it pushed, so the

@@ -68,9 +68,10 @@ function nestedCells(depth: number, innermost = '0 0 1 1 re f'): Uint8Array {
 }
 
 // verify-27, V27-3 (b): a 70 KiB cell named by a small form drawn draws
-// times: pdf.js builds the cell in each draw.
-function cellInForm(draws: number): Uint8Array {
-  return pagesPDF([{ dictionary: '', data: encodeLatin1('/F Do\n'.repeat(draws)) }], '<< /XObject << /F 6 0 R >> >>', [
+// times: pdf.js builds the cell in each draw. name: how the content
+// spells /F (verify-29, V29-3: #46 is F, as pdf.js decodes it).
+function cellInForm(draws: number, name = '/F'): Uint8Array {
+  return pagesPDF([{ dictionary: '', data: encodeLatin1(`${name} Do\n`.repeat(draws)) }], '<< /XObject << /F 6 0 R >> >>', [
     { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /Pattern << /C 7 0 R >> >>', data: encodeLatin1('/Pattern cs /C scn 0 0 1 1 re f') },
     { dictionary: `${TILING} /Resources << >> /Filter /FlateDecode`, data: paths(70 * 1024) },
   ]);
@@ -97,6 +98,25 @@ function sharedResourceMap(): Uint8Array {
     ...Array.from({ length: 1000 }, () => ({ dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject 6 0 R >>', data: encodeLatin1('0 0 1 1 re f') }))]);
 }
 
+// verify-29, V29-1: a cell of path operators that pdf.js builds and then
+// rejects (dictionary: what its own lacks or gets wrong), selected
+// selections times on one page. pdf.js keeps no cell it rejects, so it
+// builds it again at every scn.
+function rejectedCell(at: { readonly kiB: number; readonly selections: number; readonly dictionary: string }): Uint8Array {
+  return pagesPDF([{ dictionary: '', data: encodeLatin1(`/Pattern cs ${'/P scn 0 0 1 1 re f '.repeat(at.selections)}`) }], '<< /Pattern << /P 6 0 R >> >>', [
+    { dictionary: `/Type /Pattern /PatternType 1 ${at.dictionary} /Resources << >> /Filter /FlateDecode`, data: paths(at.kiB * 1024) }]);
+}
+const CELL_PARTS = { box: '/BBox [0 0 10 10]', steps: '/XStep 10 /YStep 10', types: '/PaintType 1 /TilingType 1' } as const;
+
+// verify-29, V29-2: one page setting each of count Type 1 fonts, which
+// pdf.js translates and keeps for the document, about 20 KB of heap each.
+function manyFonts(count: number): Uint8Array {
+  const names = Array.from({ length: count }, (_, index) => `/F${String(index)} ${String(6 + index)} 0 R`).join(' ');
+  const shows = Array.from({ length: count }, (_, index) => `/F${String(index)} 1 Tf (a) Tj`).join('\n');
+  return pagesPDF([{ dictionary: '/Filter /FlateDecode', data: deflate(`BT 10 10 Td\n${shows}\nET`) }], `<< /Font << ${names} >> >>`,
+    Array.from({ length: count }, (_, index) => `<< /Type /Font /Subtype /Type1 /BaseFont /Synthetic${String(index)} >>`));
+}
+
 const REPOSITORY = path.resolve(import.meta.dirname, '../..');
 // Surveys each file named, through the pdf Worker's app, and prints its
 // verdict and CPU time, then the process's peak resident size.
@@ -108,9 +128,12 @@ const app = createPDFApp();
 const client = createPDFWorkerClient(async (request) => app.fetch(request));
 for (const file of process.argv.slice(1)) {
   const started = process.cpuUsage();
-  const answer = await client.surveyPDF(new Blob([readFileSync(file)]).stream(), 'file');
+  const verdict = await client.surveyPDF(new Blob([readFileSync(file)]).stream(), 'file').then(
+    (answer) => (answer.verdict === 'rewrite' ? answer.reason : answer.verdict),
+    (error) => error.code ?? 'failed',
+  );
   const used = process.cpuUsage(started);
-  console.log(JSON.stringify({ verdict: answer.verdict === 'rewrite' ? answer.reason : answer.verdict, seconds: (used.user + used.system) / 1e6 }));
+  console.log(JSON.stringify({ verdict, seconds: (used.user + used.system) / 1e6 }));
 }
 console.log(JSON.stringify({ peakMB: process.resourceUsage().maxRSS / 1024 }));
 `;
@@ -120,6 +143,25 @@ type ChildLine = { readonly verdict?: string; readonly seconds?: number; readonl
 function readChildLine(line: string): ChildLine {
   const parsed: unknown = JSON.parse(line);
   return typeof parsed === 'object' && parsed !== null ? parsed : {};
+}
+
+// Surveys each probe in a Node process held to the pdf Worker's 128 MB
+// of heap: a line for each probe, then the process's peak.
+function surveyInChild(probes: readonly Uint8Array[]): { readonly status: number | null; readonly stderr: string; readonly lines: ChildLine[] } {
+  const folder = mkdtempSync(path.join(tmpdir(), 'pfp-probe-cost-'));
+  try {
+    const files = probes.map((bytes, index) => {
+      const file = path.join(folder, `${String(index)}.pdf`);
+      writeFileSync(file, bytes);
+      return file;
+    });
+    const run = spawnSync(process.execPath, [
+      '--max-old-space-size=128', '--experimental-strip-types', '--no-warnings', '--import', './scripts/register-alias.mjs', '--input-type=module', '-e', SURVEY_FILES, ...files,
+    ], { cwd: REPOSITORY, encoding: 'utf8', timeout: 120_000 });
+    return { status: run.status, stderr: run.stderr, lines: run.stdout.trim().split('\n').filter((line) => line !== '').map((line) => readChildLine(line)) };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 function readCPUSeconds(since: NodeJS.CpuUsage): number {
@@ -154,33 +196,88 @@ describe('the stamp probe', () => {
     const probes = [cell, pathPages(6), pathPages(16), mesh, glyphs(900, 280), glyphs(1500, 10), softMaskRepeated(false), softMaskRepeated(true), sharedResourceMap(), nestedCells(4, PATH_LINE.repeat(2000)), nestedCells(9), nestedCells(10), cellInForm(300)];
     // The shared map is 320 KB; the rest are under 160 KiB.
     expect(Math.max(...probes.map((bytes) => bytes.length))).toBeLessThan(400 * 1024);
-    const folder = mkdtempSync(path.join(tmpdir(), 'pfp-probe-cost-'));
-    try {
-      const files = probes.map((bytes, index) => {
-        const file = path.join(folder, `${String(index)}.pdf`);
-        writeFileSync(file, bytes);
-        return file;
+    const run = surveyInChild(probes);
+    // Before: out of memory at the first probe.
+    expect(run.status, run.stderr.slice(-400)).toBe(0);
+    const { lines } = run;
+    expect(lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'incremental', 'too_complex', 'incremental', 'incremental', 'too_complex', 'too_complex', 'too_complex', 'incremental', 'incremental', 'too_complex', 'too_complex', 'too_complex']);
+    // Before: 2.3, 3.4, 9.0 and 2.9 s.
+    expect(lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 8)).toEqual(probes.map(() => true));
+    // The soft mask groups and the shared map (before: out of heap; with
+    // more heap 4.1 s, 3.5 s and 15 s); the four cells deep, each list
+    // walked once (with a walk per naming, 6 million operators);
+    // before: 24 s and 233 s for the deeper nests, 9.8 s and 3 GB for
+    // the form.
+    expect(lines.slice(-8, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.slice(-7).map(() => true));
+    // Before: past 3 GB with the mesh.
+    expect(lines.at(-1)?.peakMB).toBeLessThan(512);
+  });
+
+  // verify-29: a 900 KiB cell pdf.js rebuilt at each of 1,000 scn (V29-1;
+  // before: 175 s), 10,000 fonts pdf.js keeps, 1.1 MB or 190 KB with
+  // object streams (V29-2; before: out of heap), and a form drawn by a
+  // #xx-escaped name 300 times that selects a 70 KiB cell each time
+  // (V29-3: the escape decoded as pdf.js does, or the draws go
+  // uncharged).
+  it('surveys a rejected cell selected 1,000 times, 10,000 fonts and a form drawn by an escaped name within 128 MB of heap and 2 s', async () => {
+    const fonts = manyFonts(10_000);
+    const packed = await (await PDFDocument.load(fonts)).save({ useObjectStreams: true });
+    const probes = [rejectedCell({ kiB: 900, selections: 1000, dictionary: `${CELL_PARTS.box} ${CELL_PARTS.types}` }), fonts, packed, cellInForm(300, '/#46')];
+    // 22 KB, 1.1 MB, 188 KB and 4 KB.
+    expect(probes.map((bytes) => bytes.length < 1200 * 1024)).toEqual([true, true, true, true]);
+    expect(packed.length).toBeLessThan(256 * 1024);
+    const run = surveyInChild(probes);
+    expect(run.status, run.stderr.slice(-400)).toBe(0);
+    expect(run.lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE', 'too_complex']);
+    expect(run.lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.map(() => true));
+  });
+
+  // verify-29, V29-1: pdf.js 6.5.438 builds a cell's list, then rejects
+  // the cell (getTilingPatternIR) without keeping it, so each scn builds
+  // it again, and then draws nothing for it. Such a cell is refused on
+  // both paths, whichever check fails.
+  it('refuses on both paths a tiling cell pdf.js would build again at every scn', async () => {
+    const dictionaries = {
+      valid: `${CELL_PARTS.box} ${CELL_PARTS.steps} ${CELL_PARTS.types}`,
+      noXStep: `${CELL_PARTS.box} /YStep 10 ${CELL_PARTS.types}`,
+      textYStep: `${CELL_PARTS.box} /XStep 10 /YStep (10) ${CELL_PARTS.types}`,
+      flatBox: `/BBox [0 0 10 0] ${CELL_PARTS.steps} ${CELL_PARTS.types}`,
+      shortBox: `/BBox [0 0 10] ${CELL_PARTS.steps} ${CELL_PARTS.types}`,
+      fractionalPaintType: `${CELL_PARTS.box} ${CELL_PARTS.steps} /PaintType 1.5 /TilingType 1`,
+      noTilingType: `${CELL_PARTS.box} ${CELL_PARTS.steps} /PaintType 1`,
+    };
+    const results = await Promise.all(Object.entries(dictionaries).map(async ([name, dictionary]) => {
+      const bytes = rejectedCell({ kiB: 1, selections: 2, dictionary });
+      const rewrite = await checkStampOrder(await PDFDocument.load(bytes), false);
+      return [name, { survey: await verdictOf(bytes), rewrite: 'reason' in rewrite ? rewrite.reason : 'accepted' }] as const;
+    }));
+    const refused = { survey: 'too_complex', rewrite: 'too_complex' };
+    expect(Object.fromEntries(results)).toEqual({
+      valid: { survey: 'incremental', rewrite: 'accepted' }, noXStep: refused, textYStep: refused, flatBox: refused, shortBox: refused, fractionalPaintType: refused, noTilingType: refused,
+    });
+  });
+
+  // verify-29, V29-2: pdf.js keeps every font it sets for the document,
+  // so the fonts a page may set are capped at 200, and those of the whole
+  // document at 1,000: six pages of 199 distinct fonts each pass the
+  // first and not the second.
+  it('refuses more distinct fonts than a page or a document may set', async () => {
+    const fontPages = (pages: number, perPage: number) => {
+      const fonts = Array.from({ length: pages * perPage }, (_, index) => `<< /Type /Font /Subtype /Type1 /BaseFont /Synthetic${String(index)} >>`);
+      const contents = Array.from({ length: pages }, () => {
+        const names = Array.from({ length: perPage }, (_, index) => `/F${String(index)} 1 Tf (a) Tj`).join(' ');
+        return { dictionary: '', data: encodeLatin1(`BT 10 10 Td ${names} ET`) };
       });
-      const run = spawnSync(process.execPath, [
-        '--max-old-space-size=128', '--experimental-strip-types', '--no-warnings', '--import', './scripts/register-alias.mjs', '--input-type=module', '-e', SURVEY_FILES, ...files,
-      ], { cwd: REPOSITORY, encoding: 'utf8', timeout: 120_000 });
-      // Before: out of memory at the first probe.
-      expect(run.status, run.stderr.slice(-400)).toBe(0);
-      const lines = run.stdout.trim().split('\n').map((line) => readChildLine(line));
-      expect(lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'incremental', 'too_complex', 'incremental', 'incremental', 'too_complex', 'too_complex', 'too_complex', 'incremental', 'incremental', 'too_complex', 'too_complex', 'too_complex']);
-      // Before: 2.3, 3.4, 9.0 and 2.9 s.
-      expect(lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 8)).toEqual(probes.map(() => true));
-      // The soft mask groups and the shared map (before: out of heap; with
-      // more heap 4.1 s, 3.5 s and 15 s); the four cells deep, each list
-      // walked once (with a walk per naming, 6 million operators);
-      // before: 24 s and 233 s for the deeper nests, 9.8 s and 3 GB for
-      // the form.
-      expect(lines.slice(-8, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.slice(-7).map(() => true));
-      // Before: past 3 GB with the mesh.
-      expect(lines.at(-1)?.peakMB).toBeLessThan(512);
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
+      const firstFont = 4 + 2 * pages;
+      const kids = contents.map((_, index) => `${String(4 + 2 * index)} 0 R`).join(' ');
+      return makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count ${String(pages)} >>`, '<< >>',
+        ...contents.flatMap((content, page) => {
+          const map = Array.from({ length: perPage }, (_, index) => `/F${String(index)} ${String(firstFont + page * perPage + index)} 0 R`).join(' ');
+          return [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << ${map} >> >> /Contents ${String(5 + 2 * page)} 0 R >>`, content];
+        }), ...fonts]);
+    };
+    const verdicts = await Promise.all([fontPages(1, 200), fontPages(1, 201), fontPages(5, 199), fontPages(6, 199)].map(async (bytes) => verdictOf(bytes).catch((error: unknown) => (error as { code?: string }).code)));
+    expect(verdicts).toEqual(['incremental', 'ERR_PDF_UNPROCESSABLE', 'incremental', 'ERR_PDF_UNPROCESSABLE']);
   });
 
   // The operators pdf.js would read are counted before it reads them;
