@@ -1,0 +1,236 @@
+# Verification 30: Plan 0002 paperfulpost exec A (verify-29 fixes, name-matched edges, font caps)
+
+| Field | Value |
+|---|---|
+| Plan | `docs/plans/0002-paperfulpost-exec-a/plan.md`, section "Revision: streaming upload and incremental stamping", Security analysis item 4 ("The execution graph", "Cost", "Accepted residual risk"), Execution "Verify-29 fixes" |
+| Commits | `bf3653f`, `8a6eef2` on `claude/streaming-pdf`, PR 9 |
+| Verifier | Claude Code subagent, Claude Opus 5.5 (did not write these commits) |
+| Date | 2026-12-16 |
+| Verdict | FAIL (0 blockers, 2 majors, 0 minors) |
+
+Scope, as briefed: check that each V29-1 to V29-5 fix closes its finding
+and goes red when reverted; try to make the name-matched `Do` and `gs`
+edges disagree with pdf.js 6.5.438; compare `is-kept-tiling-cell.ts` with
+`getTilingPatternIR` and `handleColorN`; check the font caps against
+realistic heavy files and look for font costs the caps do not bound;
+confirm the real-shaped files and the dense 30-page timing.
+
+## Runs
+
+On `8a6eef2`, tree clean:
+
+| Command | Result |
+|---|---|
+| `pnpm typecheck` | exit 0 |
+| `pnpm lint` | exit 0 |
+| `pnpm test` | exit 0, 48 files, 366 tests, 54.4 s |
+| `pnpm test:concurrency` | exit 0, 5 files, 5 tests |
+| `pnpm test:e2e --trace off` (headless shell 1243) | exit 0, 6 of 6 `@critical` |
+
+Probes ran in throwaway worktrees of `8a6eef2`, `c8e8c5e` and `main`
+under `/tmp/v32` (generators and harnesses in `/tmp/v32/scripts`, files
+in `/tmp/v32/gen` and `/tmp/v32/lo`), all removed after; `git status` was
+clean before this file was written. No wrangler, workerd,
+webhook-receiver, vite, LibreOffice or Chromium process was left
+running. Cost runs use verify-29's `survey.mjs` and `inspect.mjs` in a
+child Node process held to `--max-old-space-size=128`; stamps are dark
+pixels in the 150 x 80 pt bottom-right corner in pdf.js on
+`@napi-rs/canvas`, PDFium (`pypdfium2`) and poppler 24.02.
+
+## Fix verification
+
+All of `bf3653f`'s source changes reverted (tests kept): 4 of 34 tests in
+`check-stamp-order.test.ts`, `stamp-incremental.test.ts` and
+`stamp-pdf.test.ts` go red (the LibreOffice shape, the heap alarm, the
+rejected cells, the font caps). Single mutations, each restored:
+
+| Finding | Mutation | Result |
+|---|---|---|
+| V29-1 | `isKeptTilingCell` check removed (`build-execution-graph.ts:295`) | red, 2 tests (heap alarm after 64 s, rejected cells) |
+| V29-2 | Page font cap removed (`:428`) | red, font cap test |
+| V29-2 | Document font cap removed (`:389`) | red, font cap test |
+| V29-3 | `Do` matching off (`scan-content.ts:118`) | red, LibreOffice test |
+| V29-3 | `gs` matching off (`scan-content.ts:119`) | red, LibreOffice test |
+| V29-3 | `#xx` decoding off (`read-content-token.ts:111`) | red, heap alarm (`/#46` form) |
+| V29-4 a | Graphics state fonts left out (`build-execution-graph.ts:382`) | red, routed probe |
+| V29-4 b | Cell pages not packed (`build-stamp-probe.ts:227`) | red, 30-page cell test |
+
+Verify-29's own files (`/tmp/v31/gen`): the 900 KiB rejected cell is
+`too_complex` in 0.16 to 0.19 s at 200 and 1,000 selections; the valid
+600 KiB control stays incremental; 5,000 to 20,000 Type 1 fonts are
+refused in 0.65 to 1.6 s within 128 MB. V29-5's text changes are in the
+plan and the `chargeDocument` comment. V29-1 to V29-5 are closed.
+
+## Name matching against pdf.js 6.5.438
+
+Read in `EvaluatorPreprocessor.read`, `Lexer.getName`, `Parser.getObj`,
+`makeDict` and `paintXObject`: a `Do` or `gs` with at least one operand
+always uses the last, extra operands in front are shifted into
+`nonProcessedArgs`, and only an operator with too few operands takes one
+left over. A name token directly before the operator is always the last
+operand: arrays, dictionaries and inline image dictionaries that swallow
+it also swallow the operator, so they can only make the scan match more
+than pdf.js runs. Unknown commands (`{`, `foo`) and `null` keep the
+operand stack in pdf.js, but the scan treats the token before the
+operator as not a name and falls back to "any in reach". `decodeNameBytes`
+matches `getName` case by case (`#` at the end, `#` and one hex digit,
+`#` and a non-hex byte, `#4#41`, lower-case hex, `#00`). A page's
+`/Contents` parts are joined with a line feed in the graph, the probe and
+the tail alike, so a split name is read the same way everywhere.
+
+Differential fuzz (`/tmp/v32/scripts/zz/zz-fuzz.test.ts`): random content
+built from names (escaped, lower-case, broken escapes), `Do`, `gs`,
+comments, brackets, strings, `null`, glued operators and NUL, CR, FF
+separators, run through pdf.js's `getOperatorList` on a page with four
+forms; a form pdf.js begins must be a matched name or covered by an
+unmatched `Do`. 25,000 cases, 1,500 of them relying on a matched name:
+0 misses. With `#xx` decoding turned off the same harness finds 26 misses
+in 800 cases, so it can see one.
+
+Resource map keys: the survey's own parser decodes `#xx` in either case
+and keeps the last of duplicate keys, as pdf.js does, and the skeleton
+writes keys in canonical form, so the probe's key and pdf.js's key on the
+original agree. Probed with a harmless and a popping form under keys that
+collide only after lower-case decoding (`/Xo` and `/X#6f`, in both orders,
+with 2, 3 and 42 entries): the popping one, when pdf.js picks it, goes to
+the rewrite (`content_unbalanced`); otherwise the file is incremental and
+stamped in pdf.js (507 to 516), PDFium (479 to 491) and poppler (482 to
+495). No mismatch found.
+
+## Tiling cells against pdf.js 6.5.438
+
+`getTilingPatternIR` throws on a `/BBox` that `lookupNormalRect` does not
+read as four numbers or that has zero width or height, an `/XStep` or
+`/YStep` that is not a number, or a `/PaintType` or `/TilingType` that is
+not an integer; `handleTilingType` caches under the pattern dict's
+`objId`, and `handleColorN` looks up only when the map entry is a
+reference. `isKeptTilingCell` checks the same, and additionally refuses
+non-finite numbers (pdf.js accepts `Infinity`), which only refuses more.
+Number parsing differences between pdf-lib and pdf.js (`.`, `--5`, `5-`)
+make pdf-lib read a non-number, so they also only refuse more. No cell
+pdf.js rejects is accepted.
+
+## Findings
+
+### V30-1: Font dictionaries under the caps can still cost pdf.js unbounded heap: an 88 KB upload runs the survey and `/inspect` out of 128 MB
+
+- Severity: major (a regression against `main`; also at `c8e8c5e`, so it
+  predates `bf3653f`: the caps of V29-2 count fonts but not what each
+  costs)
+- Finding: pdf.js translates every font the probe sets and keeps it for
+  the document. `extractDataStructures` builds a `Map` from the font's
+  `/Encoding /Differences`, `_simpleFontToUnicode` walks it and keeps a
+  ToUnicode map, and `extractWidths` builds an array from `/Widths`, each
+  once per font dictionary. The probe keeps `/Encoding` and `/Widths`
+  (`build-stamp-probe.ts:119`, only `/FontDescriptor`, `/ToUnicode` and
+  `/CIDToGIDMap` are dropped), and nothing charges their length per font
+  (`build-execution-graph.ts:381`, `addFonts` counts fonts only). One
+  `/Differences` or `/Widths` array, stored once and named by reference
+  from many fonts, is read again by each. The analysis copy's entry cap
+  bounds the array once, not once per font that names it; a single large
+  array alone (250,000 names, 10 M widths) is already refused.
+- Evidence (one page, F Type 1 fonts sharing one `/Encoding` object with
+  N `/Differences` names, each set by `Tf`; `/tmp/v32/scripts/genE.py`,
+  `genWid.py`):
+
+  | Upload | Branch, 128 MB | Branch, larger heap | `main` `/inspect` |
+  |---|---|---|---|
+  | N 250,000, F 1, 751 KB | incremental, 0.87 s | | |
+  | N 20,000, F 50 | incremental, 1.0 s | | |
+  | N 250,000, F 10, 752 KB | **out of heap** after 1.3 s (survey) | | |
+  | N 50,000, F 50, 157 KB | **out of heap** (survey and `/inspect`) | 1.3 to 1.6 s, 507 to 898 MB peak | ok, 0.14 s |
+  | N 20,000, F 199, **88 KB** | **out of heap** (survey and `/inspect`) | 2.6 to 3.0 s, 507 to 695 MB peak | ok, 0.14 s |
+  | `/Widths` of 100,000, F 199, 433 KB | **out of heap** | | ok, 0.31 s |
+
+  The survey's out of heap refuses nothing cleanly: the Worker dies, on
+  both paths, for a file `main` reads in 0.14 s.
+- Fix: charge each distinct font the probe may load by the resolved
+  lengths of its `/Encoding /Differences`, `/Widths`, `/W` and `/W2`
+  (counted per font, even when the array is shared) against a document
+  budget, for example the 262,144 entry cap, and refuse past it as
+  `too_complex`; or have the probe drop `/Widths`, `/W`, `/W2` (they move
+  no graphics state) and give fonts other than Type 3 a named encoding,
+  charging `/Differences` only for Type 3 fonts, whose glyph choice it
+  sets. Add the 88 KB file to the heap alarm in
+  `check-stamp-order.test.ts`.
+
+### V30-2: A Type 3 glyph that draws an image fails the probe: Chrome's "Save as PDF" of a letter with an emoji is refused at upload
+
+- Severity: major (realistic file wrongly refused; a regression against
+  `main`, also at `c8e8c5e`, so it predates `bf3653f`)
+- Finding: the probe opens pdf.js with `maxImageSize: 0`
+  (`check-stamp-order.ts:341`). For an image larger than that,
+  `buildPaintImageXObject` warns and skips it only when errors are
+  ignored; otherwise it throws "Image exceeded maximum allowed size and
+  was removed." Type 3 glyphs are built by an evaluator cloned with
+  `ignoreErrors: false` (`loadType3Data`), so the throw empties the whole
+  glyph, its sentinel is missing, and the page fails as
+  `content_unbalanced` on both paths. In a viewer the glyph draws its
+  image. Chrome (Skia) and LibreOffice write colour emoji as Type 3 fonts
+  whose glyph procedures draw an image XObject from the font's own
+  `/Resources` (`/Xg17D Do`), so any such letter is refused. The same
+  glyph drawing a form instead of an image is accepted.
+- Evidence (`/tmp/v32/lo`, `/tmp/v32/gen`):
+
+  | File | Survey | Rewrite | `main` `/inspect` |
+  |---|---|---|---|
+  | `chrome-emoji.pdf`: Chrome headless "Save as PDF" of a two-sentence letter with two emoji | `content_unbalanced` | **refused** `ERR_PDF_UNPROCESSABLE` | ok |
+  | `emoji.pdf`: the same letter from LibreOffice Writer | `active_content` | **refused** | ok |
+  | `t3-img.pdf`: one Type 3 glyph `q ... cm /I Do Q`, 1 x 1 gray image | `content_unbalanced` | **refused** | |
+  | `t3-rgbimg.pdf`: the same with a 2 x 2 RGB image | `content_unbalanced` | **refused** | |
+  | `t3-form.pdf`: the same glyph drawing a form | incremental | accepted, pushes `[0]` | |
+
+- Fix: let images through the glyph evaluator without throwing: in the
+  probe, rewrite every image XObject as a 1 x 1 `/DeviceGray` 8-bit image
+  with one byte of data and open pdf.js with `maxImageSize: 1` (an image
+  moves no graphics state, and its data is already emptied), or replace
+  image XObjects with an empty form of the same name. Add
+  `chrome-emoji.pdf`'s shape (Type 3 font with own `/Resources`, glyph
+  drawing an image) to `stamp-incremental.test.ts` as incremental and
+  stamped, and as accepted on the rewrite.
+
+## Other checks (no finding)
+
+- Font caps on a realistic heavy file: a 28-page LibreOffice Writer
+  document in 30 font families with bold and italic, Latin, Chinese and
+  Japanese text (75 fonts, all in the one shared resources dict, so every
+  page reaches all 75) is accepted on the rewrite and stamped on all 28
+  pages (482 to 807). A 30-page file would need over 33 fonts a page on
+  average to reach the document cap of 1,000; the cap is reasonable,
+  though scanned files run through OCR that synthesizes fonts per page
+  were not measured.
+- Real-shaped files (`/tmp/v26/corpus15`): 13 of 15 incremental and
+  stamped on both paths (chrome, LibreOffice, matplotlib, reportlab,
+  `unbalanced`, both dense files); the two `spike-out-unbalanced` files
+  `content_unbalanced` and stamped through the rewrite (pushes `[0,3,0]`,
+  `[0,3]`). `/tmp/v31/lo` `header.pdf`, `offer.pdf`, `trans.pdf` go to the
+  rewrite (`/OpenAction`) and are stamped there (pushes `[0,0,0,0]`,
+  `[0]`, `[0,0]`). Dense 30-page survey, three runs each: `dense-30` 2.61
+  to 2.67 s wall, 3.42 to 3.62 s CPU; `dense-30-objstm` 2.38 to 2.41 s
+  wall, 2.86 to 2.97 s CPU. The plan's Execution note says "2.5 to 2.9 s"
+  for the survey, which matches wall time, not CPU. (A harness that
+  passes one page code more than the page count is refused by
+  `stampSkeleton` and `stampPDF` for the 30-page files; with 30 codes
+  both paths stamp all 30 pages, 539 to 613. A harness detail, not a
+  finding.)
+- `/W` and `/W2` ranges (`/W [0 2000000000 500]`, which pdf.js would loop
+  over) are refused in under 0.05 s by the analysis copy's mapped code
+  charge; a single 3 M name `/Differences` or 10 M entry `/Widths` is
+  `too_complex`.
+- Accepted residual risk: the statement now names the Type 3 first
+  loader cache, the all or nothing glyph and the self-drawing form, and
+  its acceptance is reasonable: each case refuses or draws less. V30-2 is
+  the other side of the same "a cut empties the whole glyph" rule: it is
+  safe, but it is not limited to hostile files.
+
+## Verdict
+
+FAIL: two majors, both introduced by the probe before `bf3653f` and
+absent on `main`. The verify-29 fixes close their findings and each goes
+red when reverted; name-matched `Do` and `gs` edges agree with pdf.js
+6.5.438 under review and 25,000 fuzzed streams; the kept-cell check
+matches `getTilingPatternIR`. But fonts under the new caps can still each
+carry a large shared `/Differences` or `/Widths`, so an 88 KB upload runs
+the Worker out of 128 MB on both paths (V30-1); and the probe's
+`maxImageSize: 0` empties every Type 3 glyph that draws an image, so a
+Chrome or LibreOffice letter with an emoji is refused at upload (V30-2).
