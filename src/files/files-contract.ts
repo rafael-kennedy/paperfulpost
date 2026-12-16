@@ -5,15 +5,16 @@
 // at most one request.
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Mode } from '@/accounts/accounts-shared';
-import { computeSHA256Hex, createPublicID } from '@/crypto/crypto-contract';
+import { computeSHA256Hex, createPublicID, createSignedValue, readSignedValue } from '@/crypto/crypto-contract';
 import { AppError, createAppError, createParamError } from '@/errors/app-error';
+import { z } from 'zod';
 import { isUniqueViolation, type AppTransaction } from '@/database/database-contract';
 import { safeFetch } from '@/fetch/fetch-contract';
 import { filesTable } from '@/files/files-schema';
 import { MAX_PDF_BYTES } from '@/files/files-shared';
 import type { InspectedPDF, RequestedField, ResolvedField } from '@/pdf-worker/pdf-worker-contract';
 import { readOwnHosts, type APIDeps } from '@/server/api-context';
-import type { DocumentSealingContext } from '@/vault/vault-contract';
+import type { DocumentSealingContext, SealingContext } from '@/vault/vault-contract';
 
 export type PDFSource = { readonly upload: Uint8Array } | { readonly url: string } | { readonly fileID: string };
 
@@ -142,6 +143,18 @@ export async function loadStoredPDF(deps: APIDeps, owner: { readonly accountID: 
   return collectStream(await deps.vault.openDocument(context, sealed));
 }
 
+// The stamped PDF (unit 3), sealed under the request's key, bound to kind
+// "stamped" and its object key. Returns the key; the caller stores it in
+// requests.stamped_object_key in its own transaction and removes the
+// object if that transaction fails.
+export async function sealAndStoreStampedPDF(deps: APIDeps, sealing: SealingContext, bytes: Uint8Array): Promise<string> {
+  const objectKey = `documents/${sealing.mode}/${sealing.accountID}/${sealing.subjectID}/stamped`;
+  const context: DocumentSealingContext = { ...sealing, document: { kind: 'stamped', objectID: objectKey } };
+  const sealed = await collectStream(await deps.vault.sealDocument(context, new Response(new Uint8Array(bytes)).body ?? new ReadableStream()));
+  await deps.blobs.put(objectKey, sealed, 'application/octet-stream');
+  return objectKey;
+}
+
 // The unique index on requests.file_id is the backstop for two creates
 // racing on one file.
 export function rethrowFileAlreadyUsed(error: unknown, param: string): never {
@@ -153,4 +166,34 @@ export function rethrowFileAlreadyUsed(error: unknown, param: string): never {
 // not report success while a document remains.
 export async function removeStoredObjects(deps: APIDeps, objectKeys: readonly string[]): Promise<void> {
   for (const key of objectKeys) await deps.blobs.remove(key);
+}
+
+// The signer page's download button mints a 5-minute link to the files
+// origin (plan 0006, The signer page), signed with FILES_LINK_SIGNING_KEY
+// so the files Worker needs no session. It names the request and its
+// stamped object and expires; the files Worker still re-checks that the
+// request's links are live (files_resolve_download), so a revocation also
+// ends a link minted before it.
+export const DOWNLOAD_LINK_MS = 5 * 60 * 1000;
+const downloadLinkSchema = z.object({ r: z.string().min(1).max(80), k: z.string().min(1).max(256), e: z.number().int() });
+export type DownloadLink = { readonly requestID: string; readonly objectKey: string; readonly expiresAt: number };
+
+export async function createDownloadPath(signingKey: string, link: DownloadLink): Promise<string> {
+  return `/d/${await createSignedValue(signingKey, { r: link.requestID, k: link.objectKey, e: link.expiresAt })}`;
+}
+
+// The link's request and object, or null when its signature does not
+// match, it cannot be read, or it has expired.
+export async function readDownloadPath(signingKey: string, segment: string, now: Date): Promise<DownloadLink | null> {
+  const link = await readSignedValue(signingKey, segment, (raw) => downloadLinkSchema.safeParse(raw).data ?? null);
+  if (link === null || link.e <= now.getTime()) return null;
+  return { requestID: link.r, objectKey: link.k, expiresAt: link.e };
+}
+
+// A stamped PDF opened through the vault, as a stream for the download.
+export async function openStampedPDF(deps: { readonly vault: APIDeps['vault']; readonly blobs: APIDeps['blobs'] }, context: SealingContext, objectKey: string): Promise<ReadableStream<Uint8Array>> {
+  const stored = await deps.blobs.get(objectKey);
+  if (stored === null) throw createAppError('ERR_NOT_FOUND');
+  const sealed = new Response(new Uint8Array(stored.bytes)).body ?? new ReadableStream();
+  return deps.vault.openDocument({ ...context, document: { kind: 'stamped', objectID: objectKey } }, sealed);
 }

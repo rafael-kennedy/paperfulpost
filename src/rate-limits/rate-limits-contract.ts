@@ -11,17 +11,25 @@ export type RateLimitPeriod = 10 | 60;
 export const RL_API_CONNECTION = 'RL_API_CONNECTION';
 export const RL_API_KEY = 'RL_API_KEY';
 export const RL_API_POLLING = 'RL_API_POLLING';
+// Unit 3 (R1-22): the unauthenticated signer and files routes, by
+// connection, so guessing or hammering costs the guesser. A signer page
+// visit is about six calls.
+export const RL_SIGNER_CONNECTION = 'RL_SIGNER_CONNECTION';
+export const RL_FILES_CONNECTION = 'RL_FILES_CONNECTION';
 
-export type RateLimitName = typeof RL_API_CONNECTION | typeof RL_API_KEY | typeof RL_API_POLLING;
+export type RateLimitName = typeof RL_API_CONNECTION | typeof RL_API_KEY | typeof RL_API_POLLING | typeof RL_SIGNER_CONNECTION | typeof RL_FILES_CONNECTION;
 
 export type RateLimitRule = { readonly name: RateLimitName; readonly limit: number; readonly period: RateLimitPeriod };
 
-// workers/api/wrangler.jsonc configures one binding per rule with the same
+// workers/api/wrangler.jsonc (and workers/files/ for RL_FILES_CONNECTION)
+// configures one binding per rule with the same
 // limit and period; worker-config.test.ts checks they agree.
 export const RATE_LIMIT_RULES: Readonly<Record<RateLimitName, RateLimitRule>> = {
   RL_API_CONNECTION: { name: RL_API_CONNECTION, limit: 600, period: 60 },
   RL_API_KEY: { name: RL_API_KEY, limit: 250, period: 10 },
   RL_API_POLLING: { name: RL_API_POLLING, limit: 100, period: 10 },
+  RL_SIGNER_CONNECTION: { name: RL_SIGNER_CONNECTION, limit: 120, period: 60 },
+  RL_FILES_CONNECTION: { name: RL_FILES_CONNECTION, limit: 60, period: 60 },
 };
 
 export type RateLimiter = {

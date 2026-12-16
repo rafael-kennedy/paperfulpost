@@ -31,6 +31,9 @@ export type PageLayout = {
   // carry no usable position. Logarithmic in the page's runs plus the runs
   // covered, so a page of many runs costs no more per match.
   readonly locate: (start: number, end: number) => DisplayedRect | null;
+  // The displayed box of every run with text, for unit 3's choice of a
+  // free corner for the stamp.
+  readonly textBoxes: readonly DisplayedRect[];
 };
 
 // [a b c d e f]: the run's text matrix in user space, font size included.
@@ -181,5 +184,9 @@ export function buildPageLayout(geometry: PageGeometry, runs: readonly TextRun[]
     }
     return corners.length === 0 ? null : clampRect(boundingRect(corners), size);
   };
-  return { ...size, text, locate };
+  const textBoxes = placed.flatMap((run) => {
+    const points = runCorners(run, 0, run.str.length);
+    return points === null ? [] : [boundingRect(points.map((point) => toDisplayed(frame, point)))];
+  });
+  return { ...size, text, locate, textBoxes };
 }

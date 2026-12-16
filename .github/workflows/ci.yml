@@ -56,6 +56,7 @@ jobs:
       - run: pnpm test:concurrency
       - name: Duplication report (not a gate)
         run: pnpm -s report:duplication || true
-      # Plan 0002 unit 3 adds the signer page, the @critical browser test and
-      # the test:e2e script, and with them the Playwright install and the
-      # Critical path step here.
+      - name: Playwright browser
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Critical path
+        run: pnpm test:e2e

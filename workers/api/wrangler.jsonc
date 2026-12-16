@@ -1,5 +1,7 @@
-// The public API (plan 0002, unit 2): /v1/* in unit 2; the signer page and
-// its assets arrive with unit 3. Local values only. APP_ENV is never set
+// The public API (plan 0002, unit 2): /v1/*, and from unit 3 the signer
+// page, its built assets (dist/, from vite build) and /signer/*. The
+// Worker runs first on every path so each response gets its security
+// headers and the signer page its frame-ancestors. Local values only. APP_ENV is never set
 // at top level: .dev.vars sets it locally and env.production sets it for
 // deploys. Bindings are not inherited by environments, so env.production
 // lists them in plan B's first-deploy runbook; no route or workers.dev URL
@@ -23,15 +25,27 @@
   "limits": {
     "cpu_ms": 30000
   },
+  "assets": {
+    "directory": "../../dist",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "run_worker_first": true
+  },
   "vars": {
-    "APP_ORIGIN": "http://localhost:5173",
-    "FILES_ORIGIN": "http://localhost:8787"
+    "APP_ORIGIN": "http://localhost:8787",
+    "FILES_ORIGIN": "http://localhost:8789"
   },
   "hyperdrive": [
     {
       "binding": "DB_APP",
       "id": "00000000000000000000000000000001",
       "localConnectionString": "postgres://pfp_app_login:local@localhost:5432/paperfulpost"
+    },
+    {
+      "binding": "DB_PUBLIC",
+      "id": "00000000000000000000000000000002",
+      "localConnectionString": "postgres://pfp_public_login:local@localhost:5432/paperfulpost"
     }
   ],
   "services": [
@@ -73,6 +87,14 @@
       "simple": {
         "limit": 100,
         "period": 10
+      }
+    },
+    {
+      "name": "RL_SIGNER_CONNECTION",
+      "namespace_id": "2004",
+      "simple": {
+        "limit": 120,
+        "period": 60
       }
     }
   ],

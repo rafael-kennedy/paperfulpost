@@ -17,7 +17,7 @@ import { runAccountTransaction, type APIContext } from '@/server/api-context';
 // links instead of rotating them again.
 export async function rotateSignerLinks(c: APIContext, requestID: string, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const deps = c.var.deps;
-  const issued = await issueSignerLinks(deps);
+  const issued = await issueSignerLinks(deps, requestID);
   const now = deps.clock.now();
   const sealing = await runAccountTransaction(c, async (tx) => {
     await bind(tx, requestID);

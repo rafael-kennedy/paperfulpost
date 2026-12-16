@@ -6,7 +6,9 @@
 // can no longer hide work from the content caps: pdfjs sees the tokens
 // we counted. Inline images are dropped, data and all: text extraction
 // does not use them, and their end is found by heuristics that differ
-// between readers. A run of regular bytes that pdfjs could split into an
+// between readers. In each one's place goes a fill of the unit square,
+// the area the image covers, so unit 3's content bounds still see it;
+// text extraction ignores fills. A run of regular bytes that pdfjs could split into an
 // inline image operator ("qBI") cannot be bounded, so it is refused.
 import { isRegularByte, isWhitespaceByte, readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worker/read-content-token';
 
@@ -24,6 +26,7 @@ export const MAX_STRING_BYTES = 64 * 1024;
 const MAX_STRING_TOKEN_BYTES = 4 * MAX_STRING_BYTES + 2;
 
 const SPACE = 0x20;
+const INLINE_IMAGE_AREA = new TextEncoder().encode(' 0 0 1 1 re f');
 const NUMBER_SIGN = 0x23;
 const OPEN_PARENTHESIS = 0x28;
 const CLOSE_PARENTHESIS = 0x29;
@@ -297,7 +300,10 @@ function writeToken(out: ByteWriter, content: Uint8Array, token: ContentToken): 
   switch (token.kind) {
     case 'comment': return token.end;
     case 'regular':
-      if (isText(content, token, 'BI')) return skipInlineImage(content, token.end);
+      if (isText(content, token, 'BI')) {
+        out.pushRange(INLINE_IMAGE_AREA, 0, INLINE_IMAGE_AREA.length);
+        return skipInlineImage(content, token.end);
+      }
       if (containsPair(content, token, 'BI')) unbounded();
       out.push(SPACE);
       out.pushRange(content, token.start, token.end);

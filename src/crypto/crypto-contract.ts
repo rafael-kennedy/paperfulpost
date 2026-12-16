@@ -21,13 +21,46 @@ export function generateRandomToken(byteLength = 32): string {
 }
 
 async function importHMACKey(secret: string, hash: 'SHA-256' | 'SHA-1'): Promise<CryptoKey> {
-  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash }, false, ['sign']);
+  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash }, false, ['sign', 'verify']);
+}
+
+// True when signature is computeHMAC(secret, message), compared in
+// constant time by WebCrypto.
+export async function verifyHMAC(secret: string, message: string, signature: string): Promise<boolean> {
+  let bytes: Uint8Array;
+  try {
+    bytes = decodeBase64URL(signature);
+  } catch {
+    return false;
+  }
+  return crypto.subtle.verify('HMAC', await importHMACKey(secret, 'SHA-256'), new Uint8Array(bytes), encoder.encode(message));
 }
 
 export async function computeHMAC(secret: string, message: string): Promise<string> {
   const key = await importHMACKey(secret, 'SHA-256');
   const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(message));
   return encodeBase64URL(new Uint8Array(signature));
+}
+
+// A small JSON value signed with an HMAC key: "{payload}.{signature}",
+// both base64url. Used for the signer session cookie and the 5-minute
+// download link (unit 3); neither is encrypted, so neither holds a secret.
+export async function createSignedValue(secret: string, value: unknown): Promise<string> {
+  const payload = encodeBase64URL(encoder.encode(JSON.stringify(value)));
+  return `${payload}.${await computeHMAC(secret, payload)}`;
+}
+
+// The value, checked by readShape, or null when the signature does not
+// match or the payload cannot be read.
+export async function readSignedValue<T>(secret: string, signed: string, readShape: (raw: unknown) => T | null): Promise<T | null> {
+  const [payload, signature, ...rest] = signed.split('.');
+  if (payload === undefined || signature === undefined || rest.length > 0) return null;
+  if (!(await verifyHMAC(secret, payload, signature))) return null;
+  try {
+    return readShape(JSON.parse(new TextDecoder().decode(decodeBase64URL(payload))));
+  } catch {
+    return null;
+  }
 }
 
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
@@ -50,4 +83,21 @@ export function createPublicID(prefix: string): string {
 export async function computeSHA256Hex(bytes: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
   return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const CROCKFORD_BASE32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+// A page code or return sheet reference (plan 0001, The stamped document):
+// 128 random bits as 26 Crockford base32 characters, the first holding the
+// top 3 bits. Digits and capitals only, so it fits QR alphanumeric mode
+// and can be typed or read by OCR.
+export function createPageCode(): string {
+  let value = 0n;
+  for (const byte of crypto.getRandomValues(new Uint8Array(16))) value = (value << 8n) | BigInt(byte);
+  const characters: string[] = [];
+  for (let index = 0; index < 26; index += 1) {
+    characters.unshift(CROCKFORD_BASE32[Number(value & 31n)] ?? '0');
+    value >>= 5n;
+  }
+  return characters.join('');
 }

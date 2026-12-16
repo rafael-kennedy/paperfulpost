@@ -3,22 +3,19 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 
-// Vite builds one entry, the signer page (unit 3 adds its index.html), and
-// in development proxies the API Worker routes to wrangler dev on port 8787
-// (see scripts/run-dev.mjs). The Host header is kept, so the API Worker sees
-// the origin its CSRF guard expects.
+// Vite builds one entry, the signer page (signer.html), into dist/, which
+// the API Worker serves through its assets binding on the app origin
+// (scripts/run-dev.mjs builds it before wrangler dev starts). The Vite dev
+// server on 5173 is a stand-in embedder for local testing: it serves
+// e2e/embed-example.html, which frames the signer page from 8787.
 export const viteConfig = defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: {
     port: 5173,
     strictPort: true,
-    proxy: {
-      '/v1': { target: 'http://localhost:8787', changeOrigin: false },
-      '/signer': { target: 'http://localhost:8787', changeOrigin: false },
-    },
   },
-  build: { outDir: 'dist' },
+  build: { outDir: 'dist', emptyOutDir: true, rolldownOptions: { input: 'signer.html' } },
 });
 
 // Vite reads the default export (rule 5 waiver).

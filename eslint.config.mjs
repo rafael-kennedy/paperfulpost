@@ -82,7 +82,7 @@ export default tseslint.config(
   },
   {
     // Boundary modules: the one place `as` and JSON.parse may appear.
-    files: ['src/**/*-shared.ts', 'src/**/*-contract.ts', 'src/**/*-worker.ts', 'src/server/http-security.ts', 'src/env/**', 'src/database/**', 'src/signer/signer-api-client.ts', 'scripts/**', 'src/**/*.test.ts', 'src/test-utils/**', 'src/seed/**'],
+    files: ['src/**/*-shared.ts', 'src/**/*-contract.ts', 'src/**/*-worker.ts', 'src/server/http-security.ts', 'src/env/**', 'src/database/**', 'src/signer/signer-api-client.ts', 'scripts/**', 'e2e/**', 'src/**/*.test.ts', 'src/test-utils/**', 'src/seed/**'],
     rules: { 'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'"))] },
   },
   {

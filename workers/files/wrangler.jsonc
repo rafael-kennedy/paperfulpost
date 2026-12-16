@@ -1,0 +1,67 @@
+// The files origin (plan 0002, unit 3): GET /p/{token}.pdf and the signer
+// page's 5-minute /d/ links, nothing else. Invocation logs are off because
+// they record the URL, and the URL holds the token; the app logs only a
+// redacted path. Local values only: APP_ENV is set by .dev.vars locally
+// and env.production at deploy, whose bindings and route plan B's
+// first-deploy runbook lists. nodejs_compat is for pg.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "pfp-files",
+  "main": "../../src/files/files-worker.ts",
+  "dev": {
+    "port": 8789
+  },
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "invocation_logs": false
+    }
+  },
+  "limits": {
+    "cpu_ms": 30000
+  },
+  "hyperdrive": [
+    {
+      "binding": "DB_PUBLIC",
+      "id": "00000000000000000000000000000002",
+      "localConnectionString": "postgres://pfp_public_login:local@localhost:5432/paperfulpost"
+    }
+  ],
+  "services": [
+    {
+      "binding": "VAULT",
+      "service": "pfp-vault"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "DOCUMENTS",
+      "bucket_name": "pfp-documents"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "RL_FILES_CONNECTION",
+      "namespace_id": "2005",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    }
+  ],
+  "env": {
+    "production": {
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "APP_ENV": "production"
+      }
+    }
+  }
+}

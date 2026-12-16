@@ -663,9 +663,14 @@ at step 6.
 
 | Package | Where | Why | Install script |
 |---|---|---|---|
-| `pdf-lib` | api | Stamping, cover sheet, return sheet | None |
-| `qrcode` | api | QR PNG | None |
-| `zxing-wasm` | intake-dev Worker (crop decode), tests, plan B | QR decode | None |
+| `pdf-lib` | pdf Worker | Stamping, cover sheet, return sheet (unit 3 runs them in the pdf Worker) | None |
+| `qrcode` | pdf Worker | QR modules only (`create()`), drawn as vector rectangles, no PNG and no `nodejs_compat`; pinned to 1.5.4; added in unit 3 | None |
+| `@types/qrcode` | dev | Types for `qrcode`; added in unit 3 | None |
+| `zxing-wasm` | intake-dev Worker (crop decode), tests, plan B | QR decode; pinned to 3.1.9; added in unit 3 for the stamping tests | None |
+| `react`, `react-dom` | signer page | The signer page (R3-3), as OnlyHuman's SPA; added in unit 3 | None |
+| `class-variance-authority`, `clsx`, `tailwind-merge` | signer page | What the copied `src/ui` components import; added in unit 3 | None |
+| `@types/react`, `@types/react-dom` | dev | Types; added in unit 3 | None |
+| `@axe-core/playwright` | dev | WCAG 2.2 AA scan in the Playwright smoke (R1-15); added in unit 3 | None |
 | `pdfjs-dist` (>= 4.2.67) | intake page (sandboxed iframe), scan simulator | Render scans and stamped pages in the browser, `isEvalSupported: false` | None |
 | `unpdf` (bundled pdfjs >= 4.2.67), `pdfjs-dist` only as fallback | api | Tags, anchors, content bounds; `unpdf` already runs on Workers in OnlyHuman; added in unit 2b, pinned to 3.1.0 (bundled pdfjs 6.5.438, the spike's version) | None |
 | `@hono/zod-openapi` | api | Spec from routes; added in unit 2 | None |
@@ -1023,6 +1028,80 @@ _None yet._
   every requested anchor present, node egress modules in the pdf Worker)
   are fixed at the start of unit 3, in one commit; see "PDF analysis in
   its own Worker".
+- Unit 3, content bounds (the QR corner) come from our own interpreter
+  over the analysis copy's content (`find-drawn-corners.ts`: paths,
+  rectangles, strokes padded by line width, images and forms by their
+  matrix, `sh` as the whole page) plus the pdfjs text boxes unit 2b already
+  reads, not from the pdfjs operator list. Reason: the operator list
+  stops a page at the first resource the analysis copy dropped and reads
+  streams the copy did not measure, so it would be an unbounded read. The
+  interpreter reads only the copy's rewritten, charged content, counts
+  operators across the document (4,000,000 cap) and on the cap marks
+  every corner taken, which falls back to the 96% shrink.
+- Unit 3, the caller's page is placed on the stamped page as a form
+  XObject by our own copier (`embed-original-page.ts`), not pdf-lib's
+  `embedPage`. Reason: `embedPage` inflates with pdf-lib's unbounded
+  decoder and carries the page's annotations and actions. The copier
+  keeps a single content stream's bytes and filter untouched (so the
+  unbranded page is byte-identical), joins several streams through the
+  bounded decoder, keeps only drawing resources, and drops actions,
+  annotations, attachments, forms, JavaScript and metadata.
+- Unit 3, the stamp is a vector QR (`qrcode`'s `create()`, version 2, EC
+  level Q, 25 modules, alphanumeric `PT` or `PL` plus the 26-character
+  page code, so a test page never reads as a live one), not a PNG, so
+  the pdf Worker needs no `nodejs_compat`. The cover sheet has the logo,
+  title, instructions and the #10 window address box with placeholder
+  copy; no IMb (plan B).
+- Unit 3, the unbranded return sheet's reference is stored as one more
+  `page_codes` row, at page count + 1, holding the reference's HMAC, so
+  intake resolves both through the same table; no new column.
+- Unit 3, the stamped PDF the pdf Worker returns is capped at 20 MB (twice
+  the upload cap) and the API accepts it only as a 200 labeled
+  `application/pdf`, read whole under that cap, starting with `%PDF-`;
+  anything else is `pdf_unprocessable` with nothing stored or charged. The
+  API does not parse it (it never loads a PDF parser), so its content is
+  trusted as the pdf Worker's own output.
+- Unit 3, signature fields stay in the caller's page coordinates. On a
+  page shrunk to 96% they are drawn moved (scale about the top left).
+  Unit 5p and plan B's intake must map them through the stamped page's
+  transform (recorded under Handed to plans B and C by the next unit
+  that edits it).
+- Unit 3, the signer URL is `{app}/signer/{request ID}#token=...`, not
+  `/signer#token=...`. Reason: frame-ancestors must be set on the HTML
+  response, before the page's script can send the token, so the server
+  needs the request. `signer_frame_origins(request_id)` returns the
+  request's mode's stored origins while its links are live, else none;
+  it reveals only whether a random request ID is live and which origins
+  frame it, which the framing sites show anyway.
+- Unit 3, the signer page is built by Vite into `dist/` and served by the
+  API Worker through a Workers Static Assets binding (`run_worker_first`,
+  `html_handling: none`) so every response gets the security headers.
+  Locally `APP_ORIGIN` is now `http://localhost:8787`; Vite on 5173
+  serves only the stand-in embedder (`e2e/embed-example.html`), a stored
+  test-mode origin in the seed. `pnpm dev` builds the page first.
+- Unit 3, `pdf_url` and the download button's 5-minute links are served
+  by their own Worker, `pfp-files` (`workers/files/`), with invocation
+  logs off because they record the URL; the app logs `/p/[redacted]`.
+  The download link is `{files}/d/{payload}.{HMAC}` and is re-checked at
+  download through `files_resolve_download`, so revocation holds within
+  its 5 minutes. Locally it is a second `wrangler dev` on 8789 sharing the
+  first one's R2 state. Its production bindings go in plan B's runbook.
+- Unit 3, the copy store is drafts only: `src/copy/copy-drafts.json`, every
+  value a placeholder for Rafael, read through `readCopy`, with
+  `scripts/check-copy.ts` failing on a missing or unused key. OnlyHuman's
+  approval record (`copy_strings` and its review) is a seam for the first
+  deploy; nothing here is approved copy.
+- Unit 3, the signer page calls the API through
+  `src/signer/signer-api-client.ts` with the shared zod schemas (R3-3),
+  not a Hono typed client (rule 29 is pending). It is held to the browser
+  rule in dependency-cruiser. No webfonts are bundled; the token font
+  stacks fall back to Georgia.
+- Unit 3, the route test reaches `completed` with SQL until unit 4's
+  `advance` helper exists; unit 4 should switch it.
+- Unit 3, `pnpm db:seed` writes the synthetic test key to
+  `tmp/local-seed.json` (gitignored) for the Playwright smoke, which
+  creates its own request each run. The 10 MB cap was not re-measured for
+  stamping on a deployed Worker (plan B).
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.
@@ -2023,6 +2102,7 @@ recorded separately. See `docs/process/planning.md`.
 | 1 | Schema, identity functions, roles, vault, audit, generators, test harness | 400k | not measured | not measured | not measured | subagent, no counter available |
 | 2 | Public API, fetch guard, relay guard | 380k | not measured | not measured | not measured | subagent, no counter available |
 | 2b | Signature fields | 150k | not measured | not measured | not measured | subagent, no counter available |
+| 3 | Stamping, signer page, PDF link, embedding | 190k | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 

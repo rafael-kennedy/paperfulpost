@@ -121,7 +121,9 @@ describe('pdf Worker answers', () => {
     const context = startScenario(app, 97);
     await seedPriceList(context);
     const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
-    app.setPDFInterceptor(async (_pathname, forward) => {
+    app.setPDFInterceptor(async (pathname, forward) => {
+      // The stamp (unit 3) is not a JSON answer; it is left alone here.
+      if (pathname === '/stamp') return forward();
       const answer = await readAnswer(forward);
       return jsonResponse(JSON.stringify({ ...answer, inspected: { ...answer.inspected, sha256: 'f'.repeat(64), byteSize: 1 } }));
     });
@@ -173,7 +175,8 @@ describe('pdf Worker answers', () => {
       { name: 'tag boxes on a rect', pdf, requested, rewrite: (fields) => at(rect, { tagBoxes: fields[tag]?.['tagBoxes'] })(fields) },
     ];
     for (const { name, pdf: document, requested: fields, rewrite } of cases) {
-      app.setPDFInterceptor(async (_pathname, forward) => {
+      app.setPDFInterceptor(async (pathname, forward) => {
+        if (pathname === '/stamp') return forward();
         const answer = await readAnswer(forward);
         return jsonResponse(JSON.stringify({ ...answer, fields: rewrite(answer.fields) }));
       });
@@ -196,6 +199,39 @@ describe('pdf Worker answers', () => {
     const accepted = await client.post('/v1/signature_requests', { form });
     expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
     expect((accepted.body['signature_fields'] as Array<Record<string, unknown>>).map((field) => [field['source'], field['page']])).toEqual([['tag', 1], ['rect', 1], ['rect', 2], ['anchor', 2]]);
+  });
+
+  it('are refused as pdf_unprocessable, with nothing stored or charged, when the stamped PDF is cut off, oversized, not a PDF or not 200', async () => {
+    const context = startScenario(app, 99);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    const pdfHeaders = { 'content-type': 'application/pdf' };
+    const cutOff = () => new Response(new ReadableStream({
+      start: (controller) => {
+        controller.enqueue(new TextEncoder().encode('%PDF-1.7\n'));
+        controller.error(new TypeError('isolate ended'));
+      },
+    }), { headers: pdfHeaders });
+    // One byte over twice the 10 MB upload cap, and a PDF by its first bytes.
+    const oversized = new Uint8Array(20 * 1024 * 1024 + 1).fill(0x20);
+    oversized.set(new TextEncoder().encode('%PDF-1.7\n'));
+    const answers: ReadonlyArray<readonly [string, () => Response]> = [
+      ['cut off', cutOff],
+      ['oversized', () => new Response(oversized, { headers: pdfHeaders })],
+      ['not a PDF', () => new Response('<html>not a pdf</html>', { headers: pdfHeaders })],
+      ['not labeled a PDF', () => new Response('%PDF-1.7\n', { headers: { 'content-type': 'text/html' } })],
+      ['a 500', () => new Response('%PDF-1.7\n', { status: 500, headers: pdfHeaders })],
+    ];
+    for (const [name, answer] of answers) {
+      app.setPDFInterceptor(async (pathname, forward) => (pathname === '/stamp' ? answer() : forward()));
+      const form = new FormData();
+      form.set('file', pdfBlob(makePlainPDF(1)));
+      form.set('signer[name]', 'Test Signer');
+      const created = await client.post('/v1/signature_requests', { form });
+      expect([created.status, errorCode(created)], name).toEqual([400, 'pdf_unprocessable']);
+    }
+    const counts = 'select (select count(*) from files)::int as files, (select count(*) from requests)::int as requests, (select count(*) from request_charges)::int as charges';
+    expect([await app.sql(counts), app.blobs.objects.size]).toEqual([[{ files: 0, requests: 0, charges: 0 }], 0]);
   });
 });
 

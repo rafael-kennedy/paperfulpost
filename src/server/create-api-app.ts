@@ -1,4 +1,5 @@
-// The public API (plan 0002, unit 2): every /v1 route, with the order of
+// The public API (plan 0002, unit 2): every /v1 route, and since unit 3
+// the signer page and its calls (signer-routes.ts), with the order of
 // checks that every route shares. Request-Id on every response; security
 // headers; a rate limit by connection before the key is looked at, then
 // the dated version, key auth by HMAC, a rate limit by key, and a request
@@ -14,6 +15,7 @@ import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-co
 import { recordRequestLog } from '@/request-logs/request-logs-contract';
 import { createRequestLogsRoutes } from '@/request-logs/request-logs-routes';
 import { createRequestsRoutes } from '@/requests/requests-routes';
+import { createSignerRoutes } from '@/signer/signer-routes';
 import { API_VERSION, runAccountTransaction, type APIContext, type APIDeps, type APIHonoEnv } from '@/server/api-context';
 import { authenticateAPIKey, readRawAPIKey } from '@/server/authenticate-api-key';
 import { securityHeaders } from '@/server/http-security';
@@ -86,6 +88,7 @@ export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) =>
   app.route('/', createEventsRoutes());
   app.route('/', createBillingRoutes());
   app.route('/', createRequestLogsRoutes());
+  app.route('/', createSignerRoutes());
   app.openAPIRegistry.registerComponent('securitySchemes', 'apiKey', {
     type: 'http', scheme: 'bearer', description: 'A pfp_test_ key as a bearer token, or as the basic auth user name with an empty password.',
   });

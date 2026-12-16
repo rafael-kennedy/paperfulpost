@@ -84,7 +84,7 @@ describe('signer and PDF link resolution', () => {
     expect(await resolvesBoth(live)).toBe(true);
   });
 
-  it('gives pfp_public no table and no function but the two resolvers', async () => {
+  it('gives pfp_public no table and no function but the resolvers', async () => {
     const tables = await app.sql<{ name: string }>(`
       select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r' and has_table_privilege('pfp_public', c.oid, 'select, insert, update, delete')`);
@@ -92,7 +92,7 @@ describe('signer and PDF link resolution', () => {
     const functions = await app.sql<{ name: string }>(`
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and has_function_privilege('pfp_public', p.oid, 'execute') order by 1`);
-    expect(functions.map((row) => row.name)).toEqual(['pdf_resolve', 'signer_resolve']);
+    expect(functions.map((row) => row.name)).toEqual(['files_resolve_download', 'pdf_resolve', 'signer_frame_origins', 'signer_resolve']);
   });
 
   it('stores no raw signer or PDF token anywhere', async () => {

@@ -3,6 +3,7 @@
 // Never a real document. Text is ASCII in Helvetica, placed in the page's
 // own (unrotated) user space.
 import { deflate } from 'pako';
+import { PDFDocument, PDFName, PDFString, rgb, StandardFonts } from 'pdf-lib';
 
 // angle turns the text counterclockwise about (x, y), as a generator does
 // to keep text upright on a page with /Rotate.
@@ -106,4 +107,37 @@ export function makePlainPDF(pageCount: number): Uint8Array {
 
 export function pdfBlob(bytes: Uint8Array): Blob {
   return new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
+}
+
+// A PDF with every hostile part the stamped document must leave behind
+// (plan 0001, Sanitizing): a JavaScript open action, a link annotation
+// with a JavaScript action, a page action, an embedded file and a form
+// field. Built with pdf-lib, since hand-writing these parts adds nothing.
+export async function makeHostilePDF(): Promise<Uint8Array> {
+  const document = await PDFDocument.create();
+  const font = await document.embedFont(StandardFonts.Helvetica);
+  const page = document.addPage([612, 792]);
+  page.drawText('Synthetic hostile page', { x: 72, y: 720, font, size: 12 });
+  const context = document.context;
+  const script = context.obj({ Type: 'Action', S: 'JavaScript', JS: PDFString.of('app.alert("synthetic")') });
+  document.catalog.set(PDFName.of('OpenAction'), context.register(script));
+  const annotation = context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [72, 600, 300, 620], A: context.register(context.obj({ S: 'JavaScript', JS: PDFString.of('this.print()') })) });
+  page.node.set(PDFName.of('Annots'), context.obj([context.register(annotation)]));
+  page.node.set(PDFName.of('AA'), context.obj({ O: context.register(context.obj({ S: 'URI', URI: PDFString.of('https://example.com/tracker') })) }));
+  await document.attach(new TextEncoder().encode('synthetic attachment'), 'attachment.txt', { mimeType: 'text/plain' });
+  document.getForm().createTextField('synthetic.field').addToPage(page, { x: 72, y: 500, width: 200, height: 20 });
+  return document.save();
+}
+
+// Letter pages drawn with pdf-lib: text in the given corners, and a filled
+// rectangle over the given areas, for the stamp's corner choice.
+export async function makeCornerPDF(pages: readonly { readonly texts?: readonly SyntheticText[]; readonly fills?: readonly (readonly [number, number, number, number])[] }[]): Promise<Uint8Array> {
+  const document = await PDFDocument.create();
+  const font = await document.embedFont(StandardFonts.Helvetica);
+  for (const spec of pages) {
+    const page = document.addPage([612, 792]);
+    for (const run of spec.texts ?? []) page.drawText(run.text, { x: run.x, y: run.y, font, size: run.size ?? 12 });
+    for (const [x, y, width, height] of spec.fills ?? []) page.drawRectangle({ x, y, width, height, color: rgb(0.2, 0.2, 0.2) });
+  }
+  return document.save({ useObjectStreams: false });
 }

@@ -436,6 +436,7 @@
                   "api_key_missing",
                   "invalid_api_key",
                   "live_mode_unavailable",
+                  "file_link_invalid",
                   "csrf_rejected",
                   "test_mode_daily_limit",
                   "rate_limited",

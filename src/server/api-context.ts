@@ -14,6 +14,11 @@ import type { VaultClient } from '@/vault/vault-contract';
 
 export type APIDeps = {
   readonly database: AppDatabase;
+  // The signer routes' connection, as pfp_public (unit 3): it reaches only
+  // the signer resolvers, never a caller table.
+  readonly publicDatabase: AppDatabase;
+  // The signer page's built files (Workers Static Assets in a Worker).
+  readonly assets: (request: Request) => Promise<Response>;
   readonly vault: VaultClient;
   // Every read of a caller's PDF, in the pdf Worker's own isolate.
   readonly pdf: PDFWorkerClient;
@@ -24,7 +29,7 @@ export type APIDeps = {
   readonly fetcher: (request: Request) => Promise<Response>;
   // signer_url is built on the app origin, pdf_url on the files origin.
   readonly origins: { readonly app: string; readonly files: string };
-  readonly secrets: { readonly apiKeyPepper: string; readonly signerLinkPepper: string };
+  readonly secrets: { readonly apiKeyPepper: string; readonly signerLinkPepper: string; readonly signerSessionKey: string; readonly filesLinkSigningKey: string };
 };
 
 // The authenticated key: its row ID and HMAC, and the account and mode the
