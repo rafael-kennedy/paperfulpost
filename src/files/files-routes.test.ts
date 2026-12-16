@@ -127,6 +127,21 @@ function makeToUnicodePDF(cmap: string): Uint8Array {
   return makeOneFontPDF('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>', HELVETICA_TEXT, [{ dictionary: '/Filter /FlateDecode', data: deflate(cmap) }]);
 }
 
+// Two Helvetica fonts drawn on one page, each with its own Flate ToUnicode
+// CMap (verify-10, V10-2).
+function makeTwoToUnicodePDF(cmap: string): Uint8Array {
+  const compressed = deflate(cmap);
+  return makeRawPDF([
+    '<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>',
+    { dictionary: '', data: encodeLatin1('BT /F1 12 Tf 72 720 Td (A) Tj /F2 12 Tf (A) Tj ET') },
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 7 0 R >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 8 0 R >>',
+    { dictionary: '/Filter /FlateDecode', data: compressed }, { dictionary: '/Filter /FlateDecode', data: compressed },
+  ]);
+}
+
+const CMAP_HEAD = 'begincmap 1 begincodespacerange <00> <FF> endcodespacerange';
+
 // Five Type0 fonts in one page's resources, sharing one descendant whose
 // /W gives 60,000 codes a width: pdfjs builds the table for each font.
 function makeSharedWidthsPDF(): Uint8Array {
@@ -192,6 +207,23 @@ describe('font data caps', () => {
       const started = performance.now();
       const response = await upload(client, pdf);
       expect([response.status, errorCode(response), performance.now() - started < 2_000], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true]);
+    }
+
+    // verify-10, V10-2: CMaps of 2 MiB each whose rewrite held strings and
+    // arrays uncapped (5 KB files, 180 to 340 MB above baseline, accepted):
+    // a bfchar destination of one 2 MiB literal string, and a one-code
+    // bfrange followed by 700,000 empty strings.
+    const heavyCMaps = [
+      () => makeTwoToUnicodePDF(`${CMAP_HEAD} 1 beginbfchar <41> (${'a'.repeat(2 * 1024 * 1024 - 200)}) endbfchar endcmap`),
+      () => makeTwoToUnicodePDF(`${CMAP_HEAD} 1 beginbfrange <41> <41> [${'()'.repeat(700_000)}] endbfrange endcmap`),
+    ];
+    for (const [index, makeFile] of heavyCMaps.entries()) {
+      const pdf = makeFile();
+      const peakBefore = process.resourceUsage().maxRSS;
+      const started = performance.now();
+      const response = await upload(client, pdf);
+      const grewKB = process.resourceUsage().maxRSS - peakBefore;
+      expect([response.status, errorCode(response), performance.now() - started < 1_000, grewKB < 80 * 1024], `heavy CMap ${String(index)}`).toEqual([400, 'pdf_unprocessable', true, true]);
     }
 
     // V9-2 and V9-1: a 5-glyph CFF program whose charstrings cost pdfjs
@@ -349,6 +381,26 @@ function makePaddedObjectStreamPDF(megabytes: number): Uint8Array {
   return makeOneFontPDF('null', HELVETICA_TEXT, [{ dictionary: `${OBJECT_STREAM} /Filter /FlateDecode`, data: deflater.result }]);
 }
 
+// verify-10, V10-1: an object stream whose offsets make pdf-lib parse one
+// array of numbers many times, each copy kept under its own object number.
+// Shape (a): count object numbers all at offset 0, where one array sits.
+// Shape (b): offsets 0, 1, 2 and on into a run of opening brackets around
+// the numbers, so each object is the nested array from its own bracket.
+function makeRepeatedOffsetsPDF(shape: 'same' | 'nested', count: number, numbers: number): Uint8Array {
+  const pairs = Array.from({ length: count }, (_, index) => `${String(10 + index)} ${String(shape === 'same' ? 0 : index)}`).join(' ');
+  const object = shape === 'same' ? `[${'0 '.repeat(numbers)}]` : `${'['.repeat(count)}${'0 '.repeat(numbers)}${']'.repeat(count)}`;
+  const dictionary = `/Type /ObjStm /N ${String(count)} /First ${String(pairs.length + 1)}`;
+  const body = encodeLatin1(`${pairs}\n${object}`);
+  return makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [shape === 'same' ? { dictionary, data: body } : { dictionary: `${dictionary} /Filter /FlateDecode`, data: deflate(body) }]);
+}
+
+// Object streams of 4 MiB of spaces each, /N 0: within the per-stream cap
+// and, for up to 49 of them, the guard's total (verify-10, V10-3).
+function makeManyObjectStreamsPDF(count: number): Uint8Array {
+  const spaces = deflate(new Uint8Array(4 * 1024 * 1024).fill(0x20));
+  return makeOneFontPDF(HELVETICA, HELVETICA_TEXT, Array.from({ length: count }, () => ({ dictionary: '/Type /ObjStm /N 0 /First 0 /Filter /FlateDecode', data: spaces })));
+}
+
 // matplotlib's Type3 output: hundreds of small Flate streams, one a glyph.
 // Drawing of numbers from a fixed sequence, so each deflates to about 1 KB.
 function makeManyGlyphsPDF(glyphs: number): Uint8Array {
@@ -389,6 +441,14 @@ describe('memory caps', () => {
       // pdf-lib), and 600,000 in an object stream: past 500,000 objects.
       () => makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [`[${'0 '.repeat(4_900_000)}]`]),
       () => makeOneFontPDF('null', HELVETICA_TEXT, [{ dictionary: `${OBJECT_STREAM} /Filter /FlateDecode`, data: deflate(`5 0 [${'0 '.repeat(600_000)}]`) }]),
+      // verify-10, V10-1: 100 object numbers onto one array of 200,000
+      // numbers, and the same as 100 nested arrays behind Flate (1 GB
+      // above baseline and 5.6 s each, accepted).
+      () => makeRepeatedOffsetsPDF('same', 100, 200_000),
+      () => makeRepeatedOffsetsPDF('nested', 100, 200_000),
+      // V10-3: six object streams of 4 MiB, past 16 MiB in all (49 of
+      // them took 3.6 s, accepted).
+      () => makeManyObjectStreamsPDF(6),
     ];
     for (const [index, makeFile] of refused.entries()) {
       const pdf = makeFile();

@@ -7,13 +7,14 @@
 // file whose streams would inflate past the caps. Stamping (unit 3) copies
 // pages into a fresh document, which drops scripts, actions and attachments.
 import { Inflate } from 'pako';
-import { EncryptedPDFError, PDFDict, PDFDocument, PDFName, PDFParser, PDFRawStream, type PDFContext, type PDFObject, type PDFStream } from 'pdf-lib';
+import {
+  EncryptedPDFError, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObjectStreamParser, PDFParser, PDFRawStream, type PDFContext, type PDFObject, type PDFStream,
+} from 'pdf-lib';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import { createParamError } from '@/errors/app-error';
 import { MAX_PDF_BYTES, MAX_PDF_PAGES } from '@/files/files-shared';
 import { buildAnalysisCopy, type AnalysisCopy } from '@/files/build-analysis-copy';
 import { decodeStreamBounded, isRefusedInflate, STREAM_REFUSED } from '@/files/decode-stream-bounded';
-import { readContentToken, skipWhitespace } from '@/files/read-content-token';
 
 // From the spike: 64 MB a stream and 200 MB in all cut a bomb off in about
 // 300 ms while leaving room for large scanned pages.
@@ -151,23 +152,95 @@ function checkInflatedSize(bytes: Uint8Array, param: string): void {
 // stream is held while pdf-lib parses it, so the guard's 64 MiB let one
 // stream of padding peak 123 MB above baseline.
 const MAX_PARSED_STREAM_BYTES = 4 * 1024 * 1024;
+// All of them in one file (verify-10, V10-3): each is inflated by the
+// guard, twice by decodeStreamBounded and walked once more, so the guard's
+// 200 MiB let 49 object streams of 4 MiB cost 3.6 s. About 60 times the
+// largest real stream.
+const MAX_PARSED_TOTAL_BYTES = 16 * 1024 * 1024;
 // pdf-lib holds every object it parses, about 57 bytes a number in an
 // array, so 10 MB of "0 " (4.9 million numbers) peaked 280 MB above
 // baseline, and 8 MB of them in an object stream 215 MB. Counted are the
-// objects pdf-lib's parser reads from the file, and the tokens of each
-// object stream (at least one per object). The most we found in a real
-// file is 57,296, the same Unifont file; 250 to 12,803 is usual.
+// objects pdf-lib's parser reads from the file, and in each object stream
+// every object number and offset pair and every object pdf-lib builds
+// from it (verify-10, V10-1). The most we found in a real file is 57,296,
+// the same Unifont file; 250 to 12,803 is usual.
 const MAX_PARSED_OBJECTS = 500_000;
 const FILTER_KEYS = ['Filter', 'DecodeParms'].map((key) => PDFName.of(key));
 const OBJECT_STREAM = PDFName.of('ObjStm');
 const DECODED_WHILE_PARSING: ReadonlySet<PDFName> = new Set([OBJECT_STREAM, PDFName.of('XRef')]);
+
+type ObjectCounter = (more: number) => void;
+
+// An object stream walked as pdf-lib's PDFObjectStreamParser will parse it
+// (verify-10, V10-1): it reads N "object number, offset" pairs, then for
+// each moves to First + offset and parses one object there. Offsets may
+// repeat or overlap, so counting the stream's tokens missed objects that
+// pdf-lib built many times over (100 offsets onto one array of 200,000
+// numbers: 1 GB). Each pair and each object parsed is counted, nested
+// ones included, through the same counter as the file's other objects,
+// which throws past the cap, so the walk costs at most the cap. The
+// objects built here are dropped as soon as each is counted. Where
+// pdf-lib's parse would throw, the walk stops: pdf-lib keeps what it
+// parsed before and goes on with the file.
+// Rule 19 waiver, as for BoundedPDFParser below: pdf-lib's object parser
+// is a class, and parseObject is the one point every object passes.
+// eslint-disable-next-line no-restricted-syntax -- rule 19 waiver, see above
+class CountingObjectStreamParser extends PDFObjectStreamParser {
+  private readonly count: ObjectCounter;
+
+  constructor(stream: PDFRawStream, count: ObjectCounter) {
+    super(stream);
+    this.count = count;
+  }
+
+  override parseObject(): PDFObject {
+    this.count(1);
+    return super.parseObject();
+  }
+
+  // First and N as pdf-lib's constructor read them (it throws, and so did
+  // super above, when either is missing or not a number).
+  walk(stream: PDFRawStream): void {
+    const first = stream.dict.lookup(PDFName.of('First'), PDFNumber).asNumber();
+    const pairs = stream.dict.lookup(PDFName.of('N'), PDFNumber).asNumber();
+    const offsets: number[] = [];
+    if (!this.attempt(() => {
+      for (let index = 0; index < pairs; index += 1) offsets.push(this.readPair());
+    })) return;
+    for (const offset of offsets) {
+      this.bytes.moveTo(first + offset);
+      if (!this.attempt(() => this.parseObject())) return;
+    }
+  }
+
+  private readPair(): number {
+    this.skipWhitespaceAndComments();
+    this.parseRawInt();
+    this.skipWhitespaceAndComments();
+    const offset = this.parseRawInt();
+    this.count(1);
+    return offset;
+  }
+
+  // false where pdf-lib's parse would have thrown; the cap's own throw
+  // passes through.
+  private attempt(step: () => unknown): boolean {
+    try {
+      step();
+      return true;
+    } catch (error) {
+      if (error === OVER_CAP) throw error;
+      return false;
+    }
+  }
+}
 
 // pdf-lib decodes object and cross-reference streams while it parses,
 // with its own inflater and no cap, and the guard above sees only bodies
 // that are zlib data as they stand: a body behind another filter (an
 // ASCIIHex-wrapped Flate object stream, say) reached pdf-lib's inflater
 // unmeasured. This parser decodes those streams first with the bounded
-// decoder, under the guard's caps, and gives pdf-lib the decoded bytes
+// decoder, under the caps above, and gives pdf-lib the decoded bytes
 // without filters, so pdf-lib's inflater never runs on the upload. pdf-lib
 // reads the stream's /Type right after this returns, so the /Type read
 // here is the one it acts on. pdf-lib catches a parse error and moves on,
@@ -200,24 +273,29 @@ class BoundedPDFParser extends PDFParser {
     const type = parsed.dict.lookup(PDFName.of('Type'));
     if (!(type instanceof PDFName) || !DECODED_WHILE_PARSING.has(type)) return parsed;
     try {
-      const decoded = decodeStreamBounded(parsed, Math.min(MAX_PARSED_STREAM_BYTES, MAX_INFLATED_TOTAL_BYTES - this.decodedBytes));
+      const decoded = decodeStreamBounded(parsed, Math.min(MAX_PARSED_STREAM_BYTES, MAX_PARSED_TOTAL_BYTES - this.decodedBytes));
       this.decodedBytes += decoded.length;
-      if (type === OBJECT_STREAM) this.countObjects(countTokens(decoded));
       const dict = parsed.dict.clone();
       for (const key of FILTER_KEYS) dict.delete(key);
-      return PDFRawStream.of(dict, decoded);
+      const stream = PDFRawStream.of(dict, decoded);
+      if (type === OBJECT_STREAM) this.countObjectStream(stream);
+      return stream;
     } catch (error) {
       if (error === STREAM_REFUSED) this.refused = true;
       throw error;
     }
   }
-}
 
-// The tokens of an object stream's objects, at least one per object.
-function countTokens(bytes: Uint8Array): number {
-  let tokens = 0;
-  for (let index = skipWhitespace(bytes, 0); index < bytes.length; index = skipWhitespace(bytes, readContentToken(bytes, index).end)) tokens += 1;
-  return tokens;
+  private countObjectStream(stream: PDFRawStream): void {
+    let parser: CountingObjectStreamParser;
+    try {
+      parser = new CountingObjectStreamParser(stream, (more) => this.countObjects(more));
+    } catch {
+      // pdf-lib's own parser fails the same way, before parsing anything.
+      return;
+    }
+    parser.walk(stream);
+  }
 }
 
 // PDFDocument.load is pdf-lib's parser followed by this constructor, which

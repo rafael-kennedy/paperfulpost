@@ -1476,8 +1476,8 @@ _None yet._
     shared by several fonts is charged once for each, since pdfjs builds
     the tables per font. The build limit on decoded content is 16 MiB,
     the document content cap (V9-4), so the copy's worst case is about
-    16 MiB of content streams plus up to twice the 4 MiB of other
-    streams (a CMap rewritten from literal strings grows), plus
+    16 MiB of content streams plus 4 MiB of other streams (since
+    verify-10, V10-2, a rewritten CMap is charged as it is written), plus
     dictionaries; the verifier's 78 KB file with eight undrawn 3.9 MB
     forms made a 31 MB copy and is now refused (five such forms are).
     Realistic CJK fonts, measured with a fully embedded font (every glyph
@@ -1609,13 +1609,58 @@ _None yet._
     - Object and cross-reference streams pdf-lib parses: 4 MiB each once
       decoded, in place of the guard's 64 MiB. Largest real: 276,202
       bytes (Unifont's /W in an object stream), then 20,742 (matplotlib)
-      and 8,249 (reportlab).
+      and 8,249 (reportlab). Since verify-10 (V10-3) also 16 MiB in all,
+      the parser's own total in place of the guard's 200 MiB: 49 Flate
+      object streams of 4 MiB of spaces (a 206 KB file) took 3.6 s and
+      were accepted; with the total they are refused in 0.7 s, most of it
+      the guard's inflate, and 49 MB extra RSS. About 60 times the largest
+      real stream.
     - Objects pdf-lib parses: 500,000 a document, counted as each object
-      pdf-lib's parser reads from the file plus each token of each object
-      stream (at least one per object). Largest real: 57,296 (Unifont
-      re-saved with object streams; 57,163 as written), then 45,168
-      (WenQuanYi in an object stream) and 12,803 (IPAGothic); the others
-      250 to 9,615. pdf-lib keeps about 57 bytes a number.
+      pdf-lib's parser reads from the file plus, for each object stream,
+      what pdf-lib will build from it. Until verify-10 that was the
+      stream's tokens, but pdf-lib's `PDFObjectStreamParser` reads N
+      "object number, offset" pairs and parses one object at `First +
+      offset` for each, and offsets may repeat or overlap, so 100 numbers
+      pointing at one array of 200,000 numbers (or into 100 nested
+      brackets around them) made pdf-lib build 20 million objects from
+      200,000 tokens: 5.6 s and 1 GB above baseline, accepted (V10-1).
+      Now `inspect-pdf.ts` walks each decoded object stream as pdf-lib
+      will, with `CountingObjectStreamParser`, a subclass of pdf-lib's
+      own object stream parser whose `parseObject` counts every object
+      it builds, nested ones included, and which counts each pair too,
+      through the same counter; the walk stops where pdf-lib's parse
+      would throw, and the objects it builds are dropped as each is
+      counted, so the walk costs at most the cap. Both shapes are refused
+      in 0.13 s with 40 MB extra RSS (26 MB extra live); four pointers at
+      100,000 numbers (400,000 objects) are accepted in 0.18 s, 45 MB.
+      It is the second class under the same rule 19 waiver (pdf-lib
+      offers its object parser only as a class, and `parseObject` is the
+      one point every object passes; `override` keeps `tsc` failing if an
+      upgrade renames it). Largest real, measured with the token count:
+      57,296 (Unifont re-saved with object streams; 57,163 as written),
+      then 45,168 (WenQuanYi in an object stream) and 12,803 (IPAGothic);
+      the others 250 to 9,615. The walk counts about one less a nested
+      array than the tokens did, plus one a pair, so these stay of the
+      same size; the real files are not in this container and were not
+      measured again. pdf-lib keeps about 57 bytes a number.
+    - CMap strings and rewritten CMaps (verify-10, V10-2). The CMap
+      rewriter charged codes but not size, so a CMap of one 2 MiB
+      destination string, or a one-code `bfrange` followed by 700,000
+      empty strings, was held several times over as arrays and strings
+      (5 KB files with two such fonts: 180 to 340 MB above baseline,
+      accepted). Now a CMap string is refused past 512 bytes decoded (ISO
+      32000-1, 9.10.3 limits a destination to 512 bytes; a code is at
+      most 4), and its token past 2,050 bytes before it is decoded; a
+      `bfrange` array keeps at most the range's count of values and is
+      refused past it (pdfjs ignores the rest), each value written as it
+      is read; each `codespacerange` entry is charged as one code, so
+      their number is bounded too (pdfjs keeps each); the rewritten bytes
+      are charged to the 2 MiB a stream and 4 MiB in all of kept font
+      data as they are written; and the output is built with
+      `TextEncoder` (the text is ASCII) instead of `Uint8Array.from` on
+      a string. Both files are refused in under 50 ms and 6 MB extra RSS.
+      A fully embedded Unifont ToUnicode (0.81 MB, about as much again
+      rewritten) still fits twice in the 4 MiB.
     - The page (4 MiB) and document (16 MiB) content caps stay: the dense
       contract is 7.2 MB, and 16 MiB of path drawing measures under the
       target. To keep it there, `decodeStreamBounded` inflates twice
@@ -1677,13 +1722,18 @@ _None yet._
     comparable ones. Cost: a file with a string over 64 KiB, more than
     1 MiB of text, more than 2 MiB of Type3 glyph procedures, an object
     stream over 4 MiB or more than 500,000 objects is refused; none of
-    the real files above comes within a factor of four of any cap.
+    the real files above comes within a factor of four of any cap. Since
+    verify-10 also object streams over 16 MiB in all and a CMap string
+    over 512 bytes.
     Tests: `files-routes.test.ts`, "memory caps", refuses ten shapes in
     under 1 s and under 80 MB of peak RSS growth each (the reported
     ones, the numbers in an array and in an object stream, and one just
     past each new cap) and accepts 400 glyph procedures in their own
     Flate streams; on `7c693c0` all ten are accepted and the last is
-    refused by the guard.
+    refused by the guard. Since verify-10 it also refuses the two V10-1
+    shapes and six object streams of 4 MiB (V10-3), and "font data caps"
+    refuses the two V10-2 files in under 1 s and 80 MB; on `2260a6e` all
+    five are accepted.
   - Signature field text after `delete_data` (verify-06, V6-3).
     `request_delete_data` sets `label` and `anchor_text` to null and
     `data_deleted_at` on the request's `signature_fields`, so the API

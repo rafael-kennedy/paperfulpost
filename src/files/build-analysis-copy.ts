@@ -171,7 +171,7 @@ function decodeContent(copy: Copy, stream: PDFRawStream): Uint8Array {
 function copyCMap(copy: Copy, stream: PDFRawStream): { readonly ref: PDFRef; readonly codes: number } {
   const known = copy.cmaps.get(stream);
   if (known !== undefined) return known;
-  const rewritten = rewriteCMap(decodeBounded([copy.data], stream), { used: 0, cap: copy.codes.cap });
+  const rewritten = rewriteCMap(decodeBounded([copy.data], stream), { codes: { used: 0, cap: copy.codes.cap }, data: copy.data });
   const copied = { ref: copy.target.register(PDFRawStream.of(copy.target.obj({}), rewritten.bytes)), codes: rewritten.codes };
   copy.cmaps.set(stream, copied);
   return copied;

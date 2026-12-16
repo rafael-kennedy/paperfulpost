@@ -12,6 +12,9 @@ import { readContentToken, skipWhitespace, type ContentToken } from '@/files/rea
 
 // Codes mapped so far in the document, and the most it may map.
 export type CodeBudget = { used: number; readonly cap: number };
+// Bytes of kept font data in the document, and the most one stream and the
+// document may hold. The rewritten CMap is charged here (verify-10, V10-2).
+export type DataBudget = { used: number; readonly cap: number; readonly perStream: number };
 
 // pdfjs merges a built-in CMap named by usecmap into the font's, one entry
 // per code. Identity-H has 65,536; pdfjs is given no data for the others,
@@ -21,6 +24,12 @@ const USECMAP_CODES = 65_536;
 const MAX_COMMAND_LENGTH = 128;
 const INTEGER = /^[+-]?\d{1,15}$/u;
 const BUILT_IN_NAME = /^[A-Za-z0-9._-]{1,64}$/u;
+// A CMap string is a code (at most 4 bytes) or a destination, which ISO
+// 32000-1, 9.10.3 limits to 512 bytes (verify-10, V10-2: a 2 MiB string
+// was held several times over as arrays). A longer token is refused before
+// it is decoded: a literal string's escapes take at most 4 bytes a byte.
+const MAX_CMAP_STRING_BYTES = 512;
+const MAX_CMAP_STRING_TOKEN_BYTES = 4 * MAX_CMAP_STRING_BYTES + 2;
 type BlockKind = 'codespacerange' | 'bfchar' | 'bfrange' | 'cidchar' | 'cidrange';
 
 const BLOCK_KINDS: readonly BlockKind[] = ['codespacerange', 'bfchar', 'bfrange', 'cidchar', 'cidrange'];
@@ -37,6 +46,7 @@ type CMapParse = {
   readonly content: Uint8Array;
   index: number;
   readonly budget: CodeBudget;
+  readonly output: { readonly budget: DataBudget; written: number };
   readonly blocks: { readonly kind: BlockKind; readonly entries: string[] }[];
   vertical: boolean;
   previousName: string | null;
@@ -55,9 +65,15 @@ function readText(content: Uint8Array, token: ContentToken): string {
   return String.fromCharCode(...content.subarray(token.start, token.end));
 }
 
+function readString(content: Uint8Array, token: ContentToken): CMapValue {
+  if (token.end - token.start > MAX_CMAP_STRING_TOKEN_BYTES) unbounded();
+  const bytes = token.kind === 'hex_string' ? decodeHexString(content, token) : decodeLiteralString(content, token);
+  if (bytes.length > MAX_CMAP_STRING_BYTES) unbounded();
+  return { kind: 'string', bytes };
+}
+
 function toValue(content: Uint8Array, token: ContentToken): CMapValue {
-  if (token.kind === 'hex_string') return { kind: 'string', bytes: decodeHexString(content, token) };
-  if (token.kind === 'literal_string') return { kind: 'string', bytes: decodeLiteralString(content, token) };
+  if (token.kind === 'hex_string' || token.kind === 'literal_string') return readString(content, token);
   if (token.kind === 'name') return { kind: 'name', text: token.end - token.start > MAX_COMMAND_LENGTH ? '' : String.fromCharCode(...decodeName(content, token)) };
   const text = readText(content, token);
   if (token.kind === 'regular' && INTEGER.test(text)) return { kind: 'integer', value: Number(text) };
@@ -104,7 +120,17 @@ function charge(parse: CMapParse, codes: number): void {
   if (parse.budget.used > parse.budget.cap) unbounded();
 }
 
+// Bytes written count against the stream's and the document's data caps
+// as they are written, so the entries held never pass them.
+function chargeOutput(parse: CMapParse, bytes: number): void {
+  const { budget } = parse.output;
+  parse.output.written += bytes;
+  budget.used += bytes;
+  if (parse.output.written > budget.perStream || budget.used > budget.cap) unbounded();
+}
+
 function addEntry(parse: CMapParse, kind: BlockKind, entry: string): void {
+  chargeOutput(parse, entry.length + 1);
   const last = parse.blocks.at(-1);
   if (last?.kind === kind) last.entries.push(entry);
   else parse.blocks.push({ kind, entries: [entry] });
@@ -119,6 +145,8 @@ function parseCodespaceRange(parse: CMapParse): void {
     if (low.kind !== 'string') return;
     const high = readValue(parse);
     if (high.kind !== 'string') return;
+    // pdfjs keeps each range; charged as a code so their number is bounded.
+    charge(parse, 1);
     addEntry(parse, 'codespacerange', `${writeHex(low.bytes)} ${writeHex(high.bytes)}`);
   }
 }
@@ -158,11 +186,18 @@ function parseCidRange(parse: CMapParse): void {
   }
 }
 
-// The values of a bfrange's array, up to "]". pdfjs maps one code to
-// each; a value that is neither a string nor an integer maps to nothing.
-function readArray(parse: CMapParse): CMapValue[] {
-  const values: CMapValue[] = [];
-  for (let value = readValue(parse); value.kind !== 'end' && !isCommand(value, ']'); value = readValue(parse)) values.push(value);
+// The values of a bfrange's array, up to "]", written as they are read.
+// pdfjs maps one code to each of the first count and ignores the rest, so
+// a value past count is refused (verify-10, V10-2: 700,000 empty strings
+// after a one-code range were all held); a value that is neither a string
+// nor an integer maps to nothing.
+function readArray(parse: CMapParse, count: number): string[] {
+  const values: string[] = [];
+  for (let value = readValue(parse); value.kind !== 'end' && !isCommand(value, ']'); value = readValue(parse)) {
+    if (values.length >= count) unbounded();
+    charge(parse, 1);
+    values.push(writeValue(value));
+  }
   return values;
 }
 
@@ -179,9 +214,7 @@ function parseBfRange(parse: CMapParse): void {
       charge(parse, count);
       addEntry(parse, 'bfrange', `${range} ${writeValue(target)}`);
     } else if (isCommand(target, '[')) {
-      const values = readArray(parse);
-      charge(parse, Math.min(count, values.length));
-      addEntry(parse, 'bfrange', `${range} [${values.map(writeValue).join(' ')}]`);
+      addEntry(parse, 'bfrange', `${range} [${readArray(parse, count).join(' ')}]`);
     } else {
       return;
     }
@@ -221,9 +254,12 @@ function writeCMap(parse: CMapParse): string {
 }
 
 // The CMap in content, decoded, rewritten. Throws once the document's
-// mapped codes pass the budget's cap.
-export function rewriteCMap(content: Uint8Array, budget: CodeBudget): RewrittenCMap {
-  const parse: CMapParse = { content, index: 0, budget, blocks: [], vertical: false, previousName: null, useCMap: null };
+// mapped codes or kept data pass a cap.
+export function rewriteCMap(content: Uint8Array, budgets: { readonly codes: CodeBudget; readonly data: DataBudget }): RewrittenCMap {
+  const budget = budgets.codes;
+  const parse: CMapParse = {
+    content, index: 0, budget, output: { budget: budgets.data, written: 0 }, blocks: [], vertical: false, previousName: null, useCMap: null,
+  };
   const before = budget.used;
   for (let value = readValue(parse); value.kind !== 'end'; value = readValue(parse)) {
     if (value.kind === 'name') readName(parse, value.text);
@@ -233,5 +269,8 @@ export function rewriteCMap(content: Uint8Array, budget: CodeBudget): RewrittenC
   if (parse.useCMap !== null && !BUILT_IN_NAME.test(parse.useCMap)) parse.useCMap = null;
   if (parse.useCMap !== null) charge(parse, USECMAP_CODES);
   const text = writeCMap(parse);
-  return { bytes: Uint8Array.from(text, (character) => character.charCodeAt(0)), codes: budget.used - before };
+  chargeOutput(parse, text.length - parse.output.written);
+  // The text is ASCII, so it encodes one byte a character, with no array
+  // of characters on the way.
+  return { bytes: new TextEncoder().encode(text), codes: budget.used - before };
 }
