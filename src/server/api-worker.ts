@@ -14,6 +14,9 @@ import type { APIDeps } from '@/server/api-context';
 import { createAPIApp } from '@/server/create-api-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { createVaultClient } from '@/vault/vault-contract';
+import { createKVMarkerStore } from '@/events/events-contract';
+import { createBindingQueue } from '@/queues/queues-contract';
+import type { WebhookMessage } from '@/webhooks/webhooks-contract';
 
 type Fetcher = { fetch: (request: Request) => Promise<Response> };
 
@@ -36,6 +39,8 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     clock: systemClock,
     rateLimiter: readRateLimitBindings(env, ['RL_API_CONNECTION', 'RL_API_KEY', 'RL_API_POLLING', 'RL_SIGNER_CONNECTION']),
     fetcher: async (request) => fetch(request),
+    queue: createBindingQueue<WebhookMessage>(readBinding(env, 'WEBHOOK_QUEUE', hasMethods('sendBatch'))),
+    outboxMarker: createKVMarkerStore(readBinding(env, 'OUTBOX_STATE', hasMethods('get', 'put'))),
     origins: { app: readRequiredURL(env['APP_ORIGIN']), files: readRequiredURL(env['FILES_ORIGIN']) },
     secrets: {
       apiKeyPepper: readRequiredSecret(env['API_KEY_PEPPER']),

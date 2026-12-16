@@ -16,6 +16,8 @@ export function generateWebhookDelivery(overrides: Partial<WebhookDeliveryRow> &
     status,
     attempts: status === 'failed' ? 11 : rng.integer(1, 4),
     nextAttemptAt: status === 'pending' ? new Date(createdAt.getTime() + 60_000) : null,
+    // Between attempts, not in flight; a claim lasts only while one runs.
+    claimedAt: null,
     lastStatusCode: status === 'succeeded' ? 200 : rng.pick([500, 502, 404, 410]),
     payloadSealed: `v1.${generateOpaqueText(rng, 400)}`,
     createdAt,

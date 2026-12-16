@@ -11,6 +11,8 @@ import { runInTransaction, type AppDatabase, type AppTransaction } from '@/datab
 import type { RateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { PDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import type { VaultClient } from '@/vault/vault-contract';
+import type { MarkerStore } from '@/events/events-contract';
+import type { WebhookQueue } from '@/webhooks/webhooks-contract';
 
 export type APIDeps = {
   readonly database: AppDatabase;
@@ -29,6 +31,11 @@ export type APIDeps = {
   readonly fetcher: (request: Request) => Promise<Response>;
   // signer_url is built on the app origin, pdf_url on the files origin.
   readonly origins: { readonly app: string; readonly files: string };
+  // The webhooks queue: outbox IDs after each event transaction, and
+  // resent deliveries (unit 4).
+  readonly queue: WebhookQueue;
+  // KV, holding only outbox:last_write, the idle sweeper's gate (unit 4).
+  readonly outboxMarker: MarkerStore;
   readonly secrets: { readonly apiKeyPepper: string; readonly signerLinkPepper: string; readonly signerSessionKey: string; readonly filesLinkSigningKey: string };
 };
 

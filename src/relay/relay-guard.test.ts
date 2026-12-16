@@ -4,7 +4,7 @@
 // check and connect has nothing to swap.
 import { describe, expect, it } from 'vitest';
 import { AppError } from '@/errors/app-error';
-import { relayFetch, type RelayConnector, type RelayResolver } from '@/fetch/relay-guard';
+import { relayFetch, type RelayConnector, type RelayResolver } from '@/relay/relay-guard';
 
 const URL_A = 'https://hooks.caller-fixture.net/in';
 const PUBLIC = '93.184.216.34';

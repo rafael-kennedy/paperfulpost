@@ -2,7 +2,10 @@
 // POST sub-resources; only metadata changes after create.
 import { createRoute, z } from '@hono/zod-openapi';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
-import { createAppError } from '@/errors/app-error';
+import { createAppError, createParamError } from '@/errors/app-error';
+import { advanceSignatureRequest } from '@/requests/advance-signature-request';
+import type { WalkTarget } from '@/requests/plan-advance-walk';
+import { readStatusDetails, REQUEST_OUTCOMES, REQUEST_STATUSES, type RequestStatus } from '@/requests/requests-shared';
 import { MAX_PDF_BYTES } from '@/files/files-shared';
 import { RATE_LIMIT_RULES, enforceRateLimit } from '@/rate-limits/rate-limits-contract';
 import { cancelSignatureRequest } from '@/requests/cancel-signature-request';
@@ -78,6 +81,43 @@ const metadataRoute = createRoute({
   responses: { 200: jsonResponse('The signature request.', signatureRequestSchema), ...ERROR_RESPONSES },
 });
 
+const ADVANCE_DEFAULT_DETAILS: Partial<Record<RequestStatus, string>> = { processing: 'received', canceled: 'by_staff' };
+
+const advanceBodySchema = z.object({
+  status: z.enum(REQUEST_STATUSES),
+  status_detail: z.string().max(40).optional(),
+  outcome: z.enum(REQUEST_OUTCOMES).optional(),
+}).openapi('SignatureRequestAdvance', {
+  description: 'A later status. completed takes an outcome (default signed); processing defaults to received and canceled to by_staff; awaiting_signer and requires_action need a status_detail.',
+});
+
+const advanceRoute = createRoute({
+  method: 'post', path: '/v1/test_helpers/signature_requests/{id}/advance', tags: ['Test helpers'], summary: 'Advance a test signature request',
+  description: 'Test mode only (live keys get 404). Moves the request to the given status through every step the real path cannot skip, firing the same events, and fills result with a synthetic scan on completed.',
+  request: { params: requestParams, body: { required: true, content: { 'application/json': { schema: advanceBodySchema } } } },
+  responses: { 200: jsonResponse('The signature request.', signatureRequestSchema), ...ERROR_RESPONSES },
+});
+
+// The detail given, or the status's default; refused when the status
+// takes none, or does not take this one.
+function readAdvanceDetail(status: RequestStatus, given: string | undefined): string | null {
+  const details = readStatusDetails(status);
+  const statusDetail = given ?? ADVANCE_DEFAULT_DETAILS[status] ?? null;
+  if (details.length === 0) {
+    if (statusDetail !== null) throw createParamError('ERR_INVALID_REQUEST', 'status_detail');
+    return null;
+  }
+  if (statusDetail === null) throw createParamError('ERR_PARAMETER_MISSING', 'status_detail');
+  if (!details.includes(statusDetail)) throw createParamError('ERR_INVALID_REQUEST', 'status_detail');
+  return statusDetail;
+}
+
+function readAdvanceTarget(body: z.infer<typeof advanceBodySchema>): WalkTarget {
+  if (body.outcome !== undefined && body.status !== 'completed') throw createParamError('ERR_INVALID_REQUEST', 'outcome');
+  const statusDetail = readAdvanceDetail(body.status, body.status_detail);
+  return { status: body.status, statusDetail, outcome: body.status === 'completed' ? body.outcome ?? 'signed' : null };
+}
+
 const quoteRoute = createRoute({
   method: 'post', path: '/v1/quotes', tags: ['Quotes'], summary: 'Price a signature request',
   description: 'The same body as a create, or page_count in place of file. No side effects.',
@@ -147,6 +187,10 @@ export function createRequestsRoutes() {
   });
   app.openapi(extendOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));
   app.openapi(releaseOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));
+  app.openapi(advanceRoute, async (c) => {
+    const target = readAdvanceTarget(c.req.valid('json'));
+    return c.json(await advanceSignatureRequest(c, c.req.valid('param').id, target), 200);
+  });
   app.openapi(quoteRoute, async (c) => {
     const body = await readUploadBody(c, { schema: quoteBodySchema, maxUploadBytes: MAX_PDF_BYTES });
     return c.json(await createQuote(c, body), 200);

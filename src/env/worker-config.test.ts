@@ -1,5 +1,5 @@
 // Breakage alarms for the Worker configs (plan 0002: the vault and pdf
-// Workers have no route; APP_ENV is set only by .dev.vars locally and env.production at
+// and webhooks Workers have no route; APP_ENV is set only by .dev.vars locally and env.production at
 // deploy). The API Worker has no route before plan B; unit 5p adds the
 // intake-dev checks.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -55,6 +55,7 @@ describe('worker configs', () => {
   it.each([
     { folder: 'vault', main: '../../src/vault/vault-worker.ts' },
     { folder: 'pdf', main: '../../src/pdf-worker/pdf-worker.ts' },
+    { folder: 'webhooks', main: '../../src/webhooks/webhooks-worker.ts' },
   ])('gives the $folder Worker no route, no workers.dev or preview URL and no assets, in every environment', ({ folder, main }) => {
     const worker = configs.find((entry) => entry.folder === folder)?.config;
     expect(worker?.main).toBe(main);

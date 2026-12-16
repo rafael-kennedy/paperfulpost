@@ -7,11 +7,11 @@ import { createAppError } from '@/errors/app-error';
 import { respondToError, validateRequest } from '@/server/http-security';
 import {
   accountIndexKeySchema, fieldMapSchema, indexLabelSchema, sealingContextSchema, sealingSubjectSchema, readDocumentContextHeader,
-  VAULT_CONTEXT_HEADER,
+  VAULT_CONTEXT_HEADER, webhookSignatureRequestSchema,
 } from '@/vault/vault-contract';
 import {
   computeIndexHMACs, createAccountIndexKey, createDataKey, createOpenTransform, createSealTransform, issueWebhookSecret,
-  openFields, sealFields, type VaultKeys,
+  openFields, sealFields, signWebhook, type VaultKeys,
 } from '@/vault/vault-crypto';
 
 const fieldsRequestSchema = z.object({ context: sealingContextSchema, fields: fieldMapSchema });
@@ -81,6 +81,9 @@ export function createVaultApp(options: { readonly resolveKeys: () => Promise<Va
 
   app.post('/webhook-secrets', validateRequest('json', sealingSubjectSchema), async (c) =>
     c.json(await issueWebhookSecret(await options.resolveKeys(), c.req.valid('json'))));
+
+  app.post('/webhook-signatures', validateRequest('json', webhookSignatureRequestSchema), async (c) =>
+    c.json({ signature: await signWebhook(await options.resolveKeys(), c.req.valid('json')) }));
 
   return app;
 }

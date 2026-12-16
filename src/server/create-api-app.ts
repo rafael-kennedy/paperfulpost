@@ -4,6 +4,7 @@
 // headers; a rate limit by connection before the key is looked at, then
 // the dated version, key auth by HMAC, a rate limit by key, and a request
 // log row for every authenticated call.
+import { API_KEY_PREFIXES } from '@/accounts/accounts-shared';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
 import { createBillingRoutes } from '@/billing/billing-routes';
@@ -53,13 +54,19 @@ function readConnection(c: APIContext): string {
   return c.req.header('cf-connecting-ip') ?? 'unknown';
 }
 
+const TEST_HELPERS_PREFIX = '/v1/test_helpers/';
+
 function authenticate(): MiddlewareHandler<APIHonoEnv> {
   return async (c, next) => {
     const deps = c.var.deps;
     await enforceRateLimit(deps.rateLimiter, RATE_LIMIT_RULES.RL_API_CONNECTION, readConnection(c));
     const version = c.req.header('paperful-version');
     if (version !== undefined && version !== API_VERSION) throw createAppError('ERR_API_VERSION_INVALID');
-    const key = await authenticateAPIKey(deps, readRawAPIKey(c.req.header('authorization')));
+    const rawKey = readRawAPIKey(c.req.header('authorization'));
+    // Test helpers do not exist in live mode (api.md, Test mode): a live
+    // key gets the 404 any missing route gets, before the live-mode refusal.
+    if (c.req.path.startsWith(TEST_HELPERS_PREFIX) && rawKey.startsWith(API_KEY_PREFIXES.live)) throw createAppError('ERR_ROUTE_NOT_FOUND');
+    const key = await authenticateAPIKey(deps, rawKey);
     c.set('apiKey', key);
     await enforceRateLimit(deps.rateLimiter, RATE_LIMIT_RULES.RL_API_KEY, key.keyID);
     try {

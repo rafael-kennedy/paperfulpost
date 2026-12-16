@@ -1,7 +1,11 @@
-// What other features need from webhook endpoints: whether a we_ ID names
-// one of this key's live (not deleted) endpoints. RLS hides every other
-// account's and mode's endpoints.
+// What other features need from webhooks: whether a we_ ID names one of
+// this key's live (not deleted) endpoints (RLS hides every other account's
+// and mode's endpoints), and the queue the event writers and resend send
+// to (unit 4).
 import { and, eq, isNull } from 'drizzle-orm';
+import { z } from 'zod';
+import type { QueueProducer } from '@/queues/queues-contract';
+import { logDebugCause, logEvent } from '@/server/log-event';
 import type { AppTransaction } from '@/database/database-contract';
 import { createParamError } from '@/errors/app-error';
 import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';
@@ -11,3 +15,35 @@ export async function assertEndpointExists(tx: AppTransaction, endpointID: strin
     .where(and(eq(webhookEndpointsTable.id, endpointID), isNull(webhookEndpointsTable.deletedAt)));
   if (rows.length === 0) throw createParamError('ERR_NOT_FOUND', param);
 }
+
+// The webhooks queue's messages (unit 4): IDs only. An outbox message asks
+// the consumer to fan one event out to its endpoints; a delivery message
+// asks for one attempt of one delivery. A malformed body is dropped.
+export const MAX_DELIVERY_ATTEMPTS = 11;
+export const webhookMessageSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('outbox'), outboxID: z.uuid() }),
+  z.object({ kind: z.literal('delivery'), deliveryID: z.uuid(), attempt: z.number().int().min(1).max(MAX_DELIVERY_ATTEMPTS) }),
+]);
+export type WebhookMessage = z.infer<typeof webhookMessageSchema>;
+export type WebhookQueue = QueueProducer<WebhookMessage>;
+
+// After the event transaction commits (R1-17): one message per outbox
+// row. A failed send is logged, not thrown: the rows are committed, and
+// the sweeper sends them within about 5 minutes.
+export async function enqueueOutboxRows(queue: WebhookQueue, outboxIDs: readonly string[]): Promise<void> {
+  if (outboxIDs.length === 0) return;
+  try {
+    await queue.sendBatch(outboxIDs.map((outboxID) => ({ body: { kind: 'outbox', outboxID } })));
+  } catch (error) {
+    logEvent({ level: 'error', code: 'ERR_INTERNAL', queue: WEBHOOK_QUEUE_NAME });
+    logDebugCause(error);
+  }
+}
+
+// First attempts, sent now (resend and the consumer's fan-out).
+export async function enqueueFirstAttempts(queue: WebhookQueue, deliveryIDs: readonly string[]): Promise<void> {
+  if (deliveryIDs.length === 0) return;
+  await queue.sendBatch(deliveryIDs.map((deliveryID) => ({ body: { kind: 'delivery', deliveryID, attempt: 1 } })));
+}
+
+export const WEBHOOK_QUEUE_NAME = 'pfp-webhooks';

@@ -1,5 +1,6 @@
 // The one fetch guard for every caller-supplied URL (plan 0002, unit 2,
-// R1-7): file-by-URL now, webhook delivery in unit 4. HTTPS on port 443
+// R1-7): file-by-URL, and webhook delivery (unit 4, which follows no
+// redirect). HTTPS on port 443
 // only; no IP literals, single-label or reserved hosts, credentials or our
 // own domains; redirects followed by hand, each hop checked again, at most
 // 3; a streaming byte cap; one 10 second deadline for the whole fetch.
@@ -69,6 +70,9 @@ export type SafeFetchOptions = FetchGuardOptions & {
   readonly maxBytes: number;
   readonly init?: { readonly method: 'GET' | 'POST'; readonly headers?: Readonly<Record<string, string>>; readonly body?: Uint8Array };
   readonly timeoutMs?: number;
+  // refuse: a redirect is the answer, not followed (webhook delivery, unit
+  // 4: a signed body never goes to a host the account did not register).
+  readonly redirects?: 'follow' | 'refuse';
 };
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -142,7 +146,7 @@ export async function safeFetch(raw: string, options: SafeFetchOptions): Promise
     let url = checkCallerURL(raw, options);
     for (let hop = 0; ; hop += 1) {
       const response = await fetchOneHop(options, url, controller.signal);
-      const next = readRedirect(response, url, options);
+      const next = options.redirects === 'refuse' ? null : readRedirect(response, url, options);
       if (next === null) {
         const read = await readCapped(response, options.maxBytes).catch((error: unknown) => {
           throw createAppError('ERR_URL_FETCH_FAILED', error);

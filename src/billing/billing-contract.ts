@@ -87,3 +87,10 @@ export async function refundOpenCharges(tx: AppTransaction, requestID: string): 
   await tx.update(requestChargesTable).set({ state: 'refunded', refundedAt: sql`app_now()` })
     .where(and(sql`${requestChargesTable.requestID} = ${requestID}`, sql`${requestChargesTable.state} = 'refundable'`));
 }
+
+// The pages line settles when the first return arrives (settles_on
+// first_return_received, unit 4's transition to processing / received).
+export async function settleChargesOnReceipt(tx: AppTransaction, requestID: string): Promise<void> {
+  await tx.update(requestChargesTable).set({ state: 'settled', settledAt: sql`app_now()` })
+    .where(and(sql`${requestChargesTable.requestID} = ${requestID}`, sql`${requestChargesTable.state} = 'refundable'`, sql`${requestChargesTable.settlesOn} = 'first_return_received'`));
+}

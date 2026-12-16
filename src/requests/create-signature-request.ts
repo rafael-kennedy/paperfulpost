@@ -7,8 +7,9 @@
 // costs nothing. The pdf Worker then stamps the PDF (unit 3) with the
 // request's page codes, still before anything is stored, and the stamped
 // PDF is sealed under the request key and named by stamped_object_key in
-// the same transaction as the request. Unit 4 records
-// signature_request.created.
+// the same transaction as the request, which also records
+// signature_request.created (unit 4); its outbox row is sent to the queue
+// once the transaction commits.
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
@@ -29,7 +30,8 @@ import { readRequestChildren, selectRequestRecords, serializeSignatureRequest } 
 import type { CreateRequestInput, SignatureRequestObject } from '@/requests/signature-request-schemas';
 import { API_VERSION, readAPIKey, runAccountTransaction, type APIContext, type APIDeps } from '@/server/api-context';
 import { readAccountProfile } from '@/accounts/accounts-contract';
-import { assertEndpointExists } from '@/webhooks/webhooks-contract';
+import { assertEndpointExists, enqueueOutboxRows } from '@/webhooks/webhooks-contract';
+import { recordEvent } from '@/events/events-contract';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import type { AccountIndexKey, SealingContext } from '@/vault/vault-contract';
 
@@ -140,7 +142,15 @@ async function writeRequest(c: APIContext, written: Written, bind: BindClaim) {
       if (written.newFile === null) await assertFileUnused(tx, written.fileID);
       await insertRequestRows(tx, deps, written);
       const records = await selectRequestRecords(tx, { where: eq(requestsTable.id, written.requestID) });
-      return { records, children: await readRequestChildren(tx, [written.requestID]) };
+      const children = await readRequestChildren(tx, [written.requestID]);
+      const record = records[0];
+      if (record === undefined) throw createAppError('ERR_INTERNAL');
+      const snapshot = await serializeSignatureRequest(deps.vault, record, { children, links: null });
+      const recorded = await recordEvent(tx, deps, {
+        type: 'signature_request.created', owner: written.sealing, objectID: written.requestID, apiVersion: API_VERSION,
+        request: { sealing: written.sealing, snapshot },
+      });
+      return { records, children, recorded };
     }).catch((error: unknown) => rethrowFileAlreadyUsed(error, 'file'));
   } catch (error) {
     await removeStoredObjects(deps, [...(written.newFile === null ? [] : [written.newFile.objectKey]), written.stampedObjectKey]);
@@ -211,6 +221,7 @@ export async function createSignatureRequest(
   if (fileID === undefined) throw createAppError('ERR_INTERNAL');
   const written: Written = { requestID, input, sealing, signer, links: issued.columns, price, pageCount: document.pageCount, fields, fileID, newFile, pageCodes, stampedObjectKey };
   const loaded = await writeRequest(c, written, bind);
+  await enqueueOutboxRows(deps.queue, [loaded.recorded.outboxID]);
   const record = loaded.records[0];
   if (record === undefined) throw createAppError('ERR_INTERNAL');
   const body201 = await serializeSignatureRequest(deps.vault, record, { children: loaded.children, links: issued.links });

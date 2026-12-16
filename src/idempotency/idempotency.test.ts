@@ -141,9 +141,14 @@ describe('Idempotency-Key', () => {
       body.set('metadata[caller_ref]', 'ref-42');
       return body;
     };
+    // The first metadata open is the created event's snapshot, inside the
+    // commit (unit 4); the second renders the response after it.
     let failed = false;
+    let opens = 0;
     app.setVaultInterceptor(async (pathname) => {
       if (failed || pathname !== '/fields/open') return;
+      opens += 1;
+      if (opens < 2) return;
       failed = true;
       throw new TypeError('vault unreachable');
     });

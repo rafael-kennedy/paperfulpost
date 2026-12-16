@@ -100,6 +100,12 @@ Types: `invalid_request_error` (400, 404, 409, 415), `authentication_error` (401
 
 409, `invalid_request_error`. Only a request awaiting its signer or needing action can be canceled.
 
+<a id="transition_invalid"></a>
+
+## transition_invalid
+
+409, `invalid_request_error`. The request cannot move to that status from its current one. Retrieve it and choose a later status. Only `POST /v1/test_helpers/signature_requests/{id}/advance` returns it.
+
 <a id="request_data_deleted"></a>
 
 ## request_data_deleted

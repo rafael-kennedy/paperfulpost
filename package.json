@@ -11,6 +11,7 @@
     "setup:local": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/setup-local.ts",
     "db:seed": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/seed-local.ts",
     "admin": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/admin.ts",
+    "webhooks:receive": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/webhook-receiver.ts",
     "openapi:emit": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/emit-openapi.ts",
     "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit",
