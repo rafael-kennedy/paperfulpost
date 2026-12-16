@@ -1,16 +1,20 @@
 // What other features need from a signature request: the sealing context
 // its personal data, metadata and every stored copy are sealed under
-// (R1-9).
-import { inArray } from 'drizzle-orm';
+// (R1-9), and the one status transition (unit 4).
+import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import type { Mode } from '@/accounts/accounts-shared';
+import { refundOpenCharges, settleChargesOnExpiry, settleChargesOnReceipt } from '@/billing/billing-contract';
 import type { AppTransaction } from '@/database/database-contract';
+import { createAppError } from '@/errors/app-error';
+import { recordEvent, type EventDeps, type RecordedEvent } from '@/events/events-contract';
+import type { EventType } from '@/events/events-shared';
 import { requestsTable } from '@/requests/requests-schema';
-import type { SealingContext } from '@/vault/vault-contract';
+import { readStatusDetails, REQUEST_STATUSES, type RequestOutcome, type RequestStatus } from '@/requests/requests-shared';
+import { readRequestChildren, selectRequestRecords, serializeSignatureRequest, toRequestSealing } from '@/requests/serialize-signature-request';
+import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
+import { API_VERSION } from '@/server/api-context';
+import type { SealingContext, VaultClient } from '@/vault/vault-contract';
 
-export function toRequestSealing(row: { readonly id: string; readonly accountID: string; readonly mode: Mode; readonly dataKeyWrapped: string; readonly keyVersion: number }): SealingContext {
-  return { accountID: row.accountID, mode: row.mode, subjectID: row.id, dataKeyWrapped: row.dataKeyWrapped, keyVersion: row.keyVersion };
-}
 
 const modeSchema = z.enum(['test', 'live']);
 
@@ -22,4 +26,123 @@ export async function readRequestSealings(tx: AppTransaction, requestIDs: readon
     dataKeyWrapped: requestsTable.dataKeyWrapped, keyVersion: requestsTable.keyVersion,
   }).from(requestsTable).where(inArray(requestsTable.id, [...requestIDs]));
   return new Map(rows.map((row) => [row.id, toRequestSealing({ ...row, mode: modeSchema.parse(row.mode) })]));
+}
+
+// The one transition of a request's public status (plan 0002, unit 4,
+// R4-5). The test helper advance calls it for each step it walks, cancel
+// for a cancel, and unit 5p's intake and plan B's staff and mail work
+// will call it for theirs, so a test request moves exactly as a live one:
+// the same row change, custody entry, charge change and event.
+export type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff';
+
+export type RequestStep = {
+  readonly requestID: string;
+  readonly status: RequestStatus;
+  readonly statusDetail: string | null;
+  readonly outcome: RequestOutcome | null;
+  readonly source: TransitionSource;
+  // Set on the step to completed: the returned scan.
+  readonly resultScanFileID?: string;
+  // More custody detail from the real path (unit 5p: match_method).
+  readonly custody?: Readonly<Record<string, string>>;
+};
+
+export type TransitionDeps = EventDeps;
+
+const EVENT_FOR_STATUS: Readonly<Record<RequestStatus, EventType>> = {
+  awaiting_signer: 'signature_request.updated',
+  processing: 'signature_request.updated',
+  requires_action: 'signature_request.requires_action',
+  completed: 'signature_request.completed',
+  canceled: 'signature_request.canceled',
+  expired: 'signature_request.expired',
+};
+
+const TERMINAL: readonly RequestStatus[] = ['completed', 'canceled', 'expired'];
+
+// The status changes the lifecycle allows (plan 0006, Public statuses).
+// Within awaiting_signer and processing, the detail only moves forward.
+const NEXT_STATUSES: Readonly<Record<RequestStatus, readonly RequestStatus[]>> = {
+  awaiting_signer: ['awaiting_signer', 'processing', 'requires_action', 'canceled', 'expired'],
+  processing: ['processing', 'requires_action', 'completed'],
+  requires_action: ['processing', 'requires_action', 'completed', 'canceled', 'expired'],
+  completed: [],
+  canceled: [],
+  expired: [],
+};
+
+function detailIndex(status: RequestStatus, detail: string | null): number {
+  return readStatusDetails(status).indexOf(detail ?? '');
+}
+
+export function isAllowedStep(from: { readonly status: RequestStatus; readonly statusDetail: string | null }, to: Pick<RequestStep, 'status' | 'statusDetail' | 'outcome'>): boolean {
+  if (!NEXT_STATUSES[from.status].includes(to.status)) return false;
+  if ((to.status === 'completed') !== (to.outcome !== null)) return false;
+  const details = readStatusDetails(to.status);
+  if (details.length === 0 ? to.statusDetail !== null : !details.includes(to.statusDetail ?? '')) return false;
+  if (from.status !== to.status) return true;
+  if (from.status === 'requires_action') return from.statusDetail !== to.statusDetail;
+  return detailIndex(to.status, to.statusDetail) > detailIndex(from.status, from.statusDetail);
+}
+
+const lockedSchema = z.object({ status: z.enum(REQUEST_STATUSES), statusDetail: z.string().nullable() });
+
+function rowChange(step: RequestStep, now: Date) {
+  const closes = TERMINAL.includes(step.status);
+  return {
+    status: step.status, statusDetail: step.statusDetail, outcome: step.outcome, updatedAt: now,
+    ...(step.status === 'processing' && step.statusDetail === 'received' ? { receivedAt: now } : {}),
+    ...(step.status === 'completed' ? { completedAt: now } : {}),
+    ...(step.status === 'canceled' ? { canceledAt: now } : {}),
+    ...(step.resultScanFileID === undefined ? {} : { resultScanFileID: step.resultScanFileID }),
+    // A closed request's links are revoked as cancel revokes them, on top
+    // of the status check every link resolver makes.
+    ...(closes ? { signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null } : {}),
+  };
+}
+
+async function applyCharges(tx: AppTransaction, step: RequestStep): Promise<void> {
+  const { requestID } = step;
+  if (step.status === 'processing' && step.statusDetail === 'received') await settleChargesOnReceipt(tx, requestID);
+  // Cancel refunds every line not yet settled (Billing: "Canceled before
+  // any envelope arrives: refunded"; cancel is allowed only before a
+  // return or from requires_action, where settled lines stay settled).
+  if (step.status === 'canceled') await refundOpenCharges(tx, requestID);
+  // Expiry settles the base and refunds only what can no longer happen
+  // (attestation): plan 0001, Billing, decision 13; billing-contract.ts
+  // settleChargesOnExpiry lists each line against that table.
+  if (step.status === 'expired') {
+    await settleChargesOnExpiry(tx, requestID);
+    await refundOpenCharges(tx, requestID);
+  }
+}
+
+// The request as the API shows it now, without links: every event's
+// snapshot, sealed by recordEvent under the request's key.
+export async function readRequestSnapshot(tx: AppTransaction, vault: VaultClient, requestID: string): Promise<{ readonly sealing: SealingContext; readonly snapshot: SignatureRequestObject }> {
+  const record = (await selectRequestRecords(tx, { where: eq(requestsTable.id, requestID) }))[0];
+  if (record === undefined) throw createAppError('ERR_NOT_FOUND');
+  const snapshot = await serializeSignatureRequest(vault, record, { children: await readRequestChildren(tx, [requestID]), links: null });
+  return { sealing: toRequestSealing(record), snapshot };
+}
+
+// One step, inside the caller's transaction, under the caller's key
+// (RLS holds it to that key's account and mode). Throws
+// ERR_TRANSITION_INVALID when the lifecycle does not allow it, and
+// ERR_NOT_FOUND for a request the key cannot see.
+export async function transitionSignatureRequest(tx: AppTransaction, deps: TransitionDeps, step: RequestStep): Promise<RecordedEvent> {
+  const { requestID } = step;
+  const locked = (await tx.select({ status: requestsTable.status, statusDetail: requestsTable.statusDetail }).from(requestsTable)
+    .where(eq(requestsTable.id, requestID)).for('update'))[0];
+  if (locked === undefined) throw createAppError('ERR_NOT_FOUND');
+  const from = lockedSchema.parse(locked);
+  if (!isAllowedStep(from, step)) throw createAppError('ERR_TRANSITION_INVALID');
+  await tx.update(requestsTable).set(rowChange(step, deps.clock.now())).where(eq(requestsTable.id, requestID));
+  await applyCharges(tx, step);
+  const custody = { ...step.custody, source: step.source, status: step.status, status_detail: step.statusDetail, outcome: step.outcome };
+  await tx.execute(sql`select custody_append(${requestID}, 'status.changed', ${JSON.stringify(custody)}::jsonb)`);
+  const { sealing, snapshot } = await readRequestSnapshot(tx, deps.vault, requestID);
+  return recordEvent(tx, deps, {
+    type: EVENT_FOR_STATUS[step.status], owner: sealing, objectID: requestID, apiVersion: API_VERSION, request: { sealing, snapshot },
+  });
 }

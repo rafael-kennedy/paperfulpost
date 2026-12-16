@@ -9,8 +9,8 @@ import { priceListTable, requestChargesTable } from '@/billing/billing-schema';
 import { generatePriceLine, TEST_PRICE_LINES } from '@/billing/generate-price-line';
 import { generateRequestCharge } from '@/billing/generate-request-charge';
 import { sealEventSnapshot } from '@/events/events-contract';
-import { eventsTable } from '@/events/events-schema';
-import { generateEvent } from '@/events/generate-event';
+import { eventOutboxTable, eventsTable } from '@/events/events-schema';
+import { generateEvent, generateOutboxRow } from '@/events/generate-event';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
 import { generatePageCode } from '@/requests/generate-page-code';
@@ -181,10 +181,15 @@ export async function seedPriceList(context: ScenarioContext): Promise<void> {
 }
 
 // An event about a seeded request, its snapshot sealed under the request's
-// key the way unit 4's recordEvent seals one.
+// key the way recordEvent seals one.
 export async function seedEvent(context: ScenarioContext, request: SeededRequest, account: { readonly accountID: string }): Promise<{ readonly eventID: string }> {
   const row = generateEvent({ accountID: account.accountID, requestID: request.requestID, mode: request.mode, createdAt: context.now }, context.rng);
   const snapshotSealed = await sealEventSnapshot(context.deps.vault, request.context, { eventID: row.id, snapshot: { id: request.requestID, object: 'signature_request' } });
   await insertGeneratedRow(context.sql, eventsTable, { ...row, snapshotSealed });
+  // Every event has its outbox row (recordEvent writes both); this one was
+  // dispatched long ago.
+  await insertGeneratedRow(context.sql, eventOutboxTable, generateOutboxRow({
+    accountID: account.accountID, mode: request.mode, eventID: row.id, createdAt: context.now, enqueuedAt: context.now, dispatchedAt: context.now,
+  }, context.rng));
   return { eventID: row.id };
 }

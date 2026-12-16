@@ -1,4 +1,5 @@
 // WebCrypto only: runs unchanged in Workers and Node (no library, A8).
+import { createAppError } from '@/errors/app-error';
 
 const encoder = new TextEncoder();
 
@@ -100,4 +101,33 @@ export function createPageCode(): string {
     value >>= 5n;
   }
   return characters.join('');
+}
+
+function decodeBase64(text: string): Uint8Array {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+export type StandardWebhookMessage = { readonly id: string; readonly timestamp: number; readonly body: Uint8Array };
+
+// Standard Webhooks symmetric signing (plan 0002, unit 4): the key is the
+// base64 part after whsec_, the signed content is "id.timestamp." and the
+// body bytes as sent, and the header value is "v1," and the base64
+// HMAC-SHA256. Checked against the spec repository's published vectors.
+export async function signStandardWebhook(secret: string, message: StandardWebhookMessage): Promise<string> {
+  if (!secret.startsWith('whsec_')) throw createAppError('ERR_CONFIG_INVALID');
+  const key = await crypto.subtle.importKey('raw', new Uint8Array(decodeBase64(secret.slice('whsec_'.length))), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const prefix = encoder.encode(`${message.id}.${String(message.timestamp)}.`);
+  const content = new Uint8Array(prefix.length + message.body.length);
+  content.set(prefix);
+  content.set(message.body, prefix.length);
+  return `v1,${encodeBase64(new Uint8Array(await crypto.subtle.sign('HMAC', key, content)))}`;
 }

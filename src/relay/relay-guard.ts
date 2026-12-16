@@ -16,10 +16,22 @@ export type RelayResolver = (hostname: string) => Promise<readonly string[]>;
 // Opens a TLS connection to address (never resolving hostname again), with
 // hostname as the TLS server name and the Host header (fetch forbids
 // setting Host on a Request, so the connector sets it), sends the request
-// and returns the response without following redirects.
-export type RelayConnector = (target: { readonly address: string; readonly hostname: string; readonly request: Request }) => Promise<Response>;
+// and returns the response, read in full, without following redirects. It
+// drops the connection and rejects once signal aborts.
+export type RelayConnector = (target: { readonly address: string; readonly hostname: string; readonly request: Request; readonly signal: AbortSignal }) => Promise<Response>;
 
-export type RelayOptions = FetchGuardOptions & { readonly resolve: RelayResolver; readonly connect: RelayConnector };
+// The whole exchange, every hop from the first lookup to the last byte of
+// the answer, ends after this (unit 4, verify-17 V17-3).
+export const RELAY_DEADLINE_MS = 10_000;
+
+export type RelayOptions = FetchGuardOptions & {
+  readonly resolve: RelayResolver;
+  readonly connect: RelayConnector;
+  // refuse: a redirect is the answer, not followed (webhook delivery: a
+  // signed body never goes to a host the account did not register).
+  readonly redirects?: 'follow' | 'refuse';
+  readonly deadlineMs?: number;
+};
 
 type CIDR = readonly [prefix: readonly number[], bits: number];
 
@@ -147,17 +159,42 @@ async function resolveChecked(hostname: string, resolve: RelayResolver): Promise
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
-export async function relayFetch(raw: string, init: { readonly method: 'POST' | 'GET'; readonly headers: Readonly<Record<string, string>>; readonly body?: Uint8Array }, options: RelayOptions): Promise<Response> {
+async function relayHops(raw: string, init: RelayInit, options: RelayOptions & { readonly signal: AbortSignal }): Promise<Response> {
+  const { signal } = options;
   let url = checkCallerURL(raw, options);
   for (let hop = 0; ; hop += 1) {
     const hostname = url.hostname.toLowerCase().replace(/\.$/u, '');
     const address = await resolveChecked(hostname, options.resolve);
+    signal.throwIfAborted();
     const request = new Request(url, { method: init.method, headers: init.headers, redirect: 'manual', ...(init.body === undefined ? {} : { body: new Uint8Array(init.body) }) });
-    const response = await options.connect({ address, hostname, request });
+    const response = await options.connect({ address, hostname, request, signal });
     const location = response.headers.get('location');
-    if (!REDIRECT_STATUSES.has(response.status) || location === null) return response;
+    if (options.redirects === 'refuse' || !REDIRECT_STATUSES.has(response.status) || location === null) return response;
     await response.body?.cancel();
     if (hop >= FETCH_MAX_REDIRECTS || !URL.canParse(location, url)) throw createAppError('ERR_URL_FETCH_FAILED');
     url = checkCallerURL(new URL(location, url).toString(), options);
+  }
+}
+
+type RelayInit = { readonly method: 'POST' | 'GET'; readonly headers: Readonly<Record<string, string>>; readonly body?: Uint8Array };
+
+// One deadline for the whole exchange, across hops: a slow lookup, a slow
+// connect or an answer dripped a byte at a time all end at deadlineMs.
+export async function relayFetch(raw: string, init: RelayInit, options: RelayOptions): Promise<Response> {
+  const controller = new AbortController();
+  const deadline = new Promise<never>((_resolve, reject) => {
+    controller.signal.addEventListener('abort', () => {
+      reject(createAppError('ERR_URL_FETCH_FAILED'));
+    });
+  });
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, options.deadlineMs ?? RELAY_DEADLINE_MS);
+  try {
+    return await Promise.race([relayHops(raw, init, { ...options, signal: controller.signal }), deadline]);
+  } finally {
+    clearTimeout(timer);
+    // Ends any connection still open once the answer (or the error) is in.
+    controller.abort();
   }
 }

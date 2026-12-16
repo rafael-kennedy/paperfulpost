@@ -69,6 +69,11 @@ export const webhookDeliveriesTable = pgTable('webhook_deliveries', {
   status: text('status').notNull().default('pending'),
   attempts: integer('attempts').notNull().default(0),
   nextAttemptAt: timestamp('next_attempt_at', timestamps),
+  // Set while an attempt is in flight (unit 4): from delivery_claim to
+  // delivery_finish. A claim older than 2 minutes is a crashed attempt and
+  // may be taken again, so each attempt number is sent at most once unless
+  // its Worker died mid-attempt.
+  claimedAt: timestamp('claimed_at', timestamps),
   lastStatusCode: integer('last_status_code'),
   // The sent body holds metadata, so any stored copy is sealed (R1-9).
   payloadSealed: text('payload_sealed'),
@@ -80,6 +85,7 @@ export const webhookDeliveriesTable = pgTable('webhook_deliveries', {
   check('webhook_deliveries_mode', sql`${t.mode} in ('test', 'live')`),
   check('webhook_deliveries_status', sql`${t.status} in ('pending', 'succeeded', 'failed')`),
   check('webhook_deliveries_attempts', sql`${t.attempts} between 0 and 11`),
+  check('webhook_deliveries_claim', sql`${t.claimedAt} is null or (${t.status} = 'pending' and ${t.attempts} >= 1)`),
 ]);
 
 export const webhookDeliveriesClassified = classifyTable(webhookDeliveriesTable, {
@@ -92,6 +98,7 @@ export const webhookDeliveriesClassified = classifyTable(webhookDeliveriesTable,
   status: { classification: 'internal' },
   attempts: { classification: 'internal' },
   nextAttemptAt: { classification: 'internal' },
+  claimedAt: { classification: 'internal' },
   lastStatusCode: { classification: 'internal' },
   payloadSealed: { classification: 'confidential' },
   createdAt: { classification: 'internal' },

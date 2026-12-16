@@ -1,0 +1,24 @@
+// What the webhooks Worker's queue consumer and sweeper reach (plan 0002,
+// unit 4). The database is opened only when a step needs it, so a sweep
+// that finds the KV gate closed opens no connection at all (R2-1).
+import type { Clock } from '@/clock/clock-contract';
+import type { AppDatabase } from '@/database/database-contract';
+import type { MarkerStore } from '@/events/events-contract';
+import type { RelayClient } from '@/relay/relay-contract';
+import type { VaultClient } from '@/vault/vault-contract';
+import type { WebhookQueue } from '@/webhooks/webhooks-contract';
+
+export type WebhookDeps = {
+  readonly openDatabase: () => AppDatabase;
+  readonly vault: VaultClient;
+  readonly queue: WebhookQueue;
+  readonly outboxMarker: MarkerStore;
+  readonly clock: Clock;
+  // Outbound fetch for endpoint URLs, always through the fetch guard.
+  readonly fetcher: (request: Request) => Promise<Response>;
+  // The fetch guard refuses these hosts besides paperfulpost.com.
+  readonly ownHosts: readonly string[];
+  // The static IP relay (R1-25); null until the add-on has a relay host
+  // (plan C).
+  readonly relay: RelayClient | null;
+};

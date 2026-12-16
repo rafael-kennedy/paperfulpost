@@ -40,6 +40,15 @@ export const fieldMapSchema = z.record(z.string().min(1).max(64), z.string().max
 
 // Document routes carry their context in this header; the body is the
 // document stream.
+// A delivery body is at most 256 KB, as is the webhook response read.
+export const webhookSignatureRequestSchema = z.object({
+  endpoint: sealingSubjectSchema,
+  secretWrapped: z.string().min(1).max(1024),
+  keyVersion: z.number().int(),
+  message: z.object({ id: z.string().min(1).max(64), timestamp: z.number().int().nonnegative(), body: z.string().max(256 * 1024) }),
+});
+export type WebhookSignatureRequest = z.infer<typeof webhookSignatureRequestSchema>;
+
 export const VAULT_CONTEXT_HEADER = 'x-vault-context';
 
 // The sealing context travels as JSON in one header, beside a streamed body.
@@ -67,6 +76,8 @@ export type VaultClient = {
   readonly createAccountIndexKey: (accountID: string) => Promise<{ indexKeyWrapped: string; keyVersion: number }>;
   readonly computeIndexHMACs: (account: AccountIndexKey, labels: readonly IndexLabel[]) => Promise<string[]>;
   readonly issueWebhookSecret: (endpoint: SealingSubject) => Promise<{ secret: string; secretWrapped: string; keyVersion: number }>;
+  // The webhook-signature header value for one delivery (unit 4).
+  readonly signWebhook: (request: WebhookSignatureRequest) => Promise<string>;
 };
 
 const errorBodySchema = z.object({ error: z.string() });
@@ -117,6 +128,7 @@ export function createVaultClient(fetcher: (request: Request) => Promise<Respons
       (await postJSON('/index-hmacs', { account, labels }, z.object({ hmacs: z.array(z.string()) }))).hmacs,
     issueWebhookSecret: async (endpoint) =>
       postJSON('/webhook-secrets', endpoint, z.object({ secret: z.string(), secretWrapped: z.string(), keyVersion: z.number() })),
+    signWebhook: async (request) => (await postJSON('/webhook-signatures', request, z.object({ signature: z.string() }))).signature,
   };
 }
 
@@ -141,4 +153,14 @@ export async function openMetadataField(vault: VaultClient, sealing: SealingCont
     throw createAppError('ERR_VAULT_OPEN_FAILED', error);
   }
   return metadataObjectSchema.parse(raw);
+}
+
+// One sealed JSON field, opened and parsed; the caller checks its shape.
+export async function openJSONField(vault: VaultClient, sealing: SealingContext, field: { readonly name: string; readonly sealed: string }): Promise<unknown> {
+  const opened = (await vault.openFields(sealing, { [field.name]: field.sealed }))[field.name] ?? 'null';
+  try {
+    return JSON.parse(opened);
+  } catch (error) {
+    throw createAppError('ERR_VAULT_OPEN_FAILED', error);
+  }
 }

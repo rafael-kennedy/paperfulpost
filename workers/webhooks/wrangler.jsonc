@@ -1,0 +1,94 @@
+// The webhooks Worker (plan 0002, unit 4): the consumer of the pfp-webhooks
+// queue and the every-minute outbox sweeper. No route, no workers.dev or
+// preview URL: nothing reaches it over HTTP. It connects to Postgres as
+// pfp_queue_webhooks_login, which may only call the outbox and delivery
+// functions (R2-6). The sweeper reads one KV key (OUTBOX_STATE) and
+// touches the database only within 15 minutes of a state change (R2-1).
+// Local values only: APP_ENV and the local receiver origin are set by
+// .dev.vars, env.production sets APP_ENV for deploys, and plan B's
+// first-deploy runbook creates the queue (4-day retention), its
+// dead-letter queue pfp-webhooks-dlq, the KV namespace and the Hyperdrive
+// config these IDs stand in for. A message that crashes the consumer is
+// retried 5 times, 150 seconds apart, then moved to pfp-webhooks-dlq,
+// whose consumer (this Worker) fails the delivery and releases its claim
+// (verify-17 V17-4); wrangler dev runs both queues locally.
+// nodejs_compat is for pg.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "pfp-webhooks",
+  "main": "../../src/webhooks/webhooks-worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true
+  },
+  "limits": {
+    "cpu_ms": 30000
+  },
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  },
+  "vars": {
+    "APP_ORIGIN": "http://localhost:8787",
+    "FILES_ORIGIN": "http://localhost:8789"
+  },
+  "hyperdrive": [
+    {
+      "binding": "DB_QUEUE",
+      "id": "00000000000000000000000000000003",
+      "localConnectionString": "postgres://pfp_queue_webhooks_login:local@localhost:5432/paperfulpost"
+    }
+  ],
+  "services": [
+    {
+      "binding": "VAULT",
+      "service": "pfp-vault"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "OUTBOX_STATE",
+      "id": "00000000000000000000000000000004"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "WEBHOOK_QUEUE",
+        "queue": "pfp-webhooks"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "pfp-webhooks",
+        "max_batch_size": 10,
+        "max_batch_timeout": 1,
+        "max_retries": 5,
+        "dead_letter_queue": "pfp-webhooks-dlq"
+      },
+      {
+        "queue": "pfp-webhooks-dlq",
+        "max_batch_size": 10,
+        "max_batch_timeout": 1,
+        "max_retries": 100
+      }
+    ]
+  },
+  "env": {
+    "production": {
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "APP_ENV": "production",
+        "APP_ORIGIN": "https://app.paperfulpost.com",
+        "FILES_ORIGIN": "https://files.paperfulpost.com"
+      }
+    }
+  }
+}

@@ -3,17 +3,20 @@
 // lines, the resolved fields, and the metadata opened by the vault.
 import { asc, inArray, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { MODES } from '@/accounts/accounts-shared';
+import { MODES, type Mode } from '@/accounts/accounts-shared';
 import { readRequestPrices, type Price } from '@/billing/billing-contract';
 import type { AppTransaction } from '@/database/database-contract';
-import { toRequestSealing } from '@/requests/requests-contract';
 import { requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import {
   BRANDING_STYLES, DELIVERY_METHODS, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES,
 } from '@/requests/requests-shared';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import { toISO } from '@/server/api-schemas';
-import { openMetadataField, type VaultClient } from '@/vault/vault-contract';
+import { openMetadataField, type SealingContext, type VaultClient } from '@/vault/vault-contract';
+
+export function toRequestSealing(row: { readonly id: string; readonly accountID: string; readonly mode: Mode; readonly dataKeyWrapped: string; readonly keyVersion: number }): SealingContext {
+  return { accountID: row.accountID, mode: row.mode, subjectID: row.id, dataKeyWrapped: row.dataKeyWrapped, keyVersion: row.keyVersion };
+}
 
 export const requestColumns = {
   id: requestsTable.id, accountID: requestsTable.accountID, mode: requestsTable.mode, status: requestsTable.status,

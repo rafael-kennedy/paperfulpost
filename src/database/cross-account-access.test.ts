@@ -159,7 +159,13 @@ describe('identity and account isolation', () => {
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname not like 'app\\_%' and has_function_privilege('pfp_app', p.oid, 'execute')
         and pg_get_function_identity_arguments(p.oid) ~ 'p_[a-z_]*id ' order by 1`);
-    expect(functions.map((row) => row.name)).toEqual(['custody_append', 'request_delete_data', 'request_object_removed']);
+    expect(functions.map((row) => row.name)).toEqual(['custody_append', 'event_resend', 'request_delete_data', 'request_object_removed']);
+    // Resending an event: only the key's own account and mode, never B's.
+    const eventOf = async (requestID: string) => String((await app.sql<{ id: string }>('select id from events where request_id = $1', [requestID]))[0]?.id);
+    const resend = async (hmac: string, eventID: string) => app.callAs({ role: 'pfp_app', apiKeyHMAC: hmac, text: 'select * from event_resend($1)', params: [eventID] });
+    expect((await resend(world.b.testKey.hmac, await eventOf(world.requestA))).code).toBe('ERR_NOT_FOUND');
+    expect((await resend(world.a.testKey.hmac, await eventOf(world.requestB))).code).toBe('ERR_NOT_FOUND');
+    expect((await resend(world.a.testKey.hmac, await eventOf(world.requestA))).code).toBeNull();
     const append = async (hmac: string, requestID: string) => app.callAs({
       role: 'pfp_app', apiKeyHMAC: hmac, text: `select custody_append($1, 'status.advanced', '{}'::jsonb)`, params: [requestID],
     });

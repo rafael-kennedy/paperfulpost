@@ -81,4 +81,16 @@ describe('webhook endpoints', () => {
     expect((await client.get(path)).body['metadata']).toEqual({ team: 'payroll-blue', tier: 'gold' });
     expect(((await client.get('/v1/webhook_endpoints')).body['data'] as { metadata: unknown }[]).map((row) => row.metadata)).toEqual([{ team: 'payroll-blue', tier: 'gold' }]);
   });
+  it('never lets the API set static_ip, by body or by its own database role (R1-25)', async () => {
+    const context = startScenario(app, 86);
+    const account = await seedAccount(context);
+    const client = createTestClient(app, account.testKey.raw);
+    const created = await client.post('/v1/webhook_endpoints', { json: { url: 'https://hooks.caller-fixture.net/ip', static_ip: true } });
+    const id = String(created.body['id']);
+    await client.post(`/v1/webhook_endpoints/${id}`, { json: { static_ip: true } });
+    expect(await app.sql('select static_ip from webhook_endpoints')).toEqual([{ static_ip: false }]);
+    const asAPI = { role: 'pfp_app' as const, apiKeyHMAC: account.testKey.hmac, commit: true };
+    expect((await app.callAs({ ...asAPI, text: 'update webhook_endpoints set static_ip = true where id = $1', params: [id] })).code).toBe('ERR_INVALID_REQUEST');
+    expect(await app.sql('select static_ip from webhook_endpoints')).toEqual([{ static_ip: false }]);
+  });
 });

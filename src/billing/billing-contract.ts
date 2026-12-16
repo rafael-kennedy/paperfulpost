@@ -81,9 +81,42 @@ export async function readRequestPrices(tx: AppTransaction, requestIDs: readonly
   }));
 }
 
-// Cancel refunds every line not yet settled (plan 0006, Billing: work not
-// done comes back). Plan A has no creation fee.
+// Refunds every line still refundable: on cancel, work not done comes
+// back (plan 0006, Billing); on expiry, after settleChargesOnExpiry, the
+// lines whose work can no longer happen. Plan A has no creation fee.
 export async function refundOpenCharges(tx: AppTransaction, requestID: string): Promise<void> {
   await tx.update(requestChargesTable).set({ state: 'refunded', refundedAt: sql`app_now()` })
     .where(and(sql`${requestChargesTable.requestID} = ${requestID}`, sql`${requestChargesTable.state} = 'refundable'`));
+}
+
+async function settleLines(tx: AppTransaction, requestID: string, settlesOn: string): Promise<void> {
+  await tx.update(requestChargesTable).set({ state: 'settled', settledAt: sql`app_now()` })
+    .where(and(sql`${requestChargesTable.requestID} = ${requestID}`, sql`${requestChargesTable.state} = 'refundable'`, sql`${requestChargesTable.settlesOn} = ${settlesOn}`));
+}
+
+// The pages line settles when the first return arrives (settles_on
+// first_return_received, unit 4's transition to processing / received).
+export async function settleChargesOnReceipt(tx: AppTransaction, requestID: string): Promise<void> {
+  await settleLines(tx, requestID, 'first_return_received');
+}
+
+// Expiry, per the parent plan's Billing table (plan 0001, decision 13, and
+// its test "an expired one refunds attestation only"). Each line Plan A
+// charges, and the ones later plans add, against that table:
+// - pages (the Base line): "Expired with no return: not refunded", and
+//   "the base [settles] when the first envelope is received or the
+//   request expires", so it settles here.
+// - unbranded (an add-on to the base, settles_on first_return_received):
+//   its work, the unbranded print, is done once mailed, so it settles with
+//   the base.
+// - Attestation (plan C): refunded when the "request ends without an
+//   attestation being done"; an expired request never gets one, so it is
+//   refunded, by refundOpenCharges after this.
+// - Hold settles at create; outbound mail and return envelope settle when
+//   Lob accepts the letter; release is charged only on a confirmed
+//   release. None is still refundable here in the normal path.
+const SETTLES_ON_EXPIRY: readonly string[] = ['first_return_received'];
+
+export async function settleChargesOnExpiry(tx: AppTransaction, requestID: string): Promise<void> {
+  for (const settlesOn of SETTLES_ON_EXPIRY) await settleLines(tx, requestID, settlesOn);
 }

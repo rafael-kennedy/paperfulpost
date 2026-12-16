@@ -13,7 +13,7 @@ import { readAccountProfile } from '@/accounts/accounts-contract';
 import { createAppError } from '@/errors/app-error';
 import { metadataIndexTable, requestsTable } from '@/requests/requests-schema';
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
-import { toRequestSealing } from '@/requests/requests-contract';
+import { toRequestSealing } from '@/requests/serialize-signature-request';
 import { openMetadataField } from '@/vault/vault-contract';
 import { sealMetadata } from '@/requests/seal-signer-and-metadata';
 import { selectRequestRecords } from '@/requests/serialize-signature-request';

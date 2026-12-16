@@ -5,6 +5,7 @@
 // connection, as pfp_app through the real API code.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createMemoryBlobStore } from '@/blobs/blobs-contract';
+import { createMemoryMarkerStore } from '@/events/events-contract';
 import { systemClock } from '@/clock/clock-contract';
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import { seedAccount, seedRequest } from '@/seed/scenarios/scenario-builders';
@@ -67,7 +68,7 @@ describe('metadata update racing delete_data', () => {
       resolveDeps: () => ({
         database: race.openDatabase('pfp_app_login'), publicDatabase: race.openDatabase('pfp_public_login'), assets: fetchTestAssets, vault: gated.vault, pdf: createPDFWorkerClient(async (pdfRequest) => pdfApp.fetch(pdfRequest)), blobs: createMemoryBlobStore(), clock: systemClock,
         rateLimiter: createMemoryRateLimiter(() => new Date()), fetcher: async () => Promise.reject(new TypeError('no network')), origins: TEST_ORIGINS,
-        secrets: TEST_API_SECRETS,
+        queue: { sendBatch: async () => undefined }, outboxMarker: createMemoryMarkerStore(), secrets: TEST_API_SECRETS,
       }),
     });
     const post = async (path: string, body?: unknown) => api.request(`https://api.paperfulpost.test${path}`, {
