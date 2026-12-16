@@ -1006,6 +1006,110 @@ _None yet._
 - PDF parsing through `unpdf` rather than plain `pdfjs-dist` unless the
   spike rules it out (R3-11).
 
+**Unit 0 results** (2026-12-16 run). Source: OnlyHuman
+`origin/main` at `c15c5baf7681b4fb5a80bcc4df9cd7dc91118d3ea2200293ea5af4bc629acde3`.
+
+- Copy deviations. `.gitignore`: the new repo's `main` already held GitHub's
+  Node template, so it was kept and OnlyHuman's extra entries (`.wrangler/`,
+  `.dev.vars`, `tmp/` and others) were appended instead of overwriting it.
+  `vitest.config.ts`: the `globalSetup` line is removed because
+  `src/test-utils/global-setup.ts` is a unit 1 rewrite; unit 1 restores it.
+  `src/server/log-event.ts` (copied verbatim, then one edit): the
+  `daily_cron` event with a `job` field is replaced by a plain `info` event,
+  because `job` is a banned glossary word and plan A has no cron.
+  `src/rate-limits/rate-limits-contract.ts`: with every limit key removed,
+  `RateLimitName` is `` `RL_${string}` `` and `RATE_LIMIT_RULES` is empty until
+  unit 2. `package.json`: `build` and `cron:run` are removed; `dev` stays
+  (`run-dev.mjs`) and `drizzle-kit` stays because the copied
+  `drizzle.config.ts` imports it. `.gitleaksignore`, `.github/workflows/ci.yml`
+  and `playwright.config.ts` are verbatim and still name files and scripts
+  (`setup-app.ts`, `test:e2e`) that do not exist yet; unit 1 fixes them.
+  Mentioned in conventions but not copied: `docs/decisions/0002-design.md`.
+- Import check: `grep -rhoE "from '@/[^']+'" src scripts` lists 6 distinct
+  imports and every target exists. Passing at the end of the unit:
+  `pnpm typecheck`, `pnpm lint` (ESLint, dependency-cruiser, check-codes,
+  check-em-dashes, cspell glossary, Knip) and `pnpm test` (3 tests).
+- Spike environment. Workerd 1.20261208.1 under `wrangler dev` 4.173.1 on
+  Linux, two Workers (api and vault) in one session with a service binding,
+  `nodejs_compat`, `limits.cpu_ms` 30000. Local workerd does not enforce
+  `cpu_ms` or the 128 MB isolate limit, and `process.memoryUsage()` returns
+  zeros there. CPU is therefore measured as the change in the summed
+  user and system ticks of the workerd processes (`/proc`), and memory as the
+  change in their summed resident set size sampled every 5 ms. The memory
+  figure is a proxy: it includes buffers workerd holds outside the isolate (just
+  receiving the 20 MB body, with no parsing, costs +58 MB), and V8 may not
+  return freed pages. Baseline RSS with the libraries loaded is about 285 MB.
+  Production enforcement of the real limits is not verified by this spike.
+- Libraries, all inside workerd: `pdf-lib` 1.17.1 `embedPdf` and `drawImage`
+  pass. `qrcode` 1.5.4 passes only through `qrcode/lib/server.js`
+  (`toBuffer` PNG, needs `nodejs_compat` for `pngjs`); the package's default
+  Worker resolution picks its browser build, which has no `toBuffer`. `zxing-wasm`
+  3.1.9 passes: the reader wasm is imported with a `CompiledWasm` rule and
+  passed to `prepareZXingModule` through `instantiateWasm`; a 360 by 360
+  pixel (1.2 inch at 300 dpi) noisy QR crop decoded to the exact text.
+  `unpdf` 3.1.0 passes: text extraction, text positions (the `{{sign}}` tag
+  found with its transform and width) and `getOperatorList` all work.
+- unpdf's bundled pdfjs is 6.5.438 (`getResolvedPDFJS().version`), at or
+  above 4.2.67, so the CVE-2024-4367 fix is present. `isEvalSupported: false`
+  is accepted but does nothing: pdfjs 6.x no longer has the option, and the
+  bundle contains no `eval(` or `new Function` at all, so there is no eval
+  path to disable. Plain `pdfjs-dist` is not needed. Two behaviors to design
+  for in unit 3: pdfjs detaches (transfers) the Uint8Array it is given, so it
+  needs its own copy; and without `standardFontDataUrl` it logs a warning
+  about `LiberationSans-Regular.ttf` (harmless for text and bounds).
+- Full create path on a generated 30-page, 20.0 MB image-heavy PDF (random
+  Flate image per page, `{{sign}}` tags on 10 pages): guard, pdfjs open, tags
+  and bounds (text positions plus operator list per page), stamp a QR on every
+  page and save, then AES-GCM encrypt twice. Found all 10 tags. CPU 530 to
+  770 ms over six runs (naive 660 to 770, lean 530 to 560), wall 430 to 590
+  ms, far under the 30 s limit set. Memory: naive variant +170 to +190 MB, lean
+  variant (one input copy, stages in sequence, no IV concatenation) +141 to
+  +153 MB over a 285 MB baseline, against a +58 MB floor for receiving the
+  body alone. By this proxy the 20 MB case does NOT meet the 100 MB target.
+  Ladder of whole-path RSS increase (lean variant, floor in brackets): 5 MB
+  +49 (13), 10 MB +77 (30), 15 MB +121 (44), 20 MB +141 to +153 (58). Reading
+  the proxy generously (subtract the floor) the 20 MB case is about 85 to 95
+  MB, which is at the limit with no margin, and nothing verifies it against
+  the real 128 MB isolate. A Queues consumer shares the 128 MB limit, so the
+  plan's first fallback (move stamping to a consumer) does not help; the
+  second (page by page) is not available with `pdf-lib`, which must parse the
+  whole file. Recommendation: unit 3 measures in a deployed Worker before
+  fixing the cap, and plans for a cap near 10 to 12 MB. Per plan, Rafael is
+  told of any lowered cap before unit 1 starts; this is that notice.
+- Hostile fixtures (all generated by code), run through a guard of a
+  `pdf-lib` structural scan plus a bounded inflate check:
+  JavaScript (OpenAction with `/S /JavaScript`): rejected, 8 ms, 0 MB.
+  Open action and additional actions (URI, Launch): rejected, 4 ms. Embedded
+  file (`/Names /EmbeddedFiles`, `/EF`): rejected, 4 ms. For these three,
+  copying the pages into a fresh document (`copyPages`) also removes every
+  finding (sanitized output re-scanned with no residual), so "sanitize" is
+  available as an alternative to rejecting. 10,000 tiny objects: accepted,
+  107 ms in the guard, 210 ms CPU, +13 MB; pdfjs also opens it in 16 ms.
+  500-deep nested array: accepted, 2 ms, and pdfjs opens it; a 50,000-deep
+  one is rejected by `pdf-lib` as an invalid object (5 ms). Flate bomb (about
+  1 MB inflating to 1 GiB of zeros): the guard rejects it (`inflate_cap`, 64 MB
+  per stream and 200 MB total) in 288 to 346 ms wall, +57 MB. Two findings
+  matter here. First, unguarded `unpdf` on the same file did not stop: it
+  inflated everything, 16.7 s wall, 19 s CPU, +4.2 GB RSS, so a guard is
+  mandatory before pdfjs sees a file. Second, workerd's `DecompressionStream`
+  ignores backpressure and inflated the whole bomb (+1.0 GB RSS) before a
+  cap could cancel it, even when fed 4 KB at a time. The working guard uses
+  `pako`'s streaming `Inflate` (a dependency of `pdf-lib` already) and counts
+  output without keeping it. Unit 2 or 3 should add `pako` to the New
+  dependencies table, since importing it directly needs it as a direct dependency.
+- Vault through a service binding, 20 MB: the API Worker sends the body to the
+  vault Worker (AES-GCM seal, associated data `acct|test|req`), gets the sealed
+  bytes back, sends them again to open, and the SHA-256 of the result
+  equals the input. Seal 92 to 118 ms wall, open 142 to 159 ms, 310 to 360 ms
+  CPU in total, round trip equal in both runs, +101 to +189 MB RSS across both
+  isolates. WebCrypto AES-GCM is not streaming, so the vault buffers the
+  whole document (body, ciphertext and the IV-prefixed copy); the plan's
+  "streamed bodies" for `sealDocument` hold at the binding but not inside
+  the cipher. Unit 1 should either accept that or chunk documents into
+  independently sealed segments.
+- Not run: nothing in the spike was skipped. The limits above (CPU limit and the
+  128 MB isolate limit) could not be exercised locally.
+
 ## Token actuals
 
 Estimate and ratio use input (incl. cache writes) plus output. Cache reads are
