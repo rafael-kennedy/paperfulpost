@@ -1531,6 +1531,52 @@ _None yet._
     annotation appearances, all dropped now) with each stream it adds
     re-serialized and charged, rather than read the caller's file;
     stamping still copies pages from the caller's original with pdf-lib.
+  - Strict Flate (verify-09 follow-up). pdf-lib's inflater accepts zlib
+    data that pako rejects (a distance before the start of the output,
+    which it reads as zeros; a window size over 32 KiB) and inflates a
+    whole deflate block before returning any of it, so the guard, which
+    stopped counting where pako stopped, let a 9.75 MB object stream make
+    pdf-lib inflate 1.5 GB while loading (7.5 s, 2.6 GB peak RSS), and a
+    4 MB content stream of that shape cost 645 MB of inflate (2 s, 1.6 GB)
+    before the page cap refused it. Separately, the guard inflates only
+    bodies that are zlib data as written, so an object stream behind a
+    second filter (`[/ASCIIHexDecode /FlateDecode]`) reached pdf-lib's
+    inflater unmeasured: 1.9 MB inflated to 1 GB at load and was
+    accepted. Decision (orchestrator): fail closed. Now: (1) the guard
+    refuses with `pdf_unprocessable` any zlib body on which pako reports
+    an error before the end of its data; a checksum mismatch after the
+    last block and a body cut off before its end pass, since what precedes
+    decoded cleanly, and a header with a preset dictionary is skipped, as
+    pdf-lib refuses those at once. (2) `inspectPDF` parses with
+    `BoundedPDFParser`, a subclass of pdf-lib's parser that decodes each
+    object and cross-reference stream with `decodeStreamBounded` under the
+    guard's caps (64 MiB a stream, 200 MiB in all) before pdf-lib sees it,
+    and hands pdf-lib the decoded bytes without filters, so pdf-lib's
+    inflater never runs at parse. (3) Every stream the copy decodes goes
+    through `src/files/decode-stream-bounded.ts`: FlateDecode by pako, in
+    64 KiB chunks under the cap, with the same refusal rule; the other
+    filters pdf-lib knows (LZW, ASCII85, ASCIIHex, RunLength) by pdf-lib,
+    one filter at a time in slices, since each read yields a bounded
+    block. Each layer refuses the shapes above on its own (checked by
+    disabling the guard rule). Cost: a damaged file whose Flate data
+    breaks partway, which pdf-lib and many viewers would still display,
+    is refused; the caller can re-save the file (print to PDF, or export
+    again) and upload that. A false refusal is also possible, though no
+    file we tried showed one: the guard inflates from every `stream`
+    keyword followed by a zlib header, so an uncompressed stream whose
+    text ends a line with the word `stream` and starts the next with two
+    bytes that form a valid header, then breaks, is refused. Every
+    fixture, the LibreOffice, cairo and CJK files of verify-09 and a
+    reportlab file are accepted as before. Waivers: the parser subclass
+    is the one class outside `src/errors/` (rule 19: pdf-lib exposes its
+    parser only as a class, and `parseDictOrStream` is the one point that
+    sees a stream before pdf-lib decodes it), and `inspectPDF` builds
+    the `PDFDocument` with its constructor, which pdf-lib's types mark
+    private, through one `as` (rule 20); `PDFDocument.load` does the
+    same. Seam for unit 3: stamping must load the caller's original
+    through the same bounded loader, not `PDFDocument.load`, or pdf-lib's
+    inflater runs on it again. Peak memory of the worst accepted inputs:
+    verify-09, Follow-up.
   - Signature field text after `delete_data` (verify-06, V6-3).
     `request_delete_data` sets `label` and `anchor_text` to null and
     `data_deleted_at` on the request's `signature_fields`, so the API

@@ -30,10 +30,11 @@
 // written unfiltered, so pdfjs inflates nothing we did not count. What
 // we have not modelled is left to the Worker's CPU and memory limits:
 // the request then fails with a 5xx, and nothing is stored or charged.
-import { decodePDFRawStream, PDFArray, PDFBool, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFContext, type PDFObject } from 'pdf-lib';
+import { PDFArray, PDFBool, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFContext, type PDFObject } from 'pdf-lib';
 import { createParamError } from '@/errors/app-error';
 import { canonicalizeContent, CANONICAL_UNBOUNDED } from '@/files/canonicalize-content';
 import { LINE_FEED } from '@/files/read-content-token';
+import { decodeStreamBounded } from '@/files/decode-stream-bounded';
 import { chargeDocument, MAX_PAGE_CONTENT_BYTES } from '@/files/measure-content-streams';
 import { rewriteCMap, type CodeBudget } from '@/files/rewrite-cmap';
 
@@ -53,7 +54,6 @@ const MAX_DATA_TOTAL_BYTES = 4 * 1024 * 1024;
 // pdfjs makes a map entry for each. A fully embedded CJK font, every glyph
 // in its ToUnicode and /W, is 24,000 to 115,000 (plan 0002, Deviations).
 const MAX_MAPPED_CODES = 262_144;
-const DECODE_SLICE = 64 * 1024;
 const STRIPPED_KEYS: ReadonlySet<PDFName> = new Set(['Resources', 'CharProcs', 'FontFile', 'FontFile2', 'FontFile3', 'CIDToGIDMap'].map((key) => PDFName.of(key)));
 // Kept streams are written decoded, so their filters go; /F names an
 // external file pdfjs would not read anyway.
@@ -136,9 +136,9 @@ function copyValue(copy: Copy, value: PDFObject): PDFObject {
   return ref;
 }
 
-// pdf-lib decodes Flate and LZW without predictors, so a stream with one
-// would be written wrong; it is refused, as is a filter pdf-lib does not
-// know (decodePDFRawStream throws).
+// decodeStreamBounded, like pdf-lib, applies no predictor, so a stream
+// with one would be written wrong; it is refused, as is a filter pdf-lib
+// does not know (decodePDFRawStream throws).
 function hasPredictor(stream: PDFRawStream): boolean {
   const parameters = stream.dict.lookup(PDFName.of('DecodeParms'));
   const list = parameters instanceof PDFArray ? parameters.asArray().map((element) => stream.dict.context.lookup(element)) : [parameters];
@@ -148,20 +148,13 @@ function hasPredictor(stream: PDFRawStream): boolean {
   });
 }
 
-// A stream's decoded bytes, read in slices so neither one stream nor the
-// document can pass its cap.
+// A stream's decoded bytes (decode-stream-bounded.ts), so neither one
+// stream nor the document can pass its cap.
 function decodeBounded(budget: DecodeBudget, stream: PDFRawStream): Uint8Array {
   if (hasPredictor(stream)) unbounded();
-  const decoder = decodePDFRawStream(stream);
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  for (let chunk = decoder.getBytes(DECODE_SLICE); chunk.length > 0; chunk = decoder.getBytes(DECODE_SLICE)) {
-    length += chunk.length;
-    budget.used += chunk.length;
-    if (length > budget.perStream || budget.used > budget.cap) unbounded();
-    chunks.push(new Uint8Array(chunk));
-  }
-  return joinParts(chunks, false);
+  const decoded = decodeStreamBounded(stream, Math.min(budget.perStream, budget.cap - budget.used));
+  budget.used += decoded.length;
+  return decoded;
 }
 
 function decodeContent(copy: Copy, stream: PDFRawStream): Uint8Array {

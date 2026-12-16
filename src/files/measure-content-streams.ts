@@ -16,7 +16,8 @@
 //
 // Since verify-08 this runs on the analysis copy (build-analysis-copy.ts),
 // the bytes pdfjs reads, not on the caller's file.
-import { decodePDFRawStream, PDFArray, PDFDict, PDFName, PDFRawStream, type PDFContext, type PDFDocument, type PDFObject } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFName, PDFRawStream, type PDFContext, type PDFDocument, type PDFObject } from 'pdf-lib';
+import { decodeStreamBounded } from '@/files/decode-stream-bounded';
 import { LINE_FEED, readContentToken, skipWhitespace } from '@/files/read-content-token';
 
 type Charge = { readonly bytes: number; readonly strings: number };
@@ -30,7 +31,6 @@ const DOCUMENT_CAP: Charge = { bytes: 16 * 1024 * 1024, strings: 300_000 };
 // Each Do also costs pdfjs a lookup and a state save even for an empty
 // form, so it counts as one string on top of what it draws.
 const DRAW_CHARGE: Charge = { bytes: 0, strings: 1 };
-const DECODE_SLICE = 64 * 1024;
 const OPEN_PARENTHESIS = 0x28;
 type BytePair = readonly [number, number];
 const DO_OPERATOR: BytePair = [0x44, 0x6f];
@@ -96,20 +96,14 @@ function scanContent(content: Uint8Array): { readonly strings: number; readonly 
   return { strings, draws };
 }
 
-// A stream's decoded bytes, read in slices so a stream past the page cap
-// stops being decoded there.
+// A stream's decoded bytes; a stream past the page cap stops being
+// decoded there (STREAM_REFUSED, which buildAnalysisCopy refuses like a
+// cap). The copy's streams are unfiltered, but nothing here decodes a
+// stream except through the bounded decoder.
 function decodeStream(walk: Walk, stream: PDFRawStream): Uint8Array {
   const known = walk.decoded.get(stream);
   if (known !== undefined) return known;
-  const decoder = decodePDFRawStream(stream);
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  for (let chunk = decoder.getBytes(DECODE_SLICE); chunk.length > 0; chunk = decoder.getBytes(DECODE_SLICE)) {
-    length += chunk.length;
-    if (length > PAGE_CAP.bytes) overCap();
-    chunks.push(new Uint8Array(chunk));
-  }
-  const decoded = joinBytes(chunks, false);
+  const decoded = decodeStreamBounded(stream, PAGE_CAP.bytes);
   walk.decoded.set(stream, decoded);
   return decoded;
 }

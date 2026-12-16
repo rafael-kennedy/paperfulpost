@@ -4,13 +4,14 @@
 // Content that would cost pdfjs too long (V6-2) is refused at upload, and
 // pdfjs reads only the analysis copy whose content was measured (V8-2).
 // Font data pdfjs expands is charged or dropped from that copy (V9-1 to
-// V9-4).
+// V9-4), and Flate data pako finds broken is refused (verify-09,
+// Follow-up).
 import { describe, expect, it } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
-import { deflate } from 'pako';
+import { deflate, Deflate } from 'pako';
 import { makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
 import { makeNestedSubroutineCFF, makeOneFontPDF, makeRawPDF, type RawObject } from '@/test-utils/make-font-pdf';
 
@@ -208,6 +209,102 @@ describe('font data caps', () => {
       const uploaded = await upload(client, pdf);
       const request = await client.post('/v1/signature_requests', { json: { file: uploaded.body['id'], signer: { name: 'Test Signer' } } });
       expect([uploaded.status, request.status, performance.now() - started < 2_000], `dropped ${String(index)}`).toEqual([201, 201, true]);
+    }
+  }, 60_000);
+});
+
+// One fixed-Huffman deflate block that copies 258 bytes from distance 1,
+// copies times, before any output exists. pako stops at once ("invalid
+// distance too far back"); pdf-lib's inflater reads the missing bytes as
+// zeros and decodes the whole block, 258 bytes for each 13 bits.
+function makeBackReferenceZlib(copies: number): Uint8Array {
+  const zlibData = new Uint8Array(3 + Math.ceil((3 + 13 * copies + 7) / 8));
+  zlibData.set([0x78, 0x01]);
+  let offset = 2;
+  // BFINAL 1 and BTYPE 01 (fixed codes), written lowest bit first.
+  let bits = 0b011;
+  let count = 3;
+  const put = (value: number, width: number): void => {
+    bits |= value << count;
+    for (count += width; count >= 8; count -= 8, bits >>>= 8) zlibData[offset++] = bits & 0xff;
+  };
+  // Length code 285 (258 bytes) is 11000101, sent first bit first; then
+  // distance code 0 in five bits.
+  for (let index = 0; index < copies; index += 1) put(0b10100011, 13);
+  put(0, 7);
+  zlibData[offset++] = bits & 0xff;
+  return zlibData.subarray(0, offset);
+}
+
+// A zlib header with window size 2^16 (CINFO 8), past the 2^15 that
+// RFC 1950 allows, and a valid check value.
+function withWideWindow(zlibData: Uint8Array): Uint8Array {
+  const changed = zlibData.slice();
+  changed.set([0x88, 0x1c]);
+  return changed;
+}
+
+const toHexData = (bytes: Uint8Array): Uint8Array => encodeLatin1(`${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}>`);
+
+function makeOneStreamPDF(stream: RawObject): Uint8Array {
+  return makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>', stream]);
+}
+
+const OBJECT_STREAM = '/Type /ObjStm /N 1 /First 4';
+
+// Zlib data of megabytes zero bytes, deflated a megabyte at a time.
+function deflateZeros(megabytes: number): Uint8Array {
+  const deflater = new Deflate();
+  const chunk = new Uint8Array(1024 * 1024);
+  for (let index = 0; index < megabytes; index += 1) deflater.push(chunk, index === megabytes - 1);
+  return deflater.result;
+}
+
+describe('strict Flate', () => {
+  it('refuses Flate data pako finds broken, and never lets pdf-lib inflate a stream unmeasured, quickly and in little memory', async () => {
+    const context = startScenario(app, 94);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    // Built one at a time, so no file's construction raises the memory
+    // peak another is measured against.
+    const zeros = deflateZeros(500);
+    const refused = [
+      // A content stream of the back-reference shape (4 MB): 645 MB from
+      // pdf-lib's inflater before the page cap saw it (2 s, 1.6 GB).
+      () => makeOneStreamPDF({ dictionary: '/Filter /FlateDecode', data: makeBackReferenceZlib(2_500_000) }),
+      // An object stream of it (9.75 MB), which pdf-lib inflates while it
+      // parses: 1.5 GB (7.5 s, 2.6 GB), then accepted.
+      () => makeOneStreamPDF({ dictionary: `${OBJECT_STREAM} /Filter /FlateDecode`, data: makeBackReferenceZlib(6_000_000) }),
+      // The same content behind ASCIIHex, which the guard cannot inflate.
+      () => makeOneStreamPDF({ dictionary: '/Filter [/ASCIIHexDecode /FlateDecode]', data: toHexData(makeBackReferenceZlib(2_500_000)) }),
+      // A valid object stream of 500 MiB of zeros behind ASCIIHex (1 MB):
+      // inflated by pdf-lib while it parsed, then accepted.
+      () => makeOneStreamPDF({ dictionary: `${OBJECT_STREAM} /Filter [/ASCIIHexDecode /FlateDecode]`, data: toHexData(zeros) }),
+      // The same zeros as plain Flate with a header declaring a 64 KiB
+      // window, which pako refuses at once and pdf-lib ignores.
+      () => makeOneStreamPDF({ dictionary: `${OBJECT_STREAM} /Filter /FlateDecode`, data: withWideWindow(zeros) }),
+    ];
+    for (const [index, makeFile] of refused.entries()) {
+      const pdf = makeFile();
+      const peakBefore = process.resourceUsage().maxRSS;
+      const started = performance.now();
+      const response = await upload(client, pdf);
+      const grewKB = process.resourceUsage().maxRSS - peakBefore;
+      expect([response.status, errorCode(response), performance.now() - started < 1_000, grewKB < 200 * 1024], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true, true]);
+    }
+
+    // Data that decodes cleanly to its end stays accepted: a checksum
+    // mismatch after the last block, and a body cut off before its checksum.
+    const content = deflate(HELVETICA_TEXT);
+    const badChecksum = content.slice();
+    badChecksum[badChecksum.length - 1] = (badChecksum.at(-1) ?? 0) ^ 0xff;
+    for (const [index, data] of [badChecksum, content.subarray(0, content.length - 4)].entries()) {
+      const response = await upload(client, makeRawPDF([
+        '<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+        { dictionary: '/Filter /FlateDecode', data }, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      ]));
+      expect(response.status, `accepted ${String(index)}`).toBe(201);
     }
   }, 60_000);
 });

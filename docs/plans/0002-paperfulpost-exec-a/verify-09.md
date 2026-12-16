@@ -297,3 +297,129 @@ without a buffer.
 Runs after the fix: `pnpm typecheck` clean, `pnpm lint` exit 0,
 `pnpm test` 27 files and 204 tests pass, `pnpm test:concurrency` 3
 files and 3 tests pass.
+
+## Follow-up
+
+The gap the Response left open (pdf-lib's inflater reading on where pako
+stops) is closed by failing closed, as the orchestrator decided. Details
+and the cost are in plan Deviations, "Strict Flate".
+
+What changed:
+
+- The inflate guard refuses with `pdf_unprocessable` any zlib body on
+  which pako reports an error before the end of its data. A checksum
+  mismatch after the last block passes, and so does a body cut off
+  before its end (pako's `Z_BUF_ERROR` once the input is finished),
+  since what precedes decoded cleanly. A header with a preset
+  dictionary is skipped: pdf-lib refuses those at once.
+- `inspectPDF` parses with `BoundedPDFParser`, which decodes each object
+  and cross-reference stream with the new
+  `src/files/decode-stream-bounded.ts` under the guard's caps before
+  pdf-lib sees it, and gives pdf-lib the decoded bytes without filters,
+  so pdf-lib's inflater never runs at parse.
+- The copy (`build-analysis-copy.ts`) and the content caps
+  (`measure-content-streams.ts`) decode only through the same module:
+  FlateDecode by pako in 64 KiB chunks under the cap, refused on the
+  same rule; LZW, ASCII85, ASCIIHex and RunLength by pdf-lib, one
+  filter at a time, in slices.
+
+Found while closing it: the guard inflates only bodies that are zlib data
+as written, so an object stream behind a second filter reached pdf-lib's
+inflater at load unmeasured, and a zlib header declaring a window over
+32 KiB, which pako refuses at once and pdf-lib ignores, passed the guard
+with nothing counted. Both are closed by the parser and the guard rule.
+
+Shapes, on `6f67130` and now (`inspectPDF` alone, Node 22, this
+container; the probe's control peaks at about 105 MB RSS):
+
+| Shape | File | Before | Now |
+|---|---|---|---|
+| Content stream, distance before the output (2,500,000 copies) | 4.06 MB | refused by the page cap after 2.0 s, 1,636 MB peak | refused by the guard in 3 ms, 116 MB peak |
+| Object stream of the same (6,000,000 copies) | 9.75 MB | accepted after 7.5 s, 2,656 MB peak | refused by the guard in 2 ms, 125 MB peak |
+| The content stream behind `[/ASCIIHexDecode /FlateDecode]` | 8.13 MB | refused after 1.8 s, 1,255 MB peak | refused by the copy's decoder in 38 ms, 134 MB peak |
+| Object stream of 1 GB of zeros behind ASCIIHex | 1.94 MB | accepted after 4.5 s, 1,144 MB peak | refused by the parser in 270 ms, 195 MB peak (it decodes to the 64 MiB stream cap first) |
+| Object stream of 30 MB of zeros with a 64 KiB window header | 30 KB | accepted, 30 MB inflated by pdf-lib | refused by the guard in 2 ms |
+
+With the guard's new rule disabled, the first two are still refused, by
+the parser (57 ms) and the copy (8 ms): each layer holds on its own.
+
+Tests. `src/files/files-routes.test.ts` gains a `strict Flate` case:
+five files refused in under 1 s each with under 200 MB of peak RSS
+growth (the four shapes in the table, the ASCIIHex object stream at
+500 MiB of zeros, and the wide-window header on the same zeros), and two
+accepted (a checksum mismatch, a body cut off before its checksum). Run
+against `6f67130` with soft assertions, all five refusals fail (201, or
+over 1 s and 200 MB). A first version of this fix refused the truncated
+body (it counted `Z_BUF_ERROR` as broken data), which the accepted case
+now guards against. Every earlier case passes.
+
+Checked for false refusals: every test fixture, the verify-09 files
+(LibreOffice export, its cairo re-save, the WenQuanYi, Unifont and
+IPAGothic CJK files, the synthetic TrueType, CFF and CMap files) and a
+reportlab file are accepted as before. Not excluded: the guard inflates
+from every `stream` keyword followed by a zlib header, so an
+uncompressed stream whose text ends a line with `stream`, starts the
+next with two bytes that form a valid header, and then breaks, is
+refused. None of the files above does.
+
+### Memory and time of a full create
+
+Fresh check, per input in a fresh Node 22 process: `inspectPDF` (guard,
+parse, copy, caps), `readPDFLayout` on the copy and
+`resolveSignatureFields`, as a create with an uploaded file runs them;
+sealing and storage are not included. Peak is the process's maximum
+RSS; baseline is the same run on a one-line Helvetica page, 183 to 193
+MB (pdfjs loaded). The before column is `6f67130` on the same file;
+runs vary by about 20 MB.
+
+| Input (Deviations) | File | Total time | Peak RSS | Above baseline | Before |
+|---|---|---|---|---|---|
+| Control, one line | 608 B | 0.06 s | 193 MB | 0 | 190 MB |
+| Dense 30-page contract | 0.47 MB | 0.85 s | 238 MB | 48 MB | 246 MB |
+| 4 pages of one 4 MB string, `30 Tc` | 17 KB | 2.5 s | 646 to 708 MB | 455 to 515 MB | 681 MB |
+| The same with `50 Tw` | 17 KB | 2.2 s | 656 to 733 MB | 465 to 540 MB | 717 MB |
+| 4 pages of 262,000 `{{signer_name}}` | 32 KB | 2.8 s | 657 MB | 465 MB | 659 MB |
+| 299,950 `(a)'` strings on 5 pages | 4 KB | 0.34 s | 217 MB | 27 MB | 220 MB |
+| 16 MB of path drawing on 4 pages | 41 KB | 1.2 s | 286 MB | 96 MB | 291 MB |
+| 59,000 draws of an empty form | 1.4 KB | 0.13 s | 208 MB | 18 MB | 208 MB |
+| Type3 font, three 3.9 MB glyph procedures | 35 KB | 1.2 s | 407 to 465 MB | 215 to 275 MB | 443 MB |
+| ToUnicode at the code cap (262,144) | 0.8 KB | 0.26 s | 250 MB | 60 MB | 250 MB |
+| `/W` at the code cap | 1 KB | 0.10 s | 219 MB | 29 MB | 208 MB |
+| Copy at its worst: 16 MB of content, a 2 MB ToUnicode, a 2 MB `/CIDSet` | 64 KB | 1.5 s | 289 to 307 MB | 99 to 115 MB | 302 MB |
+| 60 MB zero font program (dropped) | 62 KB | 0.28 s | 223 MB | 33 MB | 223 MB |
+| Guard at its total cap: three 63 MB zero font programs | 194 KB | 0.65 s | 242 MB | 52 MB | 220 MB |
+| One object stream holding 60 MB (padding) | 59 KB | 0.65 s | 313 MB | 123 MB | 270 MB |
+| Realistic: 30 pages, 10.3 MB, one JPEG image (ASCII85) and 21 text lines a page, a `{{sign}}` tag (reportlab) | 10.3 MB | 0.18 s | 243 MB | 53 MB | 228 MB |
+| The same re-saved with object streams (pdf-lib) | 10.3 MB | 0.19 s | 242 MB | 52 MB | 239 MB |
+
+Over about 100 MB above baseline, reported and not patched:
+
+- Long strings in pdfjs. The three 4-page, 4 MB-a-page string files
+  peak 455 to 540 MB above baseline. Their inspect phase peaks about 100
+  MB above; the rest is `getTextContent` and the layout on a 16 MB copy.
+  Unchanged by this fix (same before). They are within every cap; only
+  time (2.2 to 2.8 s) was measured against them before.
+- Type3 glyph procedures: 215 to 275 MB above, about 90 MB of it in
+  inspect, the rest in pdfjs. Unchanged by this fix.
+- An object stream of 60 MB: 123 MB above, against about 80 MB before.
+  `decodeStreamBounded` holds pako's chunks and their joined copy at
+  once, so a stream it decodes costs up to twice its size, where
+  pdf-lib's inflater grew one buffer. The guard's caps (64 MiB a stream,
+  200 MiB in all) admit this; real object streams are far smaller, so a
+  parse cap of a few MiB would bound it.
+- The copy at its worst and 16 MB of path drawing: 96 to 115 MB above,
+  almost all in inspect (16 MB of content decoded, re-serialized and
+  parsed again). Unchanged by this fix.
+
+Node's RSS overstates a Worker isolate's live memory, but the first
+two items are two to four times the 128 MB Worker limit; such a request
+would end with a 5xx, nothing stored or charged.
+
+Not fixed: the four memory items above, and the residual false refusal
+described above. Seam for unit 3, also in Deviations: stamping must load
+the caller's original through the same bounded parser, not
+`PDFDocument.load`.
+
+Runs after the fix: `pnpm typecheck` clean, `pnpm lint` exit 0,
+`pnpm test` 27 files and 205 tests pass, `pnpm test:concurrency` 3
+files and 3 tests pass.

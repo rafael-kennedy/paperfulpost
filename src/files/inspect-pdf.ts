@@ -7,11 +7,12 @@
 // file whose streams would inflate past the caps. Stamping (unit 3) copies
 // pages into a fresh document, which drops scripts, actions and attachments.
 import { constants, Inflate } from 'pako';
-import { EncryptedPDFError, PDFDocument } from 'pdf-lib';
+import { EncryptedPDFError, PDFDict, PDFDocument, PDFName, PDFParser, PDFRawStream, type PDFContext, type PDFStream } from 'pdf-lib';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import { createParamError } from '@/errors/app-error';
 import { MAX_PDF_BYTES, MAX_PDF_PAGES } from '@/files/files-shared';
 import { buildAnalysisCopy, type AnalysisCopy } from '@/files/build-analysis-copy';
+import { decodeStreamBounded, isRefusedInflate, STREAM_REFUSED } from '@/files/decode-stream-bounded';
 
 // From the spike: 64 MB a stream and 200 MB in all cut a bomb off in about
 // 300 ms while leaving room for large scanned pages.
@@ -62,20 +63,24 @@ function readBodyStart(bytes: Uint8Array, keywordEnd: number): number {
   return index;
 }
 
-// A zlib header (RFC 1950): deflate, and a valid check value. pako
-// refuses anything else at once.
+const PRESET_DICTIONARY = 0x20;
+
+// A zlib header (RFC 1950) as pdf-lib's inflater checks it: deflate, a
+// valid check value and no preset dictionary. pdf-lib inflates nothing
+// else; it ignores the window size, which pako checks.
 function hasZlibHeader(bytes: Uint8Array, start: number): boolean {
   const method = bytes[start] ?? 0;
   const flags = bytes[start + 1] ?? 0;
-  return (method & 0x0f) === 8 && (method * 256 + flags) % 31 === 0;
+  return (method & 0x0f) === 8 && (method * 256 + flags) % 31 === 0 && (flags & PRESET_DICTIONARY) === 0;
 }
 
 // Where each stream body may start. pdf-lib ends a body at /Length or,
 // failing that, at an "endstream" with nesting, and pdfjs differently
 // again, so we do not look for the end: a body is inflated from its start
 // until the zlib data ends or breaks, which yields at least what any
-// reader's end would. A stream that is not zlib data is skipped; the
-// parser decides about it.
+// reader's end would. A body that breaks before its end is refused, since
+// pdf-lib's inflater reads on where pako stops. A stream that is not zlib
+// data is skipped; the parser decides about it.
 function* listStreamStarts(bytes: Uint8Array): Generator<number> {
   for (let start = indexOfASCII(bytes, 'stream', 0); start !== -1; start = indexOfASCII(bytes, 'stream', start + 6)) {
     const isEnd = start >= 3 && bytes[start - 3] === 0x65 && bytes[start - 2] === 0x6e && bytes[start - 1] === 0x64;
@@ -89,8 +94,9 @@ const OVER_CAP = Symbol('over-cap');
 type InflateBudget = { inflated: number; consumed: number; readonly maxConsumed: number };
 
 // Inflates from start, counting and dropping the output; throws OVER_CAP
-// once the stream or the running total passes its cap, or once the input
-// read from all starts passes its budget. A start inside another
+// once the stream or the running total passes its cap, once the input
+// read from all starts passes its budget, or when pako reports broken
+// data before the end (decode-stream-bounded.ts). A start inside another
 // stream's data is inflated again from there, so nested starts could
 // otherwise cost the file size each.
 function countInflated(bytes: Uint8Array, start: number, budget: InflateBudget): void {
@@ -112,6 +118,8 @@ function countInflated(bytes: Uint8Array, start: number, budget: InflateBudget):
     if (budget.consumed > budget.maxConsumed) throw OVER_CAP;
     inflator.push(slice, offset + INFLATE_INPUT_SLICE >= bytes.length);
   }
+  // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by checkInflatedSize below
+  if (isRefusedInflate(inflator)) throw OVER_CAP;
 }
 
 function checkInflatedSize(bytes: Uint8Array, param: string): void {
@@ -126,9 +134,58 @@ function checkInflatedSize(bytes: Uint8Array, param: string): void {
   }
 }
 
+const FILTER_KEYS = ['Filter', 'DecodeParms'].map((key) => PDFName.of(key));
+const DECODED_WHILE_PARSING: ReadonlySet<PDFName> = new Set(['ObjStm', 'XRef'].map((key) => PDFName.of(key)));
+
+// pdf-lib decodes object and cross-reference streams while it parses,
+// with its own inflater and no cap, and the guard above sees only bodies
+// that are zlib data as they stand: a body behind another filter (an
+// ASCIIHex-wrapped Flate object stream, say) reached pdf-lib's inflater
+// unmeasured. This parser decodes those streams first with the bounded
+// decoder, under the guard's caps, and gives pdf-lib the decoded bytes
+// without filters, so pdf-lib's inflater never runs on the upload. pdf-lib
+// reads the stream's /Type right after this returns, so the /Type read
+// here is the one it acts on. pdf-lib catches a parse error and moves on,
+// so a refusal is recorded here and acted on once the parse ends.
+// Rule 19 waiver: pdf-lib offers its parser only as a class, and
+// parseDictOrStream is the one point that sees each stream before pdf-lib
+// decodes it.
+// eslint-disable-next-line no-restricted-syntax -- rule 19 waiver, see above
+class BoundedPDFParser extends PDFParser {
+  refused = false;
+  private decodedBytes = 0;
+
+  protected override parseDictOrStream(): PDFDict | PDFStream {
+    const parsed = super.parseDictOrStream();
+    if (!(parsed instanceof PDFRawStream)) return parsed;
+    const type = parsed.dict.lookup(PDFName.of('Type'));
+    if (!(type instanceof PDFName) || !DECODED_WHILE_PARSING.has(type)) return parsed;
+    try {
+      const decoded = decodeStreamBounded(parsed, Math.min(MAX_INFLATED_STREAM_BYTES, MAX_INFLATED_TOTAL_BYTES - this.decodedBytes));
+      this.decodedBytes += decoded.length;
+      const dict = parsed.dict.clone();
+      for (const key of FILTER_KEYS) dict.delete(key);
+      return PDFRawStream.of(dict, decoded);
+    } catch (error) {
+      if (error === STREAM_REFUSED) this.refused = true;
+      throw error;
+    }
+  }
+}
+
+// PDFDocument.load is pdf-lib's parser followed by this constructor, which
+// its types mark private (rule 20 waiver: no validator can produce it).
+// eslint-disable-next-line no-restricted-syntax -- rule 20 waiver, see above
+const PDFDocumentOfContext = PDFDocument as unknown as new (context: PDFContext, ignoreEncryption: boolean, updateMetadata: boolean) => PDFDocument;
+// pdf-lib's default parse speed (ParseSpeeds.Slow): objects per tick.
+const OBJECTS_PER_TICK = 100;
+
 async function loadDocument(bytes: Uint8Array, param: string): Promise<PDFDocument> {
   try {
-    return await PDFDocument.load(bytes, { ignoreEncryption: false, updateMetadata: false });
+    const parser = new BoundedPDFParser(bytes, OBJECTS_PER_TICK, false, false);
+    const context = await parser.parseDocument();
+    if (parser.refused) throw createParamError('ERR_PDF_UNPROCESSABLE', param);
+    return new PDFDocumentOfContext(context, false, false);
   } catch (error) {
     if (error instanceof EncryptedPDFError) throw createParamError('ERR_PDF_ENCRYPTED', param);
     throw createParamError('ERR_PDF_UNPROCESSABLE', param);
