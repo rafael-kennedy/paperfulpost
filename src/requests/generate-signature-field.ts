@@ -1,6 +1,7 @@
 import type { signatureFieldsTable } from '@/requests/requests-schema';
 import { SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
 import type { Rng } from '@/seed/create-rng';
+import { daysAfterSeed } from '@/seed/seed-instant';
 
 export type SignatureFieldRow = typeof signatureFieldsTable.$inferInsert;
 
@@ -29,6 +30,16 @@ export function generateSignatureField(
     width,
     height,
     result: null,
+    dataDeletedAt: null,
     ...overrides,
   };
+}
+
+// After delete_data (V6-3): the caller's label and anchor text are gone,
+// the rectangle stays.
+export function generateSignatureFieldWithDeletedData(
+  overrides: Partial<SignatureFieldRow> & { readonly requestID: string; readonly accountID: string },
+  rng: Rng,
+): SignatureFieldRow {
+  return generateSignatureField({ label: null, anchorText: null, dataDeletedAt: daysAfterSeed(0), ...overrides }, rng);
 }

@@ -8,6 +8,9 @@ const NOT_FEATURES = '^src/(ui|web|server|seed|test-utils)/';
 // constructor (rule 22 names it), and Drizzle schemas, which must reference
 // each other's tables for foreign keys.
 const SHARED_INFRASTRUCTURE = ['^src/errors/app-error\\.ts$', '^src/database/classification\\.ts$'];
+// What only the pdf Worker may load (verify-11, V11-3), and its one door.
+const PDF_PARSERS = 'node_modules/(pdf-lib|@pdf-lib|unpdf|pdfjs-dist|pako)/';
+const PDF_WORKER_CONTRACT = '^src/pdf-worker/pdf-worker-contract\\.ts$';
 
 module.exports = {
   forbidden: [
@@ -53,6 +56,27 @@ module.exports = {
       severity: 'error',
       from: { path: '^src/', pathNot: ['\\.test\\.tsx?$', '^src/seed/', '^src/test-utils/', '/generate-[^/]+\\.ts$'] },
       to: { path: ['/generate-[^/]+\\.ts$', '^src/test-utils/', '^src/seed/'] },
+    },
+    {
+      name: 'pdf-parsers-only-in-pdf-worker',
+      comment: 'Plan 0002, Deviations, "PDF analysis in its own Worker" (verify-11, V11-3): pdf-lib, unpdf (pdfjs) and pako run only in the pdf Worker, so API code reaches src/pdf-worker/ only through pdf-worker-contract.ts. Tests and test-utils may call the pdf app in process.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: ['^src/pdf-worker/', '^src/test-utils/', '\\.test\\.tsx?$'] },
+      to: { path: [PDF_PARSERS, '^src/pdf-worker/'], pathNot: PDF_WORKER_CONTRACT },
+    },
+    {
+      name: 'pdf-worker-contract-stays-api-code',
+      comment: 'The same, for the contract itself: the API bundles it, so it imports no parser and no other pdf Worker module.',
+      severity: 'error',
+      from: { path: PDF_WORKER_CONTRACT },
+      to: { path: [PDF_PARSERS, '^src/pdf-worker/'], pathNot: PDF_WORKER_CONTRACT },
+    },
+    {
+      name: 'pdf-worker-sends-nothing',
+      comment: 'verify-11, V11-5: the pdf Worker imports no socket API, so it has no connect (its fetch is disabled in disable-egress.ts).',
+      severity: 'error',
+      from: { path: '^src/pdf-worker/' },
+      to: { path: '^cloudflare:sockets$' },
     },
     {
       name: 'radix-only-in-ui',

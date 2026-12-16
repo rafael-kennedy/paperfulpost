@@ -6,7 +6,7 @@ import { seedAccount, seedAPIKey, seedPriceList, seedRequest, type SeededAccount
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
-import { buildTestPDF, pdfBlob } from '@/test-utils/test-pdf';
+import { makePDF, makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
 
 const app = useTestApp();
 
@@ -15,14 +15,15 @@ async function arrange(seed: number): Promise<{ account: SeededAccount; other: S
   await seedPriceList(context);
   const account = await seedAccount(context);
   const other = await seedAccount(context);
-  return { account, other, client: createTestClient(app, account.testKey.raw), pdf: await buildTestPDF(2) };
+  return { account, other, client: createTestClient(app, account.testKey.raw), pdf: makePlainPDF(2) };
 }
 
-async function create(client: TestClient, pdf: Uint8Array, metadata: Readonly<Record<string, string>>) {
+async function create(client: TestClient, pdf: Uint8Array, metadata: Readonly<Record<string, string>>, fields: Readonly<Record<string, string>> = {}) {
   const form = new FormData();
   form.set('file', pdfBlob(pdf));
   form.set('signer[name]', 'Test Signer');
   for (const [key, value] of Object.entries(metadata)) form.set(`metadata[${key}]`, value);
+  for (const [key, value] of Object.entries(fields)) form.set(key, value);
   const response = await client.post('/v1/signature_requests', { form });
   expect(response.status, JSON.stringify(response.body)).toBe(201);
   return String(response.body['id']);
@@ -58,9 +59,13 @@ describe('delete_data', () => {
     expect(app.blobs.objects.size).toBe(1);
   });
 
-  it('removes documents, signer fields, metadata and index rows, keeps custody and writes the audit row', async () => {
-    const { client, pdf } = await arrange(63);
-    const id = await create(client, pdf, { ref: 'erase-me' });
+  it('removes documents, signer fields, field labels and anchors, metadata and index rows, keeps custody and writes the audit row', async () => {
+    const { client } = await arrange(63);
+    // A tag label and an anchor with a label: caller text that may name a person.
+    const pdf = makePDF([{ texts: [{ text: '{{sign:Synthetic Witness}}', x: 72, y: 300 }, { text: 'Signature:', x: 72, y: 100 }] }]);
+    const id = await create(client, pdf, { ref: 'erase-me' }, { 'signature_fields[0][anchor]': 'Signature:', 'signature_fields[0][label]': 'Synthetic Lessee' });
+    const fieldText = 'select label, anchor_text from signature_fields where request_id = $1 order by position';
+    expect(await app.sql(fieldText, [id])).toEqual([{ label: 'Synthetic Witness', anchor_text: null }, { label: 'Synthetic Lessee', anchor_text: 'Signature:' }]);
     expect((await client.post(`/v1/signature_requests/${id}/cancel`)).status).toBe(200);
     await app.sql(`insert into events (id, account_id, mode, type, request_id, object_id, snapshot_sealed, api_version, created_at)
       select 'evt_delete_data', account_id, mode, 'signature_request.canceled', id, id, 'v1.sealed', '2027-01-15', now() from requests where id = $1`, [id]);
@@ -81,7 +86,12 @@ describe('delete_data', () => {
       .toEqual([...custodyBefore, { type: 'request.data_deleted' }]);
     expect(await app.sql(`select action from audit_events where subject_id = $1 and action = 'AUDIT_REQUEST_DATA_DELETED'`, [id])).toHaveLength(1);
     expect(ids(await client.get('/v1/signature_requests?metadata[ref]=erase-me'))).toEqual([]);
-    expect((await client.get(`/v1/signature_requests/${id}`)).body['metadata']).toEqual({});
+    const read = await client.get(`/v1/signature_requests/${id}`);
+    expect(read.body['metadata']).toEqual({});
+    expect(await app.sql(fieldText, [id])).toEqual([{ label: null, anchor_text: null }, { label: null, anchor_text: null }]);
+    for (const body of [response.body, read.body]) {
+      expect(body['signature_fields']).toMatchObject([{ source: 'tag', label: null }, { source: 'anchor', label: null }]);
+    }
   });
 });
 

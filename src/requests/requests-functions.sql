@@ -19,10 +19,12 @@ create trigger requests_audit after update on requests
 
 -- delete_data (plan 0002, unit 2, R3-2). Refuses an open request with
 -- ERR_REQUEST_OPEN and changes nothing. On a canceled or final request it
--- removes the signer fields, metadata and every stored copy of it (event
--- snapshots, delivery payloads, saved idempotent responses of the request
--- and its files), the request's metadata_index rows and name and address
--- HMACs, revokes both links, and marks its files deleted. Each file's
+-- removes the signer fields, the signature fields' labels and anchor
+-- texts (caller text that may name a person, V6-3), metadata and every
+-- stored copy of it (event snapshots, delivery payloads, saved idempotent
+-- responses of the request and its files), the request's metadata_index
+-- rows and name and address HMACs, revokes both links, and marks its files
+-- deleted. Each file's
 -- wrapped data key and sealed metadata go in the same transaction, so its
 -- stored document can no longer be opened (crypto-shredding, V3-4). The
 -- custody chain stays and gains an entry.
@@ -54,6 +56,8 @@ begin
       name_hmac = null, address_hmac = null, signer_token_hmac = null, pdf_token_hmac = null,
       data_deleted_at = app_now(), updated_at = app_now()
     where id = v_request.id;
+    update signature_fields s set label = null, anchor_text = null, data_deleted_at = app_now()
+    where s.request_id = v_request.id and s.account_id = v_request.account_id and s.mode = v_request.mode;
     delete from metadata_index m
     where m.request_id = v_request.id and m.account_id = v_request.account_id and m.mode = v_request.mode;
     update webhook_deliveries d set payload_sealed = null

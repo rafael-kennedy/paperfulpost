@@ -1,5 +1,5 @@
 // The integration harness (testing.md): a real database with every role,
-// policy and function, the real vault app and the API app (unit 2). Unit 3
+// policy and function, the real vault and pdf apps and the API app (unit 2). Unit 3
 // adds the signer and files apps, unit 4 the queue consumer.
 import { afterAll, beforeAll, beforeEach, inject } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
@@ -11,6 +11,8 @@ import { runInTransaction, type AppDatabase, type AppTransaction, type DBRole } 
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { ScenarioDeps } from '@/seed/scenarios/scenario-builders';
 import { createAPIApp } from '@/server/create-api-app';
+import { createPDFApp } from '@/pdf-worker/create-pdf-app';
+import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { openSnapshot, seedBaseline } from '@/test-utils/test-database';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
@@ -61,6 +63,8 @@ function createFakeFetcher() {
   };
 }
 
+type PDFInterceptor = (pathname: string, forward: () => Promise<Response>) => Promise<Response>;
+
 export type CallOutcome = { readonly code: string | null; readonly rows: Record<string, unknown>[] };
 
 export type TestApp = Awaited<ReturnType<typeof setupApp>>;
@@ -77,13 +81,23 @@ export async function setupApp() {
     if (interceptVault !== null) await interceptVault(new URL(request.url).pathname);
     return vaultApp.fetch(request);
   });
+  // The pdf app, called in process as the vault is. A test can replace a
+  // call's answer (by path): throw, as a dead isolate makes the binding's
+  // fetch throw, or answer with a body that fails partway.
+  const pdfApp = createPDFApp();
+  let interceptPDF: PDFInterceptor | null = null;
+  const forwardToPDF = async (request: Request): Promise<Response> => pdfApp.fetch(request);
+  const pdf = createPDFWorkerClient(async (request) => {
+    if (interceptPDF !== null) return interceptPDF(new URL(request.url).pathname, async () => forwardToPDF(request));
+    return forwardToPDF(request);
+  });
   const tables = await listTables(pg);
   const blobs = createMemoryBlobStore();
   const rateLimiter = createMemoryRateLimiter(() => clock.now());
   const fetcher = createFakeFetcher();
   const api = createAPIApp({
     resolveDeps: () => ({
-      database: db, vault, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
+      database: db, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
       secrets: { apiKeyPepper: TEST_SECRETS.apiKeyPepper, signerLinkPepper: TEST_SECRETS.signerLinkPepper },
     }),
   });
@@ -99,6 +113,10 @@ export async function setupApp() {
     // Sets or clears the hook run before every vault call; reset clears it.
     setVaultInterceptor: (intercept: ((pathname: string) => Promise<void>) | null): void => {
       interceptVault = intercept;
+    },
+    // Sets or clears the hook that answers pdf Worker calls; reset clears it.
+    setPDFInterceptor: (intercept: PDFInterceptor | null): void => {
+      interceptPDF = intercept;
     },
     // The public API app and what it reaches beyond the database.
     api,
@@ -139,6 +157,7 @@ export async function setupApp() {
       await seedBaseline(pg);
       clock.set(TEST_START);
       interceptVault = null;
+      interceptPDF = null;
       blobs.objects.clear();
       rateLimiter.reset();
       fetcher.handlers.clear();

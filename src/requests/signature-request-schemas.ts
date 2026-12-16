@@ -36,8 +36,9 @@ const originalSchema = z.discriminatedUnion('disposition', [
   z.object({ disposition: z.literal('hold'), hold_days: integerParam(30, 2555) }),
 ]);
 
-// Rectangles in PDF points from the page's lower left corner. Anchors are
-// resolved by unit 2b, with text tags found in the PDF itself.
+// Rectangles in PDF points on the page as displayed: from the lower left
+// corner of its CropBox, after its /Rotate. Anchors and the text tags found
+// in the PDF itself resolve to rectangles in the same space (unit 2b).
 const rectFieldSchema = z.object({
   page: integerParam(1, 30),
   x: numberParam(0, 14400),
@@ -46,6 +47,8 @@ const rectFieldSchema = z.object({
   height: numberParam(1, 14400),
   kind: z.enum(SIGNATURE_FIELD_KINDS).default('sign'),
   label: z.string().max(100).optional(),
+}).openapi('SignatureFieldRect', {
+  description: 'A rectangle in PDF points on the page as displayed: x and y from the lower left corner of its CropBox, after its /Rotate. It must lie on the page.',
 });
 const anchorFieldSchema = z.object({
   anchor: z.string().min(1).max(200),
@@ -53,6 +56,8 @@ const anchorFieldSchema = z.object({
   offset_y: numberParam(-14400, 14400).default(0),
   kind: z.enum(SIGNATURE_FIELD_KINDS).default('sign'),
   label: z.string().max(100).optional(),
+}).openapi('SignatureFieldAnchor', {
+  description: 'Text to find in the PDF. Every occurrence gets a field (180 by 36 points to sign, 108 by 24 for a date) that starts at the end of the text on its baseline, moved by offset_x and offset_y and kept on the page. Text not found fails with signature_field_not_found.',
 });
 
 const requestOptionsShape = {
@@ -64,7 +69,9 @@ const requestOptionsShape = {
   expires_in_days: integerParam(7, 180).default(60),
   scan_retention_days: integerParam(30, 2555).default(365),
   keep_envelope_image: booleanParam.default(false),
-  signature_fields: z.array(z.union([rectFieldSchema, anchorFieldSchema])).max(20).optional(),
+  signature_fields: z.array(z.union([rectFieldSchema, anchorFieldSchema])).max(20).optional().openapi({
+    description: 'Where the signer signs, beside the text tags {{sign}}, {{sign:Label}} and {{date}} found in the PDF. With no tags and no fields, a signature page is appended.',
+  }),
   webhook_endpoint: prefixedIDSchema('we').optional(),
   metadata: metadataSchema.optional(),
 };

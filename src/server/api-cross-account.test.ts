@@ -7,7 +7,7 @@ import { seedAccount, seedEvent, seedPriceList, seedRequest, seedWebhookEndpoint
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
-import { buildTestPDF, pdfBlob } from '@/test-utils/test-pdf';
+import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
 
 const app = useTestApp();
 
@@ -41,7 +41,7 @@ async function arrange(): Promise<{ owner: TestClient; other: TestClient; object
   const accountA = await seedAccount(context);
   const accountB = await seedAccount(context);
   const owner = createTestClient(app, accountA.testKey.raw);
-  const pdf = await buildTestPDF(1);
+  const pdf = makePlainPDF(1);
   app.fetcher.handlers.set(PDF_URL, () => new Response(new Uint8Array(pdf), { headers: { 'content-type': 'application/pdf' } }));
   const open = await seedRequest(context, accountA, { status: 'awaiting_signer' });
   const done = await seedRequest(context, accountA, { status: 'completed' });

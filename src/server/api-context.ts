@@ -9,11 +9,14 @@ import type { Clock } from '@/clock/clock-contract';
 import { createAppError } from '@/errors/app-error';
 import { runInTransaction, type AppDatabase, type AppTransaction } from '@/database/database-contract';
 import type { RateLimiter } from '@/rate-limits/rate-limits-contract';
+import type { PDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import type { VaultClient } from '@/vault/vault-contract';
 
 export type APIDeps = {
   readonly database: AppDatabase;
   readonly vault: VaultClient;
+  // Every read of a caller's PDF, in the pdf Worker's own isolate.
+  readonly pdf: PDFWorkerClient;
   readonly blobs: BlobStore;
   readonly clock: Clock;
   readonly rateLimiter: RateLimiter;

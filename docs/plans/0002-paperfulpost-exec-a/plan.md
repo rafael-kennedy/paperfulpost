@@ -667,7 +667,7 @@ at step 6.
 | `qrcode` | api | QR PNG | None |
 | `zxing-wasm` | intake-dev Worker (crop decode), tests, plan B | QR decode | None |
 | `pdfjs-dist` (>= 4.2.67) | intake page (sandboxed iframe), scan simulator | Render scans and stamped pages in the browser, `isEvalSupported: false` | None |
-| `unpdf` (bundled pdfjs >= 4.2.67), `pdfjs-dist` only as fallback | api | Tags, anchors, content bounds; `unpdf` already runs on Workers in OnlyHuman | None |
+| `unpdf` (bundled pdfjs >= 4.2.67), `pdfjs-dist` only as fallback | api | Tags, anchors, content bounds; `unpdf` already runs on Workers in OnlyHuman; added in unit 2b, pinned to 3.1.0 (bundled pdfjs 6.5.438, the spike's version) | None |
 | `@hono/zod-openapi` | api | Spec from routes; added in unit 2 | None |
 | `openapi-typescript` | dev | TS types | None |
 | `@modelcontextprotocol/sdk` | mcp | MCP server | None |
@@ -826,6 +826,27 @@ breakage.
 - A tag-free PDF gets an appended signature page; `{{sign}}` returns its
   rectangle; a missing anchor returns `signature_field_not_found` and
   stores nothing.
+- Placement on `/Rotate` 0, 90, 180 and 270 and a CropBox matches
+  hand-worked rectangles (verify-06, V6-4).
+- Near misses of a tag (`{{Sign}}`, `{{signature}}`, `{{date:x}}`,
+  `{{si gn}}`, `{{sign} }`, `{{sign:}}`, a tag split by a gap, and from
+  V7-2 `{{signature1}}`, `{{sign_here_1}}`, `{{sign-here}}`, `{{dtae}}`,
+  `{{dates}}` and two Adobe Sign style tags) are
+  refused; `{{ sign }}`, a split and a wrapped tag are placed;
+  `{{signer_name}}`, `{{date_of_birth}}` and `{{signed_at}}` are ignored
+  (V6-5, V6-6).
+- 101 tags fail with `parameter_invalid` and store nothing; resolving the
+  verifier's 32,000-tag page fails at the 101st in under 250 ms (V6-1).
+- A page of 300,000 runs, a page of 61,000 runs under the byte cap and a
+  form drawn 10,000 times are refused at upload with `pdf_unprocessable`
+  in under 2 s each, also when each draw hides behind a comment, NUL, a
+  `#xx`-escaped name or a split across two content streams (V7-1), and
+  nothing is stored; a dense 30-page
+  contract with every glyph placed on its own is accepted (V6-2). The
+  test builds about 20 MB of synthetic content, so it runs past the
+  1-second budget (about 2 s).
+- `delete_data` nulls signature field labels and anchor text, and the
+  API returns `label: null` after it (V6-3).
 - The stamped PDF has no JavaScript, open action, annotation or embedded
   file from the hostile fixtures, and each page's QR decodes to its code.
 - A page with all four corners covered falls back to 96%.
@@ -902,6 +923,7 @@ Plan 0006's Security and privacy section applies whole. Plan A specifics:
 | Signer name, address | `confidential`, encrypted | Owning account | Caller | No | As above |
 | `metadata` and every stored copy (events, idempotency, deliveries) | `confidential`, encrypted under the request key | Owning account, its webhooks | Caller | No | With request; events 30 days; idempotency 24 hours |
 | `metadata_index`, `name_hmac`, `address_hmac` | `internal` (keyed HMACs) | System | System | No | Until `delete_data` or the request's retention |
+| `signature_fields.label`, `signature_fields.anchor_text` (caller text from tags and `signature_fields`; may name a person) | `confidential`, plaintext, held to the owning account and mode by RLS | Owning account (`label` in responses), system | Caller, system | No | Until `delete_data` (set to null, verify-06 V6-3) or the request's retention |
 | Webhook endpoint secrets | `restricted`, wrapped by `WEBHOOK_SECRET_KEK` | System | System | No | Until rotated |
 | API key, signer and PDF token HMACs | `restricted` | System | System | No | Until revoked |
 | Request logs | `internal` (no bodies) | Owning account | System | n/a | 7 days |
@@ -997,6 +1019,9 @@ _None yet._
 
 ## Deviations
 
+- Unit 2b verify-12 minors V12-1 to V12-3 (appended field exact match,
+  every requested anchor present, node egress modules in the pdf Worker)
+  are fixed at the start of unit 3.
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.
@@ -1236,6 +1261,620 @@ _None yet._
     100:0:0:1::/64 and local-use NAT64 64:ff9b:1::/48 added) and checks
     IPv4-translated `::ffff:0:0:0/96` by its IPv4 address (verify-03,
     V3-9).
+- Unit 2b choices, each the smallest sound reading of the plan. Unit 2's
+  seams are closed: anchors no longer return `not_available_yet`,
+  rectangles are checked against the page, and tags in the PDF are read.
+  - Coordinate space. Every field, given or resolved, is a rectangle in
+    the page's displayed space: PDF points from the lower left corner of
+    the CropBox (clipped to the MediaBox, as pdfjs's `view`), after the
+    page's `/Rotate` turned clockwise. That is what a caller reads off a
+    viewer and what a scan of the printed page shows, so plan 0001's
+    "coordinates honor `/Rotate` and CropBox" holds for callers, staff
+    and the intake alike. A given rectangle must lie on its displayed
+    page (`parameter_invalid` on `signature_fields.N.width` or
+    `.height`). The OpenAPI descriptions say so. No column changed for
+    this; verify-06 (V6-3) later added one, see below.
+  - Text tags are found in every PDF, also one attached by `file_` ID,
+    whose stored original is opened through the vault for this (it
+    passed the inflate guard at upload). The exact rule, after
+    verify-06 (V6-5, V6-6): a candidate is `{{` (the last of several
+    opening braces) followed by up to 200 characters that are not braces,
+    closed by `}}` or not. Its inner text is split at the first `:` into
+    a keyword and a label. The keyword, with whitespace and line breaks
+    trimmed, must be exactly `sign` or `date`; the label has every run of
+    whitespace and line breaks read as one space and is trimmed, and must
+    be 1 to 100 characters. A closed `date` with no label and a closed
+    `sign` with or without a valid label are tags, so `{{ sign }}`, a tag
+    wrapped onto two lines and a tag split into adjacent runs are found.
+    Anything else is a near miss, refused, when its keyword in lower case
+    with all whitespace, digits, `_` and `-` removed is `sign`, `date`,
+    `signature` or `signhere`, or one edit (insert, delete, replace or
+    swap of neighbors) from `sign`, or one insert, delete or swap of
+    neighbors (not a replace, verify-08, V8-3) from `date`, or when any
+    later `:`-separated part, trimmed and in lower case, is `signature`,
+    `sign` or `date` (verify-07, V7-2): `{{Sign}}`, `{{si gn}}`,
+    `{{signature}}`, `{{signature1}}`, `{{sign_here_1}}`, `{{sign-here}}`,
+    `{{dtae}}`, `{{daet}}`, `{{dates}}`, `{{ddate}}`, `{{dte}}`,
+    `{{dat}}`, `{{date:x}}`, `{{sign:}}`, Adobe Sign's
+    `{{Sig_es_:signer1:signature}}` and `{{Dte_es_:signer1:date}}`, and
+    `{{sign} }` (seen as an unclosed `{{sign`). Every other candidate is
+    left alone, so a template's `{{signer_name}}`, `{{date_of_birth}}`,
+    `{{signed_at}}`, `{{name}}`, and words one replaced letter from
+    `date` such as `{{rate}}`, `{{rate_1}}`, `{{data}}`, `{{late}}`,
+    `{{Kate}}` or `{{Dave}}` do not fail the create. Before verify-08 a
+    replace from `date` was refused too, which made an unfilled
+    `{{rate}}` impossible to get past; a misspelled `{{dage}}` is now
+    left alone and gets the appended page. A tag on two lines keeps one white-out box
+    per line (`tagBoxes`), and its field starts at the first. `errors.md`
+    states the rule for callers.
+  - "A missing tag". No request parameter names a tag, so a tag the
+    caller expected but did not write cannot be told from a document
+    without tags, which gets the appended page. What 2b refuses with
+    `signature_field_not_found` (param `file`) is a near miss as defined
+    above, and a tag pdfjs gives no position for, so a misspelled tag
+    never silently becomes an appended page. A missing
+    anchor fails with param `signature_fields.N.anchor`. Both are
+    raised before the PDF is sealed or stored and before any row or
+    charge is written.
+  - Placement. A tag's field starts at the lower left of the tag's own
+    box and is at least 180 by 36 points (`sign`) or 108 by 24 (`date`),
+    moved inside the page if it would cross an edge. An anchor's field
+    (same sizes) starts where the anchor text ends, on its box's lower
+    edge, moved by `offset_x` and `offset_y` and then kept on the page,
+    as DocuSign places tabs; every occurrence gets one. pdfjs gives a
+    position per text run, not per character, so a tag or anchor inside
+    a longer run is located by sharing the run's width by character
+    count: exact for a run that is the tag alone, an estimate in a
+    proportional font otherwise. Runs on one baseline are joined, so an
+    anchor split across runs is still found; runs on different lines
+    are not. Order: tags in document order, then `signature_fields` in
+    the order given. At most 100 resolved fields (`parameter_invalid` on
+    `signature_fields`) bound the rows one create writes. After verify-06
+    (V6-1) the cap is checked as each field is found, so the scan stops at
+    the 101st, and a match finds its runs by binary search on their text
+    offsets; joining a page's runs no longer re-reads the growing text.
+    The verifier's page of 32,000 `{{date}}` runs took 18 s in our code
+    and now fails in under 5 ms (reading its layout, pdfjs included,
+    takes about 0.3 s).
+  - pdfjs runs only after `inspectPDF` (inflate guard first), and only
+    on the analysis copy that `inspectPDF` builds (see below), never on
+    the caller's bytes, with `stopAtErrors`, so a content stream pdfjs
+    cannot read fails with `pdf_unprocessable` rather than hiding a tag.
+    pdf-lib's page count (which is priced) and pdfjs's must agree.
+  - Content caps (verify-06, V6-2). `inspectPDF` charges each page of
+    the analysis copy, in `src/files/measure-content-streams.ts`, the
+    decoded bytes and the string operands (every `(` byte plus every hex
+    string, an upper bound) of its content streams, plus, for every `Do`, one string and the
+    charge of the largest form XObject its resources reach, plus each
+    Type3 font's glyph procedures once per document. Draws are counted,
+    not matched to names (verify-07, V7-1): a page's content streams are
+    joined in order with a line feed after each, as pdfjs reads them; `%`
+    comments, literal and hex strings and names are skipped, `<<` and
+    `>>` are one token each (verify-08, V8-1), all six PDF
+    whitespace bytes (NUL, HT, LF, FF, CR, SP) separate tokens, and every
+    `Do` inside a run of regular bytes counts, since pdfjs splits `qDo`
+    into `q` and `Do`. From the first inline image (`BI`) on, every `Do`
+    counts, strings and comments included. A form is charged the same
+    way inside, with its own resources or else its caller's, and a form
+    reached again while it is being charged is refused. This can only
+    overcharge: a `Do` of an image, or of a small form beside a large
+    one, is charged as the large form. Caps: 4 MiB and 60,000 strings a page,
+    16 MiB and 300,000 strings a document; above either, or for a stream
+    pdf-lib cannot decode, `pdf_unprocessable` before pdfjs runs. Both
+    caps are needed: text costs per string (about 3 microseconds each in
+    pdfjs plus our layout), so a byte cap alone admits `(a)'` at one string
+    every 4 bytes, and a form drawn many times multiplies both. The
+    realistic ceiling we set them from is a dense 30-page contract with
+    every glyph its own `BT ... Tj ET` (62 lines of 90 glyphs a page): about
+    5,600 strings and 0.25 MB a page, 167,000 strings and 7.5 MB in all,
+    accepted with 1.8x headroom on strings. Measured locally (Node 22,
+    one Xeon 2.3 GHz core, pdfjs 6.5.438), worst accepted inputs, from
+    inspect to resolved fields (since the memory caps below, the
+    4 MB-string files are refused): one string of about 4 MB a page on 4
+    pages, which the string cap does not bite on, 2.9 to 3.0 s wall (3.2
+    to 3.3 s process CPU, GC threads included) with `30 Tc`, 2.3 to 2.5 s
+    (2.6 to 2.7 s) with `50 Tw`, and 2.9 to 3.1 s (3.1 to 3.4 s) as
+    262,000 `{{signer_name}}` placeholders (verify-07, V7-3): per-glyph
+    work inside one string is bounded only by the byte cap. Then 300,000
+    `(a)'` strings on 5 pages 0.9 s (1.4 s); the verifier's run shape at
+    299,500 strings on 5 pages (12.5 MB) 1.5 s (2.2 s); the same plus 3 MB
+    of path drawing 1.6 s (2.0 s); 16 MiB of path drawing 0.7 s (0.7 s);
+    59,000 draws of an empty form 0.15 s of layout. Refusals take 20 to 70 ms. Before the caps and the V6-1
+    layout fix, 1 MB of `(a)'` took 15.5 s in `readPDFLayout`, and one
+    1,000-run form drawn 10,000 times (a 0.12 MB file) took 60 s of
+    pdfjs. Not bounded here: work that text extraction does not do
+    (annotation appearances, patterns, soft masks), which unit 3's
+    operator list pass must charge when it adds them.
+  - Analysis copy (verify-08, V8-1 and V8-2). Three review rounds each
+    found one more place where pdf-lib, our lexer and pdfjs read a
+    hostile PDF differently (a comment, NUL, a `#xx` escape or a split
+    `/Contents` array hiding a `Do`; `<<` read as `<` and a hex string;
+    an object number defined twice, which pdf-lib resolves to its last
+    definition and pdfjs through the xref), and each let pdfjs do work
+    the caps never counted. Rather than patch each difference, pdfjs no
+    longer reads the caller's file. `inspectPDF` parses it once with
+    pdf-lib and `src/files/build-analysis-copy.ts` writes, from pdf-lib's
+    view, a new PDF holding only the pages (MediaBox, CropBox and
+    `/Rotate`, inherited values resolved), their resources and their
+    content. Every stream pdfjs's text extraction can interpret (page
+    contents, form XObjects, Type3 glyph procedures) is decoded, read by
+    our lexer (`src/files/read-content-token.ts`) and re-serialized by
+    `src/files/canonicalize-content.ts`: one space between tokens,
+    comments dropped, names re-encoded with `#XX` for every byte that is
+    not plain, strings written as a literal string of printable ASCII
+    with `(`, `)` and `\` escaped, or else in hex, `<<` and `>>` as
+    their own tokens. Inline images are dropped with their data (text
+    extraction does not use them; their end is found as the image's
+    computed length followed by `EI`, else the first `EI` between
+    whitespace and a non-regular byte), and a run of regular bytes that
+    holds `BI` but is not `BI` (pdfjs would split `qBI` into an inline
+    image) is refused. Other objects are copied as pdf-lib parsed them,
+    strings as hex, with `/Resources` and `/CharProcs` dropped from
+    them, so no stream we did not re-serialize can be run as content.
+    Resource dictionaries keep only `/Font`, `/XObject` and the `/Font`
+    of each `/ExtGState` entry (all that text extraction reads); an
+    XObject that is not a form becomes an empty stub of the same subtype
+    (an image becomes a 1 by 1 gray image); a Type3 font gets resources
+    of its own, empty if it had none, so pdfjs never runs its glyphs with
+    the page's resources (it did before, and the caps charged them with
+    the font's). The copy is saved without object streams, so every
+    object is written once and the xref is pdf-lib's own; the caps are
+    then measured on pdf-lib's parse of the saved bytes, and those bytes
+    are what `readPDFLayout` gives pdfjs (it takes an `AnalysisCopy`,
+    not bytes). An attached `file_` is inspected again at create to
+    build its copy, so the caps in force at create apply. A tokenizer
+    difference can now only change what pdfjs sees into what we counted:
+    with the V8-1 fix reverted, the V8-1 file is accepted at upload and
+    pdfjs fails fast on the copy (`pdf_unprocessable`), and the V8-2 file
+    is accepted, its copy holding the empty definition pdf-lib read
+    (create in 0.05 s of layout, against 12 s before). Caps added: 32 MiB
+    of decoded content in all while building the copy (forms nobody
+    draws included; 16 MiB since verify-09, V9-4), and 4 MiB per
+    re-serialized stream. Measured
+    locally (same machine as below), the dense 30-page contract: the
+    copy is 7.2 MB, `buildAnalysisCopy` with the caps takes 0.31 to 0.35
+    s against 0.11 s for the caps alone on the original before, so the
+    copy costs about 0.2 s; `inspectPDF` 0.32 to 0.38 s; layout on the
+    copy 0.34 to 0.46 s. The 4-page worst case of about 4 MB strings
+    (262,000 `{{signer_name}}`) inspects in 0.27 to 0.36 s, its layout
+    2.4 to 2.7 s as before. Text and geometry read from a probe page
+    with escapes, a `#xx` name, a hex string, an inline image, a form
+    with a `/Matrix`, an `/ExtGState` font, marked content, an inherited
+    MediaBox and `/Rotate` and a CropBox were identical on the original
+    and on the copy, and the rectangle tests in
+    `resolve-signature-fields.test.ts` pass unchanged on the copy.
+  - Font data in the analysis copy (verify-09, V9-1 to V9-4). The copy
+    closed content streams by construction but still handed pdfjs font
+    data it expands with no cap: `/W` ranges, CMap ranges and
+    `/CIDToGIDMap` (one map entry per code), CFF charstrings (validated
+    at a cost exponential in subroutine depth), and raw streams pdfjs
+    inflated itself. Same rule as for content: pdfjs may only see data
+    we have rewritten and charged. What the copy keeps and drops now:
+    font programs (`/FontFile`, `/FontFile2`, `/FontFile3`) and
+    `/CIDToGIDMap` are dropped from every copied dictionary (the map
+    only selects glyphs in a program); a stream under `/ToUnicode`,
+    `/Encoding` or `/UseCMap` is decoded and rewritten by
+    `src/files/rewrite-cmap.ts`, which reads it as pdfjs's `parseCMap`
+    does and writes a new CMap of only hex strings and integers
+    (codespace ranges, `bfchar`, `bfrange` with a string, integer or
+    array target, `cidchar`, `cidrange`, `/WMode`, and a `usecmap` of a
+    plain name); every other stream kept (such as `/CIDSet` or a font
+    descriptor's `/Metadata`) is decoded and written without `/Filter`,
+    `/DecodeParms` or `/F`. A stream with a filter pdf-lib cannot decode,
+    or with a predictor (pdf-lib ignores `/Predictor`, so its bytes would
+    be wrong), is refused, content streams included. Font dictionaries,
+    `/Widths`, `/W`, `/W2`, `/Encoding` dictionaries and descriptors are
+    copied as before. Caps, each refused with `pdf_unprocessable`: 2 MiB
+    a kept stream and 4 MiB in all once decoded (the suggested 1 MiB is
+    raised because a full ToUnicode of Unifont, 57,087 mappings in
+    `bfchar`, is 0.81 MB, and surrogate pairs make that 1 MB); 262,144
+    mapped codes a document, counted for each font dictionary in the
+    page resources (used or not), on the font and its descendants: for
+    `/W` and `/W2`, last minus first plus one for each range (a `/W2`
+    range has three values) and the element count of each array; for
+    each CMap, last minus first plus one for each `bfrange` and
+    `cidrange` (an array target: the smaller of that and its length), one
+    for each `bfchar` and `cidchar`, and 65,536 for a `usecmap` (Identity's
+    size; pdfjs is given no other built-in CMap). A CMap or descendant
+    shared by several fonts is charged once for each, since pdfjs builds
+    the tables per font. The build limit on decoded content is 16 MiB,
+    the document content cap (V9-4), so the copy's worst case is about
+    16 MiB of content streams plus 4 MiB of other streams (since
+    verify-10, V10-2, a rewritten CMap is charged as it is written), plus
+    dictionaries; the verifier's 78 KB file with eight undrawn 3.9 MB
+    forms made a 31 MB copy and is now refused (five such forms are).
+    Realistic CJK fonts, measured with a fully embedded font (every glyph
+    in `/W` and in a `bfchar` ToUnicode, the most a producer writes):
+    IPAGothic 24,178 codes, WenQuanYi Zen Hei 87,245, Unifont 114,175,
+    so the cap admits three fonts of the size of WenQuanYi or two of
+    Unifont; subset fonts, which most producers embed, are far smaller.
+    WenQuanYi inspects in 0.17 s and lays out in 0.29 s in all, and a
+    single CMap at the cap (262,144 codes) costs 0.25 s and about 60 MB of
+    extra peak RSS (a `/W` at the cap 0.1 s and about 30 MB). The
+    verifier's one-line files now: `/W [0 20000000 500]` and the
+    16,777,215-code `bfrange` are refused in under 10 ms; the 32 MB
+    `/CIDToGIDMap` and the 5-glyph nested-subroutine CFF are accepted and
+    laid out in 0.2 s and 0.1 s (6.2 s and 8 s before), since the copy
+    drops them. Text fidelity, checked by comparing `getTextContent`
+    items (string, transform, width, height, EOL) and the layout on the
+    old copy (with programs) and the new one: identical, to 1e-12, for
+    the dense contract, the verify-08 rotation probe, a LibreOffice
+    export with an embedded TrueType subset and a Type1 font, the same
+    file re-saved by cairo (CIDFontType2 with ToUnicode, CFF), the
+    synthetic TrueType and CFF fonts of `src/test-utils/make-font-pdf.ts`
+    (their programs give every glyph 1,000 units, unlike `/Widths`), the
+    three CJK files, and a Type0 font with an embedded `/Encoding` CMap
+    and a ToUnicode with literal strings and array targets. Not kept,
+    and out of scope here (it would mean reading the program in our
+    code): text that only a font program's built-in encoding gives, a
+    simple Type1 or CFF font with neither `/Encoding` nor `/ToUnicode`
+    (older TeX output does this). Its glyph positions stay where
+    `/Widths` puts them, but its text reads as the standard encoding,
+    so a tag set in it is not found (`signature_field_not_found`,
+    stored and charged nothing). A simple font other than the standard
+    14 without `/Widths`, which the spec does not allow, may also lose
+    the advances pdfjs took from its program.
+    Inflate guard (V9-3): a stream body now starts where pdf-lib starts
+    it (after `stream` and space CR LF, CR LF, a lone CR or a LF, else
+    at once), and each zlib body is inflated from its start until the
+    zlib data ends or breaks, not to the first `endstream` or to
+    `/Length`: a prefix inflates to a prefix, so this counts at least
+    what any reader's end yields. Since a start inside another stream's
+    data is inflated again, input read is budgeted at twice the file
+    plus 16 MiB (a 9 MB file of 500 nested starts took the guard 14.6 s
+    unbudgeted and is refused in 0.13 s); input is pushed in 1 KiB
+    slices so a real stream overruns its end by at most that. What
+    remains unmodelled: anything pdfjs does on these structures that we
+    have not counted. The Worker's CPU and memory limits stay the final
+    backstop: such a request fails, nothing is stored or charged, and its
+    cost is bounded by the CPU limit. Since verify-10 that Worker is the
+    pdf Worker, and the caller gets `pdf_unprocessable`, not a 5xx (see
+    "PDF analysis in its own Worker" below). Measured after the
+    change: the dense 30-page contract inspects in 0.36 to 0.45 s, as
+    before.
+    Seam for unit 3: its operator list pass must also run on the
+    `AnalysisCopy`, and extend the copy (patterns, shadings, soft masks,
+    annotation appearances, all dropped now) with each stream it adds
+    re-serialized and charged, rather than read the caller's file;
+    stamping still copies pages from the caller's original with pdf-lib.
+  - Strict Flate (verify-09 follow-up). pdf-lib's inflater accepts zlib
+    data that pako rejects (a distance before the start of the output,
+    which it reads as zeros; a window size over 32 KiB) and inflates a
+    whole deflate block before returning any of it, so the guard, which
+    stopped counting where pako stopped, let a 9.75 MB object stream make
+    pdf-lib inflate 1.5 GB while loading (7.5 s, 2.6 GB peak RSS), and a
+    4 MB content stream of that shape cost 645 MB of inflate (2 s, 1.6 GB)
+    before the page cap refused it. Separately, the guard inflates only
+    bodies that are zlib data as written, so an object stream behind a
+    second filter (`[/ASCIIHexDecode /FlateDecode]`) reached pdf-lib's
+    inflater unmeasured: 1.9 MB inflated to 1 GB at load and was
+    accepted. Decision (orchestrator): fail closed. Now: (1) the guard
+    refuses with `pdf_unprocessable` any zlib body on which pako reports
+    an error before the end of its data; a checksum mismatch after the
+    last block and a body cut off before its end pass, since what precedes
+    decoded cleanly, and a header with a preset dictionary is skipped, as
+    pdf-lib refuses those at once. (2) `inspectPDF` parses with
+    `BoundedPDFParser`, a subclass of pdf-lib's parser that decodes each
+    object and cross-reference stream with `decodeStreamBounded` under the
+    guard's caps (64 MiB a stream, 200 MiB in all) before pdf-lib sees it,
+    and hands pdf-lib the decoded bytes without filters, so pdf-lib's
+    inflater never runs at parse. (3) Every stream the copy decodes goes
+    through `src/files/decode-stream-bounded.ts`: FlateDecode by pako, in
+    64 KiB chunks under the cap, with the same refusal rule; the other
+    filters pdf-lib knows (LZW, ASCII85, ASCIIHex, RunLength) by pdf-lib,
+    one filter at a time in slices, since each read yields a bounded
+    block. Each layer refuses the shapes above on its own (checked by
+    disabling the guard rule). Cost: a damaged file whose Flate data
+    breaks partway, which pdf-lib and many viewers would still display,
+    is refused; the caller can re-save the file (print to PDF, or export
+    again) and upload that. A false refusal is also possible, though no
+    file we tried showed one: the guard inflates from every `stream`
+    keyword followed by a zlib header, so an uncompressed stream whose
+    text ends a line with the word `stream` and starts the next with two
+    bytes that form a valid header, then breaks, is refused. Every
+    fixture, the LibreOffice, cairo and CJK files of verify-09 and a
+    reportlab file are accepted as before. Waivers: the parser subclass
+    is the one class outside `src/errors/` (rule 19: pdf-lib exposes its
+    parser only as a class, and `parseDictOrStream` is the one point that
+    sees a stream before pdf-lib decodes it), and `inspectPDF` builds
+    the `PDFDocument` with its constructor, which pdf-lib's types mark
+    private, through one `as` (rule 20); `PDFDocument.load` does the
+    same. Seam for unit 3: stamping must load the caller's original
+    through the same bounded loader, not `PDFDocument.load`, or pdf-lib's
+    inflater runs on it again. Peak memory of the worst accepted inputs:
+    "Memory caps" below.
+  - Memory caps (verify-09 follow-up, second part). Some accepted inputs
+    needed more than a Worker isolate holds (128 MB): 4 pages of one
+    4 MB string each (455 to 540 MB above baseline), a Type3 font with
+    three 3.9 MB glyph procedures (215 to 275 MB), one 60 MB object
+    stream (123 MB), and, found here, 4.9 million numbers in one array
+    (280 MB in pdf-lib's parse). Target: every accepted input under
+    about 80 MB above baseline in Node, real documents accepted with
+    headroom. Each cap was set from the largest value we measured in
+    real files: the dense 30-page contract, a 29-page LibreOffice export
+    of dense 9 pt text, the 10 MB 30-page reportlab image file (also
+    re-saved with object streams), the LibreOffice and cairo files of
+    verify-09, the IPAGothic, WenQuanYi and Unifont files (Unifont also
+    re-saved with object streams), and a 30-page matplotlib file of 60
+    text lines a page in six faces and math, whose fonts are Type3 (also
+    re-saved with object streams). All refused with `pdf_unprocessable`.
+    - A string operand: 64 KiB once decoded, checked as the copy is
+      written (`canonicalize-content.ts`) and again when it is measured.
+      Largest real: 144 bytes (LibreOffice). A token over 256 KiB is
+      refused before it is decoded.
+    - String bytes (decoded) a page and a document: 256 KiB and 1 MiB,
+      charged like the other content caps, so a form drawn many times
+      counts each time. Largest real: 7,535 a page and 215,408 in all
+      (matplotlib), then 6,992 and 192,577 (LibreOffice), 5,580 and
+      167,400 (dense contract).
+    - Type3 glyph procedures: 2 MiB a document in all, with the forms
+      they draw, decoded under it while the copy is built and charged
+      again on the copy. Largest real: 260,520 bytes, the 879-byte
+      largest procedure (matplotlib).
+    - Object and cross-reference streams pdf-lib parses: 4 MiB each once
+      decoded, in place of the guard's 64 MiB. Largest real: 276,202
+      bytes (Unifont's /W in an object stream), then 20,742 (matplotlib)
+      and 8,249 (reportlab). Since verify-10 (V10-3) also 16 MiB in all,
+      the parser's own total in place of the guard's 200 MiB: 49 Flate
+      object streams of 4 MiB of spaces (a 206 KB file) took 3.6 s and
+      were accepted; with the total they are refused in 0.7 s, most of it
+      the guard's inflate, and 49 MB extra RSS. About 60 times the largest
+      real stream.
+    - Objects pdf-lib parses: 500,000 a document, counted as each object
+      pdf-lib's parser reads from the file plus, for each object stream,
+      what pdf-lib will build from it. Until verify-10 that was the
+      stream's tokens, but pdf-lib's `PDFObjectStreamParser` reads N
+      "object number, offset" pairs and parses one object at `First +
+      offset` for each, and offsets may repeat or overlap, so 100 numbers
+      pointing at one array of 200,000 numbers (or into 100 nested
+      brackets around them) made pdf-lib build 20 million objects from
+      200,000 tokens: 5.6 s and 1 GB above baseline, accepted (V10-1).
+      Now `inspect-pdf.ts` walks each decoded object stream as pdf-lib
+      will, with `CountingObjectStreamParser`, a subclass of pdf-lib's
+      own object stream parser whose `parseObject` counts every object
+      it builds, nested ones included, and which counts each pair too,
+      through the same counter; the walk stops where pdf-lib's parse
+      would throw, and the objects it builds are dropped as each is
+      counted, so the walk costs at most the cap. Both shapes are refused
+      in 0.13 s with 40 MB extra RSS (26 MB extra live); four pointers at
+      100,000 numbers (400,000 objects) are accepted in 0.18 s, 45 MB.
+      It is the second class under the same rule 19 waiver (pdf-lib
+      offers its object parser only as a class, and `parseObject` is the
+      one point every object passes; `override` keeps `tsc` failing if an
+      upgrade renames it). Largest real, measured with the token count:
+      57,296 (Unifont re-saved with object streams; 57,163 as written),
+      then 45,168 (WenQuanYi in an object stream) and 12,803 (IPAGothic);
+      the others 250 to 9,615. The walk counts about one less a nested
+      array than the tokens did, plus one a pair, so these stay of the
+      same size; the real files are not in this container and were not
+      measured again. pdf-lib keeps about 57 bytes a number.
+    - CMap strings and rewritten CMaps (verify-10, V10-2). The CMap
+      rewriter charged codes but not size, so a CMap of one 2 MiB
+      destination string, or a one-code `bfrange` followed by 700,000
+      empty strings, was held several times over as arrays and strings
+      (5 KB files with two such fonts: 180 to 340 MB above baseline,
+      accepted). Now a CMap string is refused past 512 bytes decoded (ISO
+      32000-1, 9.10.3 limits a destination to 512 bytes; a code is at
+      most 4), and its token past 2,050 bytes before it is decoded; a
+      `bfrange` array keeps at most the range's count of values and is
+      refused past it (pdfjs ignores the rest), each value written as it
+      is read; each `codespacerange` entry is charged as one code, so
+      their number is bounded too (pdfjs keeps each); the rewritten bytes
+      are charged to the 2 MiB a stream and 4 MiB in all of kept font
+      data as they are written; and the output is built with
+      `TextEncoder` (the text is ASCII) instead of `Uint8Array.from` on
+      a string. Both files are refused in under 50 ms and 6 MB extra RSS.
+      A fully embedded Unifont ToUnicode (0.81 MB, about as much again
+      rewritten) still fits twice in the 4 MiB.
+    - The page (4 MiB) and document (16 MiB) content caps stay: the dense
+      contract is 7.2 MB, and 16 MiB of path drawing measures under the
+      target. To keep it there, `decodeStreamBounded` inflates twice
+      (once to learn the length, once into one buffer of that size)
+      instead of holding pako's chunks and their joined copy at once,
+      reads pdf-lib's other decoders without copying their slices, and
+      the copy's objects are released before the copy is parsed again.
+    Found while measuring: the inflate guard read on after each zlib body
+    ended, since pako 2 reports the end as err `Z_OK`, so each stream
+    start was charged the rest of the file against the input budget. The
+    matplotlib file (513 KB, about 300 compressed streams) was refused at
+    HEAD; the guard now stops at pako's onEnd. Measured (Node 22, this
+    container, each input in a fresh process, 3 runs; inspect, layout on
+    the copy and field resolution; baseline 144 to 161 MB, median 155,
+    above baseline from the median; before is `7c693c0`, its control
+    149 to 161 MB):
+
+    | Input | File | Now | Time | Peak RSS | Above baseline | Before |
+    |---|---|---|---|---|---|---|
+    | Control, one line | 608 B | accepted | 0.08 s | 144 to 159 MB | 0 | 149 to 161 MB |
+    | Dense 30-page contract | 0.47 MB | accepted | 1.7 s | 165 to 168 MB | 10 to 13 MB | 161 to 174 MB |
+    | 4 pages of one 4 MB string, `30 Tc` | 17 KB | refused | 0.13 s | 163 to 165 MB | 8 to 10 MB | 546 to 609 MB, accepted |
+    | The same with `50 Tw` | 17 KB | refused | 0.11 s | 155 to 168 MB | 0 to 13 MB | 584 to 609 MB, accepted |
+    | 4 pages of 262,000 `{{signer_name}}` | 32 KB | refused | 0.11 s | 156 to 162 MB | 1 to 7 MB | 583 to 636 MB, accepted |
+    | At the text caps: 16 strings of 65,000 bytes on 4 pages, `30 Tc` | 2.7 KB | accepted | 0.28 s | 156 to 161 MB | 1 to 6 MB | same |
+    | The same with `50 Tw` | 2.7 KB | accepted | 0.27 s | 159 to 169 MB | 4 to 14 MB | same |
+    | The same as `{{signer_name}}` | 3.7 KB | accepted | 0.32 s | 157 to 161 MB | 2 to 6 MB | same |
+    | The same as hex strings | 3.7 KB | accepted | 0.35 s | 163 to 177 MB | 8 to 22 MB | same |
+    | 299,950 `(a)'` strings on 5 pages | 4 KB | accepted | 0.58 s | 167 to 172 MB | 12 to 17 MB | 155 to 169 MB |
+    | 16 MB of path drawing on 4 pages | 41 KB | accepted | 3.4 s | 197 to 203 MB | 42 to 48 MB | 200 to 207 MB |
+    | Text at the caps and 15.6 MB of path drawing on 4 pages | 41 KB | accepted | 3.6 s | 201 to 204 MB | 46 to 49 MB | 186 to 202 MB |
+    | 59,000 draws of an empty form | 1.4 KB | accepted | 0.2 s | 152 to 158 MB | 0 to 3 MB | 155 to 160 MB |
+    | Type3 font, three 3.9 MB glyph procedures | 35 KB | refused | 0.06 s | 144 to 157 MB | 0 to 2 MB | 291 to 339 MB, accepted |
+    | Type3 font at the cap, three of 0.69 MB | 7 KB | accepted | 0.6 s | 162 to 171 MB | 7 to 16 MB | 165 to 168 MB |
+    | ToUnicode at the code cap (262,144) | 0.8 KB | accepted | 0.3 s | 167 to 183 MB | 12 to 28 MB | 171 to 176 MB |
+    | `/W` at the code cap | 1 KB | accepted | 0.12 s | 155 to 159 MB | 0 to 4 MB | 152 to 161 MB |
+    | Copy at its worst: 16 MB of content, a 2 MB ToUnicode, a 2 MB `/CIDSet` | 64 KB | accepted | 3.6 s | 201 to 213 MB | 46 to 58 MB | 203 to 214 MB |
+    | 60 MB zero font program (dropped) | 62 KB | accepted | 0.28 s | 160 to 164 MB | 5 to 9 MB | 159 to 161 MB |
+    | Guard at its total cap: three 63 MB zero font programs | 194 KB | accepted | 0.62 s | 158 to 165 MB | 3 to 10 MB | 162 to 166 MB |
+    | One object stream holding 60 MB (padding) | 59 KB | refused | 0.2 s | 152 to 153 MB | 0 | 233 to 244 MB, accepted |
+    | One object stream at the cap, 4 MB | 4.7 KB | accepted | 0.18 s | 156 to 163 MB | 1 to 8 MB | 152 to 157 MB |
+    | 4.9 million numbers in one array | 9.8 MB | refused | 0.21 s | 166 to 177 MB | 11 to 22 MB | 424 to 433 MB, accepted |
+    | 4 million numbers in an object stream | 8.5 KB | refused | 0.06 s | 139 to 156 MB | 0 to 1 MB | 353 to 376 MB, accepted |
+    | 499,000 numbers in one array (at the object cap) | 1 MB | accepted | 0.25 s | 160 to 178 MB | 5 to 23 MB | 163 to 182 MB |
+    | 499,000 numbers in an object stream | 1.7 KB | accepted | 0.36 s | 163 to 178 MB | 8 to 23 MB | 161 to 180 MB |
+    | Realistic: 30 pages, 10.3 MB, one JPEG image and 21 text lines a page (reportlab) | 10.3 MB | accepted | 0.22 s | 172 to 176 MB | 17 to 21 MB | 176 to 184 MB |
+    | The same re-saved with object streams | 10.3 MB | accepted | 0.2 s | 177 to 182 MB | 22 to 27 MB | 171 to 176 MB |
+    | Realistic: 29 pages of dense 9 pt text (LibreOffice) | 0.19 MB | accepted | 0.33 s | 144 to 162 MB | 0 to 7 MB | 153 to 162 MB |
+    | Realistic: 30 pages of text in Type3 fonts (matplotlib) | 0.51 MB | accepted | 1.15 s | 182 to 206 MB | 27 to 51 MB | refused by the guard |
+    | The same re-saved with object streams | 0.48 MB | accepted | 1.1 s | 186 to 201 MB | 31 to 46 MB | refused by the guard |
+    | verify-09 LibreOffice and cairo files | 24 KB, 23 KB | accepted | 0.1 s | 147 to 154 MB | 0 | 144 to 156 MB |
+    | IPAGothic, WenQuanYi, Unifont (full CJK fonts) | 0.12 to 0.52 MB | accepted | 0.19 to 0.4 s | 156 to 173 MB | 1 to 18 MB | 154 to 181 MB |
+    | Unifont re-saved with object streams | 0.25 MB | accepted | 0.43 s | 167 to 182 MB | 12 to 27 MB | 166 to 171 MB |
+
+    The worst accepted input is now the copy at its worst, 46 to 58 MB
+    above baseline; refusals take 0.06 to 0.21 s. This container's
+    baseline is lower than verify-09's (144 to 161 MB against 183 to 193
+    MB) and runs vary by about 15 MB, so above-baseline figures are the
+    comparable ones. Cost: a file with a string over 64 KiB, more than
+    1 MiB of text, more than 2 MiB of Type3 glyph procedures, an object
+    stream over 4 MiB or more than 500,000 objects is refused; none of
+    the real files above comes within a factor of four of any cap. Since
+    verify-10 also object streams over 16 MiB in all and a CMap string
+    over 512 bytes.
+    Tests: `files-routes.test.ts`, "memory caps", refuses ten shapes in
+    under 1 s and under 80 MB of peak RSS growth each (the reported
+    ones, the numbers in an array and in an object stream, and one just
+    past each new cap) and accepts 400 glyph procedures in their own
+    Flate streams; on `7c693c0` all ten are accepted and the last is
+    refused by the guard. Since verify-10 it also refuses the two V10-1
+    shapes and six object streams of 4 MiB (V10-3), and "font data caps"
+    refuses the two V10-2 files in under 1 s and 80 MB; on `2260a6e` all
+    five are accepted.
+  - PDF analysis in its own Worker (after verify-10, orchestrator's
+    decision). Five verification rounds each found another way a hostile
+    PDF costs pdf-lib or pdfjs more than our model of them, and each
+    such file ended an API request, in an isolate other tenants' API
+    requests share, at the CPU or memory limit with an uncoded 5xx. The
+    caps stay; this is the structural backstop for what they still miss.
+    Design as built:
+    - A third Worker, `pfp-pdf` (`workers/pdf/wrangler.jsonc`, code in
+      `src/pdf-worker/`): no route, no custom domain, `workers_dev` and
+      `preview_urls` off in every environment, no secrets and no
+      bindings, `nodejs_compat`, `cpu_ms` 30,000 like the API. The API
+      Worker reaches it only through the service binding `PDF`, as it
+      reaches the vault. `src/env/worker-config.test.ts` checks both
+      Workers have no route and that the API binds exactly `VAULT` and
+      `PDF`.
+    - Moved into it, unchanged apart from imports: `inspect-pdf.ts` (the
+      inflate guard and the bounded parse), `build-analysis-copy.ts`,
+      `canonicalize-content.ts`, `decode-stream-bounded.ts`,
+      `measure-content-streams.ts`, `read-content-token.ts`,
+      `rewrite-cmap.ts`, `build-page-layout.ts`, `readPDFLayout`
+      (now `read-pdf-layout.ts`) and `resolve-signature-fields.ts` with
+      its test. Its door is `pdf-worker-contract.ts`
+      (`createPDFWorkerClient`, as `createVaultClient`); its routes are
+      `create-pdf-app.ts`. Two routes: `/inspect` (upload, quote: the
+      checks and the inspection result) and `/fields` (create: the same,
+      then pdfjs's text of the analysis copy, the page count check
+      against pdf-lib's, and the signature fields resolved, in one call).
+      The API's bundle no longer holds pdf-lib, unpdf or pdfjs: 1.5 MB
+      against the pdf Worker's 4.0 MB (`wrangler deploy --dry-run`).
+    - One step past the brief, which had the pdf Worker send back the
+      layout: field resolution runs there too, and the API sends the
+      validated `signature_fields` (JSON in the `x-pdf-fields` header)
+      and gets back at most 100 resolved fields. Measured: the layout of
+      295,000 one-letter runs on 5 pages, which the content caps accept,
+      is a 10.2 MB answer, and parsing and validating it cost the API
+      isolate 107 MB of live heap, so the API would again hold per-run
+      data a hostile file controls. The dense 30-page contract's layout
+      is only 0.25 MB (pdfjs joins a line's glyphs), but the bound is
+      what matters. A fields answer is read up to 1 MiB.
+    - Failure mapping (`callPDFWorker`): a refusal (a 4xx naming one of
+      the PDF codes or a field error, with its param) reaches the caller
+      as that error, the PDF's param replaced by the caller's. Anything
+      else (the binding's fetch throwing, as it does when the callee's
+      isolate dies or passes its CPU or memory limit; an aborted call; a
+      body cut off partway; a 5xx; an answer over 1 MiB, not JSON or not
+      matching its schema; 60 s of wall time) is `pdf_unprocessable` on
+      the caller's param, logged as `ERR_PDF_UNPROCESSABLE` with the
+      route path (the pdf Worker's own logs hold the cause). Every pdf
+      Worker call comes before the vault seals, the blob is stored and
+      any row or charge is written, so nothing is stored or charged.
+    - Trust in the answer (verify-11, V11-1 and V11-2): the API takes from
+      the pdf Worker only what parsing alone can find. It computes the
+      stored file's `sha256` and `byte_size` itself from the bytes it
+      seals (`preparePDF`, `preparePDFWithFields`); the answer carries
+      only the page count, which only parsing finds (bounded 1 to 30, and
+      for an attached file compared with the stored count). Each resolved
+      field is checked in `pdf-worker-contract.ts` against what the API
+      knows: its page within the page count, or the appended page's single
+      field on `pageCount + 1` only when no field was requested;
+      coordinates from 0 and sizes above 0, all at most 14,400 points
+      (the largest page side ISO 32000-1 Annex C allows); labels at most
+      100 characters; one `rect` field per requested rectangle, in order,
+      with its page, kind and label, within 0.02 points of the request
+      (the pdf Worker's fit moves it by at most its 0.01 edge tolerance,
+      then rounds to 0.01); an `anchor` field's text, kind and label equal
+      to one requested anchor's; tag boxes only on `tag` fields. Anything
+      else is `pdf_unprocessable`, logged as a pdf Worker failure.
+      `.dependency-cruiser.cjs` keeps pdf-lib, unpdf, pdfjs, pako and
+      every `src/pdf-worker/` module but the contract out of API code
+      (V11-3), checked with temporary violating imports.
+    - Isolation, and what it does not give: other tenants' API requests
+      never run in the pdf Worker's isolate, so a hostile file can no
+      longer cost them their request. Cloudflare may run several pdf
+      Worker requests in one isolate at once, so an isolate a hostile
+      file kills can also fail other PDF analyses in flight there at
+      that moment; they get `pdf_unprocessable` (a retry works) and are
+      neither 5xx nor charged. No bindings is not no egress (verify-11,
+      V11-5): a Worker's global `fetch` and `connect` reach the internet,
+      so parser code that was subverted could send out the PDFs in flight
+      in its isolate. As defence in depth, not a boundary,
+      `disable-egress.ts`, imported first by `pdf-worker.ts`, replaces
+      `fetch` with a function that throws before pdf-lib or pdfjs load,
+      and dependency-cruiser forbids `src/pdf-worker/` from importing
+      `cloudflare:sockets`, the only source of `connect`.
+      `pdf-worker.test.ts` loads the entry module and checks `fetch`
+      throws and a PDF is still inspected.
+    - Cost: calls through a service binding carry no request fee (only
+      CPU time is billed, and the analysis's CPU time simply moves from
+      the API Worker to this one), and a Worker that is not called costs
+      nothing, so idle cost stays $0, within the allowed list. Per
+      Cloudflare's Workers pricing page, as the brief states; not
+      re-checked from this container.
+    - Local development and tests follow the vault: `pnpm dev` runs api,
+      vault and pdf in one `wrangler dev` session (`scripts/run-dev.mjs`);
+      checked by uploading a PDF, a non-PDF, and creating requests with a
+      tag, a found anchor and a missing one through `localhost:8787`.
+      `run-dev.mjs` now starts intake-dev only once its config exists
+      (unit 5p): before, its failed start stopped the whole stack. Tests
+      call `createPDFApp()` in process through the same client
+      (`src/test-utils/setup-app.ts`, and the metadata race test), with
+      `setPDFInterceptor` to make a call throw, abort, be cut off or
+      fail, or answer past 1 MiB, off its schema or with an unknown 4xx
+      code (V11-4). `files-routes.test.ts`, "pdf Worker failure", checks
+      all seven give `pdf_unprocessable` on `file` for an upload and a
+      create, with no file, request, charge or blob, and that the next
+      upload works; it fails if the mapping answers `ERR_INTERNAL`.
+      "pdf Worker answers" checks a rewritten hash and size are not
+      stored, and that each of 14 rewritten field answers, one per
+      check above, is `pdf_unprocessable` with nothing stored or
+      charged; with the checks removed all 14 are accepted. Since tests run the
+      app in process, the memory checks in "memory caps" still measure
+      the analysis.
+    - Not verified here: how a real CPU or memory limit kill of a
+      deployed pdf Worker surfaces to the caller (local workerd does not
+      enforce `cpu_ms` as production does). It is a thrown fetch or an
+      error status, and both are mapped; plan B's first deploy checks it.
+    - Seam for unit 3: stamping joins the pdf Worker as another route in
+      `create-pdf-app.ts`, loading the caller's original through
+      `inspect-pdf.ts`'s bounded loader, so it runs in the same isolation
+      and pdf-lib's inflater never runs in the API; its answer (the
+      stamped PDF) needs its own size cap in place of the 1 MiB one. The
+      operator list pass runs there on the `AnalysisCopy`, as before.
+  - Signature field text after `delete_data` (verify-06, V6-3).
+    `request_delete_data` sets `label` and `anchor_text` to null and
+    `data_deleted_at` on the request's `signature_fields`, so the API
+    returns `label: null` from then on; the rectangle, kind and source
+    stay for the custody record. Migration
+    `0003_signature_field_deletion` adds the column, clears the text of
+    requests already deleted, relaxes `signature_fields_anchor` to allow
+    a null anchor on a deleted row and adds `signature_fields_deleted_data`;
+    its down file puts a marker anchor back. Generator
+    `generateSignatureFieldWithDeletedData` in the same commit.
+  - `src/test-utils/test-pdf.ts` (unit 2's pdf-lib builder) is folded
+    into the rewritten `src/test-utils/make-documents.ts`, which writes
+    PDFs byte by byte with MediaBox, CropBox, `/Rotate` and turned text,
+    so tests control every box; its callers use `makePlainPDF`.
 - From plan 0006: test-mode document access (A4); webhook retries 3 days
   (api.md) instead of the parent's 24 hours; two routes added to api.md
   (`POST /v1/events/{id}/resend`, `GET /v1/request_logs`);
@@ -1374,6 +2013,7 @@ recorded separately. See `docs/process/planning.md`.
 |---|---|---|---|---|---|---|
 | 1 | Schema, identity functions, roles, vault, audit, generators, test harness | 400k | not measured | not measured | not measured | subagent, no counter available |
 | 2 | Public API, fetch guard, relay guard | 380k | not measured | not measured | not measured | subagent, no counter available |
+| 2b | Signature fields | 150k | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 

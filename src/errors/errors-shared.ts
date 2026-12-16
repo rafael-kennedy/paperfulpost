@@ -34,6 +34,8 @@ export const ERR_FILE_ALREADY_USED = 'ERR_FILE_ALREADY_USED';
 export const ERR_PDF_ENCRYPTED = 'ERR_PDF_ENCRYPTED';
 export const ERR_PDF_TOO_MANY_PAGES = 'ERR_PDF_TOO_MANY_PAGES';
 export const ERR_PDF_UNPROCESSABLE = 'ERR_PDF_UNPROCESSABLE';
+// A text tag or an anchor that cannot be placed on a page (unit 2b).
+export const ERR_SIGNATURE_FIELD_NOT_FOUND = 'ERR_SIGNATURE_FIELD_NOT_FOUND';
 export const ERR_URL_REFUSED = 'ERR_URL_REFUSED';
 export const ERR_URL_FETCH_FAILED = 'ERR_URL_FETCH_FAILED';
 export const ERR_CUSTODY_BODY_INVALID = 'ERR_CUSTODY_BODY_INVALID';
@@ -80,6 +82,7 @@ export const PUBLIC_ERROR_CODES = {
   ERR_PDF_ENCRYPTED: { status: 400, type: 'invalid_request_error', code: 'pdf_encrypted', message: 'The PDF is encrypted or password protected. Upload an unencrypted copy.' },
   ERR_PDF_TOO_MANY_PAGES: { status: 400, type: 'invalid_request_error', code: 'pdf_too_many_pages', message: 'The PDF has more than 30 pages. Split it into several requests.' },
   ERR_PDF_UNPROCESSABLE: { status: 400, type: 'invalid_request_error', code: 'pdf_unprocessable', message: 'The PDF could not be read. Save it again from its source application and retry.' },
+  ERR_SIGNATURE_FIELD_NOT_FOUND: { status: 400, type: 'invalid_request_error', code: 'signature_field_not_found', message: 'A signature field could not be placed: an anchor is not in the text of the PDF, or a text tag is malformed. Check the value named in param, or give a rectangle.' },
   ERR_URL_REFUSED: { status: 400, type: 'invalid_request_error', code: 'url_refused', message: 'The URL must be https on port 443 with a public host name, not an IP address or one of our own hosts.' },
   ERR_URL_FETCH_FAILED: { status: 400, type: 'invalid_request_error', code: 'url_fetch_failed', message: 'The URL could not be fetched within 10 seconds and 3 redirects. Check that it is public and returns the document.' },
   ERR_CUSTODY_BODY_INVALID: { status: 400, type: 'invalid_request_error', code: 'custody_body_invalid', message: 'A custody record was malformed. Retry; if it persists, contact support with the request ID.' },

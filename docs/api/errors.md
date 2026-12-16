@@ -146,7 +146,13 @@ Types: `invalid_request_error` (400, 404, 409, 415), `authentication_error` (401
 
 ## pdf_unprocessable
 
-400, `invalid_request_error`. The PDF could not be read. Save it again from its source application and retry.
+400, `invalid_request_error`. The PDF could not be read, or its page content is too large or complex to read in bounded time (more than 4 MB or 60,000 text strings on a page, or 16 MB or 300,000 strings in all, counting a repeated form each time it is drawn), or its fonts map too many character codes (more than 262,144 in all, counting widths and character maps once for each font that uses them). Save it again from its source application, or split it, and retry.
+
+<a id="signature_field_not_found"></a>
+
+## signature_field_not_found
+
+400, `invalid_request_error`. A signature field could not be placed: an anchor is not in the text of the PDF, or the PDF holds text that is nearly a tag. Check the value named in param, or give a rectangle. Text tags are `{{sign}}`, `{{sign:Label}}` (label 1 to 100 characters) and `{{date}}`, in lower case. Spaces and line breaks inside the braces around the word and the label are ignored, so `{{ sign }}` and a tag wrapped onto two lines are found. Text in double braces is refused rather than ignored when its word, in any case and with spaces, digits, `_` and `-` removed, is `sign`, `date`, `signature` or `signhere`, or one letter away from `sign` (added, missing, changed, or two neighbors swapped), or one letter added, missing or swapped with its neighbor from `date`, or when any part after a `:` is `signature`, `sign` or `date` in any case (`{{Sign}}`, `{{si gn}}`, `{{signature}}`, `{{signature1}}`, `{{sign-here}}`, `{{dtae}}`, `{{dates}}`, `{{dte}}`, `{{date:x}}`, `{{sign:}}`, `{{Sig_es_:signer1:signature}}`, or `{{sign}` without its closing braces), so a misspelled tag or another vendor's tag never falls back to an appended signature page. Other double-brace text, such as `{{signer_name}}`, `{{date_of_birth}}`, `{{signed_at}}`, `{{name}}`, or words one changed letter from `date` such as `{{rate}}`, `{{data}}` or `{{Kate}}`, is left alone. Nothing is stored or charged.
 
 <a id="url_refused"></a>
 

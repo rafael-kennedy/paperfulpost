@@ -5,13 +5,13 @@
 // at most one request.
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Mode } from '@/accounts/accounts-shared';
-import { createPublicID } from '@/crypto/crypto-contract';
-import { AppError, createParamError } from '@/errors/app-error';
+import { computeSHA256Hex, createPublicID } from '@/crypto/crypto-contract';
+import { AppError, createAppError, createParamError } from '@/errors/app-error';
 import { isUniqueViolation, type AppTransaction } from '@/database/database-contract';
 import { safeFetch } from '@/fetch/fetch-contract';
 import { filesTable } from '@/files/files-schema';
 import { MAX_PDF_BYTES } from '@/files/files-shared';
-import { inspectPDF, type InspectedPDF } from '@/files/inspect-pdf';
+import type { InspectedPDF, RequestedField, ResolvedField } from '@/pdf-worker/pdf-worker-contract';
 import { readOwnHosts, type APIDeps } from '@/server/api-context';
 import type { DocumentSealingContext } from '@/vault/vault-contract';
 
@@ -46,12 +46,31 @@ async function loadPDFBytes(deps: APIDeps, source: { readonly upload: Uint8Array
   }
 }
 
-export type PreparedPDF = { readonly bytes: Uint8Array; readonly inspected: InspectedPDF };
+// The caller's bytes, which are sealed and stored, their hash and size,
+// which this Worker computes (verify-11, V11-1), and the page count the pdf
+// Worker found. Nothing in this Worker parses a caller's PDF.
+type PDFFacts = InspectedPDF & { readonly sha256: string; readonly byteSize: number };
+export type PreparedPDF = { readonly bytes: Uint8Array; readonly inspected: PDFFacts };
 
-// Loads and inspects a new PDF; nothing is stored or charged yet.
-export async function preparePDF(deps: APIDeps, source: { readonly upload: Uint8Array } | { readonly url: string }, param: string): Promise<PreparedPDF> {
+async function describePDF(bytes: Uint8Array, inspected: InspectedPDF): Promise<PreparedPDF> {
+  return { bytes, inspected: { pageCount: inspected.pageCount, sha256: await computeSHA256Hex(bytes), byteSize: bytes.length } };
+}
+
+type NewPDFSource = { readonly upload: Uint8Array } | { readonly url: string };
+
+// Loads and inspects a new PDF in the pdf Worker; nothing is stored or
+// charged yet.
+export async function preparePDF(deps: APIDeps, source: NewPDFSource, param: string): Promise<PreparedPDF> {
   const bytes = await loadPDFBytes(deps, source, param);
-  return { bytes, inspected: await inspectPDF(bytes, param) };
+  return describePDF(bytes, await deps.pdf.inspectPDF(bytes, param));
+}
+
+// A new PDF, inspected and its signature fields resolved in one pdf Worker
+// call.
+export async function preparePDFWithFields(deps: APIDeps, source: NewPDFSource, call: { readonly requested: readonly RequestedField[]; readonly param: string }): Promise<{ prepared: PreparedPDF; fields: ResolvedField[] }> {
+  const bytes = await loadPDFBytes(deps, source, call.param);
+  const answer = await deps.pdf.resolvePDFFields(bytes, call);
+  return { prepared: await describePDF(bytes, answer.inspected), fields: answer.fields };
 }
 
 export type StoredFile = {
@@ -59,7 +78,7 @@ export type StoredFile = {
   readonly objectKey: string;
   readonly dataKeyWrapped: string;
   readonly keyVersion: number;
-  readonly inspected: InspectedPDF;
+  readonly inspected: PDFFacts;
   readonly metadataSealed?: string | null;
 };
 
@@ -88,15 +107,39 @@ export async function insertStoredFile(tx: AppTransaction, stored: StoredFile, o
   });
 }
 
+export type AttachableFile = {
+  readonly fileID: string;
+  readonly pageCount: number;
+  readonly objectKey: string;
+  readonly dataKeyWrapped: string;
+  readonly keyVersion: number;
+};
+
 // An uploaded document file of this key's account and mode that no
 // request uses yet. RLS hides every other account's files, so another
 // account's file_ ID is simply not found.
-export async function findAttachableFile(tx: AppTransaction, fileID: string, param: string): Promise<{ readonly fileID: string; readonly pageCount: number }> {
-  const rows = await tx.select({ id: filesTable.id, pageCount: filesTable.pageCount }).from(filesTable)
-    .where(and(eq(filesTable.id, fileID), eq(filesTable.purpose, 'document'), isNull(filesTable.deletedAt)));
+export async function findAttachableFile(tx: AppTransaction, fileID: string, param: string): Promise<AttachableFile> {
+  const rows = await tx.select({
+    id: filesTable.id, pageCount: filesTable.pageCount, objectKey: filesTable.objectKey, dataKeyWrapped: filesTable.dataKeyWrapped, keyVersion: filesTable.keyVersion,
+  }).from(filesTable).where(and(eq(filesTable.id, fileID), eq(filesTable.purpose, 'document'), isNull(filesTable.deletedAt)));
   const row = rows[0];
   if (row === undefined) throw createParamError('ERR_NOT_FOUND', param);
-  return { fileID: row.id, pageCount: row.pageCount };
+  // A live file always has both (files_live_has_key; uploads store the object).
+  if (row.objectKey === null || row.dataKeyWrapped === null) throw createAppError('ERR_INTERNAL');
+  return { fileID: row.id, pageCount: row.pageCount, objectKey: row.objectKey, dataKeyWrapped: row.dataKeyWrapped, keyVersion: row.keyVersion };
+}
+
+// The plaintext of a stored original. It passed inspectPDF, the inflate
+// guard included, when it was uploaded, and the vault refuses any object
+// that was changed since.
+export async function loadStoredPDF(deps: APIDeps, owner: { readonly accountID: string; readonly mode: Mode }, file: AttachableFile): Promise<Uint8Array> {
+  const stored = await deps.blobs.get(file.objectKey);
+  if (stored === null) throw createAppError('ERR_VAULT_OPEN_FAILED');
+  const context: DocumentSealingContext = {
+    ...owner, subjectID: file.fileID, dataKeyWrapped: file.dataKeyWrapped, keyVersion: file.keyVersion, document: { kind: 'original', objectID: file.fileID },
+  };
+  const sealed = new Response(new Uint8Array(stored.bytes)).body ?? new ReadableStream();
+  return collectStream(await deps.vault.openDocument(context, sealed));
 }
 
 // The unique index on requests.file_id is the backstop for two creates

@@ -6,7 +6,7 @@ import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode } from '@/test-utils/test-client';
-import { buildTestPDF, pdfBlob } from '@/test-utils/test-pdf';
+import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
 
 const app = useTestApp();
 
@@ -15,7 +15,7 @@ async function arrange() {
   await seedPriceList(context);
   const first = await seedAccount(context);
   const second = await seedAccount(context);
-  const pdf = await buildTestPDF(2);
+  const pdf = makePlainPDF(2);
   const form = (name: string) => {
     const body = new FormData();
     body.set('file', pdfBlob(pdf));

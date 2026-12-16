@@ -1,5 +1,5 @@
-// Breakage alarms for the Worker configs (plan 0002: the vault Worker has
-// no route; APP_ENV is set only by .dev.vars locally and env.production at
+// Breakage alarms for the Worker configs (plan 0002: the vault and pdf
+// Workers have no route; APP_ENV is set only by .dev.vars locally and env.production at
 // deploy). The API Worker has no route before plan B; unit 5p adds the
 // intake-dev checks.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -15,6 +15,7 @@ const configSchema = z.object({
   route: z.unknown().optional(),
   routes: z.unknown().optional(),
   assets: z.unknown().optional(),
+  services: z.array(z.object({ binding: z.string(), service: z.string() })).optional(),
   ratelimits: z.array(z.object({ name: z.string(), simple: z.object({ limit: z.number(), period: z.number() }) })).optional(),
   vars: z.record(z.string(), z.string()).optional(),
   env: z.record(z.string(), z.object({
@@ -50,16 +51,26 @@ describe('worker configs', () => {
     }
   });
 
-  it('gives the vault no route, no workers.dev or preview URL and no assets, in every environment', () => {
-    const vault = configs.find(({ folder }) => folder === 'vault')?.config;
-    expect(vault?.main).toBe('../../src/vault/vault-worker.ts');
-    const environments = [vault, ...Object.values(vault?.env ?? {})];
+  it.each([
+    { folder: 'vault', main: '../../src/vault/vault-worker.ts' },
+    { folder: 'pdf', main: '../../src/pdf-worker/pdf-worker.ts' },
+  ])('gives the $folder Worker no route, no workers.dev or preview URL and no assets, in every environment', ({ folder, main }) => {
+    const worker = configs.find((entry) => entry.folder === folder)?.config;
+    expect(worker?.main).toBe(main);
+    const environments = [worker, ...Object.values(worker?.env ?? {})];
     expect(environments.length).toBeGreaterThan(1);
     for (const environment of environments) {
       expect({ workers_dev: environment?.workers_dev, preview_urls: environment?.preview_urls, route: environment?.route, routes: environment?.routes })
         .toEqual({ workers_dev: false, preview_urls: false, route: undefined, routes: undefined });
     }
-    expect(vault?.assets).toBeUndefined();
+    expect(worker?.assets).toBeUndefined();
+  });
+
+  it('binds the vault and the pdf Worker to the API Worker as services, and nothing else to the pdf Worker', () => {
+    const api = configs.find(({ folder }) => folder === 'api')?.config;
+    expect(api?.services).toEqual([{ binding: 'VAULT', service: 'pfp-vault' }, { binding: 'PDF', service: 'pfp-pdf' }]);
+    const pdf = configs.find(({ folder }) => folder === 'pdf')?.config;
+    expect([pdf?.name, pdf?.services, pdf?.vars]).toEqual(['pfp-pdf', undefined, undefined]);
   });
 
   it('gives the API Worker no route or workers.dev URL before plan B, and https origins in production', () => {

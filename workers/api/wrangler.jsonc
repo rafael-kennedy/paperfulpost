@@ -38,6 +38,10 @@
     {
       "binding": "VAULT",
       "service": "pfp-vault"
+    },
+    {
+      "binding": "PDF",
+      "service": "pfp-pdf"
     }
   ],
   "r2_buckets": [
