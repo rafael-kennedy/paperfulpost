@@ -2,7 +2,7 @@
 // seeds. Rows must insert under the real constraints and foreign keys.
 // One table-driven file keeps the suite fast (one database for all).
 import { describe, expect, it } from 'vitest';
-import type { Table } from 'drizzle-orm';
+import { getTableName, type Table } from 'drizzle-orm';
 import { createRng, type Rng } from '@/seed/create-rng';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { useTestApp } from '@/test-utils/setup-app';
@@ -34,6 +34,8 @@ import { webhookDeliveriesTable, webhookEndpointsTable } from '@/webhooks/webhoo
 import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
 import { generateWebhookEndpoint } from '@/webhooks/generate-webhook-endpoint';
 import { generateCustodyEntry } from '@/custody/generate-custody-entry';
+import { platformSettingsTable } from '@/platform-settings/platform-settings-schema';
+import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';
 
 const app = useTestApp();
 const SEEDS = 300;
@@ -44,7 +46,11 @@ type Parents = {
   // An event with no outbox row yet (event_id is unique in the outbox).
   readonly spareEventID: string;
 };
-type RowGenerator = { readonly name: string; readonly table: Table; readonly build: (parents: Parents, rng: Rng) => Record<string, unknown> };
+// singleton: the table holds one row, already seeded, which is removed
+// inside the rolled-back transaction first.
+type RowGenerator = {
+  readonly name: string; readonly table: Table; readonly build: (parents: Parents, rng: Rng) => Record<string, unknown>; readonly singleton?: true;
+};
 
 const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateAccount', table: accountsTable, build: (_p, rng) => generateAccount({}, rng) },
@@ -65,6 +71,7 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateAuditEvent', table: auditEventsTable, build: (_p, rng) => generateAuditEvent({}, rng) },
   { name: 'generatePriceLine', table: priceListTable, build: (_p, rng) => generatePriceLine({}, rng) },
   { name: 'generateRequestCharge', table: requestChargesTable, build: (p, rng) => generateRequestCharge({ accountID: p.accountID, requestID: p.requestID, line: 'attestation' }, rng) },
+  { name: 'generatePlatformSettings', table: platformSettingsTable, build: (_p, rng) => generatePlatformSettings({}, rng), singleton: true },
   { name: 'generateRequestLog', table: requestLogsTable, build: (p, rng) => generateRequestLog({ accountID: p.accountID, apiKeyID: p.apiKeyID }, rng) },
 ];
 
@@ -91,6 +98,7 @@ async function arrangeParents(): Promise<Parents> {
 async function firstInvalidSeed(generator: RowGenerator, parents: Parents): Promise<string | null> {
   await app.sql('begin');
   try {
+    if (generator.singleton === true) await app.sql(`delete from "${getTableName(generator.table)}"`);
     for (let seed = 1; seed <= SEEDS; seed += 1) {
       await app.sql('savepoint generated_row');
       try {

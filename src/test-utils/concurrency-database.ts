@@ -4,6 +4,10 @@ import pg from 'pg';
 import { applyDatabase } from '@/database/apply-database';
 import type { SQLRunner } from '@/database/sql-runner';
 import { computeHMAC } from '@/crypto/crypto-contract';
+import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';
+import { platformSettingsTable } from '@/platform-settings/platform-settings-schema';
+import { createRng } from '@/seed/create-rng';
+import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { createScenarioContext, type ScenarioContext } from '@/seed/scenarios/scenario-builders';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
@@ -51,7 +55,6 @@ export async function openRaceDatabase(): Promise<RaceDatabase> {
     query: async <Row,>(text: string, params: readonly unknown[] = []) => (await superuser.query(text, [...params])).rows as Row[],
   };
   await applyDatabase(runner, { local: true });
-  await superuser.query('insert into platform_settings (id, clock_override_allowed, live_mode_enabled) values (1, false, false)');
   const owner = async (text: string, params: readonly unknown[] = []) => (await superuser.query(text, [...params])).rows as Record<string, unknown>[];
   const vaultKeys = await importTestVaultKeys({ document: 1, account: 2, webhook: 3 });
   const vaultApp = createVaultApp({ resolveKeys: async () => vaultKeys });
@@ -60,6 +63,7 @@ export async function openRaceDatabase(): Promise<RaceDatabase> {
     hashAPIKey: async (raw) => computeHMAC(TEST_SECRETS.apiKeyPepper, raw),
     hashLinkToken: async (token) => computeHMAC(TEST_SECRETS.signerLinkPepper, token),
   }, { seed: 20261216, now: new Date() });
+  await insertGeneratedRow(context.sql, platformSettingsTable, generatePlatformSettings({}, createRng(1)));
 
   const pools = new Map<string, pg.Pool>();
   const poolFor = (login: string): pg.Pool => {

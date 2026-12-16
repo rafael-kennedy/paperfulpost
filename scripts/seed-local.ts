@@ -2,6 +2,10 @@
 // account scenario, sealing with the local vault keys and hashing with the
 // local peppers from .dev.vars. Local only: refuses any other server.
 import { computeHMAC } from '@/crypto/crypto-contract';
+import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';
+import { platformSettingsTable } from '@/platform-settings/platform-settings-schema';
+import { createRng } from '@/seed/create-rng';
+import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { createScenarioContext } from '@/seed/scenarios/scenario-builders';
 import { scenarioDeveloperAccount } from '@/seed/scenarios/scenario-developer-account';
 import { createVaultApp } from '@/vault/create-vault-app';
@@ -27,13 +31,13 @@ const tables = await runner.query<{ name: string }>(`
   select format('%I.%I', schemaname, tablename) as name from pg_tables
   where schemaname = 'public' and tablename not in ('__migrations')`);
 await runner.exec(`truncate ${tables.map((table) => table.name).join(', ')} restart identity cascade`);
-await runner.exec('insert into platform_settings (id, clock_override_allowed, live_mode_enabled) values (1, false, false)');
 
 const context = createScenarioContext(async (text, params = []) => (await client.query(text, params)).rows, {
   vault: createVaultClient(async (request) => vaultApp.fetch(request)),
   hashAPIKey: async (raw) => computeHMAC(apiKeyPepper, raw),
   hashLinkToken: async (token) => computeHMAC(signerLinkPepper, token),
 }, { seed: 20261216, now: new Date() });
+await insertGeneratedRow(context.sql, platformSettingsTable, generatePlatformSettings({}, createRng(1)));
 const world = await scenarioDeveloperAccount(context);
 await client.end();
 
