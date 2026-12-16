@@ -1,7 +1,7 @@
 // Breakage alarms for the Worker configs (plan 0002: the vault and pdf
 // and webhooks Workers have no route; APP_ENV is set only by .dev.vars locally and env.production at
-// deploy). The API Worker has no route before plan B; unit 5p adds the
-// intake-dev checks.
+// deploy). The API Worker has no route before plan B. Unit 5p: the
+// intake-dev Worker is local only (R4-1).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -15,7 +15,8 @@ const configSchema = z.object({
   preview_urls: z.boolean().optional(),
   route: z.unknown().optional(),
   routes: z.unknown().optional(),
-  assets: z.unknown().optional(),
+  assets: z.object({ directory: z.string() }).optional(),
+  hyperdrive: z.array(z.object({ binding: z.string(), localConnectionString: z.string() })).optional(),
   observability: z.unknown().optional(),
   services: z.array(z.object({ binding: z.string(), service: z.string() })).optional(),
   ratelimits: z.array(z.object({ name: z.string(), simple: z.object({ limit: z.number(), period: z.number() }) })).optional(),
@@ -119,5 +120,21 @@ describe('worker configs', () => {
       expect.objectContaining({ queue: WEBHOOK_DEAD_LETTER_QUEUE_NAME, max_retries: WEBHOOK_DEAD_LETTER_MAX_RETRIES }),
     ]);
     expect(consumers[1]?.dead_letter_queue).toBeUndefined();
+  });
+
+  // R4-1: the dev intake can never deploy. Its config has no environment
+  // at all (so no env.production), no route or URL, connects only through
+  // the local-only intake login, and serves only dist-intake/. No other
+  // Worker's config names it, its role, its login or its assets.
+  it('keeps the intake-dev Worker local: no environments, no route, its own login and assets, named by no other config', () => {
+    const intake = configs.find(({ folder }) => folder === 'intake-dev')?.config;
+    expect(intake?.main).toBe('../../src/intake/intake-dev-worker.ts');
+    expect([intake?.env, intake?.route, intake?.routes, intake?.workers_dev, intake?.preview_urls]).toEqual([undefined, undefined, undefined, false, false]);
+    expect(intake?.hyperdrive?.map((binding) => binding.localConnectionString)).toEqual(['postgres://pfp_intake_dev_login:local@localhost:5432/paperfulpost']);
+    expect(intake?.assets?.directory).toBe('../../dist-intake');
+    for (const { folder } of configs.filter((entry) => entry.folder !== 'intake-dev')) {
+      const text = readFileSync(new URL(`${folder}/wrangler.jsonc`, workersRoot), 'utf8');
+      expect(text, folder).not.toMatch(/intake|dist-intake/u);
+    }
   });
 });

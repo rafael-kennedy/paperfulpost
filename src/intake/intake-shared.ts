@@ -6,6 +6,21 @@ import { MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
 
 export { MAX_SCAN_BYTES, MAX_SCAN_PAGES };
 
+// The pdf Worker contract's SCAN_KINDS, which browser code cannot import.
+export type UploadKind = 'pdf' | 'jpeg' | 'png';
+
+const SIGNATURES: readonly { readonly kind: UploadKind; readonly bytes: readonly number[] }[] = [
+  { kind: 'pdf', bytes: [0x25, 0x50, 0x44, 0x46, 0x2d] },
+  { kind: 'jpeg', bytes: [0xff, 0xd8, 0xff] },
+  { kind: 'png', bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
+];
+
+// A file's kind by its magic bytes, never by name or declared type; null
+// for anything else (a ZIP, HTML).
+export function sniffScanKind(bytes: Uint8Array): UploadKind | null {
+  return SIGNATURES.find((signature) => signature.bytes.every((byte, index) => bytes[index] === byte))?.kind ?? null;
+}
+
 // The page is served at INTAKE_PAGE_PATH; its JSON routes sit under
 // INTAKE_API_PATH. The sandboxed renderer (R4-4) is its own document.
 export const INTAKE_PAGE_PATH = '/dev/intake';

@@ -233,6 +233,15 @@ async function stampDocument(c: APIContext, request: { readonly requestID: strin
   return { pageCodes, stamped };
 }
 
+type Mailing = { readonly delivery: CreateRequestInput['delivery']; readonly sealing: SealingContext; readonly bytes: Uint8Array; readonly requestID: string };
+
+// A mailed request goes to the mail provider after the create commits;
+// once the letter is recorded the request is read again for the 201.
+async function mailIfMailed<T>(c: APIContext, created: T, mailing: Mailing): Promise<T | Awaited<ReturnType<typeof reloadRequest>>> {
+  if (!isMailed(mailing.delivery)) return created;
+  return (await mailLetter(c, { sealing: mailing.sealing, bytes: mailing.bytes })) ? reloadRequest(c, mailing.requestID) : created;
+}
+
 export async function createSignatureRequest(
   c: APIContext, body: { readonly input: CreateRequestInput; readonly upload: Uint8Array | null }, bind: BindClaim,
 ): Promise<IdempotentOutcome<SignatureRequestObject>> {
@@ -264,7 +273,7 @@ export async function createSignatureRequest(
   const written: Written = { requestID, input, sealing, signer, links: issued.columns, price, pageCount: document.pageCount, fields, fileID, newFile, pageCodes, stampedObjectKey };
   const created = await writeRequest(c, written, bind);
   await enqueueOutboxRows(deps.queue, [created.recorded.outboxID]);
-  const loaded = isMailed(input.delivery) && await mailLetter(c, { sealing, bytes: stamped }) ? await reloadRequest(c, requestID) : created;
+  const loaded = await mailIfMailed(c, created, { delivery: input.delivery, sealing, bytes: stamped, requestID });
   const record = loaded.records[0];
   if (record === undefined) throw createAppError('ERR_INTERNAL');
   const body201 = await serializeSignatureRequest(deps.vault, record, { children: loaded.children, links: issued.links });

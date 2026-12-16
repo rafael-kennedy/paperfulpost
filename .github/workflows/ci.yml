@@ -6,6 +6,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Nightly, for the prototype loop (plan 0002, unit 5p).
+  schedule:
+    - cron: '17 6 * * *'
 
 permissions:
   contents: read
@@ -58,5 +61,11 @@ jobs:
         run: pnpm -s report:duplication || true
       - name: Playwright browser
         run: pnpm exec playwright install --with-deps chromium
+      # The full prototype loop (@loop, unit 5p) runs on pushes to main and
+      # nightly; pull requests run every other critical test.
       - name: Critical path
+        run: pnpm test:e2e --grep-invert @loop
+        if: github.event_name == 'pull_request'
+      - name: Critical path with the prototype loop
         run: pnpm test:e2e
+        if: github.event_name != 'pull_request'

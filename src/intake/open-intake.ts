@@ -10,23 +10,11 @@ import { createPublicID } from '@/crypto/crypto-contract';
 import { queryRows } from '@/database/database-contract';
 import { createParamError } from '@/errors/app-error';
 import { runIntakeTransaction, type IntakeDeps } from '@/intake/intake-context';
-import { MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/intake/intake-shared';
+import { MAX_SCAN_BYTES, MAX_SCAN_PAGES, sniffScanKind } from '@/intake/intake-shared';
 import type { ScanKind } from '@/pdf-worker/pdf-worker-contract';
 import type { DocumentSealingContext } from '@/vault/vault-contract';
 
 export type IntakeSource = { readonly object_key: string; readonly kind: ScanKind; readonly pages: number };
-
-const SIGNATURES: readonly { readonly kind: ScanKind; readonly bytes: readonly number[] }[] = [
-  { kind: 'pdf', bytes: [0x25, 0x50, 0x44, 0x46, 0x2d] },
-  { kind: 'jpeg', bytes: [0xff, 0xd8, 0xff] },
-  { kind: 'png', bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
-];
-
-// The file's kind by its magic bytes, or null (a ZIP, HTML or anything
-// else).
-export function sniffScanKind(bytes: Uint8Array): ScanKind | null {
-  return SIGNATURES.find((signature) => signature.bytes.every((byte, index) => bytes[index] === byte))?.kind ?? null;
-}
 
 export function decodeUploadBase64(text: string): Uint8Array {
   try {

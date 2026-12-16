@@ -8,7 +8,7 @@
 // only within the request the intake already matched, or the sr_ ID typed
 // with it. Received: the first match moves the request to processing /
 // received through the shared transition.
-import { eq, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
@@ -19,21 +19,11 @@ import { runIntakeTransaction, type IntakeDeps } from '@/intake/intake-context';
 import { decodeUploadBase64 } from '@/intake/open-intake';
 import { normalizeHint, readTestPageCode, type Crop } from '@/intake/intake-shared';
 import { selectIntake } from '@/intake/read-intake';
-import { requestsTable } from '@/requests/requests-schema';
 import { hashPageCode, hashPageHint, transitionSignatureRequest } from '@/requests/requests-contract';
 import { enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 
+const statusRowSchema = z.object({ status: z.string(), status_detail: z.string().nullable() });
 const matchRowSchema = z.object({ matched_request_id: z.string(), matched_page: z.number().int(), recorded: z.boolean() });
-
-// More than one request in one intake (step 4): the requests found. The
-// match transaction throws to roll back, and the route answers with these.
-export class IntakeRefused extends Error {
-  readonly requests: readonly string[];
-  constructor(requests: readonly string[]) {
-    super('ERR_TRANSITION_INVALID');
-    this.requests = requests;
-  }
-}
 
 type DecodedCrop = { readonly scanPage: number; readonly codeHMAC: string; readonly cropSHA256: string };
 
@@ -49,15 +39,20 @@ async function decodeCrop(deps: IntakeDeps, crop: Crop): Promise<DecodedCrop | n
 
 // Moves the intake's request to processing / received unless it is there
 // already (step 5).
-async function markReceived(tx: AppTransaction, deps: IntakeDeps, requestID: string, matchMethod: string): Promise<RecordedEvent[]> {
-  const found = (await tx.select({ status: requestsTable.status, statusDetail: requestsTable.statusDetail }).from(requestsTable).where(eq(requestsTable.id, requestID)))[0];
-  if (found === undefined || (found.status === 'processing' && found.statusDetail === 'received')) return [];
+async function markReceived(tx: AppTransaction, deps: IntakeDeps, match: { readonly requestID: string; readonly method: 'qr' | 'manual_code' }): Promise<RecordedEvent[]> {
+  const { requestID } = match;
+  const row = (await queryRows(tx, sql`select status, status_detail from requests where id = ${requestID}`))[0];
+  const found = row === undefined ? undefined : statusRowSchema.parse(row);
+  if (found === undefined || (found.status === 'processing' && found.status_detail === 'received')) return [];
   return [await transitionSignatureRequest(tx, deps, {
-    requestID, status: 'processing', statusDetail: 'received', outcome: null, source: 'intake', custody: { match_method: matchMethod },
+    requestID, status: 'processing', statusDetail: 'received', outcome: null, source: 'intake', custody: { match_method: match.method },
   })];
 }
 
-export type MatchAnswer = { readonly failed: readonly number[] };
+// The crops' answer: the scan pages whose crop did not decode to a test
+// page code, or, when the pages named more than one request (step 4), the
+// requests found; the intake was then discarded and nothing recorded.
+export type MatchAnswer = { readonly kind: 'matched'; readonly failed: readonly number[] } | { readonly kind: 'refused'; readonly requests: readonly string[] };
 
 async function recordCrops(tx: AppTransaction, deps: IntakeDeps, call: { readonly decoded: readonly DecodedCrop[]; readonly found: Set<string> }): Promise<RecordedEvent[]> {
   const { decoded, found } = call;
@@ -73,7 +68,7 @@ async function recordCrops(tx: AppTransaction, deps: IntakeDeps, call: { readonl
   }
   if (refused || found.size > 1) throw createAppError('ERR_TRANSITION_INVALID');
   const requestID = [...found][0];
-  return requestID === undefined ? [] : markReceived(tx, deps, requestID, 'qr');
+  return requestID === undefined ? [] : markReceived(tx, deps, { requestID, method: 'qr' });
 }
 
 export async function discardIntake(deps: IntakeDeps, intakeID: string): Promise<void> {
@@ -98,10 +93,10 @@ export async function matchCrops(deps: IntakeDeps, intakeID: string, crops: read
   } catch (error) {
     if (found.size < 2) throw error;
     await discardIntake(deps, intakeID);
-    throw new IntakeRefused([...found]);
+    return { kind: 'refused', requests: [...found] };
   }
   await enqueueOutboxRows(deps.queue, recorded.map((event) => event.outboxID));
-  return { failed };
+  return { kind: 'matched', failed };
 }
 
 // Every page number a request can have, and the page after the last (an
@@ -116,7 +111,7 @@ export async function matchHint(deps: IntakeDeps, intakeID: string, typed: { rea
     const row = (await queryRows(tx, sql`select * from intake_match_hint(${typed.scanPage}, ${typed.requestID}, string_to_array(${hmacs.join(',')}, ','))`))[0];
     if (row === undefined) return null;
     const match = matchRowSchema.parse(row);
-    return match.recorded ? markReceived(tx, deps, match.matched_request_id, 'manual_code') : null;
+    return match.recorded ? markReceived(tx, deps, { requestID: match.matched_request_id, method: 'manual_code' }) : null;
   });
   if (recorded === null) return false;
   await enqueueOutboxRows(deps.queue, recorded.map((event) => event.outboxID));

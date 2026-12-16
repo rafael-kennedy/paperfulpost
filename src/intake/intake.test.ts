@@ -18,6 +18,20 @@ import { createTestClient, type TestClient } from '@/test-utils/test-client';
 
 const app = useTestApp();
 
+function latin1(text: string): Uint8Array {
+  return Uint8Array.from(text, (character) => character.charCodeAt(0));
+}
+
+function readLatin1(bytes: Uint8Array): string {
+  return new TextDecoder('latin1').decode(bytes);
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  return btoa(binary);
+}
+
 async function arrange(seed: number): Promise<{ account: SeededAccount; other: SeededAccount; client: TestClient; otherClient: TestClient }> {
   const context = startScenario(app, seed);
   await seedPriceList(context);
@@ -58,7 +72,7 @@ async function callIntake(path: string, body?: unknown, origin = TEST_INTAKE_ORI
 }
 
 async function upload(files: readonly Uint8Array[]): Promise<string> {
-  const response = await callIntake('/intakes', { files: files.map((bytes, index) => ({ name: `scan-${String(index)}`, data_base64: Buffer.from(bytes).toString('base64') })) });
+  const response = await callIntake('/intakes', { files: files.map((bytes, index) => ({ name: `scan-${String(index)}`, data_base64: toBase64(bytes) })) });
   expect(response.status, JSON.stringify(response.body)).toBe(201);
   return String(response.body['id']);
 }
@@ -66,8 +80,8 @@ async function upload(files: readonly Uint8Array[]): Promise<string> {
 // A crop as the renderer sends it: a PNG of the QR code holding text,
 // claiming claimed.
 async function makeCrop(scanPage: number, text: string, claimed = text): Promise<Crop> {
-  const png = await QRCode.toBuffer(text, { errorCorrectionLevel: 'Q' });
-  return { scan_page: scanPage, claimed_text: claimed, png_base64: png.toString('base64'), box: { x: 0, y: 0, width: 100, height: 100 } };
+  const png = (await QRCode.toDataURL(text, { errorCorrectionLevel: 'Q' })).replace(/^data:image\/png;base64,/u, '');
+  return { scan_page: scanPage, claimed_text: claimed, png_base64: png, box: { x: 0, y: 0, width: 100, height: 100 } };
 }
 
 async function cropsFor(stamped: Stamped): Promise<Crop[]> {
@@ -101,7 +115,7 @@ describe('intake match and complete', () => {
     expect(request).toMatchObject({ status: 'completed', result: { outcome: 'signed', scan: expect.stringMatching(/^file_/u) } });
     // The order advance uses (R4-5): updated (received), then completed.
     expect(await eventTypes(stamped.id)).toEqual(['signature_request.created', 'signature_request.updated', 'signature_request.completed']);
-    const scanID = String((request['result'] as { scan: string }).scan);
+    const scanID = (request['result'] as { scan: string }).scan;
     expect((await client.get(`/v1/files/${scanID}`)).body).toMatchObject({ id: scanID, page_count: stamped.codes.length });
     const result = await app.intake.request(`${TEST_INTAKE_ORIGIN}${INTAKE_API_PATH}/intakes/${intake}/result.pdf`);
     expect((await PDFDocument.load(new Uint8Array(await result.arrayBuffer()))).getPageCount()).toBe(stamped.codes.length);
@@ -228,18 +242,18 @@ function makeJPEGWithGPS(): Uint8Array {
     0, 2, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0x88, 0x25, 0, 4, 0, 0, 0, 1, 0, 0, 0, 38, 0, 0, 0, 0,
     0, 1, 0, 1, 0, 2, 0, 0, 0, 2, 0x4e, 0, 0, 0, 0, 0, 0, 0,
   ];
-  const payload = [...Buffer.from('Exif\0\0', 'latin1'), ...tiff, ...Buffer.from(GPS_MARKER, 'latin1')];
+  const payload = [...latin1('Exif\0\0'), ...tiff, ...latin1(GPS_MARKER)];
   const app1 = [0xff, 0xe1, (payload.length + 2) >> 8, (payload.length + 2) & 0xff, ...payload];
-  const base = Buffer.from(BASE_JPEG, 'base64');
+  const base = latin1(atob(BASE_JPEG));
   return new Uint8Array([...base.subarray(0, 2), ...app1, ...base.subarray(2)]);
 }
 
 describe('intake upload', () => {
   it.each([
-    ['a ZIP', Buffer.from('PK\x03\x04synthetic archive', 'latin1')],
-    ['HTML', Buffer.from('<!doctype html><title>synthetic</title>', 'latin1')],
+    ['a ZIP', latin1('PK\x03\x04synthetic archive')],
+    ['HTML', latin1('<!doctype html><title>synthetic</title>')],
   ])('refuses %s with nothing stored', async (_name, bytes) => {
-    const response = await callIntake('/intakes', { files: [{ name: 'scan.pdf', data_base64: bytes.toString('base64') }] });
+    const response = await callIntake('/intakes', { files: [{ name: 'scan.pdf', data_base64: toBase64(bytes) }] });
     expect(response.body).toEqual({ error: 'ERR_UNSUPPORTED_MEDIA_TYPE' });
     expect(await app.sql('select * from intakes')).toEqual([]);
     expect([...app.blobs.objects.keys()].filter((key) => key.startsWith('intake/'))).toEqual([]);
@@ -249,15 +263,16 @@ describe('intake upload', () => {
     const { client } = await arrange(521);
     const stamped = await createStamped(client);
     const photo = makeJPEGWithGPS();
-    expect(Buffer.from(photo).includes(GPS_MARKER)).toBe(true);
+    expect(readLatin1(photo).includes(GPS_MARKER)).toBe(true);
     const intake = await upload([photo]);
     const [first] = stamped.codes;
     await callIntake(`/intakes/${intake}/hint`, { scan_page: 1, hint: hintOf(first?.text ?? ''), request_id: stamped.id });
     expect((await callIntake(`/intakes/${intake}/complete`, { outcome: 'refused' })).body).toMatchObject({ state: 'completed' });
     expect(await readRequest(client, stamped.id)).toMatchObject({ status: 'completed', result: { outcome: 'refused' } });
-    const result = Buffer.from(await (await app.intake.request(`${TEST_INTAKE_ORIGIN}${INTAKE_API_PATH}/intakes/${intake}/result.pdf`)).arrayBuffer());
-    expect([result.includes('Exif'), result.includes(GPS_MARKER), result.includes('DCTDecode')]).toEqual([false, false, true]);
-    const page = (await PDFDocument.load(new Uint8Array(result))).getPage(0);
+    const result = new Uint8Array(await (await app.intake.request(`${TEST_INTAKE_ORIGIN}${INTAKE_API_PATH}/intakes/${intake}/result.pdf`)).arrayBuffer());
+    const text = readLatin1(result);
+    expect([text.includes('Exif'), text.includes(GPS_MARKER), text.includes('DCTDecode')]).toEqual([false, false, true]);
+    const page = (await PDFDocument.load(result)).getPage(0);
     expect(page.node.get(PDFName.of('Rotate'))).toEqual(PDFNumber.of(90));
   });
 
@@ -287,11 +302,11 @@ describe('fake mail', () => {
     expect(letters).toEqual([row?.letter_object_key]);
     // Sealed: the stored bytes are not a PDF; opened, the letter is the
     // stamped PDF, cover sheet first.
-    expect(Buffer.from(app.blobs.objects.get(letters[0] ?? '')?.bytes ?? []).subarray(0, 5).toString('latin1')).not.toBe('%PDF-');
+    expect(readLatin1((app.blobs.objects.get(letters[0] ?? '')?.bytes ?? new Uint8Array()).subarray(0, 5))).not.toBe('%PDF-');
     const letter = await app.intake.request(`${TEST_INTAKE_ORIGIN}${INTAKE_API_PATH}/letters/${id}.pdf`);
     const sealing = { accountID: row?.account_id ?? '', mode: 'test' as const, subjectID: id, dataKeyWrapped: row?.data_key_wrapped ?? '', keyVersion: row?.key_version ?? 0 };
     const stamped = new Uint8Array(await new Response(await openStampedPDF(app, sealing, row?.stamped_object_key ?? '')).arrayBuffer());
-    expect(Buffer.from(await letter.arrayBuffer()).equals(Buffer.from(stamped))).toBe(true);
+    expect(readLatin1(new Uint8Array(await letter.arrayBuffer())) === readLatin1(stamped)).toBe(true);
     expect((await callIntake('/letters')).body).toMatchObject({ data: [{ request_id: id, tracking_id: row?.mail_tracking_id }] });
     expect((await client.post(`/v1/signature_requests/${id}/cancel`)).status).toBe(200);
     expect((await client.post(`/v1/signature_requests/${id}/delete_data`)).status).toBe(200);

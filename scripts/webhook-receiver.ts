@@ -12,7 +12,9 @@ import { signStandardWebhook } from '@/crypto/crypto-contract';
 const PORT = Number(process.env['WEBHOOK_RECEIVER_PORT'] ?? '8790');
 const secret = process.env['WEBHOOK_SECRET'];
 
-type Received = { readonly path: string; readonly headers: Record<string, string>; readonly body: unknown; readonly signatureValid: boolean | null };
+// raw is the body exactly as sent, for a caller that checks the signature
+// itself (the unit 5p loop test, with its own endpoint's secret).
+type Received = { readonly path: string; readonly headers: Record<string, string>; readonly raw: string; readonly body: unknown; readonly signatureValid: boolean | null };
 const received: Received[] = [];
 
 async function readBody(incoming: IncomingMessage): Promise<Uint8Array> {
@@ -53,7 +55,8 @@ createServer((incoming, outgoing) => {
     }
     const body = await readBody(incoming);
     const headers = Object.fromEntries(['webhook-id', 'webhook-timestamp', 'webhook-signature', 'paperful-version'].map((name) => [name, readHeader(incoming, name)]));
-    const entry: Received = { path: incoming.url ?? '/', headers, body: parseJSON(new TextDecoder().decode(body)), signatureValid: await checkSignature(incoming, body) };
+    const raw = new TextDecoder().decode(body);
+    const entry: Received = { path: incoming.url ?? '/', headers, raw, body: parseJSON(raw), signatureValid: await checkSignature(incoming, body) };
     received.push(entry);
     const type = typeof entry.body === 'object' && entry.body !== null && 'type' in entry.body ? String(entry.body.type) : 'unknown';
     console.log(`webhook ${entry.path}: ${type} ${headers['webhook-id'] ?? ''} signature ${String(entry.signatureValid ?? 'not checked')}`);

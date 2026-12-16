@@ -9,7 +9,8 @@ export const LOCAL_DATABASE_NAME = 'paperfulpost';
 // Plan A's Workers with a .dev.vars. The api Worker's config arrives in
 // unit 2; its .dev.vars is written now so the seed can hash its test key.
 // The webhooks Worker's holds no secret, only the local receiver origin.
-export const WORKER_NAMES = ['api', 'vault', 'files', 'webhooks'] as const;
+// intake-dev is the local-only dev intake (unit 5p).
+export const WORKER_NAMES = ['api', 'vault', 'files', 'webhooks', 'intake-dev'] as const;
 export type WorkerName = (typeof WORKER_NAMES)[number];
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

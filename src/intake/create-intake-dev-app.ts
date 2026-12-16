@@ -14,7 +14,7 @@ import type { IntakeDeps } from '@/intake/intake-context';
 import {
   completeBodySchema, hintBodySchema, INTAKE_API_PATH, INTAKE_PAGE_PATH, INTAKE_RENDERER_PATH, matchBodySchema, uploadBodySchema,
 } from '@/intake/intake-shared';
-import { discardIntake, IntakeRefused, matchCrops, matchHint } from '@/intake/match-intake';
+import { discardIntake, matchCrops, matchHint } from '@/intake/match-intake';
 import { decodeUploadBase64, openIntake } from '@/intake/open-intake';
 import { readIntake } from '@/intake/read-intake';
 import { listLetters, readLetter } from '@/intake/read-letters';
@@ -66,7 +66,6 @@ function pdfResponse(bytes: Uint8Array, name: string): Response {
 }
 
 function respondToIntakeError(error: unknown, c: IntakeContext): Response {
-  if (error instanceof IntakeRefused) return c.json({ error: 'ERR_TRANSITION_INVALID', requests: error.requests }, 409);
   const appError = toAppError(error);
   if (appError.status >= 500) {
     logEvent({ level: 'error', code: appError.code, path: c.req.path });
@@ -85,8 +84,9 @@ function addIntakeRoutes(app: Hono<IntakeHonoEnv>): void {
   app.post(`${INTAKE_API_PATH}/intakes/:id/match`, async (c) => {
     const body = await readJSONBody(c, matchBodySchema);
     const id = readIntakeID(c);
-    const { failed } = await matchCrops(c.var.deps, id, body.crops);
-    return c.json({ ...(await readIntake(c.var.deps, id)), failed });
+    const answer = await matchCrops(c.var.deps, id, body.crops);
+    if (answer.kind === 'refused') return c.json({ error: 'ERR_TRANSITION_INVALID', requests: answer.requests }, 409);
+    return c.json({ ...(await readIntake(c.var.deps, id)), failed: answer.failed });
   });
   app.post(`${INTAKE_API_PATH}/intakes/:id/hint`, async (c) => {
     const body = await readJSONBody(c, hintBodySchema);

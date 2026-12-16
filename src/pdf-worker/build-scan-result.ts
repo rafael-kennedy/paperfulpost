@@ -55,32 +55,31 @@ function isKeptSegment(marker: number, bytes: Uint8Array, dataStart: number): bo
 
 type JPEGSegment = { readonly marker: number; readonly start: number; readonly end: number };
 
-// The segments up to SOS, then SOS with everything after it as one piece
-// (the entropy-coded data runs to EOI). Throws on a malformed file.
+type SegmentStep = { readonly segment: JPEGSegment | null; readonly next: number; readonly last: boolean };
+
+// The segment at offset and where the next one starts. SOS runs to the end
+// of the file (its entropy-coded data runs to EOI).
+function readSegmentAt(bytes: Uint8Array, offset: number): SegmentStep {
+  if (bytes[offset] !== 0xff) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  const marker = bytes[offset + 1] ?? 0;
+  if (marker === 0xff) return { segment: null, next: offset + 1, last: false };
+  if (isStandalone(marker)) return { segment: { marker, start: offset, end: offset + 2 }, next: offset + 2, last: false };
+  if (marker === SOS || marker === EOI) return { segment: { marker, start: offset, end: bytes.length }, next: bytes.length, last: true };
+  const end = offset + 2 + readUint16(bytes, offset + 2);
+  if (end > bytes.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  return { segment: { marker, start: offset, end }, next: end, last: false };
+}
+
+// The segments up to SOS, then SOS with everything after it as one piece.
+// Throws on a malformed file.
 function listJPEGSegments(bytes: Uint8Array): JPEGSegment[] {
   if (bytes[0] !== 0xff || bytes[1] !== SOI) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   const segments: JPEGSegment[] = [];
-  let offset = 2;
-  while (offset + 4 <= bytes.length) {
-    if (bytes[offset] !== 0xff) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
-    const marker = bytes[offset + 1] ?? 0;
-    if (marker === 0xff) {
-      offset += 1;
-      continue;
-    }
-    if (isStandalone(marker)) {
-      segments.push({ marker, start: offset, end: offset + 2 });
-      offset += 2;
-      continue;
-    }
-    if (marker === SOS || marker === EOI) {
-      segments.push({ marker, start: offset, end: bytes.length });
-      return segments;
-    }
-    const end = offset + 2 + readUint16(bytes, offset + 2);
-    if (end > bytes.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
-    segments.push({ marker, start: offset, end });
-    offset = end;
+  for (let offset = 2; offset + 4 <= bytes.length;) {
+    const step = readSegmentAt(bytes, offset);
+    if (step.segment !== null) segments.push(step.segment);
+    if (step.last) return segments;
+    offset = step.next;
   }
   throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
 }
