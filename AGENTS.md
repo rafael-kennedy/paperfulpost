@@ -12,8 +12,13 @@ read the one that applies to your task, not all of them.
 
 ## Commands
 
-_None yet. The first code-bearing plan adds exact commands for install,
-typecheck, lint, all tests, and one test file._
+| Task | Command |
+|---|---|
+| Install | `pnpm install --frozen-lockfile` |
+| Typecheck | `pnpm typecheck` |
+| Lint (ESLint, dependency-cruiser, code and em-dash checks, glossary, Knip) | `pnpm lint` |
+| All tests | `pnpm test` |
+| One test file | `pnpm exec vitest run src/server/serve-cached.test.ts` |
 
 ## Rules for every task
 
