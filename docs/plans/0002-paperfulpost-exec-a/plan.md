@@ -1021,7 +1021,8 @@ _None yet._
 
 - Unit 2b verify-12 minors V12-1 to V12-3 (appended field exact match,
   every requested anchor present, node egress modules in the pdf Worker)
-  are fixed at the start of unit 3.
+  are fixed at the start of unit 3, in one commit; see "PDF analysis in
+  its own Worker".
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.
@@ -1822,7 +1823,11 @@ _None yet._
       `disable-egress.ts`, imported first by `pdf-worker.ts`, replaces
       `fetch` with a function that throws before pdf-lib or pdfjs load,
       and dependency-cruiser forbids `src/pdf-worker/` from importing
-      `cloudflare:sockets`, the only source of `connect`.
+      `cloudflare:sockets` or, since verify-12 (V12-3), `node:net`,
+      `node:tls`, `node:http`, `node:https`, `node:http2` and
+      `node:dgram`, which under `nodejs_compat` also open connections
+      without `fetch`; the pdf Worker now runs without `nodejs_compat`,
+      so those modules are not there to import.
       `pdf-worker.test.ts` loads the entry module and checks `fetch`
       throws and a PDF is still inspected.
     - Cost: calls through a service binding carry no request fee (only
@@ -1846,9 +1851,13 @@ _None yet._
       create, with no file, request, charge or blob, and that the next
       upload works; it fails if the mapping answers `ERR_INTERNAL`.
       "pdf Worker answers" checks a rewritten hash and size are not
-      stored, and that each of 14 rewritten field answers, one per
+      stored, and that each of 16 rewritten field answers, one per
       check above, is `pdf_unprocessable` with nothing stored or
-      charged; with the checks removed all 14 are accepted. Since tests run the
+      charged; with the checks removed all 16 are accepted. Since
+      verify-12 two of them are the appended field moved or not a
+      signature (V12-1: `APPENDED_FIELD` moved into the contract and is
+      required exactly, kind `sign`) and a requested anchor left out
+      (V12-2: every requested anchor must be found at least once). Since tests run the
       app in process, the memory checks in "memory caps" still measure
       the analysis.
     - Not verified here: how a real CPU or memory limit kill of a

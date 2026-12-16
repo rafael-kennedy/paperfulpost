@@ -159,6 +159,7 @@ describe('pdf Worker answers', () => {
       { name: 'appended page not after the last', pdf: makePlainPDF(2), requested: {}, rewrite: at(0, { page: 2 }) },
       { name: 'appended field with fields requested', pdf, requested, rewrite: () => [appended] },
       { name: 'appended field beside another', pdf: makePlainPDF(2), requested: {}, rewrite: (fields) => [...fields, { ...appended, source: 'tag', page: 1 }] },
+      { name: 'appended field moved or not a signature', pdf: makePlainPDF(2), requested: {}, rewrite: () => [{ ...appended, kind: 'date', x: 14_000, y: 14_000, page: 3 }] },
       { name: 'coordinate past 14,400', pdf, requested, rewrite: at(tag, { x: 14_401 }) },
       { name: 'label over 100 characters', pdf, requested, rewrite: at(tag, { label: 'L'.repeat(101) }) },
       { name: 'rect moved', pdf, requested, rewrite: at(rect, { x: 305 }) },
@@ -168,6 +169,7 @@ describe('pdf Worker answers', () => {
       { name: 'anchor text not requested', pdf, requested, rewrite: at(anchor, { anchorText: 'Initials:' }) },
       { name: 'anchor kind not requested', pdf, requested, rewrite: at(anchor, { kind: 'date' }) },
       { name: 'anchor label not requested', pdf, requested, rewrite: at(anchor, { label: 'Witness' }) },
+      { name: 'anchor left out', pdf, requested, rewrite: (fields) => fields.filter((_field, index) => index !== anchor) },
       { name: 'tag boxes on a rect', pdf, requested, rewrite: (fields) => at(rect, { tagBoxes: fields[tag]?.['tagBoxes'] })(fields) },
     ];
     for (const { name, pdf: document, requested: fields, rewrite } of cases) {

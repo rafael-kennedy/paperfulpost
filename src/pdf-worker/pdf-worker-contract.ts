@@ -77,6 +77,11 @@ const inspectAnswerSchema = z.object({ inspected: inspectedPDFSchema });
 const fieldsAnswerSchema = z.object({ inspected: inspectedPDFSchema, fields: z.array(resolvedFieldSchema).min(1).max(100) });
 export type PDFFieldsAnswer = z.infer<typeof fieldsAnswerSchema>;
 
+// The appended signature page's one field (unit 2b), on US Letter. It is
+// here so the API can require exactly this rectangle and kind (verify-12,
+// V12-1).
+export const APPENDED_FIELD = { x: 72, y: 576, width: 288, height: 72, kind: 'sign' } as const;
+
 // The fields header, read in the pdf Worker.
 export function readRequestedFieldsHeader(text: string | undefined): RequestedField[] {
   let raw: unknown;
@@ -182,13 +187,22 @@ function matchesAnchorOrTag(field: ResolvedField, anchors: readonly RequestedAnc
 
 function isAppendedAlone({ fields: [first, ...others], inspected }: PDFFieldsAnswer, requested: readonly RequestedField[]): boolean {
   if (first === undefined || others.length > 0 || requested.length > 0) return false;
-  return first.page === inspected.pageCount + 1 && hasText(first, { label: null, anchorText: null });
+  const exact = first.kind === APPENDED_FIELD.kind && RECT_KEYS.every((key) => first[key] === APPENDED_FIELD[key]);
+  return exact && first.page === inspected.pageCount + 1 && hasText(first, { label: null, anchorText: null });
+}
+
+// Every requested anchor is found at least once (verify-12, V12-2): the
+// pdf Worker refuses one it cannot find, so an answer without it is not
+// its answer.
+function findsEveryAnchor(fields: readonly ResolvedField[], anchors: readonly RequestedAnchor[]): boolean {
+  return anchors.every((anchor) => fields.some((field) => field.source === 'anchor' && field.kind === anchor.kind && hasText(field, { label: anchor.label ?? null, anchorText: anchor.anchor })));
 }
 
 // The fields as the API can check them without parsing (verify-11, V11-2):
 // on the document's pages; each requested rectangle once, in order, as
-// asked; anchors and their kind and label as asked; tag boxes only on tags;
-// and the appended page's field only alone, with nothing requested.
+// asked; anchors and their kind and label as asked, each requested anchor
+// at least once; tag boxes only on tags; and the appended page's field
+// only alone, with nothing requested, exactly where the pdf Worker puts it.
 function checkFieldsAnswer(answer: PDFFieldsAnswer, requested: readonly RequestedField[]): boolean {
   const { fields, inspected } = answer;
   if (fields.some((field) => field.source !== 'tag' && field.tagBoxes.length > 0)) return false;
@@ -206,7 +220,7 @@ function checkFieldsAnswer(answer: PDFFieldsAnswer, requested: readonly Requeste
     if (!matchesRect(field, rects[nextRect])) return false;
     nextRect += 1;
   }
-  return nextRect === rects.length;
+  return nextRect === rects.length && findsEveryAnchor(fields, anchors);
 }
 
 // The fetcher is the service binding's fetch in a Worker, or the pdf app's
