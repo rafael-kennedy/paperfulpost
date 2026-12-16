@@ -1,0 +1,111 @@
+// The one door to the vault Worker (plan 0002, unit 1, Encryption). Other
+// Workers reach it only through a service binding: it has no route and no
+// workers.dev URL. Each method is one call, so a request's fields are
+// sealed or opened in a single round trip. What this does not stop: a
+// compromised calling Worker can ask the vault to open anything it can
+// name. The vault keeps KEKs and data keys out of internet-facing Workers;
+// it does not authorize callers.
+import { z } from 'zod';
+import { createAppError } from '@/errors/app-error';
+import { isErrorCode } from '@/errors/errors-shared';
+import { MODES, type Mode } from '@/accounts/accounts-shared';
+
+// The ciphertext's owner: account, mode and request. A file uploaded before
+// its request exists uses its own file ID as the subject.
+export type SealingSubject = { readonly accountID: string; readonly mode: Mode; readonly subjectID: string };
+export type SealingContext = SealingSubject & { readonly dataKeyWrapped: string; readonly keyVersion: number };
+export type AccountIndexKey = { readonly accountID: string; readonly indexKeyWrapped: string; readonly keyVersion: number };
+
+// R2-10: the label's first element names its use.
+export type IndexLabel = readonly ['metadata', string, string] | readonly ['name', string] | readonly ['address', string];
+
+export const sealingSubjectSchema = z.object({ accountID: z.string().min(1), mode: z.enum(MODES), subjectID: z.string().min(1) });
+export const sealingContextSchema = sealingSubjectSchema.extend({ dataKeyWrapped: z.string().min(1), keyVersion: z.number().int() });
+export const accountIndexKeySchema = z.object({ accountID: z.string().min(1), indexKeyWrapped: z.string().min(1), keyVersion: z.number().int() });
+export const indexLabelSchema = z.union([
+  z.tuple([z.literal('metadata'), z.string(), z.string()]),
+  z.tuple([z.literal('name'), z.string()]),
+  z.tuple([z.literal('address'), z.string()]),
+]);
+export const fieldMapSchema = z.record(z.string().min(1).max(64), z.string().max(64 * 1024));
+
+// Document routes carry their context in this header; the body is the
+// document stream.
+export const VAULT_CONTEXT_HEADER = 'x-vault-context';
+
+// The sealing context travels as JSON in one header, beside a streamed body.
+export function readSealingContextHeader(text: string): SealingContext {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw createAppError('ERR_INVALID_REQUEST');
+  }
+  const parsed = sealingContextSchema.safeParse(raw);
+  if (!parsed.success) throw createAppError('ERR_INVALID_REQUEST');
+  return parsed.data;
+}
+
+export type VaultClient = {
+  readonly createDataKey: (subject: SealingSubject) => Promise<{ dataKeyWrapped: string; keyVersion: number }>;
+  readonly sealDocument: (context: SealingContext, document: ReadableStream<Uint8Array>) => Promise<ReadableStream<Uint8Array>>;
+  // The stream errors if the document was tampered with, truncated or
+  // sealed for another subject; use its bytes only once it ends cleanly.
+  readonly openDocument: (context: SealingContext, sealed: ReadableStream<Uint8Array>) => Promise<ReadableStream<Uint8Array>>;
+  readonly sealFields: (context: SealingContext, fields: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
+  readonly openFields: (context: SealingContext, sealed: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
+  readonly createAccountIndexKey: (accountID: string) => Promise<{ indexKeyWrapped: string; keyVersion: number }>;
+  readonly computeIndexHMACs: (account: AccountIndexKey, labels: readonly IndexLabel[]) => Promise<string[]>;
+  readonly issueWebhookSecret: (endpoint: SealingSubject) => Promise<{ secret: string; secretWrapped: string; keyVersion: number }>;
+};
+
+const errorBodySchema = z.object({ error: z.string() });
+
+async function readJSON<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
+  const body: unknown = await response.json();
+  if (!response.ok) {
+    const parsed = errorBodySchema.safeParse(body);
+    throw createAppError(parsed.success && isErrorCode(parsed.data.error) ? parsed.data.error : 'ERR_INTERNAL');
+  }
+  return schema.parse(body);
+}
+
+async function readStream(response: Response): Promise<ReadableStream<Uint8Array>> {
+  if (!response.ok || response.body === null) {
+    await readJSON(response, z.unknown());
+    throw createAppError('ERR_INTERNAL');
+  }
+  return response.body;
+}
+
+// The fetcher is the service binding's fetch in a Worker, or the vault
+// app's own fetch in tests. The host is never resolved.
+export function createVaultClient(fetcher: (request: Request) => Promise<Response>): VaultClient {
+  const postJSON = async <T,>(path: string, body: unknown, schema: z.ZodType<T>): Promise<T> => {
+    const response = await fetcher(new Request(`https://vault.internal${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }));
+    return readJSON(response, schema);
+  };
+  const postStream = async (path: string, context: SealingContext, body: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> => {
+    // Node's fetch needs duplex for a streamed body; Workers ignore it.
+    const init: RequestInit & { duplex: 'half' } = { method: 'POST', headers: { [VAULT_CONTEXT_HEADER]: JSON.stringify(context) }, body, duplex: 'half' };
+    const response = await fetcher(new Request(`https://vault.internal${path}`, init));
+    return readStream(response);
+  };
+  const keySchema = z.object({ dataKeyWrapped: z.string(), keyVersion: z.number() });
+  const fieldsSchema = z.object({ fields: z.record(z.string(), z.string()) });
+  return {
+    createDataKey: async (subject) => postJSON('/data-keys', subject, keySchema),
+    sealDocument: async (context, document) => postStream('/documents/seal', context, document),
+    openDocument: async (context, sealed) => postStream('/documents/open', context, sealed),
+    sealFields: async (context, fields) => (await postJSON('/fields/seal', { context, fields }, fieldsSchema)).fields,
+    openFields: async (context, sealed) => (await postJSON('/fields/open', { context, fields: sealed }, fieldsSchema)).fields,
+    createAccountIndexKey: async (accountID) =>
+      postJSON('/account-index-keys', { accountID }, z.object({ indexKeyWrapped: z.string(), keyVersion: z.number() })),
+    computeIndexHMACs: async (account, labels) =>
+      (await postJSON('/index-hmacs', { account, labels }, z.object({ hmacs: z.array(z.string()) }))).hmacs,
+    issueWebhookSecret: async (endpoint) =>
+      postJSON('/webhook-secrets', endpoint, z.object({ secret: z.string(), secretWrapped: z.string(), keyVersion: z.number() })),
+  };
+}
