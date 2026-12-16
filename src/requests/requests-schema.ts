@@ -53,6 +53,9 @@ export const requestsTable = pgTable('requests', {
 }, (t) => [
   index('requests_account_idx').on(t.accountID, t.mode, t.createdAt, t.id),
   uniqueIndex('requests_signer_token_unique').on(t.signerTokenHMAC),
+  // A file belongs to one request (api.md: kept until its request is
+  // closed), so deleting one request's data never removes another's PDF.
+  uniqueIndex('requests_file_unique').on(t.fileID).where(sql`${t.fileID} is not null`),
   uniqueIndex('requests_pdf_token_unique').on(t.pdfTokenHMAC),
   check('requests_mode', sql`${t.mode} in ('test', 'live')`),
   check('requests_id_prefix', sql`${t.id} like 'sr\\_%'`),

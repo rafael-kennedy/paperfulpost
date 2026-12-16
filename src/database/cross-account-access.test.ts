@@ -159,13 +159,20 @@ describe('identity and account isolation', () => {
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname not like 'app\\_%' and has_function_privilege('pfp_app', p.oid, 'execute')
         and pg_get_function_identity_arguments(p.oid) ~ 'p_[a-z_]*id ' order by 1`);
-    expect(functions.map((row) => row.name)).toEqual(['custody_append']);
+    expect(functions.map((row) => row.name)).toEqual(['custody_append', 'request_delete_data']);
     const append = async (hmac: string, requestID: string) => app.callAs({
       role: 'pfp_app', apiKeyHMAC: hmac, text: `select custody_append($1, 'status.advanced', '{}'::jsonb)`, params: [requestID],
     });
     expect((await append(world.b.testKey.hmac, world.requestA)).code).toBe('ERR_NOT_FOUND');
     expect((await append(world.a.testKey.hmac, world.requestB)).code).toBe('ERR_NOT_FOUND');
     expect((await append(world.a.testKey.hmac, world.requestA)).code).toBeNull();
+    const deleteData = async (hmac: string, requestID: string) => app.callAs({
+      role: 'pfp_app', apiKeyHMAC: hmac, text: 'select * from request_delete_data($1)', params: [requestID],
+    });
+    expect((await deleteData(world.b.testKey.hmac, world.requestA)).code).toBe('ERR_NOT_FOUND');
+    expect((await deleteData(world.a.testKey.hmac, world.requestB)).code).toBe('ERR_NOT_FOUND');
+    // A's own key reaches its request, which is still open.
+    expect((await deleteData(world.a.testKey.hmac, world.requestA)).code).toBe('ERR_REQUEST_OPEN');
   });
 
   it('matches a metadata filter only within the account that computed it', async () => {

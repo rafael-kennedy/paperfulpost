@@ -18,7 +18,7 @@ import { priceListTable, requestChargesTable } from '@/billing/billing-schema';
 import { generatePriceLine } from '@/billing/generate-price-line';
 import { generateRequestCharge } from '@/billing/generate-request-charge';
 import { eventOutboxTable, eventsTable } from '@/events/events-schema';
-import { generateEvent, generateOutboxRow } from '@/events/generate-event';
+import { generateEvent, generateEventWithDeletedSnapshot, generateOutboxRow } from '@/events/generate-event';
 import { filesTable } from '@/files/files-schema';
 import { generateFile } from '@/files/generate-file';
 import { idempotencyKeysTable } from '@/idempotency/idempotency-schema';
@@ -64,6 +64,7 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateMetadataIndexEntry', table: metadataIndexTable, build: (p, rng) => generateMetadataIndexEntry({ accountID: p.accountID, requestID: p.requestID }, rng) },
   { name: 'generateFile', table: filesTable, build: (p, rng) => generateFile({ accountID: p.accountID }, rng) },
   { name: 'generateEvent', table: eventsTable, build: (p, rng) => generateEvent({ accountID: p.accountID, requestID: p.requestID }, rng) },
+  { name: 'generateEventWithDeletedSnapshot', table: eventsTable, build: (p, rng) => generateEventWithDeletedSnapshot({ accountID: p.accountID, requestID: p.requestID }, rng) },
   { name: 'generateOutboxRow', table: eventOutboxTable, build: (p, rng) => generateOutboxRow({ accountID: p.accountID, eventID: p.spareEventID }, rng) },
   { name: 'generateWebhookEndpoint', table: webhookEndpointsTable, build: (p, rng) => generateWebhookEndpoint({ accountID: p.accountID }, rng) },
   { name: 'generateWebhookDelivery', table: webhookDeliveriesTable, build: (p, rng) => generateWebhookDelivery({ accountID: p.accountID, outboxID: p.outboxID, endpointID: p.endpointID, eventID: p.eventID }, rng) },

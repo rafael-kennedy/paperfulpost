@@ -1,0 +1,2 @@
+ALTER TABLE "events" ALTER COLUMN "snapshot_sealed" DROP NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "requests_file_unique" ON "requests" USING btree ("file_id") WHERE "requests"."file_id" is not null;
