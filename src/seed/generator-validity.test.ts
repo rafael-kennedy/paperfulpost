@@ -29,7 +29,7 @@ import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
 import { generatePageCode } from '@/requests/generate-page-code';
 import { generateRequest, generateRequestWithDeletedData } from '@/requests/generate-request';
-import { generateSignatureField } from '@/requests/generate-signature-field';
+import { generateSignatureField, generateSignatureFieldWithDeletedData } from '@/requests/generate-signature-field';
 import { webhookDeliveriesTable, webhookEndpointsTable } from '@/webhooks/webhooks-schema';
 import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
 import { generateWebhookEndpoint, generateWebhookEndpointWithMetadata } from '@/webhooks/generate-webhook-endpoint';
@@ -60,6 +60,7 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateRequest', table: requestsTable, build: (p, rng) => generateRequest({ accountID: p.accountID }, rng) },
   { name: 'generateRequestWithDeletedData', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID }, rng) },
   { name: 'generateSignatureField', table: signatureFieldsTable, build: (p, rng) => generateSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
+  { name: 'generateSignatureFieldWithDeletedData', table: signatureFieldsTable, build: (p, rng) => generateSignatureFieldWithDeletedData({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
   { name: 'generatePageCode', table: pageCodesTable, build: (p, rng) => generatePageCode({ accountID: p.accountID, requestID: p.requestID, page: 9 }, rng) },
   { name: 'generateMetadataIndexEntry', table: metadataIndexTable, build: (p, rng) => generateMetadataIndexEntry({ accountID: p.accountID, requestID: p.requestID }, rng) },
   { name: 'generateFile', table: filesTable, build: (p, rng) => generateFile({ accountID: p.accountID }, rng) },

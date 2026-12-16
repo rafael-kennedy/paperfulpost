@@ -12,6 +12,7 @@ import type { CreateRequestInput } from '@/requests/signature-request-schemas';
 type FieldKind = (typeof SIGNATURE_FIELD_KINDS)[number];
 type FieldInput = NonNullable<CreateRequestInput['signature_fields']>[number];
 type Rect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+type PageLayout = PDFLayout['pages'][number];
 type Size = { readonly width: number; readonly height: number };
 
 export type ResolvedField = Rect & {
@@ -20,8 +21,9 @@ export type ResolvedField = Rect & {
   readonly label: string | null;
   readonly anchorText: string | null;
   readonly page: number;
-  // The displayed box of the tag text itself, which unit 3 whites out.
-  readonly tagBox: Rect | null;
+  // The displayed boxes of the tag text itself, one per line it spans,
+  // which unit 3 whites out.
+  readonly tagBoxes: readonly Rect[];
 };
 
 // Room for a handwritten signature or date when a tag or anchor gives only
@@ -29,29 +31,61 @@ export type ResolvedField = Rect & {
 const FIELD_SIZE: Readonly<Record<FieldKind, Size>> = { sign: { width: 180, height: 36 }, date: { width: 108, height: 24 } };
 // Unit 2's appended signature page: US Letter, one field near the top.
 const APPENDED_FIELD: Rect = { x: 72, y: 576, width: 288, height: 72 };
-// Bounds the rows one create writes; signature_fields itself allows 20.
+// Bounds the rows one create writes and, since it is checked as each
+// field is found, the work a page of many tags or anchor matches costs;
+// signature_fields itself allows 20.
 const MAX_RESOLVED_FIELDS = 100;
 // Rectangles may touch the page edge despite float rounding.
 const EDGE_TOLERANCE = 0.01;
 
-// Anything written as {{...}} on one line. A tag is exactly {{sign}},
-// {{sign:Label}} or {{date}}; other text that starts like a tag ({{ sign }},
-// {{Sign}}, {{signature}}) is refused, not ignored, so a misspelled tag
-// never silently becomes an appended page.
-const BRACED_PATTERN = /\{\{([^{}\n]{0,120})\}\}/gu;
-const TAG_LIKE_PATTERN = /^\s*(sign|date)/iu;
-const SIGN_TAG_PATTERN = /^sign(?::([^{}\n]{1,100}))?$/u;
+// A tag is {{sign}}, {{sign:Label}} or {{date}}. Whitespace and line
+// breaks inside the braces are ignored around the keyword and the label,
+// and runs of them inside a label read as one space, so a tag that the
+// text layer wraps or spaces out is still found. Braced text that is
+// nearly a tag (see readTag) is refused, so a tag the caller meant never
+// silently becomes an appended page; any other {{...}}, such as a
+// template's {{signer_name}}, is left alone. The match starts at the
+// last of several opening braces and stops at the next brace, closed or
+// not, so {{sign} } is seen as an unclosed {{sign.
+const BRACED_PATTERN = /\{\{(?!\{)([^{}]{0,200})(\}\})?/gu;
+const MAX_LABEL_LENGTH = 100;
+const NEAR_MISS_KEYWORDS: ReadonlySet<string> = new Set(['sign', 'date', 'signature', 'signhere', 'sign_here']);
 
 type Tag = { readonly kind: FieldKind; readonly label: string | null };
 
-function parseTag(inner: string): Tag | 'not_a_tag' | 'malformed' {
-  if (!TAG_LIKE_PATTERN.test(inner)) return 'not_a_tag';
-  if (inner === 'date') return { kind: 'date', label: null };
-  const sign = SIGN_TAG_PATTERN.exec(inner);
-  if (sign === null) return 'malformed';
-  const label = sign[1]?.trim() ?? null;
-  if (label === '') return 'malformed';
-  return { kind: 'sign', label };
+// True when a and b differ by at most one inserted, deleted or replaced
+// character, or two neighbors swapped.
+function isOneEditApart(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let prefix = 0;
+  while (prefix < a.length && a[prefix] === b[prefix]) prefix += 1;
+  const swapped = `${a.slice(0, prefix)}${a.slice(prefix + 1, prefix + 2)}${a.slice(prefix, prefix + 1)}${a.slice(prefix + 2)}`;
+  const restA = a.slice(prefix + 1);
+  const restB = b.slice(prefix + 1);
+  return swapped === b || restA === restB || restA === b.slice(prefix) || a.slice(prefix) === restB;
+}
+
+// Nearly a tag: the keyword, with whitespace removed and in lower case,
+// is sign, date, signature, signhere or sign_here, or one edit from sign.
+function isNearMiss(keyword: string): boolean {
+  const compact = keyword.replace(/\s+/gu, '').toLowerCase();
+  return NEAR_MISS_KEYWORDS.has(compact) || isOneEditApart(compact, 'sign');
+}
+
+// The label after "sign:", null without one, false when empty or too long.
+function readLabel(text: string | undefined): string | null | false {
+  if (text === undefined) return null;
+  const label = text.replace(/\s+/gu, ' ').trim();
+  return label.length >= 1 && label.length <= MAX_LABEL_LENGTH ? label : false;
+}
+
+function readTag(inner: string, closed: boolean): Tag | 'not_a_tag' | 'near_miss' {
+  const [keywordText = '', ...rest] = inner.split(':');
+  const keyword = keywordText.trim();
+  const label = readLabel(rest.length === 0 ? undefined : rest.join(':'));
+  if (closed && keyword === 'date' && label === null) return { kind: 'date', label: null };
+  if (closed && keyword === 'sign' && label !== false) return { kind: 'sign', label };
+  return isNearMiss(keyword) ? 'near_miss' : 'not_a_tag';
 }
 
 function round(value: number): number {
@@ -67,20 +101,41 @@ function fitToPage(rect: Rect, page: Size): Rect {
   return { x: round(x), y: round(y), width: round(width), height: round(height) };
 }
 
-function findTags(layout: PDFLayout): ResolvedField[] {
-  const fields: ResolvedField[] = [];
+// Adds a field, refusing the create once it would pass the cap, so no
+// page makes us collect more than MAX_RESOLVED_FIELDS before failing.
+function addField(fields: ResolvedField[], field: ResolvedField): void {
+  if (fields.length >= MAX_RESOLVED_FIELDS) throw createParamError('ERR_INVALID_REQUEST', 'signature_fields');
+  fields.push(field);
+}
+
+// One box per line of text[start, end), skipping lines that hold only
+// whitespace; null when a line's runs carry no position.
+function locateLines(page: PageLayout, start: number, end: number): Rect[] | null {
+  const boxes: Rect[] = [];
+  for (let from = start; from < end;) {
+    const lineEnd = page.text.indexOf('\n', from);
+    const to = lineEnd === -1 || lineEnd > end ? end : lineEnd;
+    const box = page.text.slice(from, to).trim() === '' ? undefined : page.locate(from, to);
+    if (box === null) return null;
+    if (box !== undefined) boxes.push(box);
+    from = to + 1;
+  }
+  return boxes;
+}
+
+function findTags(layout: PDFLayout, fields: ResolvedField[]): void {
   for (const [index, page] of layout.pages.entries()) {
     for (const match of page.text.matchAll(BRACED_PATTERN)) {
-      const tag = parseTag(match[1] ?? '');
+      const tag = readTag(match[1] ?? '', match[2] !== undefined);
       if (tag === 'not_a_tag') continue;
-      const box = tag === 'malformed' ? null : page.locate(match.index, match.index + match[0].length);
-      if (tag === 'malformed' || box === null) throw createParamError('ERR_SIGNATURE_FIELD_NOT_FOUND', 'file');
+      const boxes = tag === 'near_miss' ? null : locateLines(page, match.index, match.index + match[0].length);
+      const box = boxes?.[0];
+      if (tag === 'near_miss' || boxes === null || box === undefined) throw createParamError('ERR_SIGNATURE_FIELD_NOT_FOUND', 'file');
       const size = FIELD_SIZE[tag.kind];
       const rect = fitToPage({ x: box.x, y: box.y, width: Math.max(box.width, size.width), height: Math.max(box.height, size.height) }, page);
-      fields.push({ ...rect, source: 'tag', ...tag, anchorText: null, page: index + 1, tagBox: box });
+      addField(fields, { ...rect, source: 'tag', ...tag, anchorText: null, page: index + 1, tagBoxes: boxes });
     }
   }
-  return fields;
 }
 
 function buildAnchorPattern(anchor: string): RegExp {
@@ -90,21 +145,21 @@ function buildAnchorPattern(anchor: string): RegExp {
 
 // Every occurrence of the anchor text gets a field, placed after the
 // anchor on its baseline and moved by the offsets, as DocuSign does.
-function findAnchor(layout: PDFLayout, field: Extract<FieldInput, { anchor: string }>, param: string): ResolvedField[] {
+function findAnchor(layout: PDFLayout, fields: ResolvedField[], request: { readonly field: Extract<FieldInput, { anchor: string }>; readonly param: string }): void {
+  const { field, param } = request;
   if (field.anchor.trim() === '') throw createParamError('ERR_INVALID_REQUEST', param);
   const pattern = buildAnchorPattern(field.anchor);
   const size = FIELD_SIZE[field.kind];
-  const fields: ResolvedField[] = [];
+  const before = fields.length;
   for (const [index, page] of layout.pages.entries()) {
     for (const match of page.text.matchAll(pattern)) {
       const box = page.locate(match.index, match.index + match[0].length);
       if (box === null) throw createParamError('ERR_SIGNATURE_FIELD_NOT_FOUND', param);
       const rect = fitToPage({ x: box.x + box.width + field.offset_x, y: box.y + field.offset_y, ...size }, page);
-      fields.push({ ...rect, source: 'anchor', kind: field.kind, label: field.label ?? null, anchorText: field.anchor, page: index + 1, tagBox: null });
+      addField(fields, { ...rect, source: 'anchor', kind: field.kind, label: field.label ?? null, anchorText: field.anchor, page: index + 1, tagBoxes: [] });
     }
   }
-  if (fields.length === 0) throw createParamError('ERR_SIGNATURE_FIELD_NOT_FOUND', param);
-  return fields;
+  if (fields.length === before) throw createParamError('ERR_SIGNATURE_FIELD_NOT_FOUND', param);
 }
 
 function checkRect(layout: PDFLayout, field: Extract<FieldInput, { page: number }>, param: string): ResolvedField {
@@ -112,17 +167,17 @@ function checkRect(layout: PDFLayout, field: Extract<FieldInput, { page: number 
   if (page === undefined) throw createParamError('ERR_INVALID_REQUEST', `${param}.page`);
   if (field.x + field.width > page.width + EDGE_TOLERANCE) throw createParamError('ERR_INVALID_REQUEST', `${param}.width`);
   if (field.y + field.height > page.height + EDGE_TOLERANCE) throw createParamError('ERR_INVALID_REQUEST', `${param}.height`);
-  return { ...fitToPage(field, page), source: 'rect', kind: field.kind, label: field.label ?? null, anchorText: null, page: field.page, tagBox: null };
+  return { ...fitToPage(field, page), source: 'rect', kind: field.kind, label: field.label ?? null, anchorText: null, page: field.page, tagBoxes: [] };
 }
 
 export function resolveSignatureFields(layout: PDFLayout, requested: readonly FieldInput[]): ResolvedField[] {
-  const fields = findTags(layout);
+  const fields: ResolvedField[] = [];
+  findTags(layout, fields);
   for (const [index, field] of requested.entries()) {
     const param = `signature_fields.${String(index)}`;
-    if ('anchor' in field) fields.push(...findAnchor(layout, field, `${param}.anchor`));
-    else fields.push(checkRect(layout, field, param));
+    if ('anchor' in field) findAnchor(layout, fields, { field, param: `${param}.anchor` });
+    else addField(fields, checkRect(layout, field, param));
   }
-  if (fields.length > MAX_RESOLVED_FIELDS) throw createParamError('ERR_INVALID_REQUEST', 'signature_fields');
   if (fields.length > 0) return fields;
-  return [{ ...APPENDED_FIELD, source: 'appended', kind: 'sign', label: null, anchorText: null, page: layout.pages.length + 1, tagBox: null }];
+  return [{ ...APPENDED_FIELD, source: 'appended', kind: 'sign', label: null, anchorText: null, page: layout.pages.length + 1, tagBoxes: [] }];
 }

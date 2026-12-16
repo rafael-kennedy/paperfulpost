@@ -5,7 +5,7 @@
 // cap under a lock. Signature fields (unit 2b) are resolved from the PDF
 // before anything is stored, so a tag or anchor that cannot be placed
 // costs nothing. Units fill these seams: 3 stamps the PDF (with each tag's
-// white-out from ResolvedField.tagBox) and sets stamped_object_key, 4
+// white-out from ResolvedField.tagBoxes) and sets stamped_object_key, 4
 // records signature_request.created.
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';

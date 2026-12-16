@@ -9,7 +9,9 @@ import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
-import { makePDF, makePlainPDF, pdfBlob, type SyntheticPage } from '@/test-utils/make-documents';
+import { readPDFLayout } from '@/files/files-contract';
+import { resolveSignatureFields } from '@/requests/resolve-signature-fields';
+import { makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
 
 const app = useTestApp();
 
@@ -70,6 +72,13 @@ describe('signature fields', () => {
       { cropBox: [100, 100, 500, 700], texts: [{ text: '{{sign}}', x: 450, y: 650 }] },
       // Turned 90 degrees clockwise: displayed 640 by 500, text set upright for the reader.
       { rotate: 90, cropBox: [50, 60, 550, 700], texts: [{ text: '{{sign}}', x: 400, y: 300, angle: 90 }] },
+      // 180: the tag's glyphs cover user x 61.96 to 100 and y 188 to 203,
+      // so displayed (612 - x, 792 - y) gives a box at (512, 589); the
+      // 180-point field is moved left to x 432 to stay on the page.
+      { rotate: 180, texts: [{ text: '{{sign}}', x: 100, y: 200, angle: 180 }] },
+      // 270: glyphs cover user x 97 to 112 and y 161.96 to 200, so
+      // displayed (792 - y, x) on the 792 by 612 page gives (592, 97).
+      { rotate: 270, texts: [{ text: '{{sign}}', x: 100, y: 200, angle: 270 }] },
     ];
     const response = await create(client, makePDF(pages), {
       'signature_fields[0][page]': '2', 'signature_fields[0][x]': '600', 'signature_fields[0][y]': '0',
@@ -78,6 +87,8 @@ describe('signature fields', () => {
     expect(fieldsOf(response)).toEqual([
       field({ page: 1, x: 220, y: 547, width: 180, height: 36, source: 'tag' }),
       field({ page: 2, x: 240, y: 147, width: 180, height: 36, source: 'tag' }),
+      field({ page: 3, x: 432, y: 589, width: 180, height: 36, source: 'tag' }),
+      field({ page: 4, x: 592, y: 97, width: 180, height: 36, source: 'tag' }),
       field({ page: 2, x: 600, y: 0, width: 40, height: 20, source: 'rect' }),
     ]);
 
@@ -99,15 +110,57 @@ describe('signature fields', () => {
     expect(fieldsOf(response)).toEqual([field({ page: 1, ...placed }), field({ page: 2, ...placed })]);
   });
 
-  it('fails a missing anchor or a malformed tag with signature_field_not_found, storing and charging nothing', async () => {
+  it('fails a missing anchor or a near-miss of a tag with signature_field_not_found, storing and charging nothing', async () => {
     const client = await arrange(205);
     const missing = await create(client, makePDF([{ texts: [{ text: 'Signature:', x: 72, y: 100 }] }]), { 'signature_fields[0][anchor]': 'Sign here' });
     expect([missing.status, errorCode(missing), missing.body['error']]).toMatchObject([400, 'signature_field_not_found', { param: 'signature_fields.0.anchor' }]);
-    const malformed = await create(client, makePDF([{ texts: [{ text: '{{ sign }}', x: 72, y: 100 }] }]));
-    expect([malformed.status, errorCode(malformed), malformed.body['error']]).toMatchObject([400, 'signature_field_not_found', { param: 'file' }]);
+    // "{{si" in Helvetica 12 is 16.68 points wide; 2.3 points on, pdfjs
+    // reads the next run after a space.
+    const nearMisses: SyntheticText[][] = [
+      [{ text: '{{Sign}}', x: 72, y: 100 }], [{ text: '{{signature}}', x: 72, y: 100 }], [{ text: '{{date:x}}', x: 72, y: 100 }],
+      [{ text: '{{si gn}}', x: 72, y: 100 }], [{ text: '{{sign} }', x: 72, y: 100 }], [{ text: '{{sign:}}', x: 72, y: 100 }],
+      [{ text: '{{si', x: 72, y: 100 }, { text: 'gn}}', x: 90.98, y: 100 }],
+    ];
+    for (const texts of nearMisses) {
+      const refused = await create(client, makePDF([{ texts }]));
+      expect([refused.status, errorCode(refused), refused.body['error']], JSON.stringify(texts)).toMatchObject([400, 'signature_field_not_found', { param: 'file' }]);
+    }
 
     expect(await app.sql('select (select count(*) from requests)::int as requests, (select count(*) from files)::int as files, (select count(*) from request_charges)::int as charges, (select count(*) from custody_events)::int as custody'))
       .toEqual([{ requests: 0, files: 0, charges: 0, custody: 0 }]);
     expect(app.blobs.objects.size).toBe(0);
   });
+
+  it('finds a spaced, split or wrapped tag and leaves template placeholders alone', async () => {
+    const client = await arrange(206);
+    const pdf = makePDF([
+      { texts: [{ text: '{{ sign }}', x: 100, y: 200 }, { text: '{{si', x: 300, y: 200 }, { text: 'gn}}', x: 316.68, y: 200 }] },
+      // Wrapped by the text layer: the label reads as one line.
+      { texts: [{ text: 'Witness', x: 72, y: 300 }, { text: '{{sign:Synthetic', x: 130, y: 300 }, { text: 'Witness}} here', x: 72, y: 286 }] },
+      { texts: [{ text: 'Dear {{signer_name}}, born {{date_of_birth}}, signed {{signed_at}}', x: 72, y: 500 }] },
+    ]);
+    expect(fieldsOf(await create(client, pdf))).toEqual([
+      field({ page: 1, x: 100, y: 197, width: 180, height: 36, source: 'tag' }),
+      field({ page: 1, x: 300, y: 197, width: 180, height: 36, source: 'tag' }),
+      field({ page: 2, x: 130, y: 297, width: 180, height: 36, source: 'tag', label: 'Synthetic Witness' }),
+    ]);
+    const placeholders = makePDF([{ texts: [{ text: '{{signer_name}} {{date_of_birth}} {{signed_at}} {{name}}', x: 72, y: 500 }] }]);
+    expect(fieldsOf(await create(client, placeholders))).toEqual([field({ page: 2, x: 72, y: 576, width: 288, height: 72, source: 'appended' })]);
+  });
+
+  it('refuses the 101st field as it is found, so a page of many tags fails fast', async () => {
+    const client = await arrange(207);
+    const tags = (count: number): SyntheticText[] => Array.from({ length: count }, (_, index) => ({ text: '{{date}}', x: (index * 7) % 600, y: 1 + ((index * 3) % 780), size: 1 }));
+    const refused = await create(client, makePDF([{ texts: tags(101) }]));
+    expect([refused.status, errorCode(refused), refused.body['error']]).toMatchObject([400, 'parameter_invalid', { param: 'signature_fields' }]);
+    expect(await app.sql('select (select count(*) from requests)::int as requests, (select count(*) from files)::int as files')).toEqual([{ requests: 0, files: 0 }]);
+
+    // The verifier's page of 32,000 tags took 18 s in our code before the
+    // cap was checked as fields are found. The near-miss after them would
+    // fail differently if the scan went on past the 101st.
+    const layout = await readPDFLayout(makePDF([{ texts: [...tags(32_000), { text: '{{Sign}}', x: 300, y: 400 }] }]), 'file');
+    const started = performance.now();
+    expect(() => resolveSignatureFields(layout, [])).toThrow(expect.objectContaining({ code: 'ERR_INVALID_REQUEST', param: 'signature_fields' }));
+    expect(performance.now() - started).toBeLessThan(250);
+  }, 30_000);
 });

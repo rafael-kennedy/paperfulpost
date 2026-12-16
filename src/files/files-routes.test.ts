@@ -1,12 +1,13 @@
 // File metadata (V3-6) is sealed under the file's own key, also in a saved
 // idempotent response. delete_data drops that key, so the file then shows
 // no metadata, and a replay of its create shows the file as it is now.
+// Content that would cost pdfjs too long (V6-2) is refused at upload.
 import { describe, expect, it } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
-import { createTestClient } from '@/test-utils/test-client';
-import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
+import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
+import { makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
 
 const app = useTestApp();
 
@@ -37,4 +38,40 @@ describe('file metadata', () => {
     const replay = await client.post('/v1/files', upload());
     expect([replay.status, replay.body]).toEqual([201, after]);
   });
+});
+
+// Short runs, each at its own place on the page, as the verifier's probe.
+function scatterRuns(count: number, text: string): SyntheticText[] {
+  return Array.from({ length: count }, (_, index) => ({ text, x: (index * 7) % 600, y: 1 + ((index * 3) % 780), size: 1 }));
+}
+
+async function upload(client: TestClient, pdf: Uint8Array) {
+  const form = new FormData();
+  form.set('file', pdfBlob(pdf));
+  return client.post('/v1/files', { form });
+}
+
+describe('page content caps', () => {
+  it('refuse a page of 300,000 runs and a form drawn 10,000 times quickly, and accept a dense 30-page contract', async () => {
+    const context = startScenario(app, 92);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    // About 16 MB of content once inflated, under the upload cap compressed.
+    const manyRuns = makePDF([{ texts: scatterRuns(300_000, 'ab') }], { compress: true });
+    // 2.7 MB, under the byte cap: refused for its 61,000 strings.
+    const manyStrings = makePDF([{ texts: scatterRuns(61_000, 'ab') }], { compress: true });
+    const manyDraws = makePDF([{ form: { texts: scatterRuns(1_000, 'ab'), draws: 10_000 } }], { compress: true });
+    for (const pdf of [manyRuns, manyStrings, manyDraws]) {
+      const started = performance.now();
+      const refused = await upload(client, pdf);
+      expect([refused.status, errorCode(refused), performance.now() - started < 2_000]).toEqual([400, 'pdf_unprocessable', true]);
+    }
+    expect(await app.sql('select id from files')).toEqual([]);
+
+    // 30 pages of 62 lines of 90 characters, every glyph placed on its own:
+    // the most verbose way a generator writes a dense contract.
+    const line = (row: number): SyntheticText[] => Array.from({ length: 90 }, (_, column) => ({ text: 'e', x: 54 + column * 5.5, y: 740 - row * 11.5, size: 9 }));
+    const page: SyntheticPage = { texts: Array.from({ length: 62 }, (_, row) => line(row)).flat() };
+    expect((await upload(client, makePDF(Array.from({ length: 30 }, () => page), { compress: true }))).status).toBe(201);
+  }, 30_000);
 });

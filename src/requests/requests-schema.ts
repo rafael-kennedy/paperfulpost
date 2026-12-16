@@ -144,13 +144,16 @@ export const signatureFieldsTable = pgTable('signature_fields', {
   height: real('height').notNull(),
   // Filled at intake (plan B): signed, blank or unclear.
   result: text('result'),
+  // Set by delete_data (verify-06, V6-3), which clears label and anchor_text.
+  dataDeletedAt: timestamp('data_deleted_at', timestamps),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
 }, (t) => [
   uniqueIndex('signature_fields_position_unique').on(t.requestID, t.position),
   check('signature_fields_mode', sql`${t.mode} in ('test', 'live')`),
   check('signature_fields_source', sql`${t.source} in ('tag', 'anchor', 'rect', 'appended')`),
   check('signature_fields_kind', sql`${t.kind} in ('sign', 'date')`),
-  check('signature_fields_anchor', sql`(${t.source} = 'anchor') = (${t.anchorText} is not null)`),
+  check('signature_fields_anchor', sql`case when ${t.source} = 'anchor' then ${t.anchorText} is not null or ${t.dataDeletedAt} is not null else ${t.anchorText} is null end`),
+  check('signature_fields_deleted_data', sql`${t.dataDeletedAt} is null or (${t.label} is null and ${t.anchorText} is null)`),
   check('signature_fields_rect', sql`${t.page} >= 1 and ${t.width} > 0 and ${t.height} > 0 and ${t.x} >= 0 and ${t.y} >= 0`),
   check('signature_fields_result', sql`${t.result} is null or ${t.result} in ('signed', 'blank', 'unclear')`),
 ]);
@@ -172,6 +175,7 @@ export const signatureFieldsClassified = classifyTable(signatureFieldsTable, {
   width: { classification: 'internal' },
   height: { classification: 'internal' },
   result: { classification: 'internal' },
+  dataDeletedAt: { classification: 'internal' },
   createdAt: { classification: 'internal' },
 });
 

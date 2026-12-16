@@ -826,6 +826,23 @@ breakage.
 - A tag-free PDF gets an appended signature page; `{{sign}}` returns its
   rectangle; a missing anchor returns `signature_field_not_found` and
   stores nothing.
+- Placement on `/Rotate` 0, 90, 180 and 270 and a CropBox matches
+  hand-worked rectangles (verify-06, V6-4).
+- Near misses of a tag (`{{Sign}}`, `{{signature}}`, `{{date:x}}`,
+  `{{si gn}}`, `{{sign} }`, `{{sign:}}`, a tag split by a gap) are
+  refused; `{{ sign }}`, a split and a wrapped tag are placed;
+  `{{signer_name}}`, `{{date_of_birth}}` and `{{signed_at}}` are ignored
+  (V6-5, V6-6).
+- 101 tags fail with `parameter_invalid` and store nothing; resolving the
+  verifier's 32,000-tag page fails at the 101st in under 250 ms (V6-1).
+- A page of 300,000 runs, a page of 61,000 runs under the byte cap and a
+  form drawn 10,000 times are refused at upload with `pdf_unprocessable`
+  in under 2 s each, and a dense 30-page
+  contract with every glyph placed on its own is accepted (V6-2). The
+  test builds about 20 MB of synthetic content, so it runs past the
+  1-second budget (about 2 s).
+- `delete_data` nulls signature field labels and anchor text, and the
+  API returns `label: null` after it (V6-3).
 - The stamped PDF has no JavaScript, open action, annotation or embedded
   file from the hostile fixtures, and each page's QR decodes to its code.
 - A page with all four corners covered falls back to 96%.
@@ -902,6 +919,7 @@ Plan 0006's Security and privacy section applies whole. Plan A specifics:
 | Signer name, address | `confidential`, encrypted | Owning account | Caller | No | As above |
 | `metadata` and every stored copy (events, idempotency, deliveries) | `confidential`, encrypted under the request key | Owning account, its webhooks | Caller | No | With request; events 30 days; idempotency 24 hours |
 | `metadata_index`, `name_hmac`, `address_hmac` | `internal` (keyed HMACs) | System | System | No | Until `delete_data` or the request's retention |
+| `signature_fields.label`, `signature_fields.anchor_text` (caller text from tags and `signature_fields`; may name a person) | `confidential`, plaintext, held to the owning account and mode by RLS | Owning account (`label` in responses), system | Caller, system | No | Until `delete_data` (set to null, verify-06 V6-3) or the request's retention |
 | Webhook endpoint secrets | `restricted`, wrapped by `WEBHOOK_SECRET_KEK` | System | System | No | Until rotated |
 | API key, signer and PDF token HMACs | `restricted` | System | System | No | Until revoked |
 | Request logs | `internal` (no bodies) | Owning account | System | n/a | 7 days |
@@ -1247,19 +1265,36 @@ _None yet._
     "coordinates honor `/Rotate` and CropBox" holds for callers, staff
     and the intake alike. A given rectangle must lie on its displayed
     page (`parameter_invalid` on `signature_fields.N.width` or
-    `.height`). The OpenAPI descriptions say so. No column changed, so
-    there is no migration or generator change.
+    `.height`). The OpenAPI descriptions say so. No column changed for
+    this; verify-06 (V6-3) later added one, see below.
   - Text tags are found in every PDF, also one attached by `file_` ID,
     whose stored original is opened through the vault for this (it
-    passed the inflate guard at upload). A tag is exactly `{{sign}}`,
-    `{{sign:Label}}` (label 1 to 100 characters) or `{{date}}`.
+    passed the inflate guard at upload). The exact rule, after
+    verify-06 (V6-5, V6-6): a candidate is `{{` (the last of several
+    opening braces) followed by up to 200 characters that are not braces,
+    closed by `}}` or not. Its inner text is split at the first `:` into
+    a keyword and a label. The keyword, with whitespace and line breaks
+    trimmed, must be exactly `sign` or `date`; the label has every run of
+    whitespace and line breaks read as one space and is trimmed, and must
+    be 1 to 100 characters. A closed `date` with no label and a closed
+    `sign` with or without a valid label are tags, so `{{ sign }}`, a tag
+    wrapped onto two lines and a tag split into adjacent runs are found.
+    Anything else is a near miss, refused, when its keyword with all
+    whitespace removed and in lower case is `sign`, `date`, `signature`,
+    `signhere` or `sign_here`, or one edit (insert, delete, replace or
+    swap of neighbors) from `sign`: `{{Sign}}`, `{{si gn}}`,
+    `{{signature}}`, `{{date:x}}`, `{{sign:}}`, and `{{sign} }` (seen as an
+    unclosed `{{sign`). Every other candidate is left alone, so a
+    template's `{{signer_name}}`, `{{date_of_birth}}` or `{{signed_at}}`
+    does not fail the create. A tag on two lines keeps one white-out box
+    per line (`tagBoxes`), and its field starts at the first. `errors.md`
+    states the rule for callers.
   - "A missing tag". No request parameter names a tag, so a tag the
     caller expected but did not write cannot be told from a document
     without tags, which gets the appended page. What 2b refuses with
-    `signature_field_not_found` (param `file`) is text that starts like a
-    tag but is not one (`{{ sign }}`, `{{Sign}}`, `{{signature}}`,
-    `{{date:x}}`), and a tag pdfjs gives no position for, so a
-    misspelled tag never silently becomes an appended page. A missing
+    `signature_field_not_found` (param `file`) is a near miss as defined
+    above, and a tag pdfjs gives no position for, so a misspelled tag
+    never silently becomes an appended page. A missing
     anchor fails with param `signature_fields.N.anchor`. Both are
     raised before the PDF is sealed or stored and before any row or
     charge is written.
@@ -1276,11 +1311,54 @@ _None yet._
     anchor split across runs is still found; runs on different lines
     are not. Order: tags in document order, then `signature_fields` in
     the order given. At most 100 resolved fields (`parameter_invalid` on
-    `signature_fields`) bound the rows one create writes.
+    `signature_fields`) bound the rows one create writes. After verify-06
+    (V6-1) the cap is checked as each field is found, so the scan stops at
+    the 101st, and a match finds its runs by binary search on their text
+    offsets; joining a page's runs no longer re-reads the growing text.
+    The verifier's page of 32,000 `{{date}}` runs took 18 s in our code
+    and now fails in under 5 ms (reading its layout, pdfjs included,
+    takes about 0.3 s).
   - pdfjs runs only after `inspectPDF` (inflate guard first), on its own
     copy of the bytes, with `stopAtErrors`, so a content stream pdfjs
     cannot read fails with `pdf_unprocessable` rather than hiding a tag.
     pdf-lib's page count (which is priced) and pdfjs's must agree.
+  - Content caps (verify-06, V6-2). `inspectPDF` charges each page, in
+    `src/files/measure-content-streams.ts`, the decoded bytes and the
+    string operands (every `(`, and every `<` not part of `<<`, an upper
+    bound) of its content streams, plus the charge of a form XObject for
+    every `Do` that draws it (forms inherit the caller's resources, a form
+    that draws itself is refused), plus each Type3 font's glyph
+    procedures once per document. Caps: 4 MiB and 60,000 strings a page,
+    16 MiB and 300,000 strings a document; above either, or for a stream
+    pdf-lib cannot decode, `pdf_unprocessable` before pdfjs runs. Both
+    caps are needed: text costs per string (about 3 microseconds each in
+    pdfjs plus our layout), so a byte cap alone admits `(a)'` at one string
+    every 4 bytes, and a form drawn many times multiplies both. The
+    realistic ceiling we set them from is a dense 30-page contract with
+    every glyph its own `BT ... Tj ET` (62 lines of 90 glyphs a page): about
+    5,600 strings and 0.25 MB a page, 167,000 strings and 7.5 MB in all,
+    accepted with 1.8x headroom on strings. Measured locally (Node 22,
+    one Xeon 2.3 GHz core, pdfjs 6.5.438), worst accepted inputs, from
+    inspect to resolved fields: 300,000 `(a)'` strings on 5 pages 0.9 s
+    wall (1.4 s process CPU, GC threads included); the verifier's run
+    shape at 299,500 strings on 5 pages (12.5 MB) 1.5 s (2.2 s); the same
+    plus 3 MB of path drawing 1.6 s (2.0 s); 16 MiB of path drawing 0.7 s
+    (0.7 s). Refusals take 20 to 70 ms. Before the caps and the V6-1
+    layout fix, 1 MB of `(a)'` took 15.5 s in `readPDFLayout`, and one
+    1,000-run form drawn 10,000 times (a 0.12 MB file) took 60 s of
+    pdfjs. Not bounded here: work that text extraction does not do
+    (annotation appearances, patterns, soft masks), which unit 3's
+    operator list pass must charge when it adds them.
+  - Signature field text after `delete_data` (verify-06, V6-3).
+    `request_delete_data` sets `label` and `anchor_text` to null and
+    `data_deleted_at` on the request's `signature_fields`, so the API
+    returns `label: null` from then on; the rectangle, kind and source
+    stay for the custody record. Migration
+    `0003_signature_field_deletion` adds the column, clears the text of
+    requests already deleted, relaxes `signature_fields_anchor` to allow
+    a null anchor on a deleted row and adds `signature_fields_deleted_data`;
+    its down file puts a marker anchor back. Generator
+    `generateSignatureFieldWithDeletedData` in the same commit.
   - `src/test-utils/test-pdf.ts` (unit 2's pdf-lib builder) is folded
     into the rewritten `src/test-utils/make-documents.ts`, which writes
     PDFs byte by byte with MediaBox, CropBox, `/Rotate` and turned text,

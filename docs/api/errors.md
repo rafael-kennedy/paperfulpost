@@ -146,13 +146,13 @@ Types: `invalid_request_error` (400, 404, 409, 415), `authentication_error` (401
 
 ## pdf_unprocessable
 
-400, `invalid_request_error`. The PDF could not be read. Save it again from its source application and retry.
+400, `invalid_request_error`. The PDF could not be read, or its page content is too large or complex to read in bounded time (more than 4 MB or 60,000 text strings on a page, or 16 MB or 300,000 strings in all, counting a repeated form each time it is drawn). Save it again from its source application, or split it, and retry.
 
 <a id="signature_field_not_found"></a>
 
 ## signature_field_not_found
 
-400, `invalid_request_error`. A signature field could not be placed: an anchor is not in the text of the PDF, or a text tag is malformed. Check the value named in param, or give a rectangle. Text tags are `{{sign}}`, `{{sign:Label}}` and `{{date}}`, written exactly so; text such as `{{ sign }}` or `{{Sign}}` is refused rather than ignored, so a misspelled tag never falls back to an appended signature page. Nothing is stored or charged.
+400, `invalid_request_error`. A signature field could not be placed: an anchor is not in the text of the PDF, or the PDF holds text that is nearly a tag. Check the value named in param, or give a rectangle. Text tags are `{{sign}}`, `{{sign:Label}}` (label 1 to 100 characters) and `{{date}}`, in lower case. Spaces and line breaks inside the braces around the word and the label are ignored, so `{{ sign }}` and a tag wrapped onto two lines are found. Text in double braces whose word, with spaces removed and in any case, is `sign`, `date`, `signature`, `signhere` or `sign_here`, or one letter away from `sign`, is refused rather than ignored (`{{Sign}}`, `{{si gn}}`, `{{signature}}`, `{{date:x}}`, `{{sign:}}`, or `{{sign}` without its closing braces), so a misspelled tag never falls back to an appended signature page. Other double-brace text, such as `{{signer_name}}` or `{{date_of_birth}}`, is left alone. Nothing is stored or charged.
 
 <a id="url_refused"></a>
 

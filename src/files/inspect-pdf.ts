@@ -1,6 +1,6 @@
 // What unit 2 learns from a caller's PDF before storing or charging for
-// it: that it is a PDF, within the size and page caps, not encrypted, and
-// parseable. Unit 0's spike found that pdfjs and pdf-lib both inflate
+// it: that it is a PDF, within the size and page caps, not encrypted,
+// parseable, and with page content that pdfjs can read in bounded time. Unit 0's spike found that pdfjs and pdf-lib both inflate
 // every compressed stream they touch with no cap, so a 1 MB Flate bomb
 // becomes gigabytes; the bounded inflate below runs first and refuses any
 // file whose streams would inflate past the caps. Stamping (unit 3) copies
@@ -10,6 +10,7 @@ import { EncryptedPDFError, PDFDocument } from 'pdf-lib';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import { createParamError } from '@/errors/app-error';
 import { MAX_PDF_BYTES, MAX_PDF_PAGES } from '@/files/files-shared';
+import { checkContentStreams } from '@/files/measure-content-streams';
 
 // From the spike: 64 MB a stream and 200 MB in all cut a bomb off in about
 // 300 ms while leaving room for large scanned pages.
@@ -87,10 +88,9 @@ function checkInflatedSize(bytes: Uint8Array, param: string): void {
   }
 }
 
-async function countPages(bytes: Uint8Array, param: string): Promise<number> {
+async function loadDocument(bytes: Uint8Array, param: string): Promise<PDFDocument> {
   try {
-    const document = await PDFDocument.load(bytes, { ignoreEncryption: false, updateMetadata: false });
-    return document.getPageCount();
+    return await PDFDocument.load(bytes, { ignoreEncryption: false, updateMetadata: false });
   } catch (error) {
     if (error instanceof EncryptedPDFError) throw createParamError('ERR_PDF_ENCRYPTED', param);
     throw createParamError('ERR_PDF_UNPROCESSABLE', param);
@@ -102,8 +102,10 @@ export async function inspectPDF(bytes: Uint8Array, param: string): Promise<Insp
   if (bytes.length > MAX_PDF_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', param);
   if (!hasPDFHeader(bytes)) throw createParamError('ERR_FILE_NOT_PDF', param);
   checkInflatedSize(bytes, param);
-  const pageCount = await countPages(bytes, param);
+  const document = await loadDocument(bytes, param);
+  const pageCount = document.getPageCount();
   if (pageCount < 1) throw createParamError('ERR_PDF_UNPROCESSABLE', param);
   if (pageCount > MAX_PDF_PAGES) throw createParamError('ERR_PDF_TOO_MANY_PAGES', param);
+  checkContentStreams(document, param);
   return { pageCount, sha256: await computeSHA256Hex(bytes), byteSize: bytes.length };
 }
