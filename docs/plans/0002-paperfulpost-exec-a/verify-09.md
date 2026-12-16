@@ -423,3 +423,70 @@ the caller's original through the same bounded parser, not
 Runs after the fix: `pnpm typecheck` clean, `pnpm lint` exit 0,
 `pnpm test` 27 files and 205 tests pass, `pnpm test:concurrency` 3
 files and 3 tests pass.
+
+### Memory caps
+
+The four memory items above are closed with caps that real files do not
+approach, and a fifth found while measuring. Details, the realistic
+maxima each cap was set from, and the full measurement table are in plan
+Deviations, "Memory caps".
+
+What changed:
+
+- A string operand is capped at 64 KiB once decoded, string bytes at
+  256 KiB a page and 1 MiB a document (charged like the other content
+  caps, forms once per draw), and Type3 glyph procedures at 2 MiB a
+  document, decoded under it while the copy is built and charged again
+  on the copy.
+- `BoundedPDFParser` decodes object and cross-reference streams under
+  4 MiB each, not 64 MiB, and refuses a file once pdf-lib's parser has
+  read 500,000 objects, counting each token of each object stream.
+  New: 4.9 million numbers in one array (9.8 MB) peaked 269 to 278 MB
+  above baseline in pdf-lib's parse, and 4 million in an object stream
+  198 to 221 MB; both are now refused.
+- `decodeStreamBounded` inflates twice, once to learn the length and
+  once into one buffer of that size, so it no longer holds pako's chunks
+  and their joined copy at once; pdf-lib's other decoders are read
+  without copying their slices. The copy's objects are released before
+  the copy is parsed again.
+- A false refusal in the inflate guard: pako 2 reports the end of zlib
+  data as err `Z_OK`, so the guard read on to the end of the file from
+  every stream start and charged it to the input budget. A 513 KB
+  matplotlib file with about 300 compressed streams (Type3 text, 30
+  pages) was refused; the guard now stops at pako's onEnd.
+
+Result (Node 22, this container, each input in a fresh process, 3 runs,
+inspect, layout and field resolution; baseline 144 to 161 MB):
+
+| Input | Before (`7c693c0`) | Now |
+|---|---|---|
+| 4 pages of one 4 MB string (`30 Tc`, `50 Tw`, placeholders) | accepted, 391 to 481 MB above | refused in 0.11 to 0.13 s, at most 13 MB above |
+| Type3 font, three 3.9 MB glyph procedures | accepted, 136 to 184 MB above | refused in 0.06 s, at most 2 MB above |
+| One 60 MB object stream | accepted, 78 to 89 MB above | refused in 0.2 s, no growth |
+| 4.9 million numbers in an array; 4 million in an object stream | accepted, 269 to 278 and 198 to 221 MB above | refused in 0.21 s and 0.06 s, at most 22 MB above |
+| Copy at its worst, 16 MB of path drawing | accepted, 45 to 59 MB above | accepted, 42 to 58 MB above |
+| Worst accepted at the new caps (text, Type3, object stream, objects) | | at most 23 MB above |
+| Realistic files (dense contract, LibreOffice, cairo, reportlab with and without object streams, CJK, matplotlib) | accepted, matplotlib refused | all accepted, at most 51 MB above (matplotlib) |
+
+The old Response figures for the copy at its worst (96 to 115 MB above)
+were taken against a higher baseline on another container; on this one
+the same files measured 45 to 59 MB above before this change.
+
+Tests. `src/files/files-routes.test.ts` gains a `memory caps` case: ten
+files refused in under 1 s each with under 80 MB of peak RSS growth (the
+4 MB-string pages, one string of 64 KiB and one byte, a page of five
+60,000-byte strings, five pages of four, the three 3.9 MB glyph
+procedures, three of 0.75 MB, a 60 MB and a 5 MB object stream, 4.9
+million numbers in an array and 600,000 in an object stream), and a file
+of 400 glyph procedures, each its own Flate stream, accepted and used for
+a request. Run against `7c693c0` with soft assertions, all ten are
+accepted (201) and the 400-glyph file is refused by the guard. Every
+earlier case passes.
+
+Still over budget: nothing we measured. Not modelled, as before: work
+pdfjs does on structures that text extraction does not reach today
+(unit 3's operator list pass must charge what it adds).
+
+Runs after the change: `pnpm typecheck` clean, `pnpm lint` exit 0,
+`pnpm test` 27 files and 206 tests pass, `pnpm test:concurrency` 3
+files and 3 tests pass.

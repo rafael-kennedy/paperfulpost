@@ -1,10 +1,10 @@
 // Bounds the work pdfjs does on a PDF's text (verify-06, V6-2). The
 // inflate guard caps bytes, but text extraction costs time per string it
 // shows and per byte it parses, and a form XObject drawn many times is
-// interpreted each time. So each page is charged the decoded bytes and
-// the string operands of its content streams, plus, for every Do, the
-// charge of the largest form its resources reach, and each Type3 font's
-// glyph procedures once (pdfjs caches fonts). A page or document over a
+// interpreted each time. So each page is charged the decoded bytes, the
+// string operands and the string bytes of its content streams, plus, for
+// every Do, the charge of the largest form its resources reach, and each
+// Type3 font's glyph procedures once (pdfjs caches fonts). A page or document over a
 // cap is refused before pdfjs runs. Caps and timings: plan 0002,
 // Deviations, unit 2b.
 //
@@ -17,20 +17,33 @@
 // Since verify-08 this runs on the analysis copy (build-analysis-copy.ts),
 // the bytes pdfjs reads, not on the caller's file.
 import { PDFArray, PDFDict, PDFName, PDFRawStream, type PDFContext, type PDFDocument, type PDFObject } from 'pdf-lib';
+import { MAX_STRING_BYTES } from '@/files/canonicalize-content';
 import { decodeStreamBounded } from '@/files/decode-stream-bounded';
-import { LINE_FEED, readContentToken, skipWhitespace } from '@/files/read-content-token';
+import { LINE_FEED, readContentToken, skipWhitespace, type ContentToken } from '@/files/read-content-token';
 
-type Charge = { readonly bytes: number; readonly strings: number };
+// text: the bytes of the string operands, decoded (verify-09, Follow-up).
+type Charge = { readonly bytes: number; readonly strings: number; readonly text: number };
 
 // A dense 30-page contract with every glyph its own string is about 5,600
 // strings and 0.25 MB a page, 170,000 strings and 7.5 MB in all. A string
 // costs pdfjs and the layout about 3 microseconds; bytes that show no
 // text, such as vector drawing, about 35 ms a MB.
-const PAGE_CAP: Charge = { bytes: 4 * 1024 * 1024, strings: 60_000 };
-const DOCUMENT_CAP: Charge = { bytes: 16 * 1024 * 1024, strings: 300_000 };
+// pdfjs and the layout also keep memory per glyph shown, about 26 bytes a
+// byte of string: 16 MB of strings on 4 pages peaked 455 to 540 MB above
+// baseline. The most string bytes we found in a real file are 7,535 on a
+// page and 215,000 in all (matplotlib, 30 pages of 60 lines).
+const PAGE_CAP: Charge = { bytes: 4 * 1024 * 1024, strings: 60_000, text: 256 * 1024 };
+const DOCUMENT_CAP: Charge = { bytes: 16 * 1024 * 1024, strings: 300_000, text: 1024 * 1024 };
+// Type3 glyph procedures in all, once each, with the forms they draw:
+// pdfjs builds an operator list for each glyph of a font it loads, about
+// 16 bytes a byte of procedure, so three 3.9 MB procedures peaked 215 to
+// 275 MB above baseline. matplotlib's Type3 fonts for 30 pages of text in
+// six faces and math total 0.26 MB.
+export const MAX_TYPE3_PROCEDURE_BYTES = 2 * 1024 * 1024;
+const TYPE3_CAP: Charge = { ...DOCUMENT_CAP, bytes: MAX_TYPE3_PROCEDURE_BYTES };
 // Each Do also costs pdfjs a lookup and a state save even for an empty
 // form, so it counts as one string on top of what it draws.
-const DRAW_CHARGE: Charge = { bytes: 0, strings: 1 };
+const DRAW_CHARGE: Charge = { bytes: 0, strings: 1, text: 0 };
 const OPEN_PARENTHESIS = 0x28;
 type BytePair = readonly [number, number];
 const DO_OPERATOR: BytePair = [0x44, 0x6f];
@@ -51,7 +64,7 @@ type Walk = {
   readonly fonts: Set<PDFDict>;
 };
 
-const NO_CHARGE: Charge = { bytes: 0, strings: 0 };
+const NO_CHARGE: Charge = { bytes: 0, strings: 0, text: 0 };
 
 function overCap(): never {
   // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by buildAnalysisCopy
@@ -59,8 +72,8 @@ function overCap(): never {
 }
 
 function addCharge(charge: Charge, more: Charge, cap: Charge): Charge {
-  const sum = { bytes: charge.bytes + more.bytes, strings: charge.strings + more.strings };
-  if (sum.bytes > cap.bytes || sum.strings > cap.strings) overCap();
+  const sum = { bytes: charge.bytes + more.bytes, strings: charge.strings + more.strings, text: charge.text + more.text };
+  if (sum.bytes > cap.bytes || sum.strings > cap.strings || sum.text > cap.text) overCap();
   return sum;
 }
 
@@ -80,20 +93,33 @@ function countPairs(content: Uint8Array, range: { readonly start: number; readon
 // "Do" counts, inside strings and comments too, since image data is
 // skipped by heuristics this does not follow. The analysis copy holds no
 // inline images, but the rule costs nothing.
-function scanContent(content: Uint8Array): { readonly strings: number; readonly draws: number } {
+function scanContent(content: Uint8Array): { readonly strings: number; readonly draws: number; readonly text: number } {
   let strings = 0;
   for (let index = content.indexOf(OPEN_PARENTHESIS); index !== -1; index = content.indexOf(OPEN_PARENTHESIS, index + 1)) strings += 1;
   let draws = 0;
+  let text = 0;
   for (let index = skipWhitespace(content, 0); index < content.length;) {
     const token = readContentToken(content, index);
     if (token.kind === 'hex_string') strings += 1;
+    text += readStringBytes(token);
     if (token.kind === 'regular' && countPairs(content, token, BEGIN_INLINE_IMAGE) > 0) {
-      return { strings, draws: draws + countPairs(content, { start: token.start, end: content.length }, DO_OPERATOR) };
+      return { strings, text, draws: draws + countPairs(content, { start: token.start, end: content.length }, DO_OPERATOR) };
     }
     if (token.kind === 'regular') draws += countPairs(content, token, DO_OPERATOR);
     index = skipWhitespace(content, token.end);
   }
-  return { strings, draws };
+  return { strings, draws, text };
+}
+
+// A string operand's bytes once decoded, as the copy writes it: a literal
+// string's escapes count as two bytes, which can only overcharge. A
+// string past MAX_STRING_BYTES is refused, as building the copy does.
+function readStringBytes(token: ContentToken): number {
+  const length = token.end - token.start - 2;
+  if (token.kind !== 'literal_string' && token.kind !== 'hex_string') return 0;
+  const bytes = token.kind === 'hex_string' ? Math.ceil(length / 2) : length;
+  if (bytes > MAX_STRING_BYTES) overCap();
+  return Math.max(0, bytes);
 }
 
 // A stream's decoded bytes; a stream past the page cap stops being
@@ -169,7 +195,7 @@ function chargeLargestForm(walk: Walk, resources: PDFDict | undefined): Charge {
     const form = lookupStream(walk.context, value);
     if (form === undefined || !isForm(walk.context, form)) continue;
     const charge = chargeStream(walk, form, resources);
-    largest = { bytes: Math.max(largest.bytes, charge.bytes), strings: Math.max(largest.strings, charge.strings) };
+    largest = { bytes: Math.max(largest.bytes, charge.bytes), strings: Math.max(largest.strings, charge.strings), text: Math.max(largest.text, charge.text) };
   }
   walk.largest.set(resources, largest);
   return largest;
@@ -178,11 +204,11 @@ function chargeLargestForm(walk: Walk, resources: PDFDict | undefined): Charge {
 // Content's own bytes and strings, plus for each Do the largest form in
 // reach.
 function chargeContent(walk: Walk, content: Uint8Array, resources: PDFDict | undefined): Charge {
-  const { strings, draws } = scanContent(content);
-  const own = addCharge(NO_CHARGE, { bytes: content.length, strings }, PAGE_CAP);
+  const { strings, draws, text } = scanContent(content);
+  const own = addCharge(NO_CHARGE, { bytes: content.length, strings, text }, PAGE_CAP);
   if (draws === 0) return own;
   const perDraw = addCharge(DRAW_CHARGE, chargeLargestForm(walk, resources), PAGE_CAP);
-  return addCharge(own, { bytes: perDraw.bytes * draws, strings: perDraw.strings * draws }, PAGE_CAP);
+  return addCharge(own, { bytes: perDraw.bytes * draws, strings: perDraw.strings * draws, text: perDraw.text * draws }, PAGE_CAP);
 }
 
 // What interpreting a form or glyph procedure costs. Forms inherit the
@@ -209,15 +235,20 @@ function listContentStreams(context: PDFContext, contents: PDFObject | undefined
   return references.flatMap((reference) => lookupStream(context, reference) ?? []);
 }
 
-// Glyph procedures of every Type3 font met on the way, once each.
+// Glyph procedures of every Type3 font met on the way, once each, against
+// the document cap and the cap on procedures.
 function chargeType3Fonts(walk: Walk, total: Charge): Charge {
   let charge = total;
+  let procedures = NO_CHARGE;
   for (const font of walk.fonts) {
-    const procedures = lookupDict(walk.context, font.get(PDFName.of('CharProcs')));
+    const charProcs = lookupDict(walk.context, font.get(PDFName.of('CharProcs')));
     const resources = lookupDict(walk.context, font.get(PDFName.of('Resources')));
-    for (const [, value] of procedures?.entries() ?? []) {
+    for (const [, value] of charProcs?.entries() ?? []) {
       const procedure = lookupStream(walk.context, value);
-      if (procedure !== undefined) charge = addCharge(charge, chargeStream(walk, procedure, resources), DOCUMENT_CAP);
+      if (procedure === undefined) continue;
+      const procedureCharge = chargeStream(walk, procedure, resources);
+      procedures = addCharge(procedures, procedureCharge, TYPE3_CAP);
+      charge = addCharge(charge, procedureCharge, DOCUMENT_CAP);
     }
   }
   return charge;

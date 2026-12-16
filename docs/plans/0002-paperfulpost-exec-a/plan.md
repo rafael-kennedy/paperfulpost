@@ -1366,7 +1366,8 @@ _None yet._
     5,600 strings and 0.25 MB a page, 167,000 strings and 7.5 MB in all,
     accepted with 1.8x headroom on strings. Measured locally (Node 22,
     one Xeon 2.3 GHz core, pdfjs 6.5.438), worst accepted inputs, from
-    inspect to resolved fields: one string of about 4 MB a page on 4
+    inspect to resolved fields (since the memory caps below, the
+    4 MB-string files are refused): one string of about 4 MB a page on 4
     pages, which the string cap does not bite on, 2.9 to 3.0 s wall (3.2
     to 3.3 s process CPU, GC threads included) with `30 Tc`, 2.3 to 2.5 s
     (2.6 to 2.7 s) with `50 Tw`, and 2.9 to 3.1 s (3.1 to 3.4 s) as
@@ -1576,7 +1577,113 @@ _None yet._
     same. Seam for unit 3: stamping must load the caller's original
     through the same bounded loader, not `PDFDocument.load`, or pdf-lib's
     inflater runs on it again. Peak memory of the worst accepted inputs:
-    verify-09, Follow-up.
+    "Memory caps" below.
+  - Memory caps (verify-09 follow-up, second part). Some accepted inputs
+    needed more than a Worker isolate holds (128 MB): 4 pages of one
+    4 MB string each (455 to 540 MB above baseline), a Type3 font with
+    three 3.9 MB glyph procedures (215 to 275 MB), one 60 MB object
+    stream (123 MB), and, found here, 4.9 million numbers in one array
+    (280 MB in pdf-lib's parse). Target: every accepted input under
+    about 80 MB above baseline in Node, real documents accepted with
+    headroom. Each cap was set from the largest value we measured in
+    real files: the dense 30-page contract, a 29-page LibreOffice export
+    of dense 9 pt text, the 10 MB 30-page reportlab image file (also
+    re-saved with object streams), the LibreOffice and cairo files of
+    verify-09, the IPAGothic, WenQuanYi and Unifont files (Unifont also
+    re-saved with object streams), and a 30-page matplotlib file of 60
+    text lines a page in six faces and math, whose fonts are Type3 (also
+    re-saved with object streams). All refused with `pdf_unprocessable`.
+    - A string operand: 64 KiB once decoded, checked as the copy is
+      written (`canonicalize-content.ts`) and again when it is measured.
+      Largest real: 144 bytes (LibreOffice). A token over 256 KiB is
+      refused before it is decoded.
+    - String bytes (decoded) a page and a document: 256 KiB and 1 MiB,
+      charged like the other content caps, so a form drawn many times
+      counts each time. Largest real: 7,535 a page and 215,408 in all
+      (matplotlib), then 6,992 and 192,577 (LibreOffice), 5,580 and
+      167,400 (dense contract).
+    - Type3 glyph procedures: 2 MiB a document in all, with the forms
+      they draw, decoded under it while the copy is built and charged
+      again on the copy. Largest real: 260,520 bytes, the 879-byte
+      largest procedure (matplotlib).
+    - Object and cross-reference streams pdf-lib parses: 4 MiB each once
+      decoded, in place of the guard's 64 MiB. Largest real: 276,202
+      bytes (Unifont's /W in an object stream), then 20,742 (matplotlib)
+      and 8,249 (reportlab).
+    - Objects pdf-lib parses: 500,000 a document, counted as each object
+      pdf-lib's parser reads from the file plus each token of each object
+      stream (at least one per object). Largest real: 57,296 (Unifont
+      re-saved with object streams; 57,163 as written), then 45,168
+      (WenQuanYi in an object stream) and 12,803 (IPAGothic); the others
+      250 to 9,615. pdf-lib keeps about 57 bytes a number.
+    - The page (4 MiB) and document (16 MiB) content caps stay: the dense
+      contract is 7.2 MB, and 16 MiB of path drawing measures under the
+      target. To keep it there, `decodeStreamBounded` inflates twice
+      (once to learn the length, once into one buffer of that size)
+      instead of holding pako's chunks and their joined copy at once,
+      reads pdf-lib's other decoders without copying their slices, and
+      the copy's objects are released before the copy is parsed again.
+    Found while measuring: the inflate guard read on after each zlib body
+    ended, since pako 2 reports the end as err `Z_OK`, so each stream
+    start was charged the rest of the file against the input budget. The
+    matplotlib file (513 KB, about 300 compressed streams) was refused at
+    HEAD; the guard now stops at pako's onEnd. Measured (Node 22, this
+    container, each input in a fresh process, 3 runs; inspect, layout on
+    the copy and field resolution; baseline 144 to 161 MB, median 155,
+    above baseline from the median; before is `7c693c0`, its control
+    149 to 161 MB):
+
+    | Input | File | Now | Time | Peak RSS | Above baseline | Before |
+    |---|---|---|---|---|---|---|
+    | Control, one line | 608 B | accepted | 0.08 s | 144 to 159 MB | 0 | 149 to 161 MB |
+    | Dense 30-page contract | 0.47 MB | accepted | 1.7 s | 165 to 168 MB | 10 to 13 MB | 161 to 174 MB |
+    | 4 pages of one 4 MB string, `30 Tc` | 17 KB | refused | 0.13 s | 163 to 165 MB | 8 to 10 MB | 546 to 609 MB, accepted |
+    | The same with `50 Tw` | 17 KB | refused | 0.11 s | 155 to 168 MB | 0 to 13 MB | 584 to 609 MB, accepted |
+    | 4 pages of 262,000 `{{signer_name}}` | 32 KB | refused | 0.11 s | 156 to 162 MB | 1 to 7 MB | 583 to 636 MB, accepted |
+    | At the text caps: 16 strings of 65,000 bytes on 4 pages, `30 Tc` | 2.7 KB | accepted | 0.28 s | 156 to 161 MB | 1 to 6 MB | same |
+    | The same with `50 Tw` | 2.7 KB | accepted | 0.27 s | 159 to 169 MB | 4 to 14 MB | same |
+    | The same as `{{signer_name}}` | 3.7 KB | accepted | 0.32 s | 157 to 161 MB | 2 to 6 MB | same |
+    | The same as hex strings | 3.7 KB | accepted | 0.35 s | 163 to 177 MB | 8 to 22 MB | same |
+    | 299,950 `(a)'` strings on 5 pages | 4 KB | accepted | 0.58 s | 167 to 172 MB | 12 to 17 MB | 155 to 169 MB |
+    | 16 MB of path drawing on 4 pages | 41 KB | accepted | 3.4 s | 197 to 203 MB | 42 to 48 MB | 200 to 207 MB |
+    | Text at the caps and 15.6 MB of path drawing on 4 pages | 41 KB | accepted | 3.6 s | 201 to 204 MB | 46 to 49 MB | 186 to 202 MB |
+    | 59,000 draws of an empty form | 1.4 KB | accepted | 0.2 s | 152 to 158 MB | 0 to 3 MB | 155 to 160 MB |
+    | Type3 font, three 3.9 MB glyph procedures | 35 KB | refused | 0.06 s | 144 to 157 MB | 0 to 2 MB | 291 to 339 MB, accepted |
+    | Type3 font at the cap, three of 0.69 MB | 7 KB | accepted | 0.6 s | 162 to 171 MB | 7 to 16 MB | 165 to 168 MB |
+    | ToUnicode at the code cap (262,144) | 0.8 KB | accepted | 0.3 s | 167 to 183 MB | 12 to 28 MB | 171 to 176 MB |
+    | `/W` at the code cap | 1 KB | accepted | 0.12 s | 155 to 159 MB | 0 to 4 MB | 152 to 161 MB |
+    | Copy at its worst: 16 MB of content, a 2 MB ToUnicode, a 2 MB `/CIDSet` | 64 KB | accepted | 3.6 s | 201 to 213 MB | 46 to 58 MB | 203 to 214 MB |
+    | 60 MB zero font program (dropped) | 62 KB | accepted | 0.28 s | 160 to 164 MB | 5 to 9 MB | 159 to 161 MB |
+    | Guard at its total cap: three 63 MB zero font programs | 194 KB | accepted | 0.62 s | 158 to 165 MB | 3 to 10 MB | 162 to 166 MB |
+    | One object stream holding 60 MB (padding) | 59 KB | refused | 0.2 s | 152 to 153 MB | 0 | 233 to 244 MB, accepted |
+    | One object stream at the cap, 4 MB | 4.7 KB | accepted | 0.18 s | 156 to 163 MB | 1 to 8 MB | 152 to 157 MB |
+    | 4.9 million numbers in one array | 9.8 MB | refused | 0.21 s | 166 to 177 MB | 11 to 22 MB | 424 to 433 MB, accepted |
+    | 4 million numbers in an object stream | 8.5 KB | refused | 0.06 s | 139 to 156 MB | 0 to 1 MB | 353 to 376 MB, accepted |
+    | 499,000 numbers in one array (at the object cap) | 1 MB | accepted | 0.25 s | 160 to 178 MB | 5 to 23 MB | 163 to 182 MB |
+    | 499,000 numbers in an object stream | 1.7 KB | accepted | 0.36 s | 163 to 178 MB | 8 to 23 MB | 161 to 180 MB |
+    | Realistic: 30 pages, 10.3 MB, one JPEG image and 21 text lines a page (reportlab) | 10.3 MB | accepted | 0.22 s | 172 to 176 MB | 17 to 21 MB | 176 to 184 MB |
+    | The same re-saved with object streams | 10.3 MB | accepted | 0.2 s | 177 to 182 MB | 22 to 27 MB | 171 to 176 MB |
+    | Realistic: 29 pages of dense 9 pt text (LibreOffice) | 0.19 MB | accepted | 0.33 s | 144 to 162 MB | 0 to 7 MB | 153 to 162 MB |
+    | Realistic: 30 pages of text in Type3 fonts (matplotlib) | 0.51 MB | accepted | 1.15 s | 182 to 206 MB | 27 to 51 MB | refused by the guard |
+    | The same re-saved with object streams | 0.48 MB | accepted | 1.1 s | 186 to 201 MB | 31 to 46 MB | refused by the guard |
+    | verify-09 LibreOffice and cairo files | 24 KB, 23 KB | accepted | 0.1 s | 147 to 154 MB | 0 | 144 to 156 MB |
+    | IPAGothic, WenQuanYi, Unifont (full CJK fonts) | 0.12 to 0.52 MB | accepted | 0.19 to 0.4 s | 156 to 173 MB | 1 to 18 MB | 154 to 181 MB |
+    | Unifont re-saved with object streams | 0.25 MB | accepted | 0.43 s | 167 to 182 MB | 12 to 27 MB | 166 to 171 MB |
+
+    The worst accepted input is now the copy at its worst, 46 to 58 MB
+    above baseline; refusals take 0.06 to 0.21 s. This container's
+    baseline is lower than verify-09's (144 to 161 MB against 183 to 193
+    MB) and runs vary by about 15 MB, so above-baseline figures are the
+    comparable ones. Cost: a file with a string over 64 KiB, more than
+    1 MiB of text, more than 2 MiB of Type3 glyph procedures, an object
+    stream over 4 MiB or more than 500,000 objects is refused; none of
+    the real files above comes within a factor of four of any cap.
+    Tests: `files-routes.test.ts`, "memory caps", refuses ten shapes in
+    under 1 s and under 80 MB of peak RSS growth each (the reported
+    ones, the numbers in an array and in an object stream, and one just
+    past each new cap) and accepts 400 glyph procedures in their own
+    Flate streams; on `7c693c0` all ten are accepted and the last is
+    refused by the guard.
   - Signature field text after `delete_data` (verify-06, V6-3).
     `request_delete_data` sets `label` and `anchor_text` to null and
     `data_deleted_at` on the request's `signature_fields`, so the API

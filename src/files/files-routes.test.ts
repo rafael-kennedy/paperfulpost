@@ -5,7 +5,9 @@
 // pdfjs reads only the analysis copy whose content was measured (V8-2).
 // Font data pdfjs expands is charged or dropped from that copy (V9-1 to
 // V9-4), and Flate data pako finds broken is refused (verify-09,
-// Follow-up).
+// Follow-up). Strings, Type3 glyph procedures, object streams and parsed
+// objects are capped so that no accepted file costs a Worker's memory
+// (the same Follow-up).
 import { describe, expect, it } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
@@ -306,5 +308,102 @@ describe('strict Flate', () => {
       ]));
       expect(response.status, `accepted ${String(index)}`).toBe(201);
     }
+  }, 60_000);
+});
+
+const HELVETICA = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+
+// One page for each content stream, all with Helvetica as /F1 (object 3).
+function makeTextPagesPDF(contents: readonly string[]): Uint8Array {
+  const kids = contents.map((_, index) => `${String(4 + 2 * index)} 0 R`).join(' ');
+  return makeRawPDF([
+    '<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count ${String(contents.length)} >>`, HELVETICA,
+    ...contents.flatMap((content, index): RawObject[] => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${String(5 + 2 * index)} 0 R >>`,
+      { dictionary: '/Filter /FlateDecode', data: deflate(content) },
+    ]),
+  ]);
+}
+
+// Text shown as strings of stringBytes each, count of them, in one BT.
+const showStrings = (count: number, stringBytes: number): string => `BT /F1 12 Tf 30 Tc 72 720 Td ${`(${'a'.repeat(stringBytes)}) Tj `.repeat(count)}ET`;
+
+// A Type3 font (/F1) whose glyphs a, b, c draw the given procedures.
+function makeType3PDF(procedures: readonly Uint8Array[]): Uint8Array {
+  const names = procedures.map((_, index) => `/g${String(index)} ${String(6 + index)} 0 R`).join(' ');
+  const glyphs = procedures.map((_, index) => `/g${String(index)}`).join(' ');
+  const font = `<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << ${names} >> /Encoding << /Differences [97 ${glyphs}] >> /FirstChar 97 /LastChar ${String(96 + procedures.length)} /Widths [${procedures.map(() => '500').join(' ')}] >>`;
+  return makeOneFontPDF(font, 'BT /F1 12 Tf 72 720 Td (abc) Tj ET', procedures.map((procedure) => ({ dictionary: '/Filter /FlateDecode', data: procedure })));
+}
+
+const drawPath = (bytes: number): string => '10 10 m 20 20 l 30 30 l 1 2 3 4 re\n'.repeat(Math.floor(bytes / 35));
+
+// An object stream holding Helvetica (object 5) after megabytes of zero
+// bytes, which pdf-lib skips as whitespace.
+function makePaddedObjectStreamPDF(megabytes: number): Uint8Array {
+  const deflater = new Deflate();
+  deflater.push(encodeLatin1('5 0 '));
+  const padding = new Uint8Array(1024 * 1024);
+  for (let index = 0; index < megabytes; index += 1) deflater.push(padding, false);
+  deflater.push(encodeLatin1(HELVETICA), true);
+  return makeOneFontPDF('null', HELVETICA_TEXT, [{ dictionary: `${OBJECT_STREAM} /Filter /FlateDecode`, data: deflater.result }]);
+}
+
+// matplotlib's Type3 output: hundreds of small Flate streams, one a glyph.
+// Drawing of numbers from a fixed sequence, so each deflates to about 1 KB.
+function makeManyGlyphsPDF(glyphs: number): Uint8Array {
+  let seed = 7;
+  const nextCoordinate = (): number => (seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) % 1000;
+  return makeType3PDF(Array.from({ length: glyphs }, () => deflate(`500 0 0 0 500 700 d1 ${Array.from({ length: 300 }, () => `${String(nextCoordinate())} ${String(nextCoordinate())} l`).join(' ')} f`)));
+}
+
+describe('memory caps', () => {
+  it('refuse strings, glyph procedures, object streams and objects past their caps quickly and in little memory, and accept many small streams', async () => {
+    const context = startScenario(app, 95);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    const glyph = deflate(drawPath(3_900_000));
+    const quarter = deflate(drawPath(750_000));
+    // Built one at a time, so no file's construction raises the memory
+    // peak another is measured against.
+    const refused = [
+      // verify-09, Follow-up: 4 pages of one 4 MB string each, 455 to 540
+      // MB above baseline in pdfjs and the layout, then accepted.
+      () => makeTextPagesPDF(Array.from({ length: 4 }, () => showStrings(1, 4_000_000))),
+      // One string of 64 KiB and one byte, past the string cap.
+      () => makeTextPagesPDF([showStrings(1, 64 * 1024 + 1)]),
+      // A page of five 60,000-byte strings, past the page's 256 KiB.
+      () => makeTextPagesPDF([showStrings(5, 60_000)]),
+      // Five pages of four such strings, each page under its cap, past the
+      // document's 1 MiB.
+      () => makeTextPagesPDF(Array.from({ length: 5 }, () => showStrings(4, 60_000))),
+      // Three glyph procedures of 3.9 MB (215 to 275 MB above baseline),
+      // and three of 0.75 MB, past the 2 MiB cap.
+      () => makeType3PDF([glyph, glyph, glyph]),
+      () => makeType3PDF([quarter, quarter, quarter]),
+      // An object stream of 60 MB (123 MB above baseline), and of 5 MB,
+      // past the 4 MiB cap.
+      () => makePaddedObjectStreamPDF(60),
+      () => makePaddedObjectStreamPDF(5),
+      // 4.9 million numbers in one array (9.8 MB, 280 MB above baseline in
+      // pdf-lib), and 600,000 in an object stream: past 500,000 objects.
+      () => makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [`[${'0 '.repeat(4_900_000)}]`]),
+      () => makeOneFontPDF('null', HELVETICA_TEXT, [{ dictionary: `${OBJECT_STREAM} /Filter /FlateDecode`, data: deflate(`5 0 [${'0 '.repeat(600_000)}]`) }]),
+    ];
+    for (const [index, makeFile] of refused.entries()) {
+      const pdf = makeFile();
+      const peakBefore = process.resourceUsage().maxRSS;
+      const started = performance.now();
+      const response = await upload(client, pdf);
+      const grewKB = process.resourceUsage().maxRSS - peakBefore;
+      expect([response.status, errorCode(response), performance.now() - started < 1_000, grewKB < 80 * 1024], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true, true]);
+    }
+
+    // 400 glyph procedures, each its own Flate stream: the inflate guard
+    // read from each stream's start to the end of the file and refused
+    // such a file for its input budget.
+    const uploaded = await upload(client, makeManyGlyphsPDF(400));
+    const request = await client.post('/v1/signature_requests', { json: { file: uploaded.body['id'], signer: { name: 'Test Signer' } } });
+    expect([uploaded.status, request.status]).toEqual([201, 201]);
   }, 60_000);
 });

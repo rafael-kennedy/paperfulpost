@@ -35,7 +35,7 @@ import { createParamError } from '@/errors/app-error';
 import { canonicalizeContent, CANONICAL_UNBOUNDED } from '@/files/canonicalize-content';
 import { LINE_FEED } from '@/files/read-content-token';
 import { decodeStreamBounded } from '@/files/decode-stream-bounded';
-import { chargeDocument, MAX_PAGE_CONTENT_BYTES } from '@/files/measure-content-streams';
+import { chargeDocument, MAX_PAGE_CONTENT_BYTES, MAX_TYPE3_PROCEDURE_BYTES } from '@/files/measure-content-streams';
 import { rewriteCMap, type CodeBudget } from '@/files/rewrite-cmap';
 
 // What readPDFLayout (and unit 3's operator list pass) may be given: only
@@ -77,6 +77,9 @@ type Copy = {
   readonly forms: Map<PDFRawStream, PDFRef>;
   readonly cmaps: Map<PDFRawStream, { readonly ref: PDFRef; readonly codes: number }>;
   readonly content: DecodeBudget;
+  // Type3 glyph procedures, also charged as content: refused here, as
+  // they are decoded, rather than only once the copy is measured.
+  readonly procedures: DecodeBudget;
   readonly data: DecodeBudget;
   readonly codes: CodeBudget;
 };
@@ -111,7 +114,7 @@ function copyDictionary(copy: Copy, dict: PDFDict, stripped: ReadonlySet<PDFName
 
 // A stream that is not content, written decoded, its bytes charged.
 function copyDataStream(copy: Copy, stream: PDFRawStream): PDFRawStream {
-  return PDFRawStream.of(copyDictionary(copy, stream.dict, STREAM_KEYS), decodeBounded(copy.data, stream));
+  return PDFRawStream.of(copyDictionary(copy, stream.dict, STREAM_KEYS), decodeBounded([copy.data], stream));
 }
 
 // A direct object as pdf-lib sees it. Strings become hex strings, which
@@ -149,16 +152,17 @@ function hasPredictor(stream: PDFRawStream): boolean {
 }
 
 // A stream's decoded bytes (decode-stream-bounded.ts), so neither one
-// stream nor the document can pass its cap.
-function decodeBounded(budget: DecodeBudget, stream: PDFRawStream): Uint8Array {
+// stream nor the document can pass a cap of any budget given.
+function decodeBounded(budgets: readonly DecodeBudget[], stream: PDFRawStream): Uint8Array {
   if (hasPredictor(stream)) unbounded();
-  const decoded = decodeStreamBounded(stream, Math.min(budget.perStream, budget.cap - budget.used));
-  budget.used += decoded.length;
+  const cap = Math.min(...budgets.map((budget) => Math.min(budget.perStream, budget.cap - budget.used)));
+  const decoded = decodeStreamBounded(stream, cap);
+  for (const budget of budgets) budget.used += decoded.length;
   return decoded;
 }
 
 function decodeContent(copy: Copy, stream: PDFRawStream): Uint8Array {
-  return decodeBounded(copy.content, stream);
+  return decodeBounded([copy.content], stream);
 }
 
 // A CMap, rewritten from its decoded bytes into a new stream (see
@@ -167,7 +171,7 @@ function decodeContent(copy: Copy, stream: PDFRawStream): Uint8Array {
 function copyCMap(copy: Copy, stream: PDFRawStream): { readonly ref: PDFRef; readonly codes: number } {
   const known = copy.cmaps.get(stream);
   if (known !== undefined) return known;
-  const rewritten = rewriteCMap(decodeBounded(copy.data, stream), { used: 0, cap: copy.codes.cap });
+  const rewritten = rewriteCMap(decodeBounded([copy.data], stream), { used: 0, cap: copy.codes.cap });
   const copied = { ref: copy.target.register(PDFRawStream.of(copy.target.obj({}), rewritten.bytes)), codes: rewritten.codes };
   copy.cmaps.set(stream, copied);
   return copied;
@@ -282,7 +286,7 @@ function copyFont(copy: Copy, value: PDFObject | undefined): PDFObject {
     const procedures = copy.target.obj({});
     for (const [name, procedure] of lookupDict(copy.source, font.get(NAMES.CharProcs))?.entries() ?? []) {
       const stream = copy.source.lookup(procedure);
-      if (stream instanceof PDFRawStream) procedures.set(name, registerContent(copy, decodeContent(copy, stream)));
+      if (stream instanceof PDFRawStream) procedures.set(name, registerContent(copy, decodeBounded([copy.content, copy.procedures], stream)));
     }
     copied.set(NAMES.CharProcs, procedures);
     const resources = lookupDict(copy.source, font.get(NAMES.Resources));
@@ -341,20 +345,27 @@ function copyPages(copy: Copy, source: PDFDocument, target: PDFDocument): void {
   }
 }
 
+// The copy's bytes. The copy's objects are dropped once written (they
+// hold all its content), before the bytes are parsed again.
+async function writeCopy(document: PDFDocument): Promise<Uint8Array> {
+  const target = await PDFDocument.create({ updateMetadata: false });
+  const copy: Copy = {
+    source: document.context, target: target.context, refs: new Map(), resources: new Map(), fonts: new Map(), forms: new Map(), cmaps: new Map(),
+    content: { used: 0, cap: MAX_DECODED_CONTENT_BYTES, perStream: MAX_PAGE_CONTENT_BYTES },
+    procedures: { used: 0, cap: MAX_TYPE3_PROCEDURE_BYTES, perStream: MAX_TYPE3_PROCEDURE_BYTES },
+    data: { used: 0, cap: MAX_DATA_TOTAL_BYTES, perStream: MAX_DATA_STREAM_BYTES },
+    codes: { used: 0, cap: MAX_MAPPED_CODES },
+  };
+  copyPages(copy, document, target);
+  return target.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });
+}
+
 // The analysis copy of a document pdf-lib has parsed, its content caps
 // checked. pdf_unprocessable when a cap is passed, a stream cannot be
 // decoded or bounded, or the copy cannot be written.
 export async function buildAnalysisCopy(document: PDFDocument, param: string): Promise<AnalysisCopy> {
   try {
-    const target = await PDFDocument.create({ updateMetadata: false });
-    const copy: Copy = {
-      source: document.context, target: target.context, refs: new Map(), resources: new Map(), fonts: new Map(), forms: new Map(), cmaps: new Map(),
-      content: { used: 0, cap: MAX_DECODED_CONTENT_BYTES, perStream: MAX_PAGE_CONTENT_BYTES },
-      data: { used: 0, cap: MAX_DATA_TOTAL_BYTES, perStream: MAX_DATA_STREAM_BYTES },
-      codes: { used: 0, cap: MAX_MAPPED_CODES },
-    };
-    copyPages(copy, document, target);
-    const bytes = await target.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });
+    const bytes = await writeCopy(document);
     // Measured on a parse of the bytes pdfjs will get, not on the objects
     // they were written from.
     const written = await PDFDocument.load(bytes, { updateMetadata: false });

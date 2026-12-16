@@ -6,13 +6,14 @@
 // becomes gigabytes; the bounded inflate below runs first and refuses any
 // file whose streams would inflate past the caps. Stamping (unit 3) copies
 // pages into a fresh document, which drops scripts, actions and attachments.
-import { constants, Inflate } from 'pako';
-import { EncryptedPDFError, PDFDict, PDFDocument, PDFName, PDFParser, PDFRawStream, type PDFContext, type PDFStream } from 'pdf-lib';
+import { Inflate } from 'pako';
+import { EncryptedPDFError, PDFDict, PDFDocument, PDFName, PDFParser, PDFRawStream, type PDFContext, type PDFObject, type PDFStream } from 'pdf-lib';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import { createParamError } from '@/errors/app-error';
 import { MAX_PDF_BYTES, MAX_PDF_PAGES } from '@/files/files-shared';
 import { buildAnalysisCopy, type AnalysisCopy } from '@/files/build-analysis-copy';
 import { decodeStreamBounded, isRefusedInflate, STREAM_REFUSED } from '@/files/decode-stream-bounded';
+import { readContentToken, skipWhitespace } from '@/files/read-content-token';
 
 // From the spike: 64 MB a stream and 200 MB in all cut a bomb off in about
 // 300 ms while leaving room for large scanned pages.
@@ -111,7 +112,18 @@ function countInflated(bytes: Uint8Array, start: number, budget: InflateBudget):
       throw OVER_CAP;
     }
   };
-  for (let offset = start; offset < bytes.length && inflator.err === constants.Z_OK; offset += INFLATE_INPUT_SLICE) {
+  // pako 2 reports the end of the zlib data as err Z_OK, the same as
+  // "more input needed", so the end is told by its onEnd call. Pushing on
+  // after it read the rest of the file into the budget for nothing, and a
+  // file of a few hundred compressed streams (matplotlib's Type3 output)
+  // passed the budget and was refused.
+  const state = { ended: false };
+  const onEnd = inflator.onEnd.bind(inflator);
+  inflator.onEnd = (status: number) => {
+    state.ended = true;
+    onEnd(status);
+  };
+  for (let offset = start; offset < bytes.length && !state.ended; offset += INFLATE_INPUT_SLICE) {
     const slice = bytes.subarray(offset, offset + INFLATE_INPUT_SLICE);
     budget.consumed += slice.length;
     // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by checkInflatedSize below
@@ -123,8 +135,7 @@ function countInflated(bytes: Uint8Array, start: number, budget: InflateBudget):
 }
 
 function checkInflatedSize(bytes: Uint8Array, param: string): void {
-  // Each real stream is read once, plus at most a slice past its end;
-  // pako sets err to Z_STREAM_END when the zlib data ends.
+  // Each real stream is read once, plus at most a slice past its end.
   const budget: InflateBudget = { inflated: 0, consumed: 0, maxConsumed: 2 * bytes.length + MAX_INFLATE_SLACK_BYTES };
   try {
     for (const start of listStreamStarts(bytes)) countInflated(bytes, start, budget);
@@ -134,8 +145,22 @@ function checkInflatedSize(bytes: Uint8Array, param: string): void {
   }
 }
 
+// Object and cross-reference streams pdf-lib parses (verify-09,
+// Follow-up). The largest we found in a real file is 0.28 MB: a fully
+// embedded Unifont's /W array, re-saved with object streams. The decoded
+// stream is held while pdf-lib parses it, so the guard's 64 MiB let one
+// stream of padding peak 123 MB above baseline.
+const MAX_PARSED_STREAM_BYTES = 4 * 1024 * 1024;
+// pdf-lib holds every object it parses, about 57 bytes a number in an
+// array, so 10 MB of "0 " (4.9 million numbers) peaked 280 MB above
+// baseline, and 8 MB of them in an object stream 215 MB. Counted are the
+// objects pdf-lib's parser reads from the file, and the tokens of each
+// object stream (at least one per object). The most we found in a real
+// file is 57,296, the same Unifont file; 250 to 12,803 is usual.
+const MAX_PARSED_OBJECTS = 500_000;
 const FILTER_KEYS = ['Filter', 'DecodeParms'].map((key) => PDFName.of(key));
-const DECODED_WHILE_PARSING: ReadonlySet<PDFName> = new Set(['ObjStm', 'XRef'].map((key) => PDFName.of(key)));
+const OBJECT_STREAM = PDFName.of('ObjStm');
+const DECODED_WHILE_PARSING: ReadonlySet<PDFName> = new Set([OBJECT_STREAM, PDFName.of('XRef')]);
 
 // pdf-lib decodes object and cross-reference streams while it parses,
 // with its own inflater and no cap, and the guard above sees only bodies
@@ -154,6 +179,20 @@ const DECODED_WHILE_PARSING: ReadonlySet<PDFName> = new Set(['ObjStm', 'XRef'].m
 class BoundedPDFParser extends PDFParser {
   refused = false;
   private decodedBytes = 0;
+  private objects = 0;
+
+  override parseObject(): PDFObject {
+    this.countObjects(1);
+    return super.parseObject();
+  }
+
+  private countObjects(more: number): void {
+    this.objects += more;
+    if (this.objects <= MAX_PARSED_OBJECTS) return;
+    this.refused = true;
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel; refused is what loadDocument acts on
+    throw OVER_CAP;
+  }
 
   protected override parseDictOrStream(): PDFDict | PDFStream {
     const parsed = super.parseDictOrStream();
@@ -161,8 +200,9 @@ class BoundedPDFParser extends PDFParser {
     const type = parsed.dict.lookup(PDFName.of('Type'));
     if (!(type instanceof PDFName) || !DECODED_WHILE_PARSING.has(type)) return parsed;
     try {
-      const decoded = decodeStreamBounded(parsed, Math.min(MAX_INFLATED_STREAM_BYTES, MAX_INFLATED_TOTAL_BYTES - this.decodedBytes));
+      const decoded = decodeStreamBounded(parsed, Math.min(MAX_PARSED_STREAM_BYTES, MAX_INFLATED_TOTAL_BYTES - this.decodedBytes));
       this.decodedBytes += decoded.length;
+      if (type === OBJECT_STREAM) this.countObjects(countTokens(decoded));
       const dict = parsed.dict.clone();
       for (const key of FILTER_KEYS) dict.delete(key);
       return PDFRawStream.of(dict, decoded);
@@ -171,6 +211,13 @@ class BoundedPDFParser extends PDFParser {
       throw error;
     }
   }
+}
+
+// The tokens of an object stream's objects, at least one per object.
+function countTokens(bytes: Uint8Array): number {
+  let tokens = 0;
+  for (let index = skipWhitespace(bytes, 0); index < bytes.length; index = skipWhitespace(bytes, readContentToken(bytes, index).end)) tokens += 1;
+  return tokens;
 }
 
 // PDFDocument.load is pdf-lib's parser followed by this constructor, which

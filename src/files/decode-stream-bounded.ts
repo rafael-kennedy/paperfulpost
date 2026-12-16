@@ -37,46 +37,48 @@ export function isRefusedInflate(inflator: Inflate): boolean {
   return !(inflator.err === constants.Z_DATA_ERROR && inflator.msg === 'incorrect data check');
 }
 
-function joinChunks(chunks: readonly Uint8Array[], length: number): Uint8Array {
-  const joined = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return joined;
-}
-
-function inflateBounded(input: Uint8Array, maxBytes: number): Uint8Array {
-  const chunks: Uint8Array[] = [];
+// Inflates input under the cap, writing into output when one is given;
+// returns the inflated length.
+function inflateInto(input: Uint8Array, maxBytes: number, output: Uint8Array | null): number {
   let length = 0;
   const inflator = new Inflate();
   inflator.onData = (chunk: Uint8Array) => {
-    length += chunk.length;
     // pako calls onData synchronously, so this ends the push at once.
-    if (length > maxBytes) refuse();
-    // pako may reuse its output buffer for the next chunk.
-    chunks.push(chunk.slice());
+    if (length + chunk.length > maxBytes) refuse();
+    output?.set(chunk, length);
+    length += chunk.length;
   };
   inflator.push(input, true);
   if (isRefusedInflate(inflator)) refuse();
-  return joinChunks(chunks, length);
+  return length;
 }
 
+// Inflated twice: once to learn the length, once into a buffer of exactly
+// that size. Keeping pako's chunks and then joining them held the output
+// twice at once (verify-09, Follow-up: a 60 MB object stream peaked 123
+// MB above baseline); a second inflate costs time, not memory.
+function inflateBounded(input: Uint8Array, maxBytes: number): Uint8Array {
+  const output = new Uint8Array(inflateInto(input, maxBytes, null));
+  inflateInto(input, maxBytes, output);
+  return output;
+}
+
+// pdf-lib's decoders keep everything they have decoded in one buffer, so
+// the slices are only read to stop at the cap, and the result is copied
+// from that buffer once.
 function decodeOneFilter(filter: Filter, input: Uint8Array, maxBytes: number): Uint8Array {
   if (filter.name === FLATE_DECODE) return inflateBounded(input, maxBytes);
   const single = PDFRawStream.of(filter.context.obj({}), input);
   single.dict.set(PDFName.of('Filter'), filter.name);
   if (filter.parameters !== undefined) single.dict.set(PDFName.of('DecodeParms'), filter.parameters);
   const decoder = decodePDFRawStream(single);
-  const chunks: Uint8Array[] = [];
   let length = 0;
   for (let chunk = decoder.getBytes(DECODE_SLICE); chunk.length > 0; chunk = decoder.getBytes(DECODE_SLICE)) {
     length += chunk.length;
     if (length > maxBytes) refuse();
-    chunks.push(new Uint8Array(chunk));
   }
-  return joinChunks(chunks, length);
+  decoder.reset();
+  return new Uint8Array(decoder.getBytes(length));
 }
 
 // The filters pdf-lib's decodePDFRawStream would apply, in its order and

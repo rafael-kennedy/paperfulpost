@@ -12,6 +12,17 @@ import { isRegularByte, isWhitespaceByte, readContentToken, skipWhitespace, type
 
 export const CANONICAL_UNBOUNDED = Symbol('canonical-unbounded');
 
+// The longest string operand, in bytes once decoded (verify-09,
+// Follow-up). pdfjs and the layout keep work per glyph of a string, so 4
+// pages of one 4 MB string each peaked 455 to 540 MB above baseline,
+// though within every other cap. The longest string we found in a real
+// file is 144 bytes (a LibreOffice export); a producer that writes a
+// paragraph in one string stays far below this.
+export const MAX_STRING_BYTES = 64 * 1024;
+// A literal string's escapes take up to four bytes for one, so a longer
+// token cannot fit the cap; it is refused before it is decoded.
+const MAX_STRING_TOKEN_BYTES = 4 * MAX_STRING_BYTES + 2;
+
 const SPACE = 0x20;
 const NUMBER_SIGN = 0x23;
 const OPEN_PARENTHESIS = 0x28;
@@ -267,6 +278,20 @@ function skipInlineImage(content: Uint8Array, start: number): number {
   return content.length;
 }
 
+// A string's bytes once decoded, refused past the cap.
+function readStringBytes(content: Uint8Array, token: ContentToken): number[] {
+  if (token.end - token.start > MAX_STRING_TOKEN_BYTES) unbounded();
+  const bytes = token.kind === 'hex_string' ? decodeHexString(content, token) : decodeLiteralString(content, token);
+  if (bytes.length > MAX_STRING_BYTES) unbounded();
+  return bytes;
+}
+
+// A plain literal string is copied as it is, any other re-encoded.
+function writeLiteralString(out: ByteWriter, content: Uint8Array, token: ContentToken): void {
+  if (isPlainLiteralString(content, token) && token.end - token.start - 2 <= MAX_STRING_BYTES) out.pushRange(content, token.start, token.end);
+  else writeString(out, readStringBytes(content, token));
+}
+
 // Writes one token and returns the index after it.
 function writeToken(out: ByteWriter, content: Uint8Array, token: ContentToken): number {
   switch (token.kind) {
@@ -283,12 +308,11 @@ function writeToken(out: ByteWriter, content: Uint8Array, token: ContentToken): 
       return token.end;
     case 'literal_string':
       out.push(SPACE);
-      if (isPlainLiteralString(content, token)) out.pushRange(content, token.start, token.end);
-      else writeString(out, decodeLiteralString(content, token));
+      writeLiteralString(out, content, token);
       return token.end;
     case 'hex_string':
       out.push(SPACE);
-      writeString(out, decodeHexString(content, token));
+      writeString(out, readStringBytes(content, token));
       return token.end;
     case 'bracket':
       out.push(SPACE);
