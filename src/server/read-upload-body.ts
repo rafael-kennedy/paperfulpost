@@ -1,5 +1,6 @@
 // Routes that take a PDF accept JSON or multipart (api.md: the curl example
-// sends -F "signer[name]=..."). Multipart fields use bracket paths, which
+// sends -F "signer[name]=..."). The PDF streams to receiveFile as it
+// arrives; fields after it are still read and checked. Multipart fields use bracket paths, which
 // become the same nested object the JSON body has, and are then checked by
 // the same schema. Values arrive as strings, so the schemas accept "true"
 // and numeric strings where JSON would send booleans and numbers.
@@ -7,9 +8,10 @@ import type { z } from 'zod';
 import { createAppError, createParamError } from '@/errors/app-error';
 import { throwValidationError } from '@/server/respond-to-api-error';
 import type { APIContext } from '@/server/api-context';
+import { MAX_FIELD_BYTES, readMultipartStream, type MultipartField } from '@/server/read-upload-stream';
 
-// The upload cap plus room for the other fields.
-const MULTIPART_OVERHEAD_BYTES = 256 * 1024;
+// The upload cap plus room for the other fields and part headers.
+const MULTIPART_OVERHEAD_BYTES = MAX_FIELD_BYTES + 64 * 1024;
 
 // The field tree is built from Maps, so no field name can reach
 // Object.prototype while it is built (V3-1).
@@ -53,7 +55,7 @@ function toPlain(node: FieldNode): unknown {
   return Object.fromEntries(keys.map((key, position) => [key, values[position]]));
 }
 
-export type UploadBody<T> = { readonly input: T; readonly upload: Uint8Array | null };
+export type UploadBody<T, Received> = { readonly input: T; readonly upload: Received | null };
 
 function parseInput<Schema extends z.ZodType>(schema: Schema, raw: unknown): z.infer<Schema> {
   const parsed = schema.safeParse(raw);
@@ -70,41 +72,38 @@ async function readJSONBody(c: APIContext, contentType: string): Promise<unknown
   });
 }
 
-async function readMultipartForm(c: APIContext, maxUploadBytes: number): Promise<FormData> {
-  const declared = Number(c.req.header('content-length') ?? 'NaN');
-  if (Number.isFinite(declared) && declared > maxUploadBytes + MULTIPART_OVERHEAD_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', 'file');
-  try {
-    return await c.req.raw.formData();
-  } catch (error) {
-    throw createAppError('ERR_INVALID_REQUEST', error);
-  }
-}
-
-// Bracketed field names become nested objects; the one blob allowed is
-// the PDF, named file.
-async function collectFields(form: FormData, maxUploadBytes: number): Promise<{ fields: FieldTree; upload: Uint8Array | null }> {
-  const fields: FieldTree = new Map();
-  let upload: Uint8Array | null = null;
-  for (const [name, value] of form.entries()) {
-    if (typeof value !== 'string') {
-      if (name !== 'file') throw createParamError('ERR_INVALID_REQUEST', name);
-      if (value.size > maxUploadBytes) throw createParamError('ERR_FILE_TOO_LARGE', 'file');
-      upload = new Uint8Array(await value.arrayBuffer());
-      continue;
-    }
+// Bracketed field names become nested objects.
+function buildFieldTree(fields: readonly MultipartField[]): FieldTree {
+  const tree: FieldTree = new Map();
+  for (const { name, value } of fields) {
     const path = splitBracketPath(name);
     if (path === null) throw createParamError('ERR_INVALID_REQUEST', name);
-    setPath(fields, path, value);
+    setPath(tree, path, value);
   }
-  return { fields, upload };
+  return tree;
 }
 
-export async function readUploadBody<Schema extends z.ZodType>(
-  c: APIContext,
-  options: { readonly schema: Schema; readonly maxUploadBytes: number },
-): Promise<UploadBody<z.infer<Schema>>> {
+export type UploadOptions<Schema extends z.ZodType, Received> = {
+  readonly schema: Schema;
+  readonly maxUploadBytes: number;
+  // Reads the PDF, named file, to its end as it arrives (plan 0002,
+  // Revision: streaming upload and incremental stamping).
+  readonly receiveFile: (stream: ReadableStream<Uint8Array>) => Promise<Received>;
+  // Undoes receiveFile when the rest of the body is refused.
+  readonly discardFile: (received: Received) => Promise<void>;
+};
+
+export async function readUploadBody<Schema extends z.ZodType, Received>(c: APIContext, options: UploadOptions<Schema, Received>): Promise<UploadBody<z.infer<Schema>, Received>> {
   const contentType = c.req.header('content-type') ?? '';
   if (!/^multipart\/form-data/iu.test(contentType)) return { input: parseInput(options.schema, await readJSONBody(c, contentType)), upload: null };
-  const { fields, upload } = await collectFields(await readMultipartForm(c, options.maxUploadBytes), options.maxUploadBytes);
-  return { input: parseInput(options.schema, toPlain(fields)), upload };
+  const declared = Number(c.req.header('content-length') ?? 'NaN');
+  if (Number.isFinite(declared) && declared > options.maxUploadBytes + MULTIPART_OVERHEAD_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', 'file');
+  if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
+  const { fields, received } = await readMultipartStream(c.req.raw.body, contentType, { receiveFile: options.receiveFile });
+  try {
+    return { input: parseInput(options.schema, toPlain(buildFieldTree(fields))), upload: received?.value ?? null };
+  } catch (error) {
+    if (received !== null) await options.discardFile(received.value);
+    throw error;
+  }
 }

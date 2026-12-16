@@ -1,5 +1,6 @@
 // POST /v1/files and GET /v1/files/{id} (api.md: a PDF up to the cap,
-// kept until its request is closed). Upload as multipart file, or send a
+// kept until its request is closed). The PDF streams through the upload
+// pipeline (store-upload-stream.ts) as it arrives. Upload as multipart file, or send a
 // JSON url we fetch once through the fetch guard. metadata (V3-6) is
 // sealed under the file's own key, and so is a saved idempotent response
 // that holds it; delete_data drops that key, and replays then show the
@@ -7,15 +8,13 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { MODES } from '@/accounts/accounts-shared';
-import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
 import { filesTable } from '@/files/files-schema';
-import { MAX_PDF_BYTES } from '@/files/files-shared';
-import { insertStoredFile, preparePDF, readPDFSource, removeStoredObjects, sealAndStorePDF } from '@/files/files-contract';
+import { insertStoredFile, readPDFSource, removeStoredObjects, toStoredFile } from '@/files/files-contract';
+import { listUploadObjects, readPDFUploadBody, receivePDFFromURL, runWithUpload, type ReceivedPDF } from '@/files/store-upload-stream';
 import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, metadataSchema, toISO } from '@/server/api-schemas';
 import { createRouteApp } from '@/server/create-route-app';
-import { readUploadBody } from '@/server/read-upload-body';
 import { runIdempotentRoute } from '@/server/run-idempotent-route';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { openMetadataField, sealMetadataField, type SealingContext } from '@/vault/vault-contract';
@@ -101,7 +100,7 @@ async function readFileSealing(c: APIContext, fileID: string): Promise<SealingCo
   return sealing;
 }
 
-type FileBody = { readonly input: z.infer<typeof fileBodySchema>; readonly upload: Uint8Array | null };
+type FileBody = { readonly input: z.infer<typeof fileBodySchema>; readonly upload: ReceivedPDF | null };
 
 // bind ties the Idempotency-Key claim to the file in the insert's
 // transaction (V4-1). The stored object is removed only when that
@@ -111,7 +110,14 @@ async function createFile(c: APIContext, body: FileBody, bind: BindClaim): Promi
   const key = readAPIKey(c);
   const source = readPDFSource(body.input.file, body.upload, 'file');
   if ('fileID' in source) throw createAppError('ERR_INVALID_REQUEST');
-  const stored = await sealAndStorePDF(deps, key, await preparePDF(deps, source, 'file'));
+  const received = 'received' in source ? source.received : await receivePDFFromURL(deps, source.url, { owner: key, param: 'file' });
+  let stored;
+  try {
+    stored = await toStoredFile(deps, received, 'file');
+  } catch (error) {
+    await removeStoredObjects(deps, listUploadObjects(received.stored));
+    throw error;
+  }
   const sealing: SealingContext = { accountID: key.accountID, mode: key.mode, subjectID: stored.fileID, dataKeyWrapped: stored.dataKeyWrapped, keyVersion: stored.keyVersion };
   try {
     const metadataSealed = await sealMetadataField(deps.vault, sealing, body.input.metadata ?? {});
@@ -120,7 +126,7 @@ async function createFile(c: APIContext, body: FileBody, bind: BindClaim): Promi
       await insertStoredFile(tx, { ...stored, metadataSealed }, { accountID: key.accountID, mode: key.mode, now: deps.clock.now() });
     });
   } catch (error) {
-    await removeStoredObjects(deps, [stored.objectKey]);
+    await removeStoredObjects(deps, listUploadObjects(received.stored));
     throw error;
   }
   return { file: await retrieveFile(c, stored.fileID), sealing: Object.keys(body.input.metadata ?? {}).length === 0 ? null : sealing };
@@ -129,14 +135,15 @@ async function createFile(c: APIContext, body: FileBody, bind: BindClaim): Promi
 export function createFilesRoutes() {
   const app = createRouteApp();
   app.openapi(createFileRoute, async (c) => {
-    const body = await readUploadBody(c, { schema: fileBodySchema, maxUploadBytes: MAX_PDF_BYTES });
-    const created = await runIdempotentRoute(c, {
-      body: body.input, uploadSHA256: body.upload === null ? null : await computeSHA256Hex(body.upload), responseSchema: fileSchema, status: 201,
+    const body = await readPDFUploadBody(c, { schema: fileBodySchema, store: true });
+    const created = await runWithUpload(c.var.deps, body.upload, async (claim) => runIdempotentRoute(c, {
+      body: body.input, uploadSHA256: body.upload?.sha256 ?? null, responseSchema: fileSchema, status: 201,
       readSealing: async (fileID) => readFileSealing(c, fileID), renderCurrent: async (fileID) => renderFile(c, fileID),
     }, async (bind) => {
+      claim();
       const { file, sealing } = await createFile(c, body, bind);
       return { body: file, savedBody: file, sealing };
-    });
+    }));
     return c.json(created, 201);
   });
   app.openapi(retrieveFileRoute, async (c) => c.json(await retrieveFile(c, c.req.valid('param').id), 200));

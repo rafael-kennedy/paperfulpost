@@ -15,7 +15,7 @@ import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
 import { deflate, Deflate } from 'pako';
-import { makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
+import { makeHostilePDF, makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
 import { makeNestedSubroutineCFF, makeOneFontPDF, makeRawPDF, type RawObject } from '@/test-utils/make-font-pdf';
 
 const app = useTestApp();
@@ -111,6 +111,10 @@ async function readAnswer(forward: () => Promise<Response>): Promise<Answer> {
   return (await forward()).json<Answer>();
 }
 
+function isJSON(response: Response): boolean {
+  return response.headers.get('content-type')?.includes('application/json') === true;
+}
+
 function jsonResponse(body: string, status = 200): Response {
   return new Response(body, { status, headers: { 'content-type': 'application/json' } });
 }
@@ -121,10 +125,11 @@ describe('pdf Worker answers', () => {
     const context = startScenario(app, 97);
     await seedPriceList(context);
     const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
-    app.setPDFInterceptor(async (pathname, forward) => {
-      // The stamp (unit 3) is not a JSON answer; it is left alone here.
-      if (pathname === '/stamp') return forward();
-      const answer = await readAnswer(forward);
+    app.setPDFInterceptor(async (_pathname, forward) => {
+      // The stamp and the survey are not JSON answers; they are left alone.
+      const forwarded = await forward();
+      if (!isJSON(forwarded)) return forwarded;
+      const answer = await forwarded.json<Answer>();
       return jsonResponse(JSON.stringify({ ...answer, inspected: { ...answer.inspected, sha256: 'f'.repeat(64), byteSize: 1 } }));
     });
     const pdf = makePlainPDF(1);
@@ -175,9 +180,10 @@ describe('pdf Worker answers', () => {
       { name: 'tag boxes on a rect', pdf, requested, rewrite: (fields) => at(rect, { tagBoxes: fields[tag]?.['tagBoxes'] })(fields) },
     ];
     for (const { name, pdf: document, requested: fields, rewrite } of cases) {
-      app.setPDFInterceptor(async (pathname, forward) => {
-        if (pathname === '/stamp') return forward();
-        const answer = await readAnswer(forward);
+      app.setPDFInterceptor(async (_pathname, forward) => {
+        const forwarded = await forward();
+        if (!isJSON(forwarded)) return forwarded;
+        const answer = await forwarded.json<Answer>();
         return jsonResponse(JSON.stringify({ ...answer, fields: rewrite(answer.fields) }));
       });
       const form = new FormData();
@@ -201,38 +207,48 @@ describe('pdf Worker answers', () => {
     expect((accepted.body['signature_fields'] as Array<Record<string, unknown>>).map((field) => [field['source'], field['page']])).toEqual([['tag', 1], ['rect', 1], ['rect', 2], ['anchor', 2]]);
   });
 
-  it('are refused as pdf_unprocessable, with nothing stored or charged, when the stamped PDF is cut off, oversized, not a PDF or not 200', async () => {
+  it('are refused as pdf_unprocessable, with nothing stored or charged, when the stamped PDF or tail is cut off, oversized, not a PDF or not 200', async () => {
     const context = startScenario(app, 99);
     await seedPriceList(context);
     const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
-    const pdfHeaders = { 'content-type': 'application/pdf' };
-    const cutOff = () => new Response(new ReadableStream({
-      start: (controller) => {
-        controller.enqueue(new TextEncoder().encode('%PDF-1.7\n'));
-        controller.error(new TypeError('isolate ended'));
-      },
-    }), { headers: pdfHeaders });
-    // One byte over twice the 10 MB upload cap, and a PDF by its first bytes.
-    const oversized = new Uint8Array(20 * 1024 * 1024 + 1).fill(0x20);
-    oversized.set(new TextEncoder().encode('%PDF-1.7\n'));
-    const answers: ReadonlyArray<readonly [string, () => Response]> = [
-      ['cut off', cutOff],
-      ['oversized', () => new Response(oversized, { headers: pdfHeaders })],
-      ['not a PDF', () => new Response('<html>not a pdf</html>', { headers: pdfHeaders })],
-      ['not labeled a PDF', () => new Response('%PDF-1.7\n', { headers: { 'content-type': 'text/html' } })],
-      ['a 500', () => new Response('%PDF-1.7\n', { status: 500, headers: pdfHeaders })],
+    // A clean file is stamped by a tail (/skeleton/stamp), a file with a
+    // script by the full rewrite (/stamp).
+    const stamps = [
+      { pdf: makePlainPDF(1), path: '/skeleton/stamp', type: 'application/x-pfp-tail', start: '\n', end: '%%EOF\n', cap: 4 * 1024 * 1024 },
+      { pdf: await makeHostilePDF(), path: '/stamp', type: 'application/pdf', start: '%PDF-1.7\n', end: '', cap: 30 * 1024 * 1024 },
     ];
-    for (const [name, answer] of answers) {
-      app.setPDFInterceptor(async (pathname, forward) => (pathname === '/stamp' ? answer() : forward()));
-      const form = new FormData();
-      form.set('file', pdfBlob(makePlainPDF(1)));
-      form.set('signer[name]', 'Test Signer');
-      const created = await client.post('/v1/signature_requests', { form });
-      expect([created.status, errorCode(created)], name).toEqual([400, 'pdf_unprocessable']);
+    for (const stamp of stamps) {
+      const headers = { 'content-type': stamp.type };
+      const cutOff = () => new Response(new ReadableStream({
+        start: (controller) => {
+          controller.enqueue(new TextEncoder().encode(stamp.start));
+          controller.error(new TypeError('isolate ended'));
+        },
+      }), { headers });
+      // One byte over the cap, and true to its first and last bytes.
+      const oversized = new Uint8Array(stamp.cap + 1).fill(0x20);
+      oversized.set(new TextEncoder().encode(stamp.start));
+      oversized.set(new TextEncoder().encode(stamp.end), oversized.length - stamp.end.length);
+      const answers: ReadonlyArray<readonly [string, () => Response]> = [
+        ['cut off', cutOff],
+        ['oversized', () => new Response(oversized, { headers })],
+        ['not a PDF', () => new Response('<html>not a pdf</html>', { headers })],
+        ['not labeled', () => new Response(`${stamp.start}${stamp.end}`, { headers: { 'content-type': 'text/html' } })],
+        ['a 500', () => new Response(`${stamp.start}${stamp.end}`, { status: 500, headers })],
+      ];
+      for (const [name, answer] of answers) {
+        app.setPDFInterceptor(async (pathname, forward) => (pathname === stamp.path ? answer() : forward()));
+        const form = new FormData();
+        form.set('file', pdfBlob(stamp.pdf));
+        form.set('signer[name]', 'Test Signer');
+        const created = await client.post('/v1/signature_requests', { form });
+        expect([created.status, errorCode(created)], `${stamp.path} ${name}`).toEqual([400, 'pdf_unprocessable']);
+      }
     }
     const counts = 'select (select count(*) from files)::int as files, (select count(*) from requests)::int as requests, (select count(*) from request_charges)::int as charges';
     expect([await app.sql(counts), app.blobs.objects.size]).toEqual([[{ files: 0, requests: 0, charges: 0 }], 0]);
   });
+
 });
 
 // Short runs, each at its own place on the page, as the verifier's probe.
@@ -380,20 +396,30 @@ describe('font data caps', () => {
       makeToUnicodePDF('begincmap 1 begincodespacerange <00000000> <FFFFFFFF> endcodespacerange 1 beginbfrange <00000000> <00FFFFFE> <0041> endbfrange endcmap'),
       // 300,000 codes in all from one shared /W of 60,000: charged per font.
       makeSharedWidthsPDF(),
-      // V9-3: a font program of 70 MB of zeros after "stream" and a lone CR,
-      // which the inflate guard did not see.
-      makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: deflate(new Uint8Array(70_000_000)), afterKeyword: '\r' }]),
       // A kept stream past 2 MiB once decoded: 3 MiB of spaces as a CMap.
       makeToUnicodePDF(' '.repeat(3 * 1024 * 1024)),
       // V9-4: 19.5 MB of forms no Do draws, past the 16 MiB build limit.
       makeUndrawnFormsPDF(),
-      // Zlib starts nested in one stream: refused by the guard's input budget.
-      makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: makeNestedStartsStream() }]),
     ];
     for (const [index, pdf] of refused.entries()) {
       const started = performance.now();
       const response = await upload(client, pdf);
       expect([response.status, errorCode(response), performance.now() - started < 2_000], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true]);
+    }
+
+    // Font programs that cost the inflate guard: V9-3, 70 MB of zeros after
+    // "stream" and a lone CR, and zlib starts nested in one stream. The
+    // survey skips font programs as they pass and the skeleton drops them
+    // (plan 0002, Revision: streaming upload and incremental stamping), so
+    // nothing of ours inflates them and the files are accepted at once.
+    const skipped = [
+      makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: deflate(new Uint8Array(70_000_000)), afterKeyword: '\r' }]),
+      makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: makeNestedStartsStream() }]),
+    ];
+    for (const [index, pdf] of skipped.entries()) {
+      const started = performance.now();
+      const response = await upload(client, pdf);
+      expect([response.status, performance.now() - started < 2_000], `skipped ${String(index)}`).toEqual([201, true]);
     }
 
     // verify-10, V10-2: CMaps of 2 MiB each whose rewrite held strings and

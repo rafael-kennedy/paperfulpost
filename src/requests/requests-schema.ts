@@ -29,6 +29,11 @@ export const requestsTable = pgTable('requests', {
   webhookEndpointID: text('webhook_endpoint_id').references(() => webhookEndpointsTable.id),
   pageCount: integer('page_count').notNull(),
   stampedObjectKey: text('stamped_object_key'),
+  // whole: the stamped object is the whole stamped PDF. incremental: it is
+  // the tail appended to the file's original, which the files Worker
+  // serves first (plan 0002, Revision: streaming upload and incremental
+  // stamping).
+  stampedLayout: text('stamped_layout').notNull().default('whole'),
   dataKeyWrapped: text('data_key_wrapped').notNull(),
   keyVersion: integer('key_version').notNull().default(1),
   signerTokenHMAC: text('signer_token_hmac'),
@@ -80,6 +85,7 @@ export const requestsTable = pgTable('requests', {
   check('requests_disposition', sql`(${t.disposition} = 'destroy' and ${t.holdDays} is null)
     or (${t.disposition} = 'hold' and ${t.holdDays} between 30 and 2555)`),
   check('requests_scan_retention', sql`${t.scanRetentionDays} between 30 and 2555`),
+  check('requests_stamped_layout', sql`${t.stampedLayout} = 'whole' or (${t.stampedLayout} = 'incremental' and ${t.fileID} is not null)`),
   check('requests_page_count', sql`${t.pageCount} between 1 and 30`),
   // Deleted data leaves no personal data, no links and no index HMACs (R3-2).
   // stamped_object_key may outlive it until the object is removed (V3-4);
@@ -109,6 +115,7 @@ export const requestsClassified = classifyTable(requestsTable, {
   webhookEndpointID: { classification: 'internal' },
   pageCount: { classification: 'internal' },
   stampedObjectKey: { classification: 'internal' },
+  stampedLayout: { classification: 'internal' },
   dataKeyWrapped: { classification: 'restricted' },
   keyVersion: { classification: 'internal' },
   signerTokenHMAC: { classification: 'restricted' },

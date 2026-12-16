@@ -1,0 +1,302 @@
+// The end of the streaming survey: the cross-reference view a viewer
+// builds (the chain of sections from the last startxref, newest entry
+// first), checked against what the pass read. Every in-use entry must
+// point at the object it names, every object stream entry must name the
+// object at its index, and every current stream with an indirect /Length
+// must end where that length says. If any check fails, the file is one a
+// viewer might repair, and so read differently from us: the full rewrite.
+import { inflateBounded } from '@/pdf-worker/decode-stream-bounded';
+import {
+  createCompleteCursor, isArrayValue, isDictValue, isNameValue, PDF_TOO_COMPLEX, readPDFValue, readWord, type PDFDictValue, type PDFValue,
+} from '@/pdf-worker/read-pdf-object';
+import type { RewriteReason } from '@/pdf-worker/pdf-worker-contract';
+import type { SurveyObject, SurveyPass, SurveyStream, XrefRow, XrefTable } from '@/pdf-worker/survey-pdf-stream';
+
+const MAX_SECTIONS = 32;
+const STARTXREF_WINDOW = 1024;
+const MAX_OBJECT_STREAM_BYTES = 4 * 1024 * 1024;
+const MAX_OBJECT_STREAMS_BYTES = 16 * 1024 * 1024;
+const MAX_XREF_STREAM_BYTES = 16 * 1024 * 1024;
+
+export type XrefView = {
+  readonly size: number;
+  readonly startxref: number;
+  readonly lastKind: 'table' | 'stream';
+  // Newest first.
+  readonly trailers: readonly PDFDictValue[];
+  readonly nextObject: number;
+  readonly resolve: (num: number) => { readonly gen: number; readonly value: PDFValue; readonly stream: SurveyStream | null } | null;
+};
+
+export type ViewResult = { readonly view: XrefView } | { readonly reason: RewriteReason };
+
+const VIEW_REFUSED = Symbol('view-refused');
+type Refusal = { readonly [VIEW_REFUSED]: RewriteReason };
+
+function refuse(reason: RewriteReason): never {
+  const refusal: Refusal = { [VIEW_REFUSED]: reason };
+  // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by buildXrefView
+  throw refusal;
+}
+
+function isRefusal(error: unknown): error is Refusal {
+  return typeof error === 'object' && error !== null && VIEW_REFUSED in error;
+}
+
+function readNumber(dict: PDFDictValue, key: string, fallback: number): number {
+  const value = dict.entries.get(key);
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : fallback;
+}
+
+function readNumbers(value: PDFValue | undefined): number[] | null {
+  if (!isArrayValue(value) || !value.every((entry) => typeof entry === 'number' && Number.isInteger(entry) && entry >= 0)) return null;
+  return value.filter((entry) => typeof entry === 'number');
+}
+
+function decodeFlate(stream: SurveyStream, cap: number): Uint8Array {
+  if (stream.data === null) refuse('too_complex');
+  const filter = stream.dict.entries.get('Filter');
+  const filters = isArrayValue(filter) ? filter : [filter];
+  if (filter === undefined) return stream.data;
+  if (filters.length !== 1 || !isNameValue(filters[0], 'FlateDecode')) refuse('unsupported_filter');
+  try {
+    return inflateBounded(stream.data, cap);
+  } catch {
+    return refuse('broken_structure');
+  }
+}
+
+function paeth(left: number, up: number, upLeft: number): number {
+  const estimate = left + up - upLeft;
+  const toLeft = Math.abs(estimate - left);
+  const toUp = Math.abs(estimate - up);
+  const toUpLeft = Math.abs(estimate - upLeft);
+  if (toLeft <= toUp && toLeft <= toUpLeft) return left;
+  return toUp <= toUpLeft ? up : upLeft;
+}
+
+function unpredictByte(kind: number, raw: number, neighbors: { readonly left: number; readonly up: number; readonly upLeft: number }): number {
+  if (kind === 1) return raw + neighbors.left;
+  if (kind === 2) return raw + neighbors.up;
+  if (kind === 3) return raw + ((neighbors.left + neighbors.up) >> 1);
+  if (kind === 4) return raw + paeth(neighbors.left, neighbors.up, neighbors.upLeft);
+  return raw;
+}
+
+// PNG predictors (one byte a pixel), as cross-reference streams use them.
+function unpredict(bytes: Uint8Array, parameters: PDFValue | undefined): Uint8Array {
+  const predictor = isDictValue(parameters) ? readNumber(parameters, 'Predictor', 1) : 1;
+  if (predictor < 10) {
+    if (predictor !== 1) refuse('unsupported_filter');
+    return bytes;
+  }
+  const columns = isDictValue(parameters) ? readNumber(parameters, 'Columns', 1) : 1;
+  const rows = Math.floor(bytes.length / (columns + 1));
+  const out = new Uint8Array(rows * columns);
+  for (let row = 0; row < rows; row += 1) {
+    const kind = bytes[row * (columns + 1)] ?? 0;
+    for (let column = 0; column < columns; column += 1) {
+      const neighbors = {
+        left: column > 0 ? (out[row * columns + column - 1] ?? 0) : 0,
+        up: row > 0 ? (out[(row - 1) * columns + column] ?? 0) : 0,
+        upLeft: row > 0 && column > 0 ? (out[(row - 1) * columns + column - 1] ?? 0) : 0,
+      };
+      out[row * columns + column] = unpredictByte(kind, bytes[row * (columns + 1) + 1 + column] ?? 0, neighbors) & 0xff;
+    }
+  }
+  return out;
+}
+
+function readField(bytes: Uint8Array, at: number, width: number): number {
+  let value = 0;
+  for (let index = 0; index < width; index += 1) value = value * 256 + (bytes[at + index] ?? 0);
+  return value;
+}
+
+function toRow(fields: readonly [number, number, number]): XrefRow {
+  const [type, second, third] = fields;
+  if (type === 1) return { type: 1, offset: second, gen: third };
+  if (type === 2) return { type: 2, container: second, index: third };
+  return { type: 0 };
+}
+
+function readXrefStream(object: SurveyObject): XrefTable {
+  const stream = object.stream;
+  if (stream === null || !isNameValue(stream.dict.entries.get('Type'), 'XRef')) return refuse('broken_structure');
+  const { dict } = stream;
+  const widths = readNumbers(dict.entries.get('W'));
+  if (widths?.length !== 3 || widths.some((width) => width > 8)) return refuse('broken_structure');
+  const [typeWidth = 0, secondWidth = 0, thirdWidth = 0] = widths;
+  const bytes = unpredict(decodeFlate(stream, MAX_XREF_STREAM_BYTES), dict.entries.get('DecodeParms'));
+  const index = readNumbers(dict.entries.get('Index')) ?? [0, readNumber(dict, 'Size', 0)];
+  const rowBytes = typeWidth + secondWidth + thirdWidth;
+  const rows = new Map<number, XrefRow>();
+  let row = 0;
+  for (let pair = 0; pair + 1 < index.length; pair += 2) {
+    const first = index[pair] ?? 0;
+    for (let count = 0; count < (index[pair + 1] ?? 0); count += 1, row += 1) {
+      const at = row * rowBytes;
+      if (at + rowBytes > bytes.length) refuse('broken_structure');
+      const type = typeWidth === 0 ? 1 : readField(bytes, at, typeWidth);
+      const fields: [number, number, number] = [type, readField(bytes, at + typeWidth, secondWidth), readField(bytes, at + typeWidth + secondWidth, thirdWidth)];
+      if (!rows.has(first + count)) rows.set(first + count, toRow(fields));
+    }
+  }
+  return { rows, trailer: dict };
+}
+
+type Section = XrefTable & { readonly kind: 'table' | 'stream' };
+
+function readSection(pass: SurveyPass, offset: number): Section {
+  const table = pass.tables.get(offset);
+  if (table !== undefined) return { ...table, kind: 'table' };
+  const object = pass.objects.get(offset);
+  if (object === undefined) return refuse('broken_structure');
+  return { ...readXrefStream(object), kind: 'stream' };
+}
+
+function readChain(pass: SurveyPass): Section[] {
+  const start = pass.startxref;
+  if (start === null || pass.size - start.keywordOffset > STARTXREF_WINDOW) return refuse('broken_structure');
+  const sections: Section[] = [];
+  const seen = new Set<number>();
+  for (let offset: number | null = start.value; offset !== null;) {
+    if (seen.has(offset) || seen.size >= MAX_SECTIONS) refuse('broken_structure');
+    seen.add(offset);
+    const section = readSection(pass, offset);
+    if (section.trailer.entries.has('XRefStm')) refuse('hybrid_xref');
+    sections.push(section);
+    const previous = section.trailer.entries.get('Prev');
+    offset = typeof previous === 'number' ? previous : null;
+  }
+  return sections;
+}
+
+function mergeRows(sections: readonly Section[]): Map<number, XrefRow> {
+  const rows = new Map<number, XrefRow>();
+  for (const section of sections) {
+    for (const [num, row] of section.rows) if (!rows.has(num)) rows.set(num, row);
+  }
+  return rows;
+}
+
+type ObjectStream = { readonly bytes: Uint8Array; readonly pairs: readonly (readonly [number, number])[] };
+
+function readObjectStream(stream: SurveyStream, at: { readonly onName: (name: string) => void; readonly budget: { remaining: number } }): ObjectStream {
+  const bytes = decodeFlate(stream, MAX_OBJECT_STREAM_BYTES);
+  const count = readNumber(stream.dict, 'N', -1);
+  const first = readNumber(stream.dict, 'First', -1);
+  if (count < 0 || first < 0 || count > 100_000) refuse('broken_structure');
+  const cursor = createCompleteCursor(bytes, at.onName, at.budget);
+  const pairs: [number, number][] = [];
+  try {
+    for (let index = 0; index < count; index += 1) pairs.push([Number(readWord(cursor)), first + Number(readWord(cursor))]);
+    // Every object in it is read once, so its names are checked.
+    for (const [, position] of pairs) readPDFValue({ ...cursor, position, depth: 0 });
+  } catch (error) {
+    refuse(error === PDF_TOO_COMPLEX ? 'too_complex' : 'broken_structure');
+  }
+  if (pairs.some(([num, at]) => !Number.isInteger(num) || !Number.isInteger(at) || at >= bytes.length)) refuse('broken_structure');
+  return { bytes, pairs };
+}
+
+// Every object stream in the file, current or not, so no revision hides
+// active content from the name check.
+function readObjectStreams(pass: SurveyPass, onName: (name: string) => void): Map<number, ObjectStream> {
+  const streams = new Map<number, ObjectStream>();
+  let total = 0;
+  for (const [offset, object] of pass.objects) {
+    if (object.stream === null || !isNameValue(object.stream.dict.entries.get('Type'), 'ObjStm')) continue;
+    const read = readObjectStream(object.stream, { onName, budget: pass.budget });
+    total += read.bytes.length;
+    if (total > MAX_OBJECT_STREAMS_BYTES) refuse('too_complex');
+    streams.set(offset, read);
+  }
+  return streams;
+}
+
+function checkLength(object: SurveyObject, resolveValue: (num: number) => PDFValue | undefined): void {
+  const lengthRef = object.stream?.lengthRef ?? null;
+  if (object.stream === null || lengthRef === null) return;
+  const length = resolveValue(lengthRef.num);
+  if (length !== object.stream.length && length !== object.stream.lengthWithEOL) refuse('broken_structure');
+}
+
+function createResolver(pass: SurveyPass, rows: ReadonlyMap<number, XrefRow>, streams: ReadonlyMap<number, ObjectStream>): XrefView['resolve'] {
+  const resolve: XrefView['resolve'] = (num) => {
+    const row = rows.get(num);
+    if (row === undefined || row.type === 0) return null;
+    if (row.type === 1) {
+      const object = pass.objects.get(row.offset);
+      return object === undefined ? null : { gen: object.gen, value: object.value, stream: object.stream };
+    }
+    const container = rows.get(row.container);
+    const objectStream = container?.type === 1 ? streams.get(container.offset) : undefined;
+    const pair = objectStream?.pairs[row.index];
+    if (objectStream === undefined || pair === undefined) return null;
+    return { gen: 0, value: readPDFValue({ ...createCompleteCursor(objectStream.bytes), position: pair[1] }), stream: null };
+  };
+  return resolve;
+}
+
+function checkRow(pass: SurveyPass, num: number, row: XrefRow): void {
+  if (row.type === 1) {
+    const object = pass.objects.get(row.offset);
+    if (object?.num !== num || object.gen !== row.gen) refuse('broken_structure');
+    return;
+  }
+  if (row.type !== 2) return;
+  if (row.container === num) refuse('broken_structure');
+}
+
+function checkContainers(rows: ReadonlyMap<number, XrefRow>, streams: ReadonlyMap<number, ObjectStream>): void {
+  for (const [num, row] of rows) {
+    if (row.type !== 2) continue;
+    const container = rows.get(row.container);
+    const pair = container?.type === 1 ? streams.get(container.offset)?.pairs[row.index] : undefined;
+    if (pair?.[0] !== num) refuse('broken_structure');
+  }
+}
+
+// An object that no cross-reference section names, under a number the
+// view resolves elsewhere: a viewer that repairs the file, or pdf-lib,
+// may read it instead of ours (verify-08, V8-2). The xref streams
+// themselves are found by startxref, not by a row.
+function checkShadows(pass: SurveyPass, sections: readonly Section[], rows: ReadonlyMap<number, XrefRow>): void {
+  const named = new Set<number>();
+  for (const section of sections) for (const row of section.rows.values()) if (row.type === 1) named.add(row.offset);
+  for (const [offset, object] of pass.objects) {
+    if (named.has(offset) || !rows.has(object.num) || isNameValue(object.stream?.dict.entries.get('Type'), 'XRef')) continue;
+    refuse('broken_structure');
+  }
+}
+
+function checkView(pass: SurveyPass, rows: ReadonlyMap<number, XrefRow>, streams: ReadonlyMap<number, ObjectStream>, resolve: XrefView['resolve']): void {
+  for (const [num, row] of rows) {
+    if (num === 0 && row.type !== 1) continue;
+    checkRow(pass, num, row);
+  }
+  checkContainers(rows, streams);
+  for (const row of rows.values()) {
+    const object = row.type === 1 ? pass.objects.get(row.offset) : undefined;
+    if (object !== undefined) checkLength(object, (num) => resolve(num)?.value);
+  }
+}
+
+export function buildXrefView(pass: SurveyPass, onName: (name: string) => void): ViewResult {
+  try {
+    const streams = readObjectStreams(pass, onName);
+    const sections = readChain(pass);
+    const rows = mergeRows(sections);
+    const resolve = createResolver(pass, rows, streams);
+    checkView(pass, rows, streams, resolve);
+    checkShadows(pass, sections, rows);
+    const trailers = sections.map((section) => section.trailer);
+    const highest = Math.max(0, ...rows.keys(), ...trailers.map((trailer) => readNumber(trailer, 'Size', 0) - 1));
+    const lastKind = sections[0]?.kind ?? 'table';
+    return { view: { size: pass.size, startxref: pass.startxref?.value ?? 0, lastKind, trailers, nextObject: highest + 1, resolve } };
+  } catch (error) {
+    if (isRefusal(error)) return { reason: error[VIEW_REFUSED] };
+    return { reason: 'broken_structure' };
+  }
+}

@@ -32,7 +32,7 @@ export type StampSource = {
   readonly instructions: StampInstructions;
 };
 
-type Stamping = {
+export type Stamping = {
   readonly document: PDFDocument;
   readonly fonts: StampFonts;
   readonly logo: PDFImage | null;
@@ -40,21 +40,21 @@ type Stamping = {
   readonly total: number;
 };
 
-function decodeBase64(text: string): Uint8Array {
+export function decodeBase64(text: string): Uint8Array {
   return Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
 }
 
-function formatMatrix(matrix: Matrix): string {
+export function formatMatrix(matrix: Matrix): string {
   return matrix.map(formatNumber).join(' ');
 }
 
-function addRawContent(document: PDFDocument, page: PDFPage, text: string): void {
+export function addRawContent(document: PDFDocument, page: PDFPage, text: string): void {
   page.node.addContentStream(document.context.register(document.context.flateStream(text)));
 }
 
 // pdfjs's text boxes come from font widths, which can fall a little short
 // of the drawn glyphs; the white-out covers a point more on each side.
-const TAG_PAD = 1;
+export const TAG_PAD = 1;
 
 // The stamp: a white ground, the logo, the hint and the QR code.
 function stampPage(stamping: Stamping, page: PDFPage, at: { readonly corner: StampCorner; readonly number: number }): void {
@@ -70,18 +70,18 @@ function stampPage(stamping: Stamping, page: PDFPage, at: { readonly corner: Sta
   addRawContent(stamping.document, page, drawQRCode(formatQRText(stamping.instructions.mode, code), placement.qr));
 }
 
-function finishPage(stamping: Stamping, page: PDFPage, stamp: { readonly corner: StampCorner; readonly number: number } | null): void {
+export function finishPage(stamping: Stamping, page: PDFPage, stamp: { readonly corner: StampCorner; readonly number: number } | null): void {
   if (stamping.instructions.mode === 'test') drawWatermark(page, stamping.fonts.bold);
   if (stamp !== null && stamping.instructions.branding === 'standard') stampPage(stamping, page, stamp);
 }
 
-function readTagBoxes(fields: readonly ResolvedField[], page: number): Box[] {
+export function readTagBoxes(fields: readonly ResolvedField[], page: number): Box[] {
   return fields.filter((field) => field.source === 'tag' && field.page === page).flatMap((field) => field.tagBoxes);
 }
 
 // Where the stamp can go on each of the caller's pages: corners free of
 // both drawing and text, or null when all four are taken.
-async function chooseCorners(source: StampSource) {
+export async function chooseCorners(source: StampSource) {
   const drawn = await findDrawnCorners(source.checked.analysisCopy, (frame) => listStampRegions(frame));
   return drawn.map(({ frame, taken }, index) => {
     const textBoxes = source.layout.pages[index]?.textBoxes ?? [];
@@ -91,8 +91,12 @@ async function chooseCorners(source: StampSource) {
   });
 }
 
-async function startStamping(source: StampSource, total: number): Promise<Stamping> {
+// firstObject, for the incremental tail, is the first object number the
+// new objects may take: the original's next free number.
+export async function startStamping(source: StampSource, at: { readonly total: number; readonly firstObject: number }): Promise<Stamping> {
   const document = await PDFDocument.create({ updateMetadata: false });
+  document.context.largestObjectNumber = Math.max(document.context.largestObjectNumber, at.firstObject - 1);
+  const { total } = at;
   const fonts = {
     regular: await document.embedFont(StandardFonts.Helvetica),
     bold: await document.embedFont(StandardFonts.HelveticaBold),
@@ -104,7 +108,7 @@ async function startStamping(source: StampSource, total: number): Promise<Stampi
 }
 
 // One page code per page the signer returns, or none and a reference.
-function checkInstructions(instructions: StampInstructions, total: number): void {
+export function checkInstructions(instructions: StampInstructions, total: number): void {
   const fits = instructions.branding === 'standard'
     ? instructions.codes.length === total && instructions.reference === null
     : instructions.codes.length === 0 && instructions.reference !== null;
@@ -117,7 +121,7 @@ export async function stampPDF(source: StampSource): Promise<Uint8Array> {
   const total = original.getPageCount() + (appended ? 1 : 0);
   checkInstructions(source.instructions, total);
   const corners = await chooseCorners(source);
-  const stamping = await startStamping(source, total);
+  const stamping = await startStamping(source, { total, firstObject: 0 });
   const { document } = stamping;
   const branded = source.instructions.branding === 'standard';
   const blackLogo = branded ? await document.embedPng(decodeBase64(LOGO_BLACK_PNG_BASE64)) : null;

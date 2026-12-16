@@ -430,6 +430,7 @@
                   "pdf_encrypted",
                   "pdf_too_many_pages",
                   "pdf_unprocessable",
+                  "pdf_rewrite_too_large",
                   "signature_field_not_found",
                   "url_refused",
                   "url_fetch_failed",
@@ -1513,7 +1514,7 @@
           "Signature requests"
         ],
         "summary": "Create a signature request",
-        "description": "Send file as a file_ ID, an https URL, or (multipart) the PDF itself: at most 10 MB and 30 pages. Charged at create from the page count.",
+        "description": "Send file as a file_ ID, an https URL, or (multipart) the PDF itself: at most 100 MB (15 MB for a file with scripts, attachments, a signature or a damaged structure) and 30 pages. Charged at create from the page count.",
         "requestBody": {
           "content": {
             "application/json": {

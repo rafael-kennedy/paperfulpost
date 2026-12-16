@@ -57,7 +57,7 @@ function inflateInto(input: Uint8Array, maxBytes: number, output: Uint8Array | n
 // that size. Keeping pako's chunks and then joining them held the output
 // twice at once (verify-09, Follow-up: a 60 MB object stream peaked 123
 // MB above baseline); a second inflate costs time, not memory.
-function inflateBounded(input: Uint8Array, maxBytes: number): Uint8Array {
+export function inflateBounded(input: Uint8Array, maxBytes: number): Uint8Array {
   const output = new Uint8Array(inflateInto(input, maxBytes, null));
   inflateInto(input, maxBytes, output);
   return output;

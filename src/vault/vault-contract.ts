@@ -17,7 +17,9 @@ export type SealingContext = SealingSubject & { readonly dataKeyWrapped: string;
 // Which stored object a sealed document is (verification V2-7): its kind
 // and the ID of its row or object key, so two documents sealed under one
 // request key cannot be swapped in storage and still open.
-export const DOCUMENT_KINDS = ['original', 'stamped', 'result_scan', 'letter'] as const;
+// skeleton: the pdf Worker's skeleton bundle of an uploaded file (plan
+// 0002, Revision: streaming upload and incremental stamping).
+export const DOCUMENT_KINDS = ['original', 'stamped', 'result_scan', 'letter', 'skeleton'] as const;
 export type DocumentRef = { readonly kind: (typeof DOCUMENT_KINDS)[number]; readonly objectID: string };
 export type DocumentSealingContext = SealingContext & { readonly document: DocumentRef };
 export type AccountIndexKey = { readonly accountID: string; readonly indexKeyWrapped: string; readonly keyVersion: number };

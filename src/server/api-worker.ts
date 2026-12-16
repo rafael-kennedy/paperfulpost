@@ -35,7 +35,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     assets: async (request) => assets.fetch(request),
     vault: createVaultClient(async (request) => vault.fetch(request)),
     pdf: createPDFWorkerClient(async (request) => pdf.fetch(request)),
-    blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list'))),
+    blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list', 'createMultipartUpload'))),
     clock: systemClock,
     rateLimiter: readRateLimitBindings(env, ['RL_API_CONNECTION', 'RL_API_KEY', 'RL_API_POLLING', 'RL_SIGNER_CONNECTION']),
     fetcher: async (request) => fetch(request),

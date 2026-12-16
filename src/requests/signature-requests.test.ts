@@ -56,7 +56,8 @@ describe('delete_data', () => {
     const response = await client.post(`/v1/signature_requests/${id}/delete_data`);
     expect([response.status, errorCode(response)]).toEqual([409, 'request_open']);
     expect(await app.sql('select r.*, (select count(*) from metadata_index) as indexed, (select count(*) from files where deleted_at is null) as files from requests r')).toEqual(before);
-    expect(app.blobs.objects.size).toBe(2);
+    // The original, its skeleton and the stamped tail.
+    expect(app.blobs.objects.size).toBe(3);
   });
 
   it('removes documents, signer fields, field labels and anchors, metadata and index rows, keeps custody and writes the audit row', async () => {
@@ -77,7 +78,7 @@ describe('delete_data', () => {
       from requests where id = $1`, [id])).toEqual([{
       signer_name_sealed: null, signer_address_sealed: null, metadata_sealed: null, name_hmac: null, address_hmac: null, stamped_object_key: null,
     }]);
-    expect(await app.sql('select object_key from files where deleted_at is null or object_key is not null')).toEqual([]);
+    expect(await app.sql('select object_key from files where deleted_at is null or object_key is not null or skeleton_object_key is not null')).toEqual([]);
     expect(await app.sql('select * from metadata_index where request_id = $1', [id])).toEqual([]);
     // The created and canceled events stay; their copies of the request go.
     expect(await app.sql('select type, snapshot_sealed from events order by created_at')).toEqual([
@@ -106,16 +107,18 @@ describe('delete_data when an object remove fails', () => {
     const failed = await client.post(`/v1/signature_requests/${id}/delete_data`);
     expect([failed.status, errorCode(failed)]).toEqual([500, 'internal_error']);
     // The object is still stored, but its key is gone, so it cannot be
-    // opened; the stamped PDF, removed after it, is still there too.
-    expect(app.blobs.objects.size).toBe(2);
-    expect(await app.sql<{ pending: boolean; key: string | null }>('select object_key is not null as pending, data_key_wrapped as key from files'))
-      .toEqual([{ pending: true, key: null }]);
+    // opened; the skeleton and the stamped tail, removed after it, are
+    // still there too.
+    expect(app.blobs.objects.size).toBe(3);
+    expect(await app.sql<{ pending: boolean; skeleton: boolean; key: string | null }>(
+      'select object_key is not null as pending, skeleton_object_key is not null as skeleton, data_key_wrapped as key from files',
+    )).toEqual([{ pending: true, skeleton: true, key: null }]);
 
     const retried = await client.post(`/v1/signature_requests/${id}/delete_data`);
     expect([retried.status, retried.body['data_deleted']]).toEqual([200, true]);
     expect(app.blobs.objects.size).toBe(0);
-    expect(await app.sql('select object_key from files where object_key is not null')).toEqual([]);
-    expect(remove).toHaveBeenCalledTimes(3);
+    expect(await app.sql('select object_key from files where object_key is not null or skeleton_object_key is not null')).toEqual([]);
+    expect(remove).toHaveBeenCalledTimes(4);
     remove.mockRestore();
   });
 });

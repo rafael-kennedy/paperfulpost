@@ -70,11 +70,13 @@ describe('fetch guard', () => {
     const chunk = new Uint8Array(64 * 1024);
     let pulled = 0;
     let cancelled = false;
-    // No Content-Length, and a body that never ends.
+    // No Content-Length, and a body that never ends. It starts as a PDF,
+    // so the pdf Worker's survey reads on as the bytes stream through.
+    const header = new TextEncoder().encode('%PDF-1.7\n');
     app.fetcher.handlers.set(START, () => new Response(new ReadableStream<Uint8Array>({
       pull: (controller) => {
         pulled += 1;
-        controller.enqueue(chunk);
+        controller.enqueue(pulled === 1 ? header : chunk);
       },
       cancel: () => {
         cancelled = true;

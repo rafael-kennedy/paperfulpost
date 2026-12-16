@@ -9,10 +9,14 @@
 import { Hono, type Context } from 'hono';
 import { AppError, createAppError, createParamError } from '@/errors/app-error';
 import { inspectPDF } from '@/pdf-worker/inspect-pdf';
-import { PDF_FIELDS_HEADER, PDF_PARAM, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readRequestedFieldsHeader, readStampHeader } from '@/pdf-worker/pdf-worker-contract';
+import {
+  decodeSkeletonBundle, PDF_FIELDS_HEADER, PDF_PARAM, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readRequestedFieldsHeader, readStampHeader, SURVEY_ANSWER_TYPE, TAIL_TYPE,
+} from '@/pdf-worker/pdf-worker-contract';
 import { readPDFLayout } from '@/pdf-worker/read-pdf-layout';
 import { resolveSignatureFields } from '@/pdf-worker/resolve-signature-fields';
+import { stampIncremental } from '@/pdf-worker/stamp-incremental';
 import { stampPDF } from '@/pdf-worker/stamp-pdf';
+import { surveyPDF } from '@/pdf-worker/survey-pdf';
 import { respondToError } from '@/server/http-security';
 
 async function readPDFBody(c: Context): Promise<Uint8Array> {
@@ -25,6 +29,20 @@ async function readPDFBody(c: Context): Promise<Uint8Array> {
 function respondToPDFError(error: unknown, c: Context): Response {
   if (error instanceof AppError && error.status < 500) return c.json({ error: error.code, param: error.param ?? PDF_PARAM }, 400);
   return respondToError(error, c);
+}
+
+// A drawing failure that is not a refusal is the file's, for us.
+async function drawOrRefuse(draw: () => Promise<Uint8Array>): Promise<Uint8Array> {
+  try {
+    return await draw();
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  }
+}
+
+function respondBinary(bytes: Uint8Array, type: string): Response {
+  return new Response(new Uint8Array(bytes), { status: 200, headers: { 'content-type': type } });
 }
 
 async function readCheckedLayout(bytes: Uint8Array) {
@@ -52,14 +70,30 @@ export function createPDFApp() {
     const instructions = readStampHeader(c.req.header(PDF_STAMP_HEADER));
     const { checked, layout } = await readCheckedLayout(await readPDFBody(c));
     const fields = resolveSignatureFields(layout, instructions.requested);
-    let stamped: Uint8Array;
-    try {
-      stamped = await stampPDF({ checked, layout, fields, instructions });
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
-    }
-    return new Response(new Uint8Array(stamped), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    return respondBinary(await drawOrRefuse(async () => stampPDF({ checked, layout, fields, instructions })), 'application/pdf');
+  });
+
+  // Plan 0002, Revision: streaming upload and incremental stamping. The
+  // survey reads the upload as it streams; the skeleton routes read the
+  // bundle the survey made, never the caller's original.
+  app.post(PDF_WORKER_PATHS.survey, async (c) => {
+    if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
+    return respondBinary(await surveyPDF(c.req.raw.body), SURVEY_ANSWER_TYPE);
+  });
+
+  app.post(PDF_WORKER_PATHS.skeletonFields, async (c) => {
+    const requested = readRequestedFieldsHeader(c.req.header(PDF_FIELDS_HEADER));
+    const { skeleton } = decodeSkeletonBundle(await readPDFBody(c));
+    const { checked, layout } = await readCheckedLayout(skeleton);
+    return c.json({ inspected: checked.inspected, fields: resolveSignatureFields(layout, requested) });
+  });
+
+  app.post(PDF_WORKER_PATHS.skeletonStamp, async (c) => {
+    const instructions = readStampHeader(c.req.header(PDF_STAMP_HEADER));
+    const { pageMap, skeleton } = decodeSkeletonBundle(await readPDFBody(c));
+    const { checked, layout } = await readCheckedLayout(skeleton);
+    const fields = resolveSignatureFields(layout, instructions.requested);
+    return respondBinary(await drawOrRefuse(async () => stampIncremental({ checked, layout, fields, instructions, pageMap })), TAIL_TYPE);
   });
 
   return app;

@@ -24,13 +24,29 @@ export function decodeStream(stream: PDFRawStream): Uint8Array {
   return filter === PDFName.of('FlateDecode') ? inflate(contents) : contents;
 }
 
+// An incrementally stamped page (plan 0002, Revision: streaming upload
+// and incremental stamping) draws its stamp as one form XObject named
+// PfpStamp and a number: its content, and its QR drawing on its own.
+function readStampForms(document: PDFDocument, page: PDFPage): string[] {
+  const resources = page.node.Resources();
+  const xobjects = resources === undefined ? undefined : document.context.lookup(resources.get(PDFName.of('XObject')));
+  if (!(xobjects instanceof PDFDict)) return [];
+  return xobjects.entries().flatMap(([name, value]) => {
+    const stream = document.context.lookup(value);
+    if (!name.asString().startsWith('/PfpStamp') || !(stream instanceof PDFRawStream)) return [];
+    const content = new TextDecoder('latin1').decode(decodeStream(stream));
+    const qr = content.indexOf('q 0 g\n');
+    return qr === -1 ? [content] : [content, content.slice(qr, content.indexOf('\nf\nQ\n', qr) + 5)];
+  });
+}
+
 export function readPageContents(document: PDFDocument, page: PDFPage): string[] {
   const contents = document.context.lookup(page.node.get(PDFName.of('Contents')));
   const refs: PDFObject[] = contents instanceof PDFArray ? contents.asArray() : [page.node.get(PDFName.of('Contents')) ?? PDFName.of('None')];
-  return refs.flatMap((ref) => {
+  return [...refs.flatMap((ref) => {
     const stream = document.context.lookup(ref);
     return stream instanceof PDFRawStream ? [new TextDecoder('latin1').decode(decodeStream(stream))] : [];
-  });
+  }), ...readStampForms(document, page)];
 }
 
 // The form XObjects a page's resources name.

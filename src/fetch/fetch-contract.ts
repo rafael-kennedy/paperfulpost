@@ -137,27 +137,86 @@ function readRedirect(response: Response, current: URL, options: FetchGuardOptio
   return checkCallerURL(new URL(location, current).toString(), options);
 }
 
+// The final response after the guarded redirects.
+async function fetchFinal(raw: string, options: SafeFetchOptions, signal: AbortSignal): Promise<Response> {
+  let url = checkCallerURL(raw, options);
+  for (let hop = 0; ; hop += 1) {
+    const response = await fetchOneHop(options, url, signal);
+    const next = options.redirects === 'refuse' ? null : readRedirect(response, url, options);
+    if (next === null) return response;
+    await response.body?.cancel();
+    if (hop >= FETCH_MAX_REDIRECTS) throw createAppError('ERR_URL_FETCH_FAILED');
+    url = next;
+  }
+}
+
 export async function safeFetch(raw: string, options: SafeFetchOptions): Promise<GuardedResponse> {
   const controller = new AbortController();
   const timer = setTimeout(() => {
     controller.abort();
   }, options.timeoutMs ?? FETCH_TIMEOUT_MS);
   try {
-    let url = checkCallerURL(raw, options);
-    for (let hop = 0; ; hop += 1) {
-      const response = await fetchOneHop(options, url, controller.signal);
-      const next = options.redirects === 'refuse' ? null : readRedirect(response, url, options);
-      if (next === null) {
-        const read = await readCapped(response, options.maxBytes).catch((error: unknown) => {
-          throw createAppError('ERR_URL_FETCH_FAILED', error);
-        });
-        return { status: response.status, headers: response.headers, ...read };
-      }
-      await response.body?.cancel();
-      if (hop >= FETCH_MAX_REDIRECTS) throw createAppError('ERR_URL_FETCH_FAILED');
-      url = next;
-    }
+    const response = await fetchFinal(raw, options, controller.signal);
+    const read = await readCapped(response, options.maxBytes).catch((error: unknown) => {
+      throw createAppError('ERR_URL_FETCH_FAILED', error);
+    });
+    return { status: response.status, headers: response.headers, ...read };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+export type GuardedStream = {
+  readonly status: number;
+  // The body, under the same deadline, which runs until the body ends. A
+  // read that fails, the deadline included, errors with
+  // ERR_URL_FETCH_FAILED. The caller counts bytes against its own cap.
+  readonly body: ReadableStream<Uint8Array>;
+  // The declared length is over maxBytes; the body was cancelled.
+  readonly truncated: boolean;
+};
+
+// As safeFetch, for a body too large to hold (plan 0002, Revision:
+// streaming upload and incremental stamping): the caller reads the body
+// as a stream.
+export async function safeFetchStream(raw: string, options: SafeFetchOptions): Promise<GuardedStream> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, options.timeoutMs ?? FETCH_TIMEOUT_MS);
+  const stop = () => {
+    clearTimeout(timer);
+  };
+  try {
+    const response = await fetchFinal(raw, options, controller.signal);
+    const declared = Number(response.headers.get('content-length') ?? 'NaN');
+    if (response.body === null || (Number.isFinite(declared) && declared > options.maxBytes)) {
+      await response.body?.cancel();
+      stop();
+      return { status: response.status, body: new Response(new Uint8Array(0)).body ?? new ReadableStream(), truncated: response.body !== null };
+    }
+    const reader = response.body.getReader();
+    const body = new ReadableStream<Uint8Array>({
+      pull: async (stream) => {
+        const next = await reader.read().catch((error: unknown) => {
+          stop();
+          throw createAppError('ERR_URL_FETCH_FAILED', error);
+        });
+        if (next.done) {
+          stop();
+          stream.close();
+        } else {
+          stream.enqueue(next.value);
+        }
+      },
+      cancel: async () => {
+        stop();
+        await reader.cancel();
+      },
+    });
+    return { status: response.status, body, truncated: false };
+  } catch (error) {
+    stop();
+    throw error;
   }
 }

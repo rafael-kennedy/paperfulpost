@@ -107,8 +107,11 @@ describe('Idempotency-Key', () => {
       release = resolve;
     });
     let held = false;
+    let dataKeys = 0;
+    // The first data key is the uploaded file's, made as the upload
+    // streams in, before the key is claimed; the second is the request's.
     app.setVaultInterceptor(async (pathname) => {
-      if (held || pathname !== '/data-keys') return;
+      if (held || pathname !== '/data-keys' || (dataKeys += 1) < 2) return;
       held = true;
       reached();
       await released;
@@ -125,8 +128,9 @@ describe('Idempotency-Key', () => {
     expect([late.status, errorCode(late)]).toEqual([409, 'idempotency_key_in_use']);
     expect(await app.sql('select id from requests')).toEqual([{ id: retried.body['id'] }]);
     expect(await app.sql('select distinct request_id from request_charges')).toEqual([{ request_id: retried.body['id'] }]);
-    // The retry's original and its stamped PDF; the late attempt's are removed.
-    expect(app.blobs.objects.size).toBe(2);
+    // The retry's original, its skeleton and its stamped tail; the late
+    // attempt's are removed.
+    expect(app.blobs.objects.size).toBe(3);
     const replay = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'slow' });
     expect([replay.status, replay.body['id']]).toEqual([201, retried.body['id']]);
   });

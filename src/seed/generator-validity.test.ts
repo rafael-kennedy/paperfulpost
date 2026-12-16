@@ -28,7 +28,7 @@ import { generateRequestLog } from '@/request-logs/generate-request-log';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
 import { generatePageCode } from '@/requests/generate-page-code';
-import { generateRequest, generateRequestWithDeletedData } from '@/requests/generate-request';
+import { generateRequest, generateRequestIncremental, generateRequestWithDeletedData } from '@/requests/generate-request';
 import { generateSignatureField, generateSignatureFieldWithDeletedData } from '@/requests/generate-signature-field';
 import { webhookDeliveriesTable, webhookEndpointsTable } from '@/webhooks/webhooks-schema';
 import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
@@ -45,6 +45,8 @@ type Parents = {
   readonly endpointID: string; readonly eventID: string; readonly outboxID: string;
   // An event with no outbox row yet (event_id is unique in the outbox).
   readonly spareEventID: string;
+  // A document file no request uses, for an incremental request.
+  readonly fileID: string;
 };
 // singleton: the table holds one row, already seeded, which is removed
 // inside the rolled-back transaction first.
@@ -58,6 +60,7 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateRevokedAPIKey', table: apiKeysTable, build: (p, rng) => generateRevokedAPIKey({ accountID: p.accountID }, rng) },
   { name: 'generateEmbedOrigin', table: embedOriginsTable, build: (p, rng) => generateEmbedOrigin({ accountID: p.accountID }, rng) },
   { name: 'generateRequest', table: requestsTable, build: (p, rng) => generateRequest({ accountID: p.accountID }, rng) },
+  { name: 'generateRequestIncremental', table: requestsTable, build: (p, rng) => generateRequestIncremental({ accountID: p.accountID, fileID: p.fileID }, rng) },
   { name: 'generateRequestWithDeletedData', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID }, rng) },
   { name: 'generateSignatureField', table: signatureFieldsTable, build: (p, rng) => generateSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
   { name: 'generateSignatureFieldWithDeletedData', table: signatureFieldsTable, build: (p, rng) => generateSignatureFieldWithDeletedData({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
@@ -93,9 +96,11 @@ async function arrangeParents(): Promise<Parents> {
   await insertGeneratedRow(context.sql, eventOutboxTable, outbox);
   const spare = generateEvent({ accountID: account.accountID, requestID: request.requestID }, context.rng);
   await insertGeneratedRow(context.sql, eventsTable, spare);
+  const file = generateFile({ accountID: account.accountID, purpose: 'document' }, context.rng);
+  await insertGeneratedRow(context.sql, filesTable, file);
   return {
     accountID: account.accountID, apiKeyID: account.testKey.id, apiKeyHMAC: account.testKey.hmac, requestID: request.requestID,
-    endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id,
+    endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id, fileID: file.id,
   };
 }
 

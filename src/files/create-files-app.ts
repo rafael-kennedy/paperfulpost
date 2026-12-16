@@ -22,7 +22,7 @@ import { computeHMAC } from '@/crypto/crypto-contract';
 import { queryRows, runInTransaction, type AppDatabase } from '@/database/database-contract';
 import { createAppError, toAppError } from '@/errors/app-error';
 import { PUBLIC_ERROR_CODES } from '@/errors/errors-shared';
-import { openStampedPDF, readDownloadPath } from '@/files/files-contract';
+import { openOriginalPDF, openStampedPDF, readDownloadPath } from '@/files/files-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES, type RateLimiter } from '@/rate-limits/rate-limits-contract';
 import { securityHeaders } from '@/server/http-security';
 import { logDebugCause, logEvent } from '@/server/log-event';
@@ -46,6 +46,8 @@ const PDF_PATH = /^([A-Za-z0-9_-]{43})\.pdf$/u;
 
 const fileRowSchema = z.object({
   request_id: z.string(), account_id: z.string(), mode: z.enum(MODES), stamped_object_key: z.string(), data_key_wrapped: z.string(), key_version: z.number().int(),
+  stamped_layout: z.enum(['whole', 'incremental']), file_id: z.string().nullable(), file_object_key: z.string().nullable(),
+  file_data_key_wrapped: z.string().nullable(), file_key_version: z.number().int().nullable(),
 });
 type FileRow = z.infer<typeof fileRowSchema>;
 
@@ -59,10 +61,45 @@ async function resolveRow(deps: FilesDeps, query: ReturnType<typeof sql>): Promi
   return rows.length === 1 ? fileRowSchema.parse(rows[0]) : null;
 }
 
+// The first stream to its end, then the second, opened only then, so the
+// download holds no more than a chunk of either.
+function concatStreams(first: ReadableStream<Uint8Array>, openSecond: () => Promise<ReadableStream<Uint8Array>>): ReadableStream<Uint8Array> {
+  let reader = first.getReader();
+  let onSecond = false;
+  return new ReadableStream<Uint8Array>({
+    pull: async (controller) => {
+      for (;;) {
+        const next = await reader.read();
+        if (!next.done) {
+          controller.enqueue(next.value);
+          return;
+        }
+        if (onSecond) {
+          controller.close();
+          return;
+        }
+        onSecond = true;
+        reader = (await openSecond()).getReader();
+      }
+    },
+    cancel: async (reason) => reader.cancel(reason),
+  });
+}
+
+// An incremental request (plan 0002, Revision: streaming upload and
+// incremental stamping) is served as its file's original, opened under the
+// file's key, followed by the tail, opened under the request's.
+async function openRequestPDF(deps: FilesDeps, row: FileRow): Promise<ReadableStream<Uint8Array>> {
+  const context = { accountID: row.account_id, mode: row.mode, subjectID: row.request_id, dataKeyWrapped: row.data_key_wrapped, keyVersion: row.key_version };
+  if (row.stamped_layout === 'whole') return openStampedPDF(deps, context, row.stamped_object_key);
+  if (row.file_id === null || row.file_object_key === null || row.file_data_key_wrapped === null || row.file_key_version === null) throw createAppError('ERR_NOT_FOUND');
+  const fileContext = { ...context, subjectID: row.file_id, dataKeyWrapped: row.file_data_key_wrapped, keyVersion: row.file_key_version };
+  return concatStreams(await openOriginalPDF(deps, fileContext, row.file_object_key), async () => openStampedPDF(deps, context, row.stamped_object_key));
+}
+
 async function servePDF(deps: FilesDeps, row: FileRow | null): Promise<Response> {
   if (row === null) throw createAppError('ERR_NOT_FOUND');
-  const context = { accountID: row.account_id, mode: row.mode, subjectID: row.request_id, dataKeyWrapped: row.data_key_wrapped, keyVersion: row.key_version };
-  const body = await openStampedPDF(deps, context, row.stamped_object_key);
+  const body = await openRequestPDF(deps, row);
   return new Response(body, { status: 200, headers: { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="document.pdf"' } });
 }
 
