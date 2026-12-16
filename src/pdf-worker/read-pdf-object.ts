@@ -166,7 +166,9 @@ function readLiteralString(cursor: PDFCursor): PDFStringValue {
 function readArray(cursor: PDFCursor): PDFValue[] {
   cursor.position += 1;
   const values: PDFValue[] = [];
-  for (skipWhitespace(cursor); peekByte(cursor) !== 0x5d; skipWhitespace(cursor)) {
+  for (;;) {
+    skipWhitespace(cursor);
+    if (peekByte(cursor) === 0x5d) break;
     if (peekByte(cursor) === END) malformed();
     values.push(readPDFValue(cursor));
   }
@@ -177,7 +179,9 @@ function readArray(cursor: PDFCursor): PDFValue[] {
 function readDict(cursor: PDFCursor): PDFDictValue {
   cursor.position += 2;
   const entries = new Map<string, PDFValue>();
-  for (skipWhitespace(cursor); peekByte(cursor) !== 0x3e; skipWhitespace(cursor)) {
+  for (;;) {
+    skipWhitespace(cursor);
+    if (peekByte(cursor) === 0x3e) break;
     if (peekByte(cursor) !== 0x2f) malformed();
     const key = readName(cursor);
     entries.set(key.name, readPDFValue(cursor));

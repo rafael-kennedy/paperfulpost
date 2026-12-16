@@ -19,9 +19,8 @@ import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { createAppError, createParamError } from '@/errors/app-error';
 import {
   findAttachableFile, insertStoredFile, loadSkeletonBundle, loadStoredPDF, readPDFSource, removeStoredObjects, rethrowFileAlreadyUsed,
-  sealAndStoreStampedPDF, type AttachableFile, type PDFSource, type StoredFile,
+  listUploadObjects, receivePDFFromURL, sealAndStoreStampedPDF, type AttachableFile, type PDFSource, type ReceivedDocument, type ReceivedPDF, type StoredFile,
 } from '@/files/files-contract';
-import { listUploadObjects, receivePDFFromURL, type ReceivedDocument, type ReceivedPDF } from '@/files/store-upload-stream';
 import { issuePageCodes, type IssuedPageCodes } from '@/requests/issue-page-codes';
 import { issueSignerLinks, type IssuedLinkColumns } from '@/requests/issue-signer-links';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';

@@ -127,8 +127,13 @@ describe('signer links', () => {
     for (const [created, pages] of [[first, 2], [second, 3]] as const) {
       const signerData = signerDataSchema.parse(await (await callSigner('/signer/data', { bearer: created })).json());
       expect(signerData.page_count).toBe(pages);
-      // The QR codes on the served PDF are this request's page codes.
-      const document = await PDFDocument.load(new Uint8Array(await (await fetchFile(created.pdfPath)).arrayBuffer()));
+      // The served PDF is the caller's original, unchanged, with the tail
+      // after it (plan 0002, Revision: streaming upload and incremental
+      // stamping); its QR codes are this request's page codes.
+      const served = new Uint8Array(await (await fetchFile(created.pdfPath)).arrayBuffer());
+      const original = makePlainPDF(pages);
+      expect(served.subarray(0, original.length)).toEqual(original);
+      const document = await PDFDocument.load(served);
       const codes = await Promise.all(document.getPages().slice(1).map(async (page) => (await decodePageQRCodes(readPageContents(document, page))).texts[0] ?? ''));
       const hmacs = await Promise.all(codes.map(async (text) => app.hashLinkToken(text.slice(2))));
       const rows = await app.sql<{ request_id: string }>('select request_id from page_codes where code_hmac = any($1)', [hmacs]);

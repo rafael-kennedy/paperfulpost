@@ -9,7 +9,7 @@
 // objects are capped so that no accepted file costs a Worker's memory
 // (the same Follow-up).
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
@@ -678,5 +678,98 @@ describe('memory caps', () => {
     const uploaded = await upload(client, makeManyGlyphsPDF(400));
     const request = await client.post('/v1/signature_requests', { json: { file: uploaded.body['id'], signer: { name: 'Test Signer' } } });
     expect([uploaded.status, request.status]).toEqual([201, 201]);
+  }, 60_000);
+});
+
+// Plan 0002, Revision: streaming upload and incremental stamping. Uploads
+// stream through the pipeline; a file only the full rewrite can stamp is
+// taken up to 15 MB.
+const SCRIPT = '<< /S /JavaScript /JS (synthetic-script) >>';
+const grayImage = (bytes: number): RawObject => ({ dictionary: '/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray', data: new Uint8Array(bytes) });
+const filesState = 'select (select count(*) from files)::int as files, (select count(*) from files where skeleton_object_key is not null)::int as skeletons';
+
+describe('streaming upload', () => {
+  it('takes a clean 16 MB file incrementally, a 2 MB file with a script through the rewrite, and refuses a 16 MB one with nothing stored', async () => {
+    const context = startScenario(app, 94);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    const scripted = makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [SCRIPT, grayImage(16 * 1024 * 1024)]);
+    const refused = await upload(client, scripted);
+    expect([refused.status, errorCode(refused), refused.body['error']]).toMatchObject([400, 'pdf_rewrite_too_large', { param: 'file' }]);
+    expect([await app.sql(filesState), app.blobs.objects.size]).toEqual([[{ files: 0, skeletons: 0 }], 0]);
+
+    const small = makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [SCRIPT, grayImage(2 * 1024 * 1024)]);
+    const large = makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [grayImage(16 * 1024 * 1024)]);
+    for (const pdf of [small, large]) expect((await upload(client, pdf)).status).toBe(201);
+    // The large file also has its skeleton stored; both hashes are the API's own.
+    expect([await app.sql(filesState), app.blobs.objects.size]).toEqual([[{ files: 2, skeletons: 1 }], 3]);
+    const truths = [small, large].map((pdf) => ({ sha256: createHash('sha256').update(pdf).digest('hex'), byte_size: pdf.length }));
+    expect(await app.sql('select sha256, byte_size from files order by byte_size')).toEqual(truths);
+  });
+
+  it('checks fields sent after the file, and removes the stored upload when they are refused', async () => {
+    const context = startScenario(app, 100);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    const form = new FormData();
+    form.set('file', pdfBlob(makePlainPDF(1)));
+    form.set('signer[name]', '');
+    const refused = await client.post('/v1/signature_requests', { form });
+    expect(refused.status).toBe(400);
+    expect([await app.sql(filesState), app.blobs.objects.size]).toEqual([[{ files: 0, skeletons: 0 }], 0]);
+    form.set('signer[name]', 'Test Signer');
+    expect((await client.post('/v1/signature_requests', { form })).status).toBe(201);
+  });
+
+  // A breakage alarm: an upload buffered whole again anywhere on its way
+  // stores its first sealed bytes only after the last byte has arrived.
+  it('seals and stores a 40 MB upload while it is still arriving', async () => {
+    const context = startScenario(app, 101);
+    await seedPriceList(context);
+    const account = await seedAccount(context);
+    const pdf = makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [grayImage(40 * 1024 * 1024)]);
+    const events: string[] = [];
+    const putStream = app.blobs.putStream;
+    const spy = vi.spyOn(app.blobs, 'putStream').mockImplementation(async (key, stream, contentType) => {
+      const reader = stream.getReader();
+      let first = true;
+      const watched = new ReadableStream<Uint8Array>({
+        pull: async (controller) => {
+          const next = await reader.read();
+          if (next.done) {
+            controller.close();
+            return;
+          }
+          if (first) events.push(`stored ${key.endsWith('/skeleton') ? 'skeleton' : 'original'}`);
+          first = false;
+          controller.enqueue(next.value);
+        },
+      });
+      return putStream(key, watched, contentType);
+    });
+    const boundary = 'synthetic-boundary';
+    const parts = [encodeLatin1(`--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="document.pdf"\r\ncontent-type: application/pdf\r\n\r\n`), pdf, encodeLatin1(`\r\n--${boundary}--\r\n`)];
+    let part = 0;
+    let at = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull: (controller) => {
+        const current = parts[part];
+        if (current === undefined) {
+          events.push('body ended');
+          controller.close();
+          return;
+        }
+        controller.enqueue(current.slice(at, at + 64 * 1024));
+        at += 64 * 1024;
+        if (at >= current.length) [part, at] = [part + 1, 0];
+      },
+    });
+    const init: RequestInit & { duplex: 'half' } = {
+      method: 'POST', body, duplex: 'half', headers: { authorization: `Bearer ${account.testKey.raw}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
+    };
+    const response = await app.api.request('https://api.paperfulpost.test/v1/files', init);
+    spy.mockRestore();
+    expect(response.status).toBe(201);
+    expect(events).toEqual(['stored original', 'body ended', 'stored skeleton']);
   }, 60_000);
 });

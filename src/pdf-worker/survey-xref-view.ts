@@ -83,6 +83,16 @@ function unpredictByte(kind: number, raw: number, neighbors: { readonly left: nu
   return raw;
 }
 
+function unpredictRow(out: Uint8Array, at: { readonly bytes: Uint8Array; readonly row: number; readonly columns: number }): void {
+  const { bytes, row, columns } = at;
+  const kind = bytes[row * (columns + 1)] ?? 0;
+  const above = (column: number): number => (row > 0 && column >= 0 ? (out[(row - 1) * columns + column] ?? 0) : 0);
+  for (let column = 0; column < columns; column += 1) {
+    const neighbors = { left: column > 0 ? (out[row * columns + column - 1] ?? 0) : 0, up: above(column), upLeft: column > 0 ? above(column - 1) : 0 };
+    out[row * columns + column] = unpredictByte(kind, bytes[row * (columns + 1) + 1 + column] ?? 0, neighbors) & 0xff;
+  }
+}
+
 // PNG predictors (one byte a pixel), as cross-reference streams use them.
 function unpredict(bytes: Uint8Array, parameters: PDFValue | undefined): Uint8Array {
   const predictor = isDictValue(parameters) ? readNumber(parameters, 'Predictor', 1) : 1;
@@ -93,17 +103,7 @@ function unpredict(bytes: Uint8Array, parameters: PDFValue | undefined): Uint8Ar
   const columns = isDictValue(parameters) ? readNumber(parameters, 'Columns', 1) : 1;
   const rows = Math.floor(bytes.length / (columns + 1));
   const out = new Uint8Array(rows * columns);
-  for (let row = 0; row < rows; row += 1) {
-    const kind = bytes[row * (columns + 1)] ?? 0;
-    for (let column = 0; column < columns; column += 1) {
-      const neighbors = {
-        left: column > 0 ? (out[row * columns + column - 1] ?? 0) : 0,
-        up: row > 0 ? (out[(row - 1) * columns + column] ?? 0) : 0,
-        upLeft: row > 0 && column > 0 ? (out[(row - 1) * columns + column - 1] ?? 0) : 0,
-      };
-      out[row * columns + column] = unpredictByte(kind, bytes[row * (columns + 1) + 1 + column] ?? 0, neighbors) & 0xff;
-    }
-  }
+  for (let row = 0; row < rows; row += 1) unpredictRow(out, { bytes, row, columns });
   return out;
 }
 
@@ -120,26 +120,35 @@ function toRow(fields: readonly [number, number, number]): XrefRow {
   return { type: 0 };
 }
 
+type RowLayout = { readonly bytes: Uint8Array; readonly widths: readonly [number, number, number] };
+
+function readStreamRow(layout: RowLayout, row: number): XrefRow {
+  const [typeWidth, secondWidth, thirdWidth] = layout.widths;
+  const at = row * (typeWidth + secondWidth + thirdWidth);
+  if (at + typeWidth + secondWidth + thirdWidth > layout.bytes.length) refuse('broken_structure');
+  const type = typeWidth === 0 ? 1 : readField(layout.bytes, at, typeWidth);
+  return toRow([type, readField(layout.bytes, at + typeWidth, secondWidth), readField(layout.bytes, at + typeWidth + secondWidth, thirdWidth)]);
+}
+
+function readWidths(dict: PDFDictValue): readonly [number, number, number] {
+  const widths = readNumbers(dict.entries.get('W'));
+  if (widths?.length !== 3 || widths.some((width) => width > 8)) return refuse('broken_structure');
+  const [typeWidth = 0, secondWidth = 0, thirdWidth = 0] = widths;
+  return [typeWidth, secondWidth, thirdWidth];
+}
+
 function readXrefStream(object: SurveyObject): XrefTable {
   const stream = object.stream;
   if (stream === null || !isNameValue(stream.dict.entries.get('Type'), 'XRef')) return refuse('broken_structure');
   const { dict } = stream;
-  const widths = readNumbers(dict.entries.get('W'));
-  if (widths?.length !== 3 || widths.some((width) => width > 8)) return refuse('broken_structure');
-  const [typeWidth = 0, secondWidth = 0, thirdWidth = 0] = widths;
-  const bytes = unpredict(decodeFlate(stream, MAX_XREF_STREAM_BYTES), dict.entries.get('DecodeParms'));
+  const layout: RowLayout = { bytes: unpredict(decodeFlate(stream, MAX_XREF_STREAM_BYTES), dict.entries.get('DecodeParms')), widths: readWidths(dict) };
   const index = readNumbers(dict.entries.get('Index')) ?? [0, readNumber(dict, 'Size', 0)];
-  const rowBytes = typeWidth + secondWidth + thirdWidth;
   const rows = new Map<number, XrefRow>();
   let row = 0;
   for (let pair = 0; pair + 1 < index.length; pair += 2) {
     const first = index[pair] ?? 0;
     for (let count = 0; count < (index[pair + 1] ?? 0); count += 1, row += 1) {
-      const at = row * rowBytes;
-      if (at + rowBytes > bytes.length) refuse('broken_structure');
-      const type = typeWidth === 0 ? 1 : readField(bytes, at, typeWidth);
-      const fields: [number, number, number] = [type, readField(bytes, at + typeWidth, secondWidth), readField(bytes, at + typeWidth + secondWidth, thirdWidth)];
-      if (!rows.has(first + count)) rows.set(first + count, toRow(fields));
+      if (!rows.has(first + count)) rows.set(first + count, readStreamRow(layout, row));
     }
   }
   return { rows, trailer: dict };
@@ -271,7 +280,9 @@ function checkShadows(pass: SurveyPass, sections: readonly Section[], rows: Read
   }
 }
 
-function checkView(pass: SurveyPass, rows: ReadonlyMap<number, XrefRow>, streams: ReadonlyMap<number, ObjectStream>, resolve: XrefView['resolve']): void {
+type ViewParts = { readonly rows: ReadonlyMap<number, XrefRow>; readonly streams: ReadonlyMap<number, ObjectStream>; readonly resolve: XrefView['resolve'] };
+
+function checkView(pass: SurveyPass, { rows, streams, resolve }: ViewParts): void {
   for (const [num, row] of rows) {
     if (num === 0 && row.type !== 1) continue;
     checkRow(pass, num, row);
@@ -289,7 +300,7 @@ export function buildXrefView(pass: SurveyPass, onName: (name: string) => void):
     const sections = readChain(pass);
     const rows = mergeRows(sections);
     const resolve = createResolver(pass, rows, streams);
-    checkView(pass, rows, streams, resolve);
+    checkView(pass, { rows, streams, resolve });
     checkShadows(pass, sections, rows);
     const trailers = sections.map((section) => section.trailer);
     const highest = Math.max(0, ...rows.keys(), ...trailers.map((trailer) => readNumber(trailer, 'Size', 0) - 1));

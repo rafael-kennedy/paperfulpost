@@ -80,20 +80,25 @@ function toPage(view: XrefView, node: { readonly ref: PDFRefValue; readonly dict
 
 type Walk = { readonly view: XrefView; readonly pages: SurveyPage[]; readonly seen: Set<number> };
 
-function walkPages(walk: Walk, ref: PDFValue | undefined, at: { readonly inherited: Inherited; readonly depth: number }): void {
-  if (!isRefValue(ref) || at.depth > MAX_TREE_DEPTH || walk.seen.has(ref.num)) refuse('broken_structure');
+function resolveNode(walk: Walk, ref: PDFValue | undefined, depth: number): { readonly ref: PDFRefValue; readonly dict: PDFDictValue } {
+  if (!isRefValue(ref) || depth > MAX_TREE_DEPTH || walk.seen.has(ref.num)) return refuse('broken_structure');
   walk.seen.add(ref.num);
   const dict = walk.view.resolve(ref.num)?.value;
   if (!isDictValue(dict)) return refuse('broken_structure');
-  const inherited = inherit(dict, at.inherited);
-  const kids = lookup(walk.view, dict.entries.get('Kids'));
-  if (isNameValue(dict.entries.get('Type'), 'Pages') || kids !== undefined) {
+  return { ref, dict };
+}
+
+function walkPages(walk: Walk, ref: PDFValue | undefined, at: { readonly inherited: Inherited; readonly depth: number }): void {
+  const node = resolveNode(walk, ref, at.depth);
+  const inherited = inherit(node.dict, at.inherited);
+  const kids = lookup(walk.view, node.dict.entries.get('Kids'));
+  if (isNameValue(node.dict.entries.get('Type'), 'Pages') || kids !== undefined) {
     if (!isArrayValue(kids)) return refuse('broken_structure');
     for (const kid of kids) walkPages(walk, kid, { inherited, depth: at.depth + 1 });
     return undefined;
   }
   if (walk.pages.length >= MAX_PDF_PAGES) throw createParamError('ERR_PDF_TOO_MANY_PAGES', PDF_PARAM);
-  walk.pages.push(toPage(walk.view, { ref, dict }, inherited));
+  walk.pages.push(toPage(walk.view, node, inherited));
   return undefined;
 }
 

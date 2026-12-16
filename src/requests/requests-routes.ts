@@ -5,7 +5,7 @@ import { createAppError, createParamError } from '@/errors/app-error';
 import { advanceSignatureRequest } from '@/requests/advance-signature-request';
 import type { WalkTarget } from '@/requests/plan-advance-walk';
 import { readStatusDetails, REQUEST_OUTCOMES, REQUEST_STATUSES, type RequestStatus } from '@/requests/requests-shared';
-import { readPDFUploadBody, runWithUpload } from '@/files/store-upload-stream';
+import { readPDFUploadBody, runWithUpload } from '@/files/files-contract';
 import { RATE_LIMIT_RULES, enforceRateLimit } from '@/rate-limits/rate-limits-contract';
 import { cancelSignatureRequest } from '@/requests/cancel-signature-request';
 import { createQuote } from '@/requests/create-quote';

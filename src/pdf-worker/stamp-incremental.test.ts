@@ -3,7 +3,7 @@
 // contract client as the API calls them: the stamped file is the
 // caller's original, unchanged, with the tail appended.
 import { describe, expect, it } from 'vitest';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { getDocumentProxy } from 'unpdf';
 import { createPageCode } from '@/crypto/crypto-contract';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
@@ -69,6 +69,20 @@ describe('the incremental stamp', () => {
     const text = (await (await viewer.getPage(2)).getTextContent()).items.map((run) => ('str' in run ? run.str : '')).join(' ');
     await viewer.loadingTask.destroy();
     expect(text).toContain('Synthetic test page 1');
+  });
+
+  it('ends a file whose last section is an xref stream with an xref stream that pdf-lib and pdfjs follow', async () => {
+    const saved = await PDFDocument.create();
+    const font = await saved.embedFont(StandardFonts.Helvetica);
+    for (let page = 0; page < 2; page += 1) saved.addPage([612, 792]).drawText(`Synthetic page ${String(page + 1)}`, { x: 72, y: 700, font, size: 12 });
+    const original = await saved.save({ useObjectStreams: true });
+    const whole = await stampAppended(original, { codes: codes(3) });
+    expect(new TextDecoder('latin1').decode(whole.subarray(original.length))).toMatch(/\/Type \/XRef /u);
+    expect((await PDFDocument.load(whole)).getPageCount()).toBe(4);
+    const viewer = await getDocumentProxy(whole.slice(), { verbosity: 0 });
+    const text = (await (await viewer.getPage(3)).getTextContent()).items.map((run) => ('str' in run ? run.str : '')).join(' ');
+    await viewer.loadingTask.destroy();
+    expect(text).toContain('Synthetic page 2');
   });
 
   it('draws the stamp in the same place on a page whose content leaves q or Q unbalanced', async () => {

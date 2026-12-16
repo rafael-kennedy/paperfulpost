@@ -93,13 +93,18 @@ export type UploadOptions<Schema extends z.ZodType, Received> = {
   readonly discardFile: (received: Received) => Promise<void>;
 };
 
+// A body that declares more than the cap is refused before any of it is read.
+function readMultipartBody(c: APIContext, maxUploadBytes: number): ReadableStream<Uint8Array> {
+  const declared = Number(c.req.header('content-length') ?? 'NaN');
+  if (Number.isFinite(declared) && declared > maxUploadBytes + MULTIPART_OVERHEAD_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', 'file');
+  if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
+  return c.req.raw.body;
+}
+
 export async function readUploadBody<Schema extends z.ZodType, Received>(c: APIContext, options: UploadOptions<Schema, Received>): Promise<UploadBody<z.infer<Schema>, Received>> {
   const contentType = c.req.header('content-type') ?? '';
   if (!/^multipart\/form-data/iu.test(contentType)) return { input: parseInput(options.schema, await readJSONBody(c, contentType)), upload: null };
-  const declared = Number(c.req.header('content-length') ?? 'NaN');
-  if (Number.isFinite(declared) && declared > options.maxUploadBytes + MULTIPART_OVERHEAD_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', 'file');
-  if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
-  const { fields, received } = await readMultipartStream(c.req.raw.body, contentType, { receiveFile: options.receiveFile });
+  const { fields, received } = await readMultipartStream(readMultipartBody(c, options.maxUploadBytes), contentType, { receiveFile: options.receiveFile });
   try {
     return { input: parseInput(options.schema, toPlain(buildFieldTree(fields))), upload: received?.value ?? null };
   } catch (error) {

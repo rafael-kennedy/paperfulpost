@@ -26,7 +26,7 @@ async function readNext(state: FanOut): Promise<void> {
   try {
     const next = await state.reader.read();
     if (next.done) state.done = true;
-    else for (const branch of state.branches) if (branch.active) branch.queue.push(next.value);
+    else for (const branch of state.branches.filter((candidate) => candidate.active)) branch.queue.push(next.value);
   } catch (error) {
     state.failure = { error };
     for (const branch of state.branches) branch.controller?.error(error);

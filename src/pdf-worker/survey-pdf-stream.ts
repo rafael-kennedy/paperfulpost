@@ -30,6 +30,14 @@ const SKIPPED_TYPES = new Set(['Metadata', 'EmbeddedFile']);
 const SKIPPED_SUBTYPES = new Set(['Image', 'Type1C', 'CIDFontType0C', 'OpenType']);
 const FONT_PROGRAM_KEYS = ['Length1', 'Length2', 'Length3'] as const;
 
+// Adds the reason for any name on the active-content list.
+export function createNameCheck(reasons: Set<RewriteReason>): (name: string) => void {
+  return (name) => {
+    const reason = ACTIVE_NAMES.get(name);
+    if (reason !== undefined) reasons.add(reason);
+  };
+}
+
 export const SURVEY_CAPS = {
   objects: 500_000,
   objectBytes: 1024 * 1024,
@@ -159,10 +167,10 @@ function readStreamEnd(cursor: PDFCursor): boolean {
   return readWord(cursor) === 'endstream' && readWord(cursor) === 'endobj';
 }
 
-function countEOL(data: Uint8Array | null, length: number): number {
-  if (data === null || length === 0) return 0;
-  const last = data[length - 1];
-  if (last === 0x0a) return length >= 2 && data[length - 2] === 0x0d ? 2 : 1;
+function countEOL(bytes: Uint8Array | null, length: number): number {
+  if (bytes === null || length === 0) return 0;
+  const last = bytes[length - 1];
+  if (last === 0x0a) return length >= 2 && bytes[length - 2] === 0x0d ? 2 : 1;
   return last === 0x0d ? 1 : 0;
 }
 
@@ -173,16 +181,19 @@ async function readSizedData(state: PassState, length: number, limit: number): P
   return null;
 }
 
+async function readDirectData(state: PassState, at: { readonly dict: PDFDictValue; readonly length: number; readonly limit: number }): Promise<SurveyStream> {
+  const { length } = at;
+  if (!Number.isInteger(length) || length < 0) broken();
+  const kept = await readSizedData(state, length, at.limit);
+  if (kept !== null && kept.length !== length) broken();
+  if (!(await parseItem(state, readStreamEnd, 64))) broken();
+  return { dict: at.dict, data: kept, length, lengthWithEOL: length, lengthRef: null };
+}
+
 async function readStreamData(state: PassState, dict: PDFDictValue): Promise<SurveyStream> {
   const length = dict.entries.get('Length');
   const limit = keepLimit(state, dict);
-  if (typeof length === 'number') {
-    if (!Number.isInteger(length) || length < 0) broken();
-    const data = await readSizedData(state, length, limit);
-    if (data !== null && data.length !== length) broken();
-    if (!(await parseItem(state, readStreamEnd, 64))) broken();
-    return { dict, data, length, lengthWithEOL: length, lengthRef: null };
-  }
+  if (typeof length === 'number') return readDirectData(state, { dict, length, limit });
   if (!isRefValue(length)) return broken();
   const found = await state.queue.readUntil(ENDSTREAM, limit);
   if (found === null) return broken();
@@ -289,10 +300,7 @@ export async function surveyPass(body: ReadableStream<Uint8Array>, maxBytes: num
   const budget = { remaining: SURVEY_CAPS.values };
   const state: PassState = {
     queue, objects: new Map(), tables: new Map(), reasons, budget, startxref: null, dictionaryBytes: 0, keptBytes: 0,
-    onName: (name) => {
-      const reason = ACTIVE_NAMES.get(name);
-      if (reason !== undefined) reasons.add(reason);
-    },
+    onName: createNameCheck(reasons),
   };
   try {
     if (!(await checkHeader(queue))) reasons.add('broken_structure');
@@ -303,8 +311,4 @@ export async function surveyPass(body: ReadableStream<Uint8Array>, maxBytes: num
   }
   await queue.drain();
   return { size: queue.offset(), objects: state.objects, tables: state.tables, startxref: state.startxref, reasons, budget };
-}
-
-export function readDictEntry(value: PDFValue | undefined, key: string): PDFValue | undefined {
-  return isDictValue(value) ? value.entries.get(key) : undefined;
 }

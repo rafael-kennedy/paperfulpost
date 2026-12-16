@@ -11,7 +11,7 @@ import { inspectPDF, type CheckedPDF } from '@/pdf-worker/inspect-pdf';
 import {
   encodeSkeletonBundle, encodeSurveyAnswer, MAX_GUARD_DEPTH, PDF_PARAM, type RewriteReason, type SkeletonPageMap,
 } from '@/pdf-worker/pdf-worker-contract';
-import { surveyPass } from '@/pdf-worker/survey-pdf-stream';
+import { createNameCheck, surveyPass } from '@/pdf-worker/survey-pdf-stream';
 import { buildXrefView } from '@/pdf-worker/survey-xref-view';
 import { createParamError } from '@/errors/app-error';
 
@@ -35,9 +35,8 @@ function addGuards(pageMap: SkeletonPageMap, checked: CheckedPDF): SkeletonPageM
 export async function surveyPDF(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const pass = await surveyPass(body, MAX_PDF_BYTES);
   const { reasons } = pass;
-  const viewed = buildXrefView(pass, (name) => {
-    if (name === 'Encrypt') reasons.add('encrypted');
-  });
+  // Every object stream is read here, so its names are checked too.
+  const viewed = buildXrefView(pass, createNameCheck(reasons));
   if ('reason' in viewed) reasons.add(viewed.reason);
   if (reasons.size > 0 || !('view' in viewed)) return rewrite(reasons);
   if (viewed.view.trailers.some((trailer) => trailer.entries.has('Encrypt'))) return rewrite(new Set(['encrypted']));

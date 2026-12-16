@@ -184,13 +184,13 @@ function writeXrefStream(writer: TailWriter, at: { readonly context: PDFContext;
   const offset = writer.base + writer.size;
   writer.rows.set(at.num, { offset, gen: 0 });
   const runs = groupRows(writer.rows);
-  const data = runs.flatMap(([first, count]) => Array.from({ length: count }, (_, step) => {
+  const rowBytes = runs.flatMap(([first, count]) => Array.from({ length: count }, (_, step) => {
     const row = writer.rows.get(first + step) ?? { offset: 0, gen: 0 };
     return [1, (row.offset >>> 24) & 255, (row.offset >>> 16) & 255, (row.offset >>> 8) & 255, row.offset & 255, (row.gen >>> 8) & 255, row.gen & 255];
   }).flat());
   const index = runs.flatMap(([first, count]) => [first, count]).join(' ');
-  writeBytes(writer, `${at.num} 0 obj\n<</Type /XRef /W [1 4 2] /Index [${index}] ${at.trailer} /Length ${data.length}>>\nstream\n`);
-  writeBytes(writer, Uint8Array.from(data));
+  writeBytes(writer, `${at.num} 0 obj\n<</Type /XRef /W [1 4 2] /Index [${index}] ${at.trailer} /Length ${rowBytes.length}>>\nstream\n`);
+  writeBytes(writer, Uint8Array.from(rowBytes));
   writeBytes(writer, `\nendstream\nendobj\nstartxref\n${offset}\n%%EOF\n`);
 }
 
@@ -216,38 +216,31 @@ function addSheets(stamping: Stamping, { source, total, blackLogo }: Sheets): { 
   return { first, last };
 }
 
-export async function stampIncremental(source: IncrementalSource): Promise<Uint8Array> {
+type Drawn = { readonly context: PDFContext; readonly pagesRef: PDFRef; readonly objects: Map<number, PDFObject>; readonly overrides: readonly Override[] };
+
+// Draws every new object in the scratch document and links our page tree:
+// cover sheet, the caller's pages under their own numbers, then any
+// appended signature page and return sheet.
+async function drawTail(source: IncrementalSource): Promise<Drawn> {
   const { pageMap } = source;
-  checkPageMap(pageMap);
-  if (source.checked.inspected.pageCount !== pageMap.pages.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   const total = pageMap.pages.length + (source.fields[0]?.source === 'appended' ? 1 : 0);
   checkInstructions(source.instructions, total);
   const corners = await chooseCorners(source);
   const stamping = await startStamping(source, { total, firstObject: pageMap.nextObject });
-  const branded = source.instructions.branding === 'standard';
-  const blackLogo = branded ? await stamping.document.embedPng(decodeBase64(LOGO_BLACK_PNG_BASE64)) : null;
+  const blackLogo = source.instructions.branding === 'standard' ? await stamping.document.embedPng(decodeBase64(LOGO_BLACK_PNG_BASE64)) : null;
   const sheets = addSheets(stamping, { source, total, blackLogo });
   const drawn = corners.map(({ frame, corner }, index) => drawCallerPage(stamping, { index, frame, corner, source }));
   await stamping.document.flush();
   const { context } = stamping.document;
   const pagesRef = context.nextRef();
-  const newPages = [...sheets.first, ...sheets.last];
-  for (const page of newPages) page.node.set(PDFName.of('Parent'), pagesRef);
+  for (const page of [...sheets.first, ...sheets.last]) page.node.set(PDFName.of('Parent'), pagesRef);
   const kids = [...sheets.first.map((page) => page.ref), ...pageMap.pages.map((page) => PDFRef.of(page.ref[0], page.ref[1])), ...sheets.last.map((page) => page.ref)];
   context.assign(pagesRef, context.obj({ Type: 'Pages', Kids: kids, Count: kids.length }));
   const objects = collectObjects(context, [pagesRef, ...drawn.flatMap((page) => page.refs)], pageMap.nextObject);
-  const writer: TailWriter = { base: pageMap.size, parts: [], size: 0, rows: new Map() };
-  writeBytes(writer, '\n');
-  for (const [num, object] of [...objects].sort(([left], [right]) => left - right)) writeObject(writer, { num, gen: 0 }, object);
-  for (const { override } of drawn) writeObject(writer, { num: override.page.ref[0], gen: override.page.ref[1] }, writeOverride(override, pagesRef));
-  for (const [num, gen] of pageMap.roots) if (!writer.rows.has(num)) writeObject(writer, { num, gen }, `<</Type /Catalog /Pages ${pagesRef.toString()}>>`);
-  const [root] = pageMap.roots;
-  if (root === undefined) throw createAppError('ERR_INTERNAL');
-  const xrefNum = context.nextRef().objectNumber;
-  const size = Math.max(xrefNum + 1, pageMap.nextObject);
-  const trailer = `/Size ${size} /Root ${root[0]} ${root[1]} R /Prev ${pageMap.startxref}${pageMap.id === null ? '' : ` /ID ${pageMap.id}`}`;
-  if (pageMap.lastKind === 'stream') writeXrefStream(writer, { context, trailer, num: xrefNum });
-  else writeXrefTable(writer, trailer);
+  return { context, pagesRef, objects, overrides: drawn.map((page) => page.override) };
+}
+
+function joinTail(writer: TailWriter): Uint8Array {
   const tail = new Uint8Array(writer.size);
   let at = 0;
   for (const part of writer.parts) {
@@ -255,4 +248,24 @@ export async function stampIncremental(source: IncrementalSource): Promise<Uint8
     at += part.length;
   }
   return tail;
+}
+
+export async function stampIncremental(source: IncrementalSource): Promise<Uint8Array> {
+  const { pageMap } = source;
+  checkPageMap(pageMap);
+  if (source.checked.inspected.pageCount !== pageMap.pages.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  const [root] = pageMap.roots;
+  if (root === undefined) throw createAppError('ERR_INTERNAL');
+  const { context, pagesRef, objects, overrides } = await drawTail(source);
+  const writer: TailWriter = { base: pageMap.size, parts: [], size: 0, rows: new Map() };
+  writeBytes(writer, '\n');
+  for (const [num, object] of [...objects].sort(([left], [right]) => left - right)) writeObject(writer, { num, gen: 0 }, object);
+  for (const override of overrides) writeObject(writer, { num: override.page.ref[0], gen: override.page.ref[1] }, writeOverride(override, pagesRef));
+  for (const [num, gen] of pageMap.roots) if (!writer.rows.has(num)) writeObject(writer, { num, gen }, `<</Type /Catalog /Pages ${pagesRef.toString()}>>`);
+  const xrefNum = context.nextRef().objectNumber;
+  const size = Math.max(xrefNum + 1, pageMap.nextObject);
+  const trailer = `/Size ${size} /Root ${root[0]} ${root[1]} R /Prev ${pageMap.startxref}${pageMap.id === null ? '' : ` /ID ${pageMap.id}`}`;
+  if (pageMap.lastKind === 'stream') writeXrefStream(writer, { context, trailer, num: xrefNum });
+  else writeXrefTable(writer, trailer);
+  return joinTail(writer);
 }
