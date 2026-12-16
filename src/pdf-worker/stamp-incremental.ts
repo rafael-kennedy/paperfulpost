@@ -78,7 +78,10 @@ function wrapCallerContent(context: PDFContext, at: CallerPage & { readonly page
   const skeletonPage = at.source.checked.document.getPages()[at.index];
   if (skeletonPage === undefined) throw createAppError('ERR_INTERNAL');
   const content = readFormContent(at.source.checked.document.context, skeletonPage);
-  const body = content.joined ? deflate(content.bytes) : content.bytes;
+  // Level 1: the join is up to 12 MiB, and the default level took create
+  // to 3.3 to 3.9 s of CPU on it (verify-25, V25-6); at level 1 it is 2.3
+  // to 2.6 s, no more than storing the join uncompressed.
+  const body = content.joined ? deflate(content.bytes, { level: 1 }) : content.bytes;
   const filters = content.joined ? ' /Filter /FlateDecode' : content.filters;
   const { x, y, width, height } = at.frame.view;
   const resources = `<<${at.page.resources} /XObject <<${at.page.xobjects}>>>>`;
@@ -105,10 +108,11 @@ function drawCallerPage(stamping: Stamping, at: CallerPage): { readonly override
   const userShrink = multiplyMatrices(multiplyMatrices(frame.matrix, shrink), toUser);
   // The caller's content runs inside its form, so whatever state it leaves
   // open ends there; the stamp is drawn after it, in the page's own state.
-  // pdf.js alone lets a surplus Q pop states saved outside the form
-  // (count-surplus-restores.ts): the shrink is set before the surplus q,
-  // so such a Q restores a state that still holds it, and pdf.js ignores
-  // the Q that then find no state to pop.
+  // pdf.js alone lets a surplus Q pop states saved outside the form; the
+  // survey counted how many from pdf.js's own operator list
+  // (check-stamp-order.ts). The shrink is set before the surplus q, so
+  // such a Q restores a state that still holds it, and the restores after
+  // the form that find no state left are ignored.
   const surplus = 'q '.repeat(page.surplus);
   const restores = 'Q '.repeat(page.surplus + 1);
   const draw = context.register(context.stream(

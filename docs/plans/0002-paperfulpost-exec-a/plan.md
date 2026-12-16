@@ -2521,15 +2521,19 @@ Rewrite reasons, each logged by the pdf Worker with its code:
   key or unresolved reference that the fail-closed rules under Security
   analysis refuse.
 - **Content the stamp cannot safely follow** (`content_unbalanced`): a
-  page whose content, with every form and Type 3 glyph in the skeleton,
-  may pop more than 24 graphics states it did not push, counted so that
-  the count is never below pdf.js's (Security analysis, item 4;
-  Acrobat's nesting limit is 28).
+  page after which pdf.js, reading the stamped page itself, would not
+  draw the stamp where we draw it with at most 24 pushed states, or which
+  pdf.js cannot be shown to read to its end (Security analysis, item 4;
+  Acrobat's nesting limit is 28). Since verify-25 this is pdf.js's own
+  operator list, not our count. The full rewrite refuses such a page at
+  upload (`ERR_PDF_UNPROCESSABLE`).
 - **Too large to survey**: past any survey cap (500,000 objects, 1 MiB
   for one object, 16 MiB of dictionaries and object streams, 32 MiB of
   kept stream data, 8 MiB for one kept stream, 4 MiB for one decoded
   object stream, 16 MB of decoded cross-reference data, 15 MB of
-  skeleton, 12 MiB of page content for the tail's wrapper forms), or a
+  skeleton, 12 MiB of page content and inlined page resources for the
+  tail's wrapper forms, 1 MiB of content a page, forms drawn included,
+  for pdf.js's operator list), or a
   stream the skeleton needs that was not kept.
 
 A URI link annotation, an AcroForm without scripts, comments and other
@@ -2560,8 +2564,9 @@ page has no annotations or form, since the page and catalog are replaced.
   caller's objects by reference), and as stream the page's one content
   stream as sent, its `/Filter` and `/DecodeParms` copied, or, for a page
   of several streams, their decoded join (a line feed between, as the
-  full rewrite joins them) compressed with Flate. S is the surplus count
-  below. Every other page
+  full rewrite joins them) compressed with Flate at level 1. S is the
+  number of states pdf.js pops past the form, read from pdf.js's own
+  operator list (Security analysis, item 4). Every other page
   key (`/Annots`, `/AA`, `/Thumb`, `/B`, `/AF`, `/Metadata`,
   `/PieceInfo` and the rest) is gone.
 - The catalog is `<< /Type /Catalog /Pages ... >>` and nothing else, and
@@ -2674,21 +2679,75 @@ What changes, and why it is acceptable:
    One gap remains, in pdf.js alone: it closes the `q` a form leaves
    open, but sends each surplus `Q` to its canvas, where it pops states
    saved outside the form (the full rewrite had the same gap). So the
-   survey still counts one number per page, S, the states the content
-   may pop beyond its pushes (`count-surplus-restores.ts`), and the tail
-   pushes S states, all holding the page's own state (and the shrink),
-   before the form. S is counted so that it is never below pdf.js's: a
-   `Q` byte counts as a pop wherever pdf.js could read one (pdf.js splits
-   `QQQ` and `1Q` into commands, and may end an inline image earlier or
-   later than we do), a `q` only as a whole word outside arrays and
-   dictionaries and before the first inline image, and every form, Type
-   3 glyph and soft mask group in the skeleton adds its own surplus to
-   every page, since a surplus `Q` in a nested form pops the page's
-   states too. Over 24 the page goes to the rewrite (`content_unbalanced`).
-   A count that is too high costs only `q`/`Q` pairs; one too low would
+   tail pushes S states per page, all holding the page's own state (and
+   the shrink), before the form, and restores S + 1 after it.
+   Since verify-25, S is not predicted by a lexer of ours. Four rounds
+   (verify-21 to verify-25) found our reading of the caller's content
+   disagreeing with pdf.js's (inline image ends, repeated forms and
+   glyphs, a bare `ID`), each a stamp lost in pdf.js. Now pdf.js itself
+   reads the stamped page (`check-stamp-order.ts`, `build-stamp-probe.ts`),
+   at upload, on both paths, where the verdict is made:
+   - **The probe.** For each page of the skeleton (incremental) or the
+     original (rewrite), a PDF page with our scaffold: `q`, 24 more `q`,
+     the caller's content in a `/PfpPage` form (decoded, as the tail and
+     the rewrite carry it), 25 `Q`, then where the stamp goes a marker
+     (a transform and a line width of random value). The resources are
+     the document's own objects, copied whole except font programs,
+     CMaps and `/CIDToGIDMap` (dropped: glyph shapes and codes move no
+     graphics state) and image data (stubbed, and pdf.js is told
+     `maxImageSize` 0, so it decodes none). Every stream pdf.js runs in
+     the page's stack (the page content, forms, soft mask groups, Type 3
+     glyph procedures, tiling pattern cells) gets a sentinel line width
+     of another random value appended.
+   - **The walk.** pdf.js's `getOperatorList` for each page, and each
+     Type 3 font's glyph lists and each tiling pattern's list, walked as
+     pdf.js 6.5.438's canvas (`CanvasGraphics`) executes them: `save`
+     pushes the transform, `restore` pops it and does nothing on an empty
+     stack, `transform` multiplies, `paintFormXObjectBegin` saves and
+     applies the form matrix, `paintFormXObjectEnd` restores,
+     `beginGroup` saves and `endGroup` restores. S is how far below its
+     form's own save the caller's content went. Pops inside a plain form
+     nested in it count the same (the canvas pops state and context
+     together). Inside a transparency or soft mask group, a Type 3
+     glyph (run between a save and a restore of the canvas's own) or a
+     pattern cell, a pop past its edge fails the page: there the canvas
+     swaps contexts or keeps context saves of its own, which is not
+     modelled. The skeleton drops a form's `/Group`, so on the
+     incremental path every nested form is held to that rule; on the
+     rewrite path, with the original's `/Group`, plain forms count.
+   - **What fails a page.** S over 24; `beginInlineImage` or
+     `beginImageData` anywhere (the canvas throws "Should not call ...",
+     ending the render before the stamp; V25-4); annotations; a form,
+     glyph or cell that does not end with the sentinel (pdf.js stopped
+     reading it, for example at a resource the skeleton dropped, so its
+     later restores went unseen; also content that ends inside a string
+     or an inline image, which takes the sentinel in); and a marker that
+     is not seen exactly once, at depth one, under exactly our
+     transform. Failing sends an incremental file to the rewrite and
+     refuses a rewrite file at upload (`/inspect`, `/fields`); the
+     rewrite's `/stamp` runs the same check, so a file accepted at
+     upload is not refused at create.
+   - **Fidelity.** pdf.js's evaluator builds the caller's operators with
+     a state stack of its own per form, so the list does not depend on
+     the pushes around it: S read from the probe (24 pushes) is the S
+     the stamped page needs. With no `/OCProperties` in our catalog
+     pdf.js shows all optional content, so a form's `/OC`, which the
+     skeleton drops, changes nothing there. What the probe drops (font
+     programs, image data, the skeleton's unwalked colour spaces and
+     functions) moves no graphics state; where it makes pdf.js stop
+     reading a stream early, the sentinel is missing and the page fails.
+   - **Cost.** pdf.js now reads the caller's content as sent, not the
+     analysis copy. Its work is bounded before it runs: the probe's
+     content is charged by `measure-content-streams.ts` (every `Do` from
+     the first inline image on counts, as on the copy), with the page cap
+     lowered to 1 MiB, because pdf.js keeps about 540 bytes of heap per
+     operator: a page of 3.9 MiB of short path operators held 157 MB,
+     past the Worker's 128 MB. Such a page goes to the rewrite (and is
+     refused there) as `too_complex`. Real pages measured 2 to 520 KB.
+     The walk is linear and capped at 8 million operators.
+   A pushed state too many costs only a `q`/`Q` pair; one too few would
    misplace the stamp in pdf.js, a correctness risk (a misplaced QR goes
-   to `requires_action` at intake), not a disclosure. The full rewrite
-   now pushes the same S (held at 24) before its page form.
+   to `requires_action` at intake), not a disclosure.
    What can still reach the stamp from outside the form, and why it
    cannot hide it: the page's `/Group` is kept (it sets how the page is
    blended, and our stamp is drawn last, opaque, in it; knockout and a
@@ -2785,6 +2844,16 @@ No waiver expected. The survey reader uses plain functions and closures
   over 15 MB.
 - **II.** The 30-page cap stays. A 100 MB scan of 200 pages is still
   refused with `pdf_too_many_pages`.
+- **IV.** (verify-25) pdf.js's operator list, which now decides where
+  the stamp lands, holds about 540 bytes per operator, so a page whose
+  content (forms drawn included) passes 1 MiB is refused at upload on
+  both paths (`ERR_PDF_UNPROCESSABLE`); before, such pages up to 4 MiB
+  were accepted. So are pages whose content ends inside a string or an
+  inline image, and pages pdf.js would not draw the stamp after (more
+  than 24 surplus restores, a bare `ID`, a glyph or group popping past
+  itself). Real files measured 2 to 520 KB a page. Default: keep these
+  refusals. Alternative: accept such pages without the pdf.js check,
+  stamping blind in pdf.js as before verify-25.
 
 ### Token estimate
 
@@ -2956,6 +3025,49 @@ create at 100 MB +4 and +10 MB, 0.27 and 0.26 s CPU (target at most 64
 MB and 1 s), tail 93 KB; at 20 MB +6 and +1 MB, 0.28 and 0.25 s. Upload
 at 100 MB +0 and +30 MB, 3.74 and 4.15 s; download +89, +16 and +18 MB,
 4.1 to 4.6 s, as before (open question III).
+
+**Verify-25 fixes (2026-12-16).** Verification 25 failed the branch on
+four majors (V25-1 to V25-4: our restore count below pdf.js's after an
+inline image and for repeated forms and glyphs, the rewrite losing the
+stamp past 24 pops, a quadratic count, a bare `ID` ending pdf.js's
+render) and three minors; the fixes are listed in `verify-25.md`,
+"Response". `count-surplus-restores.ts` is gone. pdf.js itself reads a
+probe of each stamped page at upload, on both paths, and its operator
+list, walked as its canvas executes it, decides the pushes or sends the
+file to the rewrite or refuses it (Security analysis, item 4). The tail
+cap charges inlined resources (V25-5); the join is deflated at level 1
+(V25-6).
+
+**Why this rule set.** The fewest rules that make pdf.js's own reading
+pass: one count (depth below the caller's form, read from pdf.js), one
+edge rule (no pop past a group, glyph or pattern cell, where pdf.js's
+canvas is not a plain stack), the two operators its canvas throws on,
+and one completeness check (the sentinel). No `q` push count of ours is
+kept for PDFium or poppler: both end a form's states at its end
+(verify-24), so the pushes serve pdf.js alone, and pdf.js now counts
+them.
+
+**Measured** (in process, Node `process.cpuUsage`): the survey of one
+page of 3.9 MiB of path operators with no `Q` (V25-3's worst case, 150 s
+before) 0.57 s, to the rewrite as `too_complex`; 1000 KiB of it, read
+by pdf.js, 0.83 s and incremental. The dense 30-page file: survey 2.3
+s (5.1 s before; pdf.js's check about 1.2 s of it). Create on V25-6's
+adversarial file (30 pages of two Flate streams, 12 MiB joined): 2.3 and
+2.6 s (3.3 and 3.9 s before; storing the join uncompressed measured the
+same as level 1; the rest is the skeleton's inspection and text read).
+`pnpm measure:pdf` at 100 MB: upload +10 and +22 MB, 3.60 and 3.45 s
+CPU; create +1 and +5 MB, 0.24 and 0.21 s (target at most 64 MB and 1
+s); download +98, +12 and +17 MB, 3.5 to 3.6 s (open question III). At
+20 MB: upload +114 and +17 MB, 0.85 and 0.77 s; create +2 and +1 MB, 0.24
+and 0.18 s.
+
+Real-shaped files (the 15 incremental files of verify-23 and verify-24):
+13 stay incremental and draw the stamp in pdf.js's canvas as before; the
+spike's two stamped files with an unbalanced page inside a form
+(`spike-out-unbalanced.current`, `.form`) now go to the rewrite (a nested
+form popping past itself, which the skeleton cannot show is not a
+group), where pdf.js's check on the original passes and the stamp is
+drawn.
 
 ## Token actuals
 

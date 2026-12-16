@@ -15,8 +15,8 @@ import { createPageCopier, embedOriginalPage } from '@/pdf-worker/embed-original
 import { findDrawnCorners } from '@/pdf-worker/find-drawn-corners';
 import type { CheckedPDF } from '@/pdf-worker/inspect-pdf';
 import { boxesOverlap, IDENTITY, multiplyMatrices, type Box, type Matrix } from '@/pdf-worker/page-frame';
-import { MAX_SURPLUS_RESTORES, PDF_PARAM, type ResolvedField, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
-import { countPageSurplus } from '@/pdf-worker/count-surplus-restores';
+import { PDF_PARAM, type ResolvedField, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
+import { checkStampOrder } from '@/pdf-worker/check-stamp-order';
 import type { PDFLayout } from '@/pdf-worker/read-pdf-layout';
 import {
   chooseStampCorner, drawQRCode, formatHint, formatNumber, formatQRText, HINT_SIZE, listStampRegions, placeStamp, SHRINK_SCALE, type StampCorner,
@@ -116,8 +116,20 @@ export function checkInstructions(instructions: StampInstructions, total: number
   if (!fits) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
 }
 
+// The states each page of a rewrite pushes before the caller's form, from
+// pdf.js's own operator list (check-stamp-order.ts). A page no number of
+// pushes within the limit makes safe is refused: the routes that admit a
+// rewrite file at upload (/inspect, /fields) run this too, so a file that
+// was accepted is not refused here.
+export async function readRewritePushes(checked: CheckedPDF): Promise<readonly number[]> {
+  const stampOrder = await checkStampOrder(checked.document, false);
+  if ('reason' in stampOrder) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  return stampOrder.pushes;
+}
+
 export async function stampPDF(source: StampSource): Promise<Uint8Array> {
   const original = source.checked.document;
+  const surplus = await readRewritePushes(source.checked);
   const appended = source.fields[0]?.source === 'appended';
   const total = original.getPageCount() + (appended ? 1 : 0);
   checkInstructions(source.instructions, total);
@@ -128,11 +140,6 @@ export async function stampPDF(source: StampSource): Promise<Uint8Array> {
   const blackLogo = branded ? await document.embedPng(decodeBase64(LOGO_BLACK_PNG_BASE64)) : null;
   finishPage(stamping, addCoverSheet(document, { fonts: stamping.fonts, logo: blackLogo }), null);
   const copier = createPageCopier(original, document);
-  // pdf.js lets a surplus Q in the caller's page pop states saved outside
-  // its form (count-surplus-restores.ts). Here no file is refused for it:
-  // past Acrobat's nesting limit the count is held at the incremental
-  // path's limit.
-  const surplus = countPageSurplus(original).map((count) => Math.min(count, MAX_SURPLUS_RESTORES));
   original.getPages().forEach((sourcePage, index) => {
     const placed = corners[index];
     if (placed === undefined) throw createAppError('ERR_INTERNAL');

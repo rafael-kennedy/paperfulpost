@@ -387,6 +387,52 @@ describe('the survey', () => {
     expect(elapsed).toBeLessThan(4000);
   });
 
+  // verify-25, V25-3: the old restore count was quadratic in a page's
+  // content (150 s for 3.9 MiB). pdf.js's operator list is linear but
+  // holds about 540 bytes per operator, so a page past 1 MiB of content
+  // goes to the rewrite before pdf.js reads it, and one just under is read
+  // in about a second.
+  it('surveys one page of path operators, 3.9 MiB and just under 1 MiB, within its time bound', async () => {
+    const paths = (bytes: number) => {
+      const line = '1 2 m 3 4 l S\n';
+      return makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>',
+        { dictionary: '/Filter /FlateDecode', data: deflate(line.repeat(Math.floor(bytes / line.length))) }]);
+    };
+    let started = performance.now();
+    const large = await verdictOf(paths(3.9 * 1024 * 1024), 64 * 1024);
+    const largeElapsed = performance.now() - started;
+    started = performance.now();
+    const small = await verdictOf(paths(1000 * 1024), 64 * 1024);
+    const smallElapsed = performance.now() - started;
+    expect([large, small]).toEqual(['too_complex', 'incremental 1']);
+    expect(largeElapsed).toBeLessThan(2000);
+    expect(smallElapsed).toBeLessThan(4000);
+  });
+
+  // verify-25, V25-5 and V25-7: each wrapper form carries its page's
+  // resources inline, so they count against the tail's 12 MiB with the
+  // content; 30 pages inheriting 230 KB of resources and 230 KiB of
+  // content each fit by content alone and failed at create.
+  it('sends to the rewrite a file whose wrapper content and inlined resources pass the tail cap', async () => {
+    const states = Array.from({ length: 9000 }, (_, index) => `/Gs${String(index)} << /LW ${String(index % 7)} /LC 0 >>`).join(' ');
+    let seed = 7;
+    const content = () => {
+      const lines: string[] = [];
+      for (let size = 0; size < 230 * 1024;) {
+        const line = `${Array.from({ length: 4 }, () => String((seed = (seed * 1103515245 + 12345) % 2147483648) % 10_000_000)).join(' ')} re\n`;
+        lines.push(line);
+        size += line.length;
+      }
+      return encodeLatin1(`${lines.join('')}n\n`);
+    };
+    const kids = Array.from({ length: 30 }, (_, index) => `${String(4 + 2 * index)} 0 R`).join(' ');
+    const pages = Array.from({ length: 30 }, (_, index) => [`<< /Type /Page /Parent 2 0 R /Contents ${String(5 + 2 * index)} 0 R >>`, { dictionary: '', data: content() }] as const).flat();
+    const bytes = makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count 30 /MediaBox [0 0 612 792] /Resources 3 0 R >>`,
+      `<< /ExtGState << ${states} >> >>`, ...pages]);
+    expect(states.length).toBeGreaterThan(220 * 1024);
+    expect(await verdictOf(bytes, 64 * 1024)).toBe('too_complex');
+  });
+
   it('refuses a file that is not a PDF, and one of 31 pages', async () => {
     const pages = Array.from({ length: 31 }, (_, index) => `${String(4 + index)} 0 R`).join(' ');
     const many = makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pages}] /Count 31 >>`, '<< >>',

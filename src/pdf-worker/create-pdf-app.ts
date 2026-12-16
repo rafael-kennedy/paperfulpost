@@ -16,7 +16,7 @@ import {
 import { readPDFLayout } from '@/pdf-worker/read-pdf-layout';
 import { resolveSignatureFields } from '@/pdf-worker/resolve-signature-fields';
 import { stampIncremental } from '@/pdf-worker/stamp-incremental';
-import { stampPDF } from '@/pdf-worker/stamp-pdf';
+import { readRewritePushes, stampPDF } from '@/pdf-worker/stamp-pdf';
 import { surveyPDF } from '@/pdf-worker/survey-pdf';
 import { buildScanResult, type ScanSource } from '@/pdf-worker/build-scan-result';
 import { loadScanPDF } from '@/pdf-worker/inspect-pdf';
@@ -87,11 +87,19 @@ export function createPDFApp() {
   app.onError((error, c) => respondToPDFError(error, c));
   app.notFound((c) => c.json({ error: 'ERR_NOT_FOUND' }, 404));
 
-  app.post(PDF_WORKER_PATHS.inspect, async (c) => c.json({ inspected: (await inspectPDF(await readPDFBody(c), PDF_PARAM)).inspected }));
+  // A file admitted here is stamped by the full rewrite, which refuses a
+  // page pdf.js would not draw its stamp after (stamp-pdf.ts): refused
+  // here first, at upload (verify-25, V25-2, V25-4).
+  app.post(PDF_WORKER_PATHS.inspect, async (c) => {
+    const checked = await inspectPDF(await readPDFBody(c), PDF_PARAM);
+    await readRewritePushes(checked);
+    return c.json({ inspected: checked.inspected });
+  });
 
   app.post(PDF_WORKER_PATHS.fields, async (c) => {
     const requested = readRequestedFieldsHeader(c.req.header(PDF_FIELDS_HEADER));
     const { checked, layout } = await readCheckedLayout(await readPDFBody(c));
+    await readRewritePushes(checked);
     return c.json({ inspected: checked.inspected, fields: resolveSignatureFields(layout, requested) });
   });
 

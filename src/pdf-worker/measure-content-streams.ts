@@ -62,6 +62,7 @@ type Walk = {
   readonly largest: Map<PDFDict, Charge>;
   readonly open: Set<PDFRawStream>;
   readonly fonts: Set<PDFDict>;
+  readonly pageCap: Charge;
 };
 
 const NO_CHARGE: Charge = { bytes: 0, strings: 0, text: 0 };
@@ -205,10 +206,10 @@ function chargeLargestForm(walk: Walk, resources: PDFDict | undefined): Charge {
 // reach.
 function chargeContent(walk: Walk, content: Uint8Array, resources: PDFDict | undefined): Charge {
   const { strings, draws, text } = scanContent(content);
-  const own = addCharge(NO_CHARGE, { bytes: content.length, strings, text }, PAGE_CAP);
+  const own = addCharge(NO_CHARGE, { bytes: content.length, strings, text }, walk.pageCap);
   if (draws === 0) return own;
-  const perDraw = addCharge(DRAW_CHARGE, chargeLargestForm(walk, resources), PAGE_CAP);
-  return addCharge(own, { bytes: perDraw.bytes * draws, strings: perDraw.strings * draws, text: perDraw.text * draws }, PAGE_CAP);
+  const perDraw = addCharge(DRAW_CHARGE, chargeLargestForm(walk, resources), walk.pageCap);
+  return addCharge(own, { bytes: perDraw.bytes * draws, strings: perDraw.strings * draws, text: perDraw.text * draws }, walk.pageCap);
 }
 
 // What interpreting a form or glyph procedure costs. Forms inherit the
@@ -256,9 +257,12 @@ function chargeType3Fonts(walk: Walk, total: Charge): Charge {
 
 // Refuses (by throwing) a document whose text work passes a cap, any
 // stream that cannot be decoded, or a form that draws itself: pdfjs would
-// stop at either with stopAtErrors anyway.
-export function chargeDocument(document: PDFDocument): Charge {
-  const walk: Walk = { context: document.context, decoded: new Map(), charged: new Map(), largest: new Map(), open: new Set(), fonts: new Set() };
+// stop at either with stopAtErrors anyway. pageBytes lowers the page cap
+// for a reader that keeps more per byte than text extraction does
+// (check-stamp-order.ts).
+export function chargeDocument(document: PDFDocument, pageBytes = PAGE_CAP.bytes): Charge {
+  const pageCap = { ...PAGE_CAP, bytes: Math.min(pageBytes, PAGE_CAP.bytes) };
+  const walk: Walk = { context: document.context, decoded: new Map(), charged: new Map(), largest: new Map(), open: new Set(), fonts: new Set(), pageCap };
   let total = NO_CHARGE;
   for (const page of document.getPages()) {
     const resources = page.node.Resources();

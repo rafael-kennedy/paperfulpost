@@ -153,8 +153,8 @@ export const REWRITE_REASONS = [
 export type RewriteReason = (typeof REWRITE_REASONS)[number];
 
 // The most graphics states a page's content may pop beyond its own pushes
-// (count-surplus-restores.ts) before the states the tail pushes for it go
-// past Acrobat's nesting limit of 28.
+// in pdf.js (check-stamp-order.ts) before the states the tail pushes for
+// it go past Acrobat's nesting limit of 28.
 export const MAX_SURPLUS_RESTORES = 24;
 const objectRefSchema = z.tuple([z.number().int().min(1).max(10_000_000), z.number().int().min(0).max(65_535)]);
 const boxSchema = z.array(z.number()).length(4);

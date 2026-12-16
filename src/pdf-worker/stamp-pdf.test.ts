@@ -10,6 +10,7 @@ import { createPDFWorkerClient, type StampInstructions } from '@/pdf-worker/pdf-
 import { formatReference } from '@/pdf-worker/stamp-sheets';
 import { COLLIDING_NAMES, HOSTILE_STRINGS, makeCollidingNamesPDF, makeCornerPDF, makeHostilePDF, makePDF, makePlainPDF } from '@/test-utils/make-documents';
 import { countDarkPixels } from '@/test-utils/count-dark-pixels';
+import { makeRawPDF } from '@/test-utils/make-font-pdf';
 import { decodePageQRCodes, hasWatermark, readPageContents, readPageForms } from '@/test-utils/read-stamped-pdf';
 
 const pdfApp = createPDFApp();
@@ -25,6 +26,7 @@ async function stamp(bytes: Uint8Array, instructions: Partial<StampInstructions>
 }
 
 const latin1 = new TextDecoder('latin1');
+const encodeLatin1 = (text: string): Uint8Array => Uint8Array.from(text, (character) => character.charCodeAt(0) & 0xff);
 
 describe('the stamped PDF', () => {
   it('leaves behind the JavaScript, actions, annotations, attachments, form fields and external references of a hostile file, page resources included, and each page QR code decodes to its page code', async () => {
@@ -122,6 +124,24 @@ describe('the stamped PDF', () => {
     // Q pop the states saved outside the page's form (verify-24).
     const painted = await Promise.all([2, 3, 4].map(async (number) => (await countDarkPixels(stamped, number, { x: 462, y: 0, width: 150, height: 80 })) > 300));
     expect(painted).toEqual([true, true, true]);
+  });
+
+  // verify-25, V25-2 and V25-4: the full rewrite pushes the states pdf.js
+  // pops past the caller's form, counted from pdf.js's own operator list,
+  // and refuses at upload a page no number of pushes within the limit
+  // makes safe, or whose content pdf.js's canvas throws on.
+  it('paints the stamp after a form pdf.js pops through, and refuses at upload a page it would not paint the stamp after', async () => {
+    const page = (content: string, form = '') => makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Fm1 5 0 R >> >> /Contents 4 0 R >>',
+      { dictionary: '', data: encodeLatin1(`0 g 100 400 100 100 re f\n${content}`) },
+      { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1(form) }]);
+    const shrink = ' 0.25 0 0 0.25 0 0 cm';
+    const formRepeated = page(`/Fm1 Do /Fm1 Do /Fm1 Do /Fm1 Do${shrink}`, 'Q');
+    const stamped = await client.stampPDF(formRepeated, { instructions: { mode: 'test', branding: 'standard', requested: [], reference: null, codes: codes(2) }, param: 'file' });
+    expect(await countDarkPixels(stamped, 2, { x: 462, y: 0, width: 150, height: 80 })).toBeGreaterThan(300);
+    const refused = [page(`${'Q '.repeat(30)}${shrink}`), page(`ID % EI (\nQ Q Q \\(x)\n${shrink}`), page(`q /Fm1 Do Q${shrink}`, '1 0 0 1 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID x')];
+    const codesOf = await Promise.all(refused.map(async (bytes) => client.inspectPDF(bytes, 'file').then(() => 'accepted', (error: unknown) => (error as { code?: string }).code)));
+    expect(codesOf).toEqual(['ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE']);
   });
 
   it('carries the test watermark on every page in test mode, and none in live mode', async () => {

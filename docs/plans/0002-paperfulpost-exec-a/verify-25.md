@@ -288,3 +288,140 @@ full rewrite still loses the stamp past 24 pops (V25-2), a bare `ID`
 ends pdf.js's render before the stamp on both paths (V25-4), and the
 count itself is quadratic, so a one-page 8 KB upload runs the survey
 past the pdf Worker's 30 s CPU limit (V25-3).
+
+## Response
+
+By the orchestrator's brief: stop predicting how pdf.js executes the
+caller's content and use pdf.js's own interpretation of the stamped
+page. Plan updated: Caps (rewrite reasons, survey caps), Incremental
+stamp (the tail), Security analysis item 4, Open question IV, Execution
+("Verify-25 fixes").
+
+### V25-1, V25-2, V25-4: pdf.js decides
+
+- `src/pdf-worker/count-surplus-restores.ts` is deleted, and with it our
+  lexer's part in the stamp's placement.
+- `src/pdf-worker/build-stamp-probe.ts` builds, from the skeleton
+  (incremental) or the original (rewrite), one probe page per page: `q`,
+  24 more `q`, the caller's content in a `/PfpPage` form, 25 `Q`, then a
+  marker where the stamp goes (a transform and a line width of random
+  value). The document's own objects are copied whole except font
+  programs, CMaps, `/CIDToGIDMap` and image data, and every stream pdf.js
+  runs in the page's stack (page content, forms, soft mask groups, Type 3
+  glyph procedures, tiling pattern cells) ends with a sentinel line width
+  of another random value.
+- `src/pdf-worker/check-stamp-order.ts` runs pdf.js's
+  `getOperatorList` on it (`maxImageSize` 0, errors ignored as in a
+  viewer) and walks the page, glyph and pattern lists as pdf.js
+  6.5.438's `CanvasGraphics` executes them (`save`, `restore` ignored on
+  an empty stack, `transform`, `paintFormXObjectBegin/End`,
+  `beginGroup/endGroup`). The page's S is how far below its form's save
+  the caller's content went; a plain nested form pops through linearly
+  and counts. A page fails on S over 24; on any pop past a transparency
+  or soft mask group, a Type 3 glyph or a pattern cell (on the
+  incremental path every nested form, since the skeleton drops
+  `/Group`); on `beginInlineImage`, `beginImageData` or annotations; on a
+  form, glyph or cell that does not end with the sentinel; or unless the
+  marker comes once, at depth one, under exactly our transform.
+- Where: the survey (`survey-pdf.ts`) uses S for the tail or sends the
+  file to the rewrite (`content_unbalanced`, or `too_complex` past the
+  probe's caps). The rewrite path refuses at upload in `/inspect` and
+  `/fields` (`ERR_PDF_UNPROCESSABLE`), and `stampPDF` takes its pushes
+  from the same check, so nothing accepted fails at create.
+
+Probes from `/tmp/v26`, after the change (pdf.js 6.5.438 canvas through
+`@napi-rs/canvas`, dark pixels in the stamp corner of page 2, control
+518 incremental, 493 rewrite):
+
+| Probe | Incremental (survey, then stamp) | Rewrite (`/inspect`, then `/stamp`) |
+|---|---|---|
+| control | incremental, 518 | accepted, 493 |
+| `inline_early_string`, `inline_late_string` (V25-1 a) | incremental, S = 3, 518 | accepted, 493 |
+| `form_repeat`, `form_repeat_clip` (V25-1 b) | `content_unbalanced` | accepted, 493 (plain form, pops counted) |
+| `type3_repeat`, `smask_repeat` (V25-1 b) | `content_unbalanced` | refused at upload |
+| `bare_id_comment`, `bare_id_comment_clip` (V25-4) | `content_unbalanced` | refused at upload |
+| `surplus30`, `surplus30_clip` (V25-2) | `content_unbalanced` | refused at upload |
+
+On `f1452fa` every incremental row above but control drew 0.
+
+### V25-3: no quadratic scan
+
+The lexer count is gone. pdf.js's work is bounded before it runs: the
+probe is charged by `measure-content-streams.ts` with the page cap
+lowered to 1 MiB (pdf.js keeps about 540 bytes of heap per operator;
+the 3.9 MiB page of path operators held 157 MB, past the Worker's 128
+MB), and the walk is linear and capped at 8 million operators. The 3.9
+MiB single page now surveys in 0.57 s CPU as `too_complex` (149.9 s
+before); 1000 KiB of the same is read by pdf.js in 0.83 s and stays
+incremental. The 30-page dense file surveys in 2.3 s (5.1 s on
+`f1452fa`).
+
+### V25-5: inlined resources count against the tail cap
+
+`fitsTail` charges each page's `resources` and `xobjects` text with its
+content. The verifier's 30-page file (`/tmp/v26/res`) is now `rewrite
+too_complex` at upload instead of failing at create.
+
+### V25-6: create CPU
+
+The join is deflated at level 1. On the verifier's adversarial file
+(30 pages of two Flate streams, 12 MiB joined) `/skeleton/stamp` takes
+2.3 and 2.6 s CPU (3.3 and 3.9 s on `f1452fa` in the same run). Storing
+the join uncompressed measured the same, so the remainder is the
+skeleton's inspection and text read, which was there before the form.
+
+### V25-7: the three rules pinned
+
+- `stamp-incremental.test.ts`, "draws the stamp in the same place on
+  shrunk pages whatever their content pops": a shrunk page with S = 3
+  against a shrunk page with none; restoring `Q` once instead of S + 1
+  times turns it red (checked).
+- "sends to the rewrite a page after which pdf.js would not draw the
+  stamp where we draw it": includes 25 surplus restores, and
+  "paints the stamp ..." includes exactly 24; raising the limit turns
+  it red (checked).
+- `survey-pdf-stream.test.ts`, "sends to the rewrite a file whose
+  wrapper content and inlined resources pass the tail cap": 30 pages of
+  230 KiB content each (7 MB, under the cap alone) inheriting 230 KB of
+  resources; dropping `fitsTail` or its resources charge turns it red.
+
+### Tests that go red on `f1452fa`
+
+Run against `f1452fa`'s sources (a worktree), then removed:
+`stamp-incremental.test.ts` "paints the stamp ..." (the V25-1 inline
+probes draw no stamp) and "sends to the rewrite ..." (eight probes,
+including the form, glyph, soft mask and bare `ID` ones, were
+`incremental`); `stamp-pdf.test.ts` "paints the stamp after a form
+pdf.js pops through, and refuses at upload ..."; `survey-pdf-stream.test.ts`
+"surveys one page of path operators ..." (170 s) and "... pass the tail
+cap" (`incremental 30`).
+
+### Real-shaped files
+
+Of the 15 incremental files of verify-23 and verify-24, 13 stay
+incremental with the stamp drawn as on `f1452fa` (same pixel counts).
+The spike's two stamped files with an unbalanced page inside a form go
+to the rewrite (a nested form popping past itself, which the skeleton
+cannot show is not a group); there pdf.js's check passes on the original
+and the stamp is drawn (493).
+
+### Runs
+
+`pnpm typecheck`, `pnpm lint` exit 0; `pnpm test` 47 files, 351 tests;
+`pnpm test:concurrency` 5 of 5; `pnpm test:e2e --trace off` 6 of 6
+`@critical`. `pnpm measure:pdf` at 100 MB: upload +10 and +22 MB, 3.60
+and 3.45 s CPU; create +1 and +5 MB, 0.24 and 0.21 s; download +98, +12
+and +17 MB, 3.5 to 3.6 s.
+
+### Left open
+
+- Open question IV: pages over 1 MiB of content (forms drawn included),
+  and pages whose content ends inside a string or an inline image, are
+  now refused at upload on both paths; before they were accepted.
+- The probe reads the skeleton on the incremental path. What the
+  skeleton drops moves no graphics state, and where it stops pdf.js
+  early the sentinel catches it; the remaining assumption is that a Type
+  3 font loads alike from the skeleton and the original (its dict and
+  glyph procedures are the same objects).
+- Canvas exceptions in image painting cannot be checked: the probe has
+  no image data.

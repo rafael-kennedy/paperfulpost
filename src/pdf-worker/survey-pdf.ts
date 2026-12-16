@@ -2,17 +2,18 @@
 // incremental stamping): one streaming pass, the cross-reference view,
 // the skeleton, today's inspection of the skeleton and the same text read
 // the stamp makes of it, then the size of the content the tail will carry
-// in its wrapper forms and the states each page pops that it did not push. An incremental verdict carries the skeleton bundle
-// the API stores; anything the incremental path cannot carry safely is a
-// rewrite verdict with its reason.
+// in its wrapper forms and, from pdf.js's own operator list, the states
+// each page pops that it did not push. An incremental verdict carries the
+// skeleton bundle the API stores; anything the incremental path cannot
+// carry safely is a rewrite verdict with its reason.
 import { MAX_PDF_BYTES } from '@/files/files-shared';
 import { buildSkeleton, type Skeleton } from '@/pdf-worker/build-skeleton';
 import { inspectPDF, type CheckedPDF } from '@/pdf-worker/inspect-pdf';
-import { countPageSurplus } from '@/pdf-worker/count-surplus-restores';
+import { checkStampOrder } from '@/pdf-worker/check-stamp-order';
 import { readFormContent } from '@/pdf-worker/read-form-content';
 import { readPDFLayout } from '@/pdf-worker/read-pdf-layout';
 import {
-  encodeSkeletonBundle, encodeSurveyAnswer, MAX_SURPLUS_RESTORES, MAX_TAIL_CONTENT_BYTES, PDF_PARAM, type RewriteReason, type SkeletonPageMap,
+  encodeSkeletonBundle, encodeSurveyAnswer, MAX_TAIL_CONTENT_BYTES, PDF_PARAM, type RewriteReason, type SkeletonPageMap,
 } from '@/pdf-worker/pdf-worker-contract';
 import { createNameCheck, surveyPass } from '@/pdf-worker/survey-pdf-stream';
 import { buildXrefView } from '@/pdf-worker/survey-xref-view';
@@ -32,20 +33,25 @@ function rewrite(reasons: ReadonlySet<RewriteReason>): Uint8Array {
 // The tail carries each page's content in its wrapper form: still
 // encoded for one stream, a decoded join (compressed again, never larger
 // than this but for a few bytes of framing) for several.
-function fitsTail(checked: CheckedPDF): boolean {
+// Each wrapper form also carries its page's effective resources inline
+// (verify-25, V25-5), charged here with the content.
+function fitsTail(checked: CheckedPDF, pageMap: SkeletonPageMap): boolean {
   const { context } = checked.document;
   let total = 0;
-  for (const page of checked.document.getPages()) {
-    total += readFormContent(context, page).bytes.length;
-    if (total > MAX_TAIL_CONTENT_BYTES) return false;
-  }
-  return true;
+  checked.document.getPages().forEach((page, index) => {
+    const entry = pageMap.pages[index];
+    total += readFormContent(context, page).bytes.length + (entry === undefined ? 0 : entry.resources.length + entry.xobjects.length);
+  });
+  return total <= MAX_TAIL_CONTENT_BYTES;
 }
 
-function addSurplus(pageMap: SkeletonPageMap, checked: CheckedPDF): SkeletonPageMap | null {
-  const counts = countPageSurplus(checked.document);
-  if (counts.length !== pageMap.pages.length || counts.some((count) => count > MAX_SURPLUS_RESTORES)) return null;
-  return { ...pageMap, pages: pageMap.pages.map((page, index) => ({ ...page, surplus: counts[index] ?? 0 })) };
+// The states pdf.js pops past the caller's form on each page, read from
+// pdf.js's own operator list (check-stamp-order.ts), pushed by the tail.
+async function addSurplus(pageMap: SkeletonPageMap, checked: CheckedPDF): Promise<SkeletonPageMap | RewriteReason> {
+  const stampOrder = await checkStampOrder(checked.document, true);
+  if ('reason' in stampOrder) return stampOrder.reason;
+  if (stampOrder.pushes.length !== pageMap.pages.length) return 'content_unbalanced';
+  return { ...pageMap, pages: pageMap.pages.map((page, index) => ({ ...page, surplus: stampOrder.pushes[index] ?? 0 })) };
 }
 
 export async function surveyPDF(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
@@ -74,8 +80,8 @@ async function answerSkeleton(skeleton: Skeleton): Promise<Uint8Array> {
   // upload, not at create (verify-24, V24-4).
   const layout = await readPDFLayout(checked.analysisCopy, PDF_PARAM);
   if (layout.pages.length !== checked.inspected.pageCount) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
-  if (!fitsTail(checked)) return rewrite(new Set(['too_complex']));
-  const pageMap = addSurplus(skeleton.pageMap, checked);
-  if (pageMap === null) return rewrite(new Set(['content_unbalanced']));
+  if (!fitsTail(checked, skeleton.pageMap)) return rewrite(new Set(['too_complex']));
+  const pageMap = await addSurplus(skeleton.pageMap, checked);
+  if (typeof pageMap === 'string') return rewrite(new Set([pageMap]));
   return encodeSurveyAnswer({ verdict: 'incremental', inspected: checked.inspected }, encodeSkeletonBundle(pageMap, skeleton.bytes));
 }

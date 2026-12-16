@@ -80,7 +80,7 @@ function joinDecoded(streams: readonly PDFRawStream[]): Uint8Array {
 }
 
 // The page's content as viewers read it: every stream decoded, joined
-// with a line feed. The surplus count reads this.
+// with a line feed. The stamp probe (build-stamp-probe.ts) reads this.
 export function readDecodedContent(context: PDFContext, page: PDFPage): Uint8Array {
   return joinDecoded(listContentStreams(context, page));
 }

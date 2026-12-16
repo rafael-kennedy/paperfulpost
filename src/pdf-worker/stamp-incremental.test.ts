@@ -88,11 +88,21 @@ function probePDF(content: Uint8Array, extra: { readonly optional?: string; read
     { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1(extra.form ?? '') }]);
 }
 const BINARY = Uint8Array.from({ length: 10 }, (_, index) => 0xf0 + index);
-const PROBES: Readonly<Record<string, Uint8Array>> = {
+const HIGH_BYTES = Uint8Array.from({ length: 16 }, (_, index) => 0x80 + index);
+// A page whose resources name a Type 3 font /T3 (object 5) with one glyph
+// /a (object 6), or a soft mask group (object 5) by /GS1.
+function rawProbePDF(content: string, resources: string, extra: readonly (string | { readonly dictionary: string; readonly data: Uint8Array })[]): Uint8Array {
+  return makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << ${resources} >> /Contents 4 0 R >>`,
+    { dictionary: '', data: latin1Bytes(SQUARE, content) }, ...extra]);
+}
+const TYPE3_FONT = '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [0.001 0 0 0.001 0 0] /Resources << >> /CharProcs << /a 6 0 R >> '
+  + '/Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] >>';
+const SOFT_MASK_STATES = '/ExtGState << /GS1 << /SMask << /S /Luminosity /G 5 0 R >> >> /GS0 << /SMask /None >> >>';
+const MASK_GROUP = { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceGray >>', data: encodeLatin1('Q 1 g 0 0 612 792 re f') };
+// Content pdf.js reads to its end and after which it draws the stamp.
+const DRAWN_PROBES: Readonly<Record<string, Uint8Array>> = {
   control: probePDF(latin1Bytes('')),
-  literalString: probePDF(latin1Bytes('(abc')),
-  hexString: probePDF(latin1Bytes('<41')),
-  inlineImageWithoutEnd: probePDF(latin1Bytes('BI /W 1 /H 1 /CS /G /BPC 8 ID x')),
   // pdf.js rejects the first EI, followed by binary, and reads on.
   inlineImageEndThenBinary: probePDF(latin1Bytes('q .25 0 0 .25 0 0 cm q BI /W 1 /H 1 /CS /G /BPC 8 ID X EI Q Q ', BINARY, ' EI')),
   // pdf.js ends this image at the first EI, with no separator before it,
@@ -100,14 +110,36 @@ const PROBES: Readonly<Record<string, Uint8Array>> = {
   inlineImageEarlyEnd: probePDF(latin1Bytes(`BI /W 4 /H 1 /CS /G /BPC 8 ID xxxEI Q Q Q${SHRINK}\nEI`)),
   // pdf.js rejects the first EI and reads the pushes as image data.
   inlineImageLateEnd: probePDF(latin1Bytes('BI /W 1 /H 1 /CS /G /BPC 8 ID x EI ', BINARY, BINARY, ` q q q EI Q Q Q${SHRINK}`)),
+  // verify-25, V25-1 (a): the old count read a string or a comment where
+  // pdf.js reads the restores.
+  inlineImageEarlyEndThenComment: probePDF(latin1Bytes(`BI /W 4 /H 1 /CS /G /BPC 8 ID xxxEI % EI (\nQ Q Q \\(x)\n${SHRINK}`)),
+  inlineImageLateEndThenString: probePDF(latin1Bytes('BI /W 1 /H 1 /CS /G /BPC 8 ID x EI ', HIGH_BYTES, ` ( EI Q Q Q \\(x)${SHRINK}`)),
   optionalNotOn: probePDF(latin1Bytes('/OC /oc1 BDC'), { optional: '<< /Type /OCMD /OCGs [6 0 R] /VE [/Not 6 0 R] >>' }),
   optionalAllOff: probePDF(latin1Bytes('/OC /oc1 BDC'), { optional: '<< /Type /OCMD /OCGs [6 0 R] /P /AllOff >>' }),
   // pdf.js sends a surplus Q to its canvas, past the form's own save.
   surplusRestores: probePDF(latin1Bytes(`Q Q Q${SHRINK}`)),
   gluedRestores: probePDF(latin1Bytes(`QQQ${SHRINK}`)),
-  // A form's surplus Q pops the page's states too, in pdf.js.
-  restoresInForm: probePDF(latin1Bytes('q /Fm1 Do Q'), { form: `Q Q Q Q Q${SHRINK}` }),
   restoresAfterArray: probePDF(latin1Bytes(`[ q q q ] pop Q Q Q${SHRINK}`)),
+  // As many surplus restores as the tail may push.
+  surplusAtLimit: probePDF(latin1Bytes(`${'Q '.repeat(24)}${SHRINK}`)),
+};
+// Content after which pdf.js would not draw the stamp where we do, or
+// which pdf.js cannot be shown to read to its end: the full rewrite's.
+const ROUTED_PROBES: Readonly<Record<string, Uint8Array>> = {
+  // Open at the end: the probe's end mark is read as part of it.
+  literalString: probePDF(latin1Bytes('(abc')),
+  hexString: probePDF(latin1Bytes('<41')),
+  inlineImageWithoutEnd: probePDF(latin1Bytes('BI /W 1 /H 1 /CS /G /BPC 8 ID x')),
+  // verify-25, V25-1 (b): a form, glyph or soft mask group popping past
+  // itself, run once or four times.
+  restoresInForm: probePDF(latin1Bytes('q /Fm1 Do Q'), { form: `Q Q Q Q Q${SHRINK}` }),
+  formRepeated: probePDF(latin1Bytes(`/Fm1 Do /Fm1 Do /Fm1 Do /Fm1 Do${SHRINK}`), { form: 'Q' }),
+  type3GlyphRepeated: rawProbePDF(`BT /T3 12 Tf 10 10 Td (aaaa) Tj ET${SHRINK}`, '/Font << /T3 5 0 R >>', [TYPE3_FONT, { dictionary: '', data: encodeLatin1('0 0 d0 Q') }]),
+  softMaskRepeated: rawProbePDF(`${'/GS1 gs 0 0 1 1 re f '.repeat(4)}/GS0 gs${SHRINK}`, SOFT_MASK_STATES, [MASK_GROUP]),
+  // verify-25, V25-4: pdf.js's canvas throws on an ID without BI.
+  bareImageData: probePDF(latin1Bytes(`ID % EI (\nQ Q Q \\(x)\n${SHRINK}`)),
+  // One more than the tail may push.
+  surplusPastLimit: probePDF(latin1Bytes(`${'Q '.repeat(25)}${SHRINK}`)),
 };
 // Where the stamp is drawn on a letter page with a free bottom right.
 const STAMP_BOX = { x: 462, y: 0, width: 150, height: 80 };
@@ -173,8 +205,9 @@ describe('the incremental stamp', () => {
   // string, inline image or optional content it leaves open ends with
   // the form, and the stamp after it is painted (pdf.js canvas), at its
   // place and outside any marked content (PDFium hid it in an open /OC).
-  it('paints the stamp after content that ends inside a string, an inline image, optional content or after surplus restores', async () => {
-    const results = Object.fromEntries(await Promise.all(Object.entries(PROBES).map(async ([name, bytes]) => {
+  // verify-25: pdf.js's own operator list decides (check-stamp-order.ts).
+  it('paints the stamp after content that ends inside an inline image, optional content or after surplus restores pdf.js reads', async () => {
+    const results = Object.fromEntries(await Promise.all(Object.entries(DRAWN_PROBES).map(async ([name, bytes]) => {
       const whole = await stampAppended(bytes, { codes: codes(2) });
       const counter = await readCounterNesting(whole);
       return [name, { stamp: (await countDarkPixels(whole, 2, STAMP_BOX)) > 300, ...counter }] as const;
@@ -182,6 +215,26 @@ describe('the incremental stamp', () => {
     const control = results.control;
     expect(control?.at).toMatch(/^6 0 0 6 5\d\d [23]\d$/u);
     for (const [name, result] of Object.entries(results)) expect(result, name).toEqual({ stamp: true, at: control?.at, depth: 0 });
+  });
+
+  it('sends to the rewrite a page after which pdf.js would not draw the stamp where we draw it', async () => {
+    const verdicts = Object.fromEntries(await Promise.all(Object.entries(ROUTED_PROBES).map(async ([name, bytes]) => {
+      const answer = await survey(bytes);
+      return [name, answer.verdict === 'rewrite' ? answer.reason : answer.verdict] as const;
+    })));
+    expect(verdicts).toEqual(Object.fromEntries(Object.keys(ROUTED_PROBES).map((name) => [name, 'content_unbalanced'])));
+  });
+
+  // verify-25, V25-7: the tail restores every state it pushed, so the
+  // stamp on a shrunk page whose content pops past its pushes is drawn
+  // outside the shrink, as on a shrunk page that pops nothing.
+  it('draws the stamp in the same place on shrunk pages whatever their content pops', async () => {
+    const corner = (x: number, y: number) => ({ text: 'Synthetic corner text', x, y });
+    const full = [corner(470, 40), corner(30, 40), corner(470, 740), corner(30, 740)];
+    const whole = await stampAppended(makePDF([{ texts: full }, { texts: full, rawOperators: 'Q Q Q ' }]), { codes: codes(3) });
+    const counters = await readCounters(whole, [2, 3]);
+    expect(counters[0]).toMatch(/^6 0 0 6 5\d\d [23]\d$/u);
+    expect(counters[1]).toBe(counters[0]);
   });
 
   // verify-24, V24-4: content pdf.js cannot read to its end is refused at
