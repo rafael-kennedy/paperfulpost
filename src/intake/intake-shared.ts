@@ -45,11 +45,15 @@ export function normalizeHint(typed: string): string | null {
   return /^[0-9A-HJKMNP-TV-Z]{8}$/u.test(hint) ? hint : null;
 }
 
-// One crop the renderer found: the scan page (1-based across every
-// uploaded file), the text the browser decoded, the crop as a PNG in
-// base64, and where on the page it was, in rendered pixels.
+// One crop the renderer found: the uploaded file it came from (0-based, in
+// upload order) and its page in that file (1-based), the text the browser
+// decoded, the crop as a PNG in base64, and where on the page it was, in
+// rendered pixels. The server numbers scan pages from its own page count
+// of each file, so a file the renderer could not read or counted
+// differently never shifts another file's pages (verify-20, V20-4).
 export const cropSchema = z.object({
-  scan_page: z.number().int().min(1).max(MAX_SCAN_PAGES),
+  source: z.number().int().min(0).max(MAX_SCAN_PAGES - 1),
+  page: z.number().int().min(1).max(MAX_SCAN_PAGES),
   claimed_text: z.string().max(64),
   png_base64: z.string().min(1).max(4 * 1024 * 1024),
   box: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),
@@ -93,7 +97,7 @@ export const renderedMessageSchema = z.object({
   type: z.literal(RENDERER_MESSAGES.rendered),
   index: z.number().int().min(0),
   page_count: z.number().int().min(0).max(MAX_SCAN_PAGES),
-  crops: z.array(cropSchema.omit({ scan_page: true }).extend({ page: z.number().int().min(1) })),
+  crops: z.array(cropSchema.omit({ source: true })),
   failed: z.boolean(),
 });
 export type RenderedMessage = z.infer<typeof renderedMessageSchema>;

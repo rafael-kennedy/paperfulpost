@@ -79,14 +79,13 @@ function fromCall(call: IntakeCall): PageState {
 
 type ReadFile = { readonly name: string; readonly bytes: Uint8Array };
 
-// Renders every file in turn and numbers its crops by scan page.
+// Renders every file in turn and names each crop by its file and its
+// page there; the server numbers scan pages from its own page counts.
 async function findCrops(renderer: Renderer, files: readonly ReadFile[]): Promise<Crop[]> {
   const crops: Crop[] = [];
-  let offset = 0;
   for (const [index, file] of files.entries()) {
     const rendered = await renderer.render(index, sniffScanKind(file.bytes) ?? 'pdf', file.bytes.slice().buffer);
-    crops.push(...rendered.crops.map(({ page, ...crop }) => ({ ...crop, scan_page: offset + page })));
-    offset += rendered.page_count;
+    crops.push(...rendered.crops.map((crop) => ({ ...crop, source: index })));
   }
   return crops;
 }

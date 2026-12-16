@@ -2179,11 +2179,19 @@ _None yet._
   - Intake identity. `pfp_intake_dev` sets `pfp.intake_id` per
     transaction; `app_current_intake_*` honor it only for that role, and
     RLS policies let it reach only the one test request its intake
-    matched, so `transitionSignatureRequest` runs unchanged (R4-5).
+    matched, and only while that intake is open (verify-20, V20-2), so
+    `transitionSignatureRequest` runs unchanged (R4-5). Completion is
+    therefore two calls in one transaction: `intake_complete(outcome,
+    pages)` locks the intake, refuses if its matched pages differ from the
+    set the result was built from (V20-5) and decides the step; after the
+    transition, `intake_close(state)` closes the intake and drops its key.
     `custody_append` accepts that identity, with actor
     `intake_dev:{intake id}`. Uploads are sealed under a per-intake key
     with the subject account `intake` (no account owns a scan before it
     matches) and the new document kind `intake_scan`.
+  - Crops name their file and its page; the server numbers scan pages
+    from the page counts it took at upload (verify-20, V20-4), and refuses
+    a crop that is not a PNG of at most 2,000 pixels a side (V20-3).
   - One call per batch of crops. The page sends every crop it found in
     one match call; a call whose pages name two requests rolls back,
     discards the intake and answers 409 with the requests. Typed hints are
@@ -2208,7 +2216,10 @@ _None yet._
     metadata segments (APP0 JFIF and APP14 Adobe kept; the EXIF
     orientation becomes the page's `/Rotate`) before `embedJpg`, PNGs
     re-encoded by `embedPng`. `/scan/inspect` counts a scanned PDF's
-    pages (20 MB, 50 pages).
+    pages (20 MB, 50 pages). After verify-20: a JPEG ends at its first EOI
+    after a scan, so data a phone appends is dropped (V20-1); a PNG is
+    held to 6 megapixels and a JPEG to 50, from their headers, and the
+    body to 20 MB in all (V20-3).
   - Scan simulator fields. The scribble is drawn at each field's
     displayed-page coordinates on the stamped page after the cover sheet,
     without the 96% shrink transform a page may have; see Handed to plans
@@ -2228,10 +2239,23 @@ _None yet._
     reaches importing `src/intake/`; `intake-boundary.test.ts` allows the
     role name only in the dev intake, its SQL, the role type, its config
     and tests.
+    After verify-20 (V20-6, V20-7): the Worker answers only its configured
+    origin (`INTAKE_ORIGIN`, a local http origin) and takes POSTs only from
+    it; the `APP_ENV` check is tested; the rule's Worker list is read from
+    the `workers/*/wrangler.jsonc` configs; the role-name check reads every
+    file git sees and allows only the named SQL files; and a production
+    apply is checked to leave no login role in either dev-only role.
   - Manual path. `pnpm manual` is `pnpm dev` with its R2 and KV state in
-    `.wrangler/manual/`; the database is the same local Postgres, which
-    holds no scan content (crop hashes only). The README this unit adds
-    says to run `pnpm manual:wipe` before any agent session.
+    `.wrangler/manual/` and its own database, `paperfulpost_manual`, set
+    up and seeded at each start through Wrangler's per-binding
+    `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_*` overrides; `pnpm
+    manual:wipe` deletes the state directory and drops that database
+    (verify-20, V20-10). The README says to run the wipe before any agent
+    session.
+  - Deleting a request's data discards any open dev intake matched to it
+    and removes its scans (verify-20, V20-9).
+  - The loop downloads the stamped PDF from the signer page embedded in
+    the stand-in embedder, as planned (verify-20, V20-11).
   - CI runs the `@loop` test on pushes to main and on a nightly schedule;
     pull requests run the other critical tests.
   - Two complexity splits in existing code to stay within the lint limits:

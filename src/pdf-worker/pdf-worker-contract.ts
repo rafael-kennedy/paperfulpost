@@ -42,6 +42,8 @@ export function readScanHeader(text: string | undefined): ScanInstructions {
   }
   const parsed = scanInstructionsSchema.safeParse(raw);
   if (!parsed.success) throw createAppError('ERR_INVALID_REQUEST');
+  // The files together are held to the upload cap (verify-20, V20-3).
+  if (parsed.data.sources.reduce((sum, source) => sum + source.length, 0) > MAX_SCAN_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
   return parsed.data;
 }
 // The signature fields asked for travel as JSON in one header, beside the

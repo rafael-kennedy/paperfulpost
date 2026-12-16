@@ -1,5 +1,8 @@
 // Rules 11, 12 and 31 of docs/architecture/conventions.md. Config files use
 // the tool's required CommonJS shape.
+const path = require('node:path');
+const { listDeployedWorkerPattern } = require('./scripts/list-deployed-workers.cjs');
+
 const FEATURE = '^src/([^/]+)/';
 // Not features (no contract): the browser shell, the HTTP shell that mounts
 // every feature's routes, seed and test utilities.
@@ -19,8 +22,10 @@ const INTAKE_API_CLIENT = '^src/intake/intake-api-client\\.ts$';
 // The dev intake's sandboxed renderer (unit 5p, R4-4): browser code that
 // runs pdfjs-dist on a scan inside a sandboxed frame, never in a Worker.
 const INTAKE_RENDERER = '^src/intake/render-scan-browser\\.ts$';
-// Every deployable Worker entry (plan A). The dev intake is not one.
-const DEPLOYED_WORKERS = '^src/(server/api-worker|files/files-worker|vault/vault-worker|pdf-worker/pdf-worker|webhooks/webhooks-worker)\\.ts$';
+// Every deployable Worker entry: the main of each workers/*/wrangler.jsonc
+// but the dev intake's, read from the configs so a new Worker is covered
+// as soon as it has a config (verify-20, V20-7).
+const DEPLOYED_WORKERS = listDeployedWorkerPattern(path.join(__dirname, 'workers'), __dirname);
 const PDF_WORKER_CONTRACT = '^src/pdf-worker/pdf-worker-contract\\.ts$';
 
 module.exports = {

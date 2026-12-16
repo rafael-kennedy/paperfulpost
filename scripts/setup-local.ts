@@ -6,9 +6,10 @@ import { mkdir } from 'node:fs/promises';
 import { applyDatabase } from '@/database/apply-database';
 import { encodeBase64URL, generateRandomToken } from '@/crypto/crypto-contract';
 import {
-  createClientRunner, LOCAL_DATABASE_NAME, openSuperuserClient, readDevVars, WORKER_NAMES, writeDevVars, type WorkerName,
+  createClientRunner, openSuperuserClient, readLocalDatabaseName, readDevVars, WORKER_NAMES, writeDevVars, type WorkerName,
 } from './open-local-database.ts';
 
+const LOCAL_DATABASE_NAME = readLocalDatabaseName();
 const admin = await openSuperuserClient('postgres');
 const exists = await admin.query('select 1 from pg_database where datname = $1', [LOCAL_DATABASE_NAME]);
 if (exists.rowCount === 0) await admin.query(`create database ${LOCAL_DATABASE_NAME}`);

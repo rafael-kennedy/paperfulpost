@@ -12,7 +12,7 @@ import { scenarioDeveloperAccount } from '@/seed/scenarios/scenario-developer-ac
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 import { importAESKey } from '@/vault/vault-crypto';
-import { createClientRunner, LOCAL_DATABASE_NAME, openSuperuserClient, readDevVars } from './open-local-database.ts';
+import { createClientRunner, LOCAL_DATABASE_NAME, openSuperuserClient, readDevVars, readLocalDatabaseName } from './open-local-database.ts';
 
 const apiVars = await readDevVars('api');
 const vaultVars = await readDevVars('vault');
@@ -26,7 +26,8 @@ if (apiKeyPepper === undefined || signerLinkPepper === undefined || documentKEK 
 const keys = { documentKEK: await importAESKey(documentKEK), accountKeyKEK: await importAESKey(accountKeyKEK), webhookSecretKEK: await importAESKey(webhookSecretKEK) };
 const vaultApp = createVaultApp({ resolveKeys: async () => keys });
 
-const client = await openSuperuserClient(LOCAL_DATABASE_NAME);
+const databaseName = readLocalDatabaseName();
+const client = await openSuperuserClient(databaseName);
 const runner = createClientRunner(client);
 const tables = await runner.query<{ name: string }>(`
   select format('%I.%I', schemaname, tablename) as name from pg_tables
@@ -44,8 +45,9 @@ await client.end();
 
 // For the e2e smoke test: the test key, so it can create a request through
 // the local API. tmp/ is gitignored; the key is synthetic and local only.
+// A manual run's key goes to its own file, so the e2e key stays.
 await mkdir('tmp', { recursive: true });
-await writeFile('tmp/local-seed.json', `${JSON.stringify({ testKey: world.testKey.raw }, null, 2)}\n`);
+await writeFile(databaseName === LOCAL_DATABASE_NAME ? 'tmp/local-seed.json' : 'tmp/manual-seed.json', `${JSON.stringify({ testKey: world.testKey.raw }, null, 2)}\n`);
 
 console.log(`Seeded the developer account ${world.accountID} (synthetic data, local only).`);
 console.log(`  Test API key:      ${world.testKey.raw}`);

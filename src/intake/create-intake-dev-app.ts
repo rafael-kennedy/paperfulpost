@@ -4,7 +4,7 @@
 // sends the crops here; the server decodes each crop itself, matches it
 // and, on "Accept and complete" or "Refused", completes the request
 // through the shared transition. Every POST passes checkCSRF with this
-// Worker's own origin. The stand-in letters of the fake mail provider are
+// Worker's configured origin, and a request for any other host is refused. The stand-in letters of the fake mail provider are
 // listed here too, and only here (R4-6).
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
@@ -47,7 +47,7 @@ function readIntakeID(c: IntakeContext): string {
 }
 
 async function readJSONBody<T>(c: IntakeContext, schema: z.ZodType<T>): Promise<T> {
-  checkCSRF(c.req.raw, new URL(c.req.url).origin);
+  checkCSRF(c.req.raw, c.var.deps.origin);
   const parsed = schema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw createAppError('ERR_INVALID_REQUEST');
   return parsed.data;
@@ -120,6 +120,10 @@ export function createIntakeDevApp(options: { readonly resolveDeps: (c: IntakeCo
   const app = new Hono<IntakeHonoEnv>();
   app.use(async (c, next) => {
     c.set('deps', options.resolveDeps(c));
+    // A page on another host name that resolves here (DNS rebinding) sends
+    // its own name as Host, and its Origin would agree with it; only the
+    // configured origin is answered (verify-20, V20-6).
+    if (new URL(c.req.url).host !== new URL(c.var.deps.origin).host) throw createAppError('ERR_CSRF_REJECTED');
     await next();
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'no-referrer');

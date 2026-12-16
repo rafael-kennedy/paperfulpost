@@ -28,9 +28,10 @@ export type IntakeOutcome = 'signed' | 'refused';
 
 const completeRowSchema = z.object({
   request_id: z.string(), status: z.enum(REQUEST_STATUSES), status_detail: z.string().nullable(), outcome: z.enum(['signed', 'refused']).nullable(),
-  object_keys: z.array(z.string()),
+  intake_state: z.enum(['completed', 'missing_page']),
 });
 type CompleteRow = z.infer<typeof completeRowSchema>;
+const objectKeyRowSchema = z.object({ object_key: z.string() });
 
 // accountID is null when the request is no longer a test request the
 // intake can reach; intake_complete then refuses it with the reason.
@@ -79,10 +80,16 @@ async function storeResult(deps: IntakeDeps, opened: Opened & { readonly account
   return sealAndStoreScan(deps, { accountID: opened.accountID, mode: 'test' }, { bytes, inspected });
 }
 
-type Completed = { readonly row: CompleteRow; readonly recorded: RecordedEvent; readonly usedResult: boolean };
+type Completed = { readonly row: CompleteRow; readonly recorded: RecordedEvent; readonly usedResult: boolean; readonly objectKeys: readonly string[] };
 
+// One transaction, with the intake locked from the first call: the step
+// is decided against the page set the result was built from (refused if
+// it changed, verify-20, V20-5), the request moves while the intake is
+// still open (its policies reach the request only then, V20-2), and then
+// the intake closes.
 async function closeIntake(tx: AppTransaction, deps: IntakeDeps, call: { readonly outcome: IntakeOutcome; readonly opened: Opened; readonly result: StoredFile | null }): Promise<Completed> {
-  const row = completeRowSchema.parse((await queryRows(tx, sql`select * from intake_complete(${call.outcome})`))[0]);
+  const pages = JSON.stringify(call.opened.intake.pages);
+  const row = completeRowSchema.parse((await queryRows(tx, sql`select * from intake_complete(${call.outcome}, ${pages}::jsonb)`))[0]);
   const accountID = call.opened.accountID;
   const usedResult = row.status === 'completed' && call.result !== null && accountID !== null;
   if (usedResult) await insertStoredFile(tx, call.result, { accountID, mode: 'test', now: deps.clock.now() });
@@ -90,7 +97,8 @@ async function closeIntake(tx: AppTransaction, deps: IntakeDeps, call: { readonl
     requestID: row.request_id, status: row.status, statusDetail: row.status_detail, outcome: row.outcome, source: 'intake',
     ...(usedResult ? { resultScanFileID: call.result.fileID } : {}),
   });
-  return { row, recorded, usedResult };
+  const closed = await queryRows(tx, sql`select object_key from intake_close(${row.intake_state})`);
+  return { row, recorded, usedResult, objectKeys: closed.map((key) => objectKeyRowSchema.parse(key).object_key) };
 }
 
 export async function completeIntake(deps: IntakeDeps, intakeID: string, outcome: IntakeOutcome): Promise<void> {
@@ -108,7 +116,7 @@ export async function completeIntake(deps: IntakeDeps, intakeID: string, outcome
   if (result !== null && !completed.usedResult) await deps.blobs.remove(result.objectKey);
   await enqueueOutboxRows(deps.queue, [completed.recorded.outboxID]);
   // The intake's key is gone; its objects can no longer be opened.
-  for (const objectKey of completed.row.object_keys) await deps.blobs.remove(objectKey);
+  for (const objectKey of completed.objectKeys) await deps.blobs.remove(objectKey);
 }
 
 const resultRowSchema = z.object({ file_id: z.string(), account_id: z.string(), object_key: z.string(), data_key_wrapped: z.string(), key_version: z.number().int() });

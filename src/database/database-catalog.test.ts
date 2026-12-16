@@ -39,7 +39,7 @@ const HELPER_GRANTS: Record<string, string> = {
   app_current_api_key_id: 'pfp_app',
   app_current_intake_account_id: 'pfp_intake_dev',
   app_current_intake_id: 'pfp_intake_dev',
-  app_current_intake_request_id: 'pfp_intake_dev',
+  app_current_open_intake_request_id: 'pfp_intake_dev',
   app_current_mode: 'pfp_app',
   app_now: 'pfp_app,pfp_intake_dev',
 };

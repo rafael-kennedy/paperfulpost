@@ -69,6 +69,11 @@ begin
     update idempotency_keys i set response_sealed = null
     where i.request_id in (v_request.id, v_request.file_id, v_request.result_scan_file_id)
       and i.account_id = v_request.account_id and i.mode = v_request.mode;
+    -- A dev intake (unit 5p) still open on this request would keep its
+    -- scan: it is discarded here, its key dropped with the rest
+    -- (verify-20, V20-9).
+    update intakes i set state = 'discarded', data_key_wrapped = null, closed_at = app_now()
+    where i.request_id = v_request.id and i.state = 'open';
     perform custody_append(v_request.id, 'request.data_deleted', '{}'::jsonb);
   end if;
   return query
@@ -79,7 +84,13 @@ begin
     union all
     select r.stamped_object_key from requests r where r.id = v_request.id and r.stamped_object_key is not null
     union all
-    select r.letter_object_key from requests r where r.id = v_request.id and r.letter_object_key is not null;
+    select r.letter_object_key from requests r where r.id = v_request.id and r.letter_object_key is not null
+    -- The scans of every discarded intake of this request, also on a
+    -- repeat call; removing one already gone is harmless, and its key is
+    -- gone either way.
+    union all
+    select s->>'object_key' from intakes i cross join jsonb_array_elements(i.sources) s
+    where i.request_id = v_request.id and i.state = 'discarded';
 end
 $$;
 

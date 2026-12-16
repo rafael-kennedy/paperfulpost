@@ -5,100 +5,15 @@
 // requests that can no longer take a return, and strips photo metadata.
 // The fake mail provider's letter is checked here too.
 import { PDFDocument, PDFName, PDFNumber } from 'pdf-lib';
-import QRCode from 'qrcode';
 import { describe, expect, it } from 'vitest';
-import { INTAKE_API_PATH, type Crop } from '@/intake/intake-shared';
+import { INTAKE_API_PATH } from '@/intake/intake-shared';
 import { openStampedPDF } from '@/files/files-contract';
-import { seedAccount, seedPriceList, type SeededAccount } from '@/seed/scenarios/scenario-builders';
 import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
-import { decodePageQRCodes, readPageContents } from '@/test-utils/read-stamped-pdf';
-import { startScenario } from '@/test-utils/scenario';
+import { createIntakeFixtures, cropsFor, hintOf, latin1, makeCrop, readLatin1, toBase64 } from '@/test-utils/create-intake-fixtures';
 import { TEST_INTAKE_ORIGIN, useTestApp } from '@/test-utils/setup-app';
-import { createTestClient, type TestClient } from '@/test-utils/test-client';
 
 const app = useTestApp();
-
-function latin1(text: string): Uint8Array {
-  return Uint8Array.from(text, (character) => character.charCodeAt(0));
-}
-
-function readLatin1(bytes: Uint8Array): string {
-  return new TextDecoder('latin1').decode(bytes);
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-  return btoa(binary);
-}
-
-async function arrange(seed: number): Promise<{ account: SeededAccount; other: SeededAccount; client: TestClient; otherClient: TestClient }> {
-  const context = startScenario(app, seed);
-  await seedPriceList(context);
-  const account = await seedAccount(context);
-  const other = await seedAccount(context);
-  return { account, other, client: createTestClient(app, account.testKey.raw), otherClient: createTestClient(app, other.testKey.raw) };
-}
-
-type Stamped = { readonly id: string; readonly pdf: Uint8Array; readonly codes: readonly { readonly scanPage: number; readonly text: string }[] };
-
-// A link request created through the API, its stamped PDF read from
-// pdf_url, and the QR text of each stamped page.
-async function createStamped(client: TestClient, pages = 2, fields: Readonly<Record<string, string>> = {}): Promise<Stamped> {
-  const form = new FormData();
-  form.set('file', pdfBlob(makePlainPDF(pages)));
-  form.set('signer[name]', 'Test Signer');
-  form.set('metadata[ref]', 'loop');
-  for (const [key, value] of Object.entries(fields)) form.set(key, value);
-  const created = await client.post('/v1/signature_requests', { form });
-  expect(created.status, JSON.stringify(created.body)).toBe(201);
-  const pdf = new Uint8Array(await (await app.files.request(String(created.body['pdf_url']))).arrayBuffer());
-  const document = await PDFDocument.load(pdf);
-  const codes: { scanPage: number; text: string }[] = [];
-  for (const [index, page] of document.getPages().entries()) {
-    const text = (await decodePageQRCodes(readPageContents(document, page))).texts[0];
-    if (text !== undefined) codes.push({ scanPage: index + 1, text });
-  }
-  return { id: String(created.body['id']), pdf, codes };
-}
-
-type IntakeResponse = { readonly status: number; readonly body: Record<string, unknown> };
-
-async function callIntake(path: string, body?: unknown, origin = TEST_INTAKE_ORIGIN): Promise<IntakeResponse> {
-  const init = body === undefined ? {} : { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) };
-  const response = await app.intake.request(`${TEST_INTAKE_ORIGIN}${INTAKE_API_PATH}${path}`, init);
-  const text = await response.text();
-  return { status: response.status, body: response.headers.get('content-type') === 'application/pdf' ? { pdf: text.length } : (JSON.parse(text) as Record<string, unknown>) };
-}
-
-async function upload(files: readonly Uint8Array[]): Promise<string> {
-  const response = await callIntake('/intakes', { files: files.map((bytes, index) => ({ name: `scan-${String(index)}`, data_base64: toBase64(bytes) })) });
-  expect(response.status, JSON.stringify(response.body)).toBe(201);
-  return String(response.body['id']);
-}
-
-// A crop as the renderer sends it: a PNG of the QR code holding text,
-// claiming claimed.
-async function makeCrop(scanPage: number, text: string, claimed = text): Promise<Crop> {
-  const png = (await QRCode.toDataURL(text, { errorCorrectionLevel: 'Q' })).replace(/^data:image\/png;base64,/u, '');
-  return { scan_page: scanPage, claimed_text: claimed, png_base64: png, box: { x: 0, y: 0, width: 100, height: 100 } };
-}
-
-async function cropsFor(stamped: Stamped): Promise<Crop[]> {
-  return Promise.all(stamped.codes.map(async (code) => makeCrop(code.scanPage, code.text)));
-}
-
-async function readRequest(client: TestClient, id: string): Promise<Record<string, unknown>> {
-  return (await client.get(`/v1/signature_requests/${id}`)).body;
-}
-
-async function eventTypes(id: string): Promise<string[]> {
-  return (await app.sql<{ type: string }>('select type from events where request_id = $1 order by created_at, id', [id])).map((row) => row.type);
-}
-
-function hintOf(text: string): string {
-  return `${text.slice(2, 6)}-${text.slice(6, 10)}`;
-}
+const { arrange, createStamped, callIntake, upload, readRequest, eventTypes } = createIntakeFixtures(app);
 
 describe('intake match and complete', () => {
   it('matches decoded crops, marks the request received, and completes it signed with a regenerated result file', async () => {
@@ -139,7 +54,7 @@ describe('intake match and complete', () => {
     await app.sql(`insert into page_codes (code_hmac, request_id, account_id, mode, page, hint_hmac) values ($1, $2, $3, 'test', 98, 'x'), ($4, $2, $5, 'live', 99, 'y')`,
       [await app.hashPageCode(crossAccount.slice(2)), stamped.id, other.accountID, await app.hashPageCode(crossMode.slice(2)), (await app.sql<{ account_id: string }>('select account_id from requests where id = $1', [stamped.id]))[0]?.account_id]);
     const intake = await upload([stamped.pdf]);
-    const crops = [await makeCrop(1, second.text, first.text), await makeCrop(2, forged), await makeCrop(3, crossAccount), await makeCrop(3, crossMode)];
+    const crops = [await makeCrop(1, second.text, { claimed: first.text }), await makeCrop(2, forged), await makeCrop(3, crossAccount), await makeCrop(3, crossMode)];
     const matched = await callIntake(`/intakes/${intake}/match`, { crops });
     expect(matched.body).toMatchObject({ request_id: null, pages: [], failed: [1] });
     expect(await readRequest(client, stamped.id)).toMatchObject({ status: 'awaiting_signer' });
@@ -151,9 +66,9 @@ describe('intake match and complete', () => {
     const two = await createStamped(client);
     const intake = await upload([one.pdf, two.pdf]);
     const [oneCrop] = await cropsFor(one);
-    const [twoCrop] = await cropsFor(two);
+    const [, twoCrop] = await cropsFor(two, 1);
     if (oneCrop === undefined || twoCrop === undefined) throw new TypeError('stamped pages expected');
-    const refused = await callIntake(`/intakes/${intake}/match`, { crops: [oneCrop, { ...twoCrop, scan_page: one.codes.length + 2 }] });
+    const refused = await callIntake(`/intakes/${intake}/match`, { crops: [oneCrop, twoCrop] });
     expect(refused.status).toBe(409);
     expect((refused.body['requests'] as string[]).toSorted()).toEqual([one.id, two.id].toSorted());
     expect(await app.sql('select * from intake_pages')).toEqual([]);
@@ -231,8 +146,8 @@ describe('intake typed hint', () => {
   });
 });
 
-// A 1x1 baseline JPEG with an APP1 Exif segment holding orientation 6 (a
-// quarter turn), a GPS IFD and a synthetic marker string.
+// A 1x1 JPEG with an APP1 Exif segment holding orientation 6 (a quarter
+// turn), a GPS IFD and a synthetic marker string, ending in EOI.
 const BASE_JPEG = '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
 const GPS_MARKER = 'SYNTHETIC-GPS-40.0000N';
 
@@ -245,7 +160,7 @@ function makeJPEGWithGPS(): Uint8Array {
   const payload = [...latin1('Exif\0\0'), ...tiff, ...latin1(GPS_MARKER)];
   const app1 = [0xff, 0xe1, (payload.length + 2) >> 8, (payload.length + 2) & 0xff, ...payload];
   const base = latin1(atob(BASE_JPEG));
-  return new Uint8Array([...base.subarray(0, 2), ...app1, ...base.subarray(2)]);
+  return new Uint8Array([...base.subarray(0, 2), ...app1, ...base.subarray(2), 0xff, 0xd9]);
 }
 
 describe('intake upload', () => {
@@ -277,7 +192,7 @@ describe('intake upload', () => {
   });
 
   it('refuses a POST from another origin', async () => {
-    const response = await callIntake('/intakes', { files: [] }, 'https://elsewhere.example');
+    const response = await callIntake('/intakes', { files: [] }, { origin: 'https://elsewhere.example' });
     expect(response.body).toEqual({ error: 'ERR_CSRF_REJECTED' });
   });
 });

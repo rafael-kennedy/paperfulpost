@@ -43,8 +43,8 @@ language sql immutable set search_path = public, pg_temp as $$
 $$;
 
 -- Appends to the request's chain as the current API key, or as the dev
--- intake (unit 5p) for the one test request its current intake matched
--- (src/intake/intake-functions.sql). Two appends racing on one chain
+-- intake (unit 5p) for the one test request its current intake matched,
+-- while that intake is open (src/intake/intake-functions.sql). Two appends racing on one chain
 -- serialize on an advisory lock; (chain, seq) is unique as the backstop.
 -- Returns the new seq.
 create or replace function custody_append(p_request_id text, p_type text, p_body jsonb) returns integer
@@ -58,7 +58,7 @@ begin
   select * into v_request from requests
   where id = p_request_id and (
     (account_id = app_current_account_id() and mode = app_current_mode())
-    or (id = app_current_intake_request_id() and mode = 'test'));
+    or (id = app_current_open_intake_request_id() and mode = 'test'));
   if v_request.id is null then
     perform app_raise('ERR_NOT_FOUND');
   end if;

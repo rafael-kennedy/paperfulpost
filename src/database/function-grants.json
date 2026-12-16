@@ -12,6 +12,7 @@
   "delivery_record": "pfp_queue_webhooks",
   "event_resend": "pfp_app",
   "files_resolve_download": "pfp_public",
+  "intake_close": "pfp_intake_dev",
   "intake_complete": "pfp_intake_dev",
   "intake_discard": "pfp_intake_dev",
   "intake_letters": "pfp_intake_dev",

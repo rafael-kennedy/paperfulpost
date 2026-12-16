@@ -6,8 +6,10 @@
 // is decoded and encoded again by pdf-lib's embedPng, which drops every
 // chunk but the pixels; pdf-lib's embedJpg copies a JPEG's bytes as they
 // are, so the JPEG is first rewritten keeping only the segments decoding
-// needs, which drops EXIF (GPS included), XMP, ICC and comments. The EXIF
-// orientation is read first and kept as the page's turn.
+// needs, which drops EXIF (GPS included), XMP, ICC and comments, and ends
+// at its first EOI after a scan, which drops whatever a phone appended
+// (verify-20, V20-1). The EXIF orientation is read first and kept as the
+// page's turn. A photo's size is checked from its header first (V20-3).
 import { degrees, PDFDocument, type PDFPage } from 'pdf-lib';
 import { createParamError } from '@/errors/app-error';
 import { createPageCopier, embedOriginalPage } from '@/pdf-worker/embed-original-page';
@@ -55,33 +57,94 @@ function isKeptSegment(marker: number, bytes: Uint8Array, dataStart: number): bo
 
 type JPEGSegment = { readonly marker: number; readonly start: number; readonly end: number };
 
-type SegmentStep = { readonly segment: JPEGSegment | null; readonly next: number; readonly last: boolean };
-
-// The segment at offset and where the next one starts. SOS runs to the end
-// of the file (its entropy-coded data runs to EOI).
-function readSegmentAt(bytes: Uint8Array, offset: number): SegmentStep {
-  if (bytes[offset] !== 0xff) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
-  const marker = bytes[offset + 1] ?? 0;
-  if (marker === 0xff) return { segment: null, next: offset + 1, last: false };
-  if (isStandalone(marker)) return { segment: { marker, start: offset, end: offset + 2 }, next: offset + 2, last: false };
-  if (marker === SOS || marker === EOI) return { segment: { marker, start: offset, end: bytes.length }, next: bytes.length, last: true };
-  const end = offset + 2 + readUint16(bytes, offset + 2);
-  if (end > bytes.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
-  return { segment: { marker, start: offset, end }, next: end, last: false };
+// Where a scan's entropy-coded data ends: the next marker that is not
+// stuffing (FF00), a restart (FFD0 to FFD7) or fill (FFFF). Null when the
+// file ends first.
+function findScanDataEnd(bytes: Uint8Array, start: number): number | null {
+  for (let offset = start; offset + 1 < bytes.length; offset += 1) {
+    if (bytes[offset] !== 0xff) continue;
+    const next = bytes[offset + 1] ?? 0;
+    if (next !== 0x00 && next !== 0xff && !(next >= 0xd0 && next <= 0xd7)) return offset;
+  }
+  return null;
 }
 
-// The segments up to SOS, then SOS with everything after it as one piece.
-// Throws on a malformed file.
+// The segment at offset. An SOS segment includes its entropy-coded data;
+// a progressive JPEG has several, with tables between them.
+function readSegmentAt(bytes: Uint8Array, offset: number): JPEGSegment {
+  if (bytes[offset] !== 0xff) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  const marker = bytes[offset + 1] ?? 0;
+  if (isStandalone(marker) || marker === EOI) return { marker, start: offset, end: offset + 2 };
+  const length = readUint16(bytes, offset + 2);
+  const headerEnd = offset + 2 + length;
+  if (length < 2 || headerEnd > bytes.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  if (marker !== SOS) return { marker, start: offset, end: headerEnd };
+  const end = findScanDataEnd(bytes, headerEnd);
+  if (end === null) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  return { marker, start: offset, end };
+}
+
+// The segments from SOI to the first EOI after a scan, EOI included.
+// Anything after that EOI (a phone's MPF secondary image or gain map, a
+// motion photo's video, a vendor trailer, each of which may carry its own
+// EXIF and location) is never read or kept (verify-20, V20-1). A file with
+// no scan or no EOI is refused.
 function listJPEGSegments(bytes: Uint8Array): JPEGSegment[] {
   if (bytes[0] !== 0xff || bytes[1] !== SOI) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   const segments: JPEGSegment[] = [];
-  for (let offset = 2; offset + 4 <= bytes.length;) {
-    const step = readSegmentAt(bytes, offset);
-    if (step.segment !== null) segments.push(step.segment);
-    if (step.last) return segments;
-    offset = step.next;
+  let scanned = false;
+  for (let offset = 2; offset + 1 < bytes.length;) {
+    if (bytes[offset] === 0xff && bytes[offset + 1] === 0xff) {
+      offset += 1;
+      continue;
+    }
+    const segment = readSegmentAt(bytes, offset);
+    segments.push(segment);
+    if (segment.marker === EOI) {
+      if (scanned) return segments;
+      throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+    }
+    scanned ||= segment.marker === SOS;
+    offset = segment.end;
   }
   throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+}
+
+// A photo's pixel budget, checked from its header before anything
+// decodes it (verify-20, V20-3). pdf-lib's embedPng inflates the whole
+// image and holds several copies of its pixels (about 10 bytes a pixel),
+// so a PNG is held to 6 megapixels (a Letter page at 240 dpi), which
+// stays well inside a Worker's 128 MB. embedJpg copies a JPEG's bytes
+// without decoding them, so a JPEG is held only to a size a viewer can
+// open: 50 megapixels. No side may pass 10,000 pixels.
+const MAX_PHOTO_SIDE = 10_000;
+const MAX_PNG_PIXELS = 6_000_000;
+const MAX_JPEG_PIXELS = 50_000_000;
+// The start-of-frame markers, which carry the image's size: SOF0 to SOF15
+// but DHT (C4), JPG (C8) and DAC (CC).
+const SOF_MARKERS: ReadonlySet<number> = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+
+type PhotoSize = { readonly width: number; readonly height: number };
+
+function checkPhotoSize(size: PhotoSize, maxPixels: number): void {
+  if (size.width < 1 || size.height < 1) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  if (size.width > MAX_PHOTO_SIDE || size.height > MAX_PHOTO_SIDE || size.width * size.height > maxPixels) throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
+}
+
+function readUint32(bytes: Uint8Array, offset: number): number {
+  return readUint16(bytes, offset) * 65536 + readUint16(bytes, offset + 2);
+}
+
+// A PNG's IHDR, which must be its first chunk.
+function readPNGSize(bytes: Uint8Array): PhotoSize {
+  if (!startsWithText(bytes, 12, 'IHDR')) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  return { width: readUint32(bytes, 16), height: readUint32(bytes, 20) };
+}
+
+function readJPEGSize(bytes: Uint8Array, segments: readonly JPEGSegment[]): PhotoSize {
+  const frame = segments.find((segment) => SOF_MARKERS.has(segment.marker));
+  if (frame === undefined || frame.end - frame.start < 10) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  return { width: readUint16(bytes, frame.start + 7), height: readUint16(bytes, frame.start + 5) };
 }
 
 // EXIF orientation values that are a plain turn, and the turn.
@@ -106,6 +169,7 @@ function readEXIFTurn(bytes: Uint8Array, segment: JPEGSegment): number {
 
 export function stripJPEGMetadata(bytes: Uint8Array): { readonly bytes: Uint8Array; readonly turn: number } {
   const segments = listJPEGSegments(bytes);
+  checkPhotoSize(readJPEGSize(bytes, segments), MAX_JPEG_PIXELS);
   const exif = segments.find((segment) => segment.marker === APP1);
   const turn = exif === undefined ? 0 : readEXIFTurn(bytes, exif);
   const kept = segments.filter((segment) => isKeptSegment(segment.marker, bytes, segment.start + 4));
@@ -122,6 +186,7 @@ export function stripJPEGMetadata(bytes: Uint8Array): { readonly bytes: Uint8Arr
 
 // The photo fitted to a Letter page, centred, turned as its EXIF said.
 async function addPhotoPage(document: PDFDocument, source: ScanSource): Promise<void> {
+  if (source.kind === 'png') checkPhotoSize(readPNGSize(source.bytes), MAX_PNG_PIXELS);
   const stripped = source.kind === 'jpeg' ? stripJPEGMetadata(source.bytes) : { bytes: source.bytes, turn: 0 };
   let image;
   try {

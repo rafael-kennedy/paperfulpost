@@ -25,21 +25,34 @@
 // once every origin answers.
 //
 // pnpm manual (--manual) runs the same stack with its local R2 and KV
-// state in .wrangler/manual/ instead (plan 0002, unit 5p, R4-7), so a
-// scan of a real signature never sits in the state agents use; pnpm
-// manual:wipe deletes it.
+// state in .wrangler/manual/ instead (plan 0002, unit 5p, R4-7), and on
+// its own database, paperfulpost_manual, set up and seeded fresh at each
+// start (verify-20, V20-10), so a scan of a real signature and its
+// signer's details never sit in the state agents use; pnpm manual:wipe
+// deletes both.
 import { spawn, spawnSync } from 'node:child_process';
 import { clearInterval, setInterval } from 'node:timers';
+import manualDatabase from './manual-database.cjs';
 
-// No telemetry from local development.
-const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
+const manual = process.argv.includes('--manual');
+// No telemetry from local development. A manual run points every
+// Hyperdrive binding at its own database.
+const env = {
+  ...process.env, WRANGLER_SEND_METRICS: 'false',
+  ...(manual ? { PFP_MANUAL: '1', ...manualDatabase.listManualConnectionOverrides('workers') } : {}),
+};
+if (manual) {
+  for (const script of ['setup:local', 'db:seed']) {
+    const run = spawnSync('pnpm', ['-s', script], { stdio: 'inherit', env });
+    if (run.status !== 0) process.exit(run.status ?? 1);
+  }
+}
 for (const config of ['vite.config.ts', 'vite.intake.config.ts']) {
   const build = spawnSync('pnpm', ['exec', 'vite', 'build', '-c', config, '--logLevel', 'warn'], { stdio: 'inherit', env });
   if (build.status !== 0) process.exit(build.status ?? 1);
 }
 
 const configs = (names) => names.flatMap((name) => ['-c', `workers/${name}/wrangler.jsonc`]);
-const manual = process.argv.includes('--manual');
 const sharedState = ['--persist-to', manual ? '.wrangler/manual' : 'workers/api/.wrangler/state'];
 const quiet = ['--show-interactive-dev-session=false'];
 const children = [];

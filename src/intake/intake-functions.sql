@@ -11,6 +11,10 @@
 -- page code or a typed hint, and then reaches that one request's rows
 -- through the policies at the end, so the shared transition
 -- (transitionSignatureRequest, R4-5) runs for it as it does for an API key.
+-- Only while the intake is open: a completed, missing-page or discarded
+-- intake reaches no request row and appends no custody entry (verify-20,
+-- V20-2). Its own state and result file stay readable through intake_read
+-- and intake_result.
 
 create or replace function app_intake_caller() returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
@@ -31,9 +35,24 @@ language sql stable security definer set search_path = public, pg_temp as $$
   select i.request_id from intakes i where i.id = app_current_intake_id()
 $$;
 
+-- The request the current intake matched, while the intake is open: what
+-- every policy below and custody_append use.
+create or replace function app_current_open_intake_request_id() returns text
+language sql stable security definer set search_path = public, pg_temp as $$
+  select i.request_id from intakes i where i.id = app_current_intake_id() and i.state = 'open'
+$$;
+
 create or replace function app_current_intake_account_id() returns text
 language sql stable security definer set search_path = public, pg_temp as $$
-  select r.account_id from requests r where r.id = app_current_intake_request_id() and r.mode = 'test'
+  select r.account_id from requests r where r.id = app_current_open_intake_request_id() and r.mode = 'test'
+$$;
+
+-- An intake's matched pages in the request's page order: what intake_read
+-- answers, and what intake_complete compares the caller's copy with.
+create or replace function app_intake_pages(p_intake_id text) returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(jsonb_build_object('scan_page', p.scan_page, 'page', p.page, 'match_method', p.match_method) order by p.page, p.scan_page), '[]'::jsonb)
+  from intake_pages p where p.intake_id = p_intake_id
 $$;
 
 -- A request a return can still arrive for (plan 0006 lifetime rule): the
@@ -86,8 +105,7 @@ returns table (
 )
 language sql stable security definer set search_path = public, pg_temp as $$
   select i.id, i.state, i.request_id, i.data_key_wrapped, i.key_version, i.sources, i.scan_page_count,
-    coalesce((select jsonb_agg(jsonb_build_object('scan_page', p.scan_page, 'page', p.page, 'match_method', p.match_method) order by p.page, p.scan_page)
-      from intake_pages p where p.intake_id = i.id), '[]'::jsonb),
+    app_intake_pages(i.id),
     (select count(*)::integer from page_codes c join requests r on r.id = c.request_id and r.account_id = c.account_id and r.mode = c.mode
       where c.request_id = i.request_id
         and not exists (select 1 from intake_pages p where p.intake_id = i.id and p.request_id = c.request_id and p.page = c.page))
@@ -179,24 +197,27 @@ begin
 end
 $$;
 
--- Step 7, Complete (R4-2): closes the intake, drops its key and says which
--- step the Worker takes through the shared transition. Refused unless the
--- request can still take a return; signed needs every page of the request
--- matched by this intake, else the request goes to requires_action /
--- missing_page.
-create or replace function intake_complete(p_outcome text)
-returns table (request_id text, status text, status_detail text, outcome text, object_keys text[])
+-- Step 7, Complete (R4-2): says which step the Worker takes through the
+-- shared transition, with the intake locked. Refused unless the request
+-- can still take a return; signed needs every page of the request matched
+-- by this intake, else the request goes to requires_action / missing_page.
+-- p_pages is the page set the Worker read and built the result file from
+-- (intake_read's pages); if a match or hint changed it since, the call is
+-- refused, so the step and the result always agree (verify-20, V20-5).
+-- The intake stays open, so its policies still reach the request, until
+-- intake_close closes it in the same transaction.
+create or replace function intake_complete(p_outcome text, p_pages jsonb)
+returns table (request_id text, status text, status_detail text, outcome text, intake_state text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_intake intakes := app_intake_for_update();
   v_request requests;
   v_missing boolean;
-  v_state text;
 begin
   if p_outcome not in ('signed', 'refused') then
     perform app_raise('ERR_INVALID_REQUEST');
   end if;
-  if v_intake.request_id is null then
+  if v_intake.request_id is null or p_pages is distinct from app_intake_pages(v_intake.id) then
     perform app_raise('ERR_TRANSITION_INVALID');
   end if;
   select * into v_request from requests r where r.id = v_intake.request_id for update;
@@ -217,16 +238,34 @@ begin
     status := 'requires_action';
     status_detail := 'missing_page';
     outcome := null;
-    v_state := 'missing_page';
+    intake_state := 'missing_page';
   else
     status := 'completed';
     status_detail := null;
     outcome := p_outcome;
-    v_state := 'completed';
+    intake_state := 'completed';
   end if;
-  update intakes set state = v_state, data_key_wrapped = null, closed_at = app_now() where id = v_intake.id;
-  select array_agg(s->>'object_key') into object_keys from jsonb_array_elements(v_intake.sources) s;
   return next;
+end
+$$;
+
+-- Closes the intake once the shared transition has moved its request to
+-- the step intake_complete chose: drops its key and returns its object
+-- keys. A completed signed request must have its result file.
+create or replace function intake_close(p_state text) returns table (object_key text)
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare
+  v_intake intakes := app_intake_for_update();
+  v_request requests;
+begin
+  select * into v_request from requests r where r.id = v_intake.request_id and r.mode = 'test';
+  if v_request.id is null or not (
+    (p_state = 'completed' and v_request.status = 'completed' and (v_request.outcome = 'refused' or v_request.result_scan_file_id is not null))
+    or (p_state = 'missing_page' and v_request.status = 'requires_action' and v_request.status_detail = 'missing_page')) then
+    perform app_raise('ERR_TRANSITION_INVALID');
+  end if;
+  update intakes set state = p_state, data_key_wrapped = null, closed_at = app_now() where id = v_intake.id;
+  return query select s->>'object_key' from jsonb_array_elements(v_intake.sources) s;
 end
 $$;
 
@@ -266,14 +305,14 @@ language sql stable security definer set search_path = public, pg_temp as $$
   order by r.created_at desc limit 50
 $$;
 
-grant execute on function app_current_intake_id(), app_current_intake_request_id(), app_current_intake_account_id(), app_now() to pfp_intake_dev;
+grant execute on function app_current_intake_id(), app_current_open_intake_request_id(), app_current_intake_account_id(), app_now() to pfp_intake_dev;
 grant execute on function intake_open(text, text, integer, jsonb, integer), intake_read(), intake_match(integer, text, text),
-  intake_match_hint(integer, text, text[]), intake_complete(text), intake_discard(), intake_result(), intake_letters(text),
+  intake_match_hint(integer, text, text[]), intake_complete(text, jsonb), intake_close(text), intake_discard(), intake_result(), intake_letters(text),
   custody_append(text, text, jsonb) to pfp_intake_dev;
 
--- The one matched request's rows, for the shared transition: the request
--- (never its link token HMACs), its fields, charges and events, the
--- outbox rows of its events, and its result file.
+-- The one matched request's rows, for the shared transition, while its
+-- intake is open: the request (never its link token HMACs), its fields,
+-- charges and events, the outbox rows of its events, and its result file.
 do $$
 begin
   execute (
@@ -287,30 +326,30 @@ $$;
 grant update (status, status_detail, outcome, updated_at, received_at, completed_at, canceled_at, result_scan_file_id,
   signer_token_hmac, signer_link_hmac, pdf_token_hmac) on requests to pfp_intake_dev;
 create policy intake_dev_request on requests to pfp_intake_dev
-  using (id = app_current_intake_request_id() and mode = 'test')
-  with check (id = app_current_intake_request_id() and mode = 'test');
+  using (id = app_current_open_intake_request_id() and mode = 'test')
+  with check (id = app_current_open_intake_request_id() and mode = 'test');
 
 grant select on signature_fields to pfp_intake_dev;
 create policy intake_dev_request on signature_fields for select to pfp_intake_dev
-  using (request_id = app_current_intake_request_id() and mode = 'test');
+  using (request_id = app_current_open_intake_request_id() and mode = 'test');
 
 grant select, update on request_charges to pfp_intake_dev;
 create policy intake_dev_request on request_charges to pfp_intake_dev
-  using (request_id = app_current_intake_request_id() and mode = 'test')
-  with check (request_id = app_current_intake_request_id() and mode = 'test');
+  using (request_id = app_current_open_intake_request_id() and mode = 'test')
+  with check (request_id = app_current_open_intake_request_id() and mode = 'test');
 
 grant select, insert on events to pfp_intake_dev;
 create policy intake_dev_request on events to pfp_intake_dev
-  using (request_id = app_current_intake_request_id() and mode = 'test')
-  with check (request_id = app_current_intake_request_id() and account_id = app_current_intake_account_id() and mode = 'test');
+  using (request_id = app_current_open_intake_request_id() and mode = 'test')
+  with check (request_id = app_current_open_intake_request_id() and account_id = app_current_intake_account_id() and mode = 'test');
 
 grant insert on event_outbox to pfp_intake_dev;
 create policy intake_dev_request on event_outbox for insert to pfp_intake_dev
   with check (account_id = app_current_intake_account_id() and mode = 'test'
-    and event_id in (select e.id from events e where e.request_id = app_current_intake_request_id()));
+    and event_id in (select e.id from events e where e.request_id = app_current_open_intake_request_id()));
 
 grant select, insert on files to pfp_intake_dev;
 create policy intake_dev_result_select on files for select to pfp_intake_dev
-  using (mode = 'test' and id = (select r.result_scan_file_id from requests r where r.id = app_current_intake_request_id()));
+  using (mode = 'test' and id = (select r.result_scan_file_id from requests r where r.id = app_current_open_intake_request_id()));
 create policy intake_dev_result_insert on files for insert to pfp_intake_dev
   with check (account_id = app_current_intake_account_id() and mode = 'test' and purpose = 'scan');

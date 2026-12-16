@@ -18,10 +18,36 @@ import { stampPDF } from '@/pdf-worker/stamp-pdf';
 import { buildScanResult, type ScanSource } from '@/pdf-worker/build-scan-result';
 import { loadScanPDF } from '@/pdf-worker/inspect-pdf';
 import { respondToError } from '@/server/http-security';
+import { MAX_SCAN_BYTES } from '@/files/files-shared';
 
 async function readPDFBody(c: Context): Promise<Uint8Array> {
   if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
   return new Uint8Array(await c.req.arrayBuffer());
+}
+
+// A returned scan's files, read no further than the upload cap allows
+// (verify-20, V20-3): a longer body is refused before it is all held.
+async function readScanBody(c: Context): Promise<Uint8Array> {
+  if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
+  if (Number(c.req.header('content-length') ?? 0) > MAX_SCAN_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
+  const reader = c.req.raw.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    length += next.value.length;
+    if (length > MAX_SCAN_BYTES) {
+      await reader.cancel();
+      throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
+    }
+    chunks.push(next.value);
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
 }
 
 // A refusal keeps its param, which names the field it is about; anything
@@ -71,7 +97,7 @@ export function createPDFApp() {
 
   app.post(PDF_WORKER_PATHS.scanResult, async (c) => {
     const instructions = readScanHeader(c.req.header(PDF_SCAN_HEADER));
-    const body = await readPDFBody(c);
+    const body = await readScanBody(c);
     if (body.length !== instructions.sources.reduce((sum, source) => sum + source.length, 0)) throw createAppError('ERR_INVALID_REQUEST');
     let offset = 0;
     const sources: ScanSource[] = instructions.sources.map((source) => {

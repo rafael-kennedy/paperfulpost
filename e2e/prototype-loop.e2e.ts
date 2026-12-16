@@ -1,7 +1,8 @@
 // @critical @loop: the prototype loop end to end against the full local
 // stack (pnpm dev; plan 0002, unit 5p, Tests, Prototype loop). A test
 // request with metadata and its own webhook endpoint is created through
-// the API; its stamped PDF is downloaded from the signer page; the scan
+// the API; its stamped PDF is downloaded from the signer page, embedded
+// in the stand-in embedder as an account's site frames it; the scan
 // simulator prints, signs and scans it; the dev intake page uploads the
 // scan, matches every page by its QR code and accepts it. The local
 // receiver then holds updated (received) and completed, signed with the
@@ -17,6 +18,8 @@ import { z } from 'zod';
 
 const API = 'http://localhost:8787';
 const INTAKE = 'http://localhost:8788/dev/intake';
+// The stand-in embedder (Vite, a stored test-mode embed origin in the seed).
+const EMBEDDER = 'http://localhost:5173/e2e/embed-example.html';
 const RECEIVER = 'http://localhost:8790/received';
 const DOWNLOAD = '[Placeholder: download button]';
 const UPLOAD = '[Placeholder: choose the scan files (PDF, JPEG or PNG)]';
@@ -80,10 +83,11 @@ test('@critical @loop a request goes from create to completed through the signer
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     const { id, signer_url: signerURL } = z.object({ id: z.string(), signer_url: z.string() }).parse(created.body);
 
-    // The signer downloads the stamped PDF; the simulator signs and scans it.
-    await page.goto(signerURL);
+    // The signer downloads the stamped PDF from the embedded signer page;
+    // the simulator signs and scans it.
+    await page.goto(`${EMBEDDER}#signer=${encodeURIComponent(signerURL)}`);
     const downloading = page.waitForEvent('download');
-    await page.getByRole('button', { name: DOWNLOAD }).click();
+    await page.frameLocator('#signer').getByRole('button', { name: DOWNLOAD }).click();
     writeFileSync('tmp/loop-stamped.pdf', readFileSync(await (await downloading).path()));
     // The script behind pnpm simulate:scan; it reads the request's fields
     // from the API.

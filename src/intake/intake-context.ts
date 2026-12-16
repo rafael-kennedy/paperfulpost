@@ -12,6 +12,9 @@ import type { VaultClient } from '@/vault/vault-contract';
 import type { WebhookQueue } from '@/webhooks/webhooks-contract';
 
 export type IntakeDeps = {
+  // The Worker's own origin (http://localhost:8788): the only Origin its
+  // POSTs are taken from and the only host it answers (verify-20, V20-6).
+  readonly origin: string;
   // Connected as pfp_intake_dev_login, local only.
   readonly database: AppDatabase;
   readonly vault: VaultClient;

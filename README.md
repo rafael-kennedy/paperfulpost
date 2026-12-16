@@ -31,5 +31,8 @@ deploys.
 
 To print, sign by hand and scan or photograph a test PDF, run the stack with
 `pnpm manual` instead of `pnpm dev`. Its local R2 and KV state is kept in
-`.wrangler/manual/`, apart from the state agents use. Run `pnpm manual:wipe`
-when done, and always before any agent session in this checkout.
+`.wrangler/manual/`, and its requests in a database of its own,
+`paperfulpost_manual`, apart from the state and database agents use. Each
+start sets that database up and seeds it afresh, and prints its test API
+key. Run `pnpm manual:wipe` when done, and always before any agent session in
+this checkout: it deletes `.wrangler/manual/` and drops the manual database.

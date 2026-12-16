@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "node scripts/run-dev.mjs",
     "manual": "node scripts/run-dev.mjs --manual",
-    "manual:wipe": "node scripts/wipe-manual.mjs",
+    "manual:wipe": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/wipe-manual.ts",
     "setup:local": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/setup-local.ts",
     "db:seed": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/seed-local.ts",
     "admin": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/admin.ts",

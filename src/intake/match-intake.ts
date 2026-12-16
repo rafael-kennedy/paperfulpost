@@ -18,23 +18,36 @@ import { MAX_PDF_PAGES } from '@/files/files-shared';
 import { runIntakeTransaction, type IntakeDeps } from '@/intake/intake-context';
 import { decodeUploadBase64 } from '@/intake/open-intake';
 import { normalizeHint, readTestPageCode, type Crop } from '@/intake/intake-shared';
-import { selectIntake } from '@/intake/read-intake';
+import { selectIntake, type IntakeRow } from '@/intake/read-intake';
+import { checkCropSize } from '@/intake/decode-qr-crop';
 import { hashPageCode, hashPageHint, transitionSignatureRequest } from '@/requests/requests-contract';
 import { enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 
 const statusRowSchema = z.object({ status: z.string(), status_detail: z.string().nullable() });
 const matchRowSchema = z.object({ matched_request_id: z.string(), matched_page: z.number().int(), recorded: z.boolean() });
 
-type DecodedCrop = { readonly scanPage: number; readonly codeHMAC: string; readonly cropSHA256: string };
+type CropPlace = { readonly source: number; readonly page: number };
+type DecodedCrop = CropPlace & { readonly codeHMAC: string; readonly cropSHA256: string };
 
-// The crop's code as the server decodes it, or null for a failed page.
+// The crop's code as the server decodes it, or null for a failed page. A
+// crop that is not a PNG within the size cap is refused (verify-20, V20-3).
 async function decodeCrop(deps: IntakeDeps, crop: Crop): Promise<DecodedCrop | null> {
   const png = decodeUploadBase64(crop.png_base64);
+  checkCropSize(png);
   const texts = await deps.decodeQR(png).catch(() => []);
   const text = texts.length === 1 ? texts[0] : undefined;
   const code = text === undefined ? null : readTestPageCode(text);
   if (code === null || text !== crop.claimed_text) return null;
-  return { scanPage: crop.scan_page, codeHMAC: await hashPageCode(deps.secrets.pageCodePepper, code), cropSHA256: await computeSHA256Hex(png) };
+  return { source: crop.source, page: crop.page, codeHMAC: await hashPageCode(deps.secrets.pageCodePepper, code), cropSHA256: await computeSHA256Hex(png) };
+}
+
+// A crop's scan page (1-based across every file, in upload order), from
+// the page counts the server took at upload (verify-20, V20-4). A file or
+// page the intake does not have is refused.
+function numberScanPage(intake: IntakeRow, place: CropPlace): number {
+  const source = intake.sources[place.source];
+  if (source === undefined || place.page > source.pages) throw createParamError('ERR_INVALID_REQUEST', 'crops');
+  return intake.sources.slice(0, place.source).reduce((sum, earlier) => sum + earlier.pages, 0) + place.page;
 }
 
 // Moves the intake's request to processing / received unless it is there
@@ -54,13 +67,18 @@ async function markReceived(tx: AppTransaction, deps: IntakeDeps, match: { reado
 // requests found; the intake was then discarded and nothing recorded.
 export type MatchAnswer = { readonly kind: 'matched'; readonly failed: readonly number[] } | { readonly kind: 'refused'; readonly requests: readonly string[] };
 
-async function recordCrops(tx: AppTransaction, deps: IntakeDeps, call: { readonly decoded: readonly DecodedCrop[]; readonly found: Set<string> }): Promise<RecordedEvent[]> {
+type CropCall = { readonly decoded: readonly DecodedCrop[]; readonly failed: readonly CropPlace[]; readonly found: Set<string> };
+type Recorded = { readonly events: RecordedEvent[]; readonly failed: number[] };
+
+async function recordCrops(tx: AppTransaction, deps: IntakeDeps, call: CropCall): Promise<Recorded> {
   const { decoded, found } = call;
-  const before = (await selectIntake(tx)).request_id;
-  if (before !== null) found.add(before);
+  const intake = await selectIntake(tx);
+  const failed = call.failed.map((place) => numberScanPage(intake, place));
+  const pages = decoded.map((crop) => ({ crop, scanPage: numberScanPage(intake, crop) }));
+  if (intake.request_id !== null) found.add(intake.request_id);
   let refused = false;
-  for (const crop of decoded) {
-    const row = (await queryRows(tx, sql`select * from intake_match(${crop.scanPage}, ${crop.codeHMAC}, ${crop.cropSHA256})`))[0];
+  for (const { crop, scanPage } of pages) {
+    const row = (await queryRows(tx, sql`select * from intake_match(${scanPage}, ${crop.codeHMAC}, ${crop.cropSHA256})`))[0];
     if (row === undefined) continue;
     const match = matchRowSchema.parse(row);
     found.add(match.matched_request_id);
@@ -68,7 +86,7 @@ async function recordCrops(tx: AppTransaction, deps: IntakeDeps, call: { readonl
   }
   if (refused || found.size > 1) throw createAppError('ERR_TRANSITION_INVALID');
   const requestID = [...found][0];
-  return requestID === undefined ? [] : markReceived(tx, deps, { requestID, method: 'qr' });
+  return { events: requestID === undefined ? [] : await markReceived(tx, deps, { requestID, method: 'qr' }), failed };
 }
 
 export async function discardIntake(deps: IntakeDeps, intakeID: string): Promise<void> {
@@ -78,25 +96,25 @@ export async function discardIntake(deps: IntakeDeps, intakeID: string): Promise
 
 export async function matchCrops(deps: IntakeDeps, intakeID: string, crops: readonly Crop[]): Promise<MatchAnswer> {
   const decoded: DecodedCrop[] = [];
-  const failed: number[] = [];
+  const failed: CropPlace[] = [];
   for (const crop of crops) {
     const result = await decodeCrop(deps, crop);
-    if (result === null) failed.push(crop.scan_page);
+    if (result === null) failed.push({ source: crop.source, page: crop.page });
     else decoded.push(result);
   }
   // runInTransaction rethrows every error as an AppError, so the requests
   // found are kept here rather than on the error.
   const found = new Set<string>();
-  let recorded: RecordedEvent[];
+  let recorded: Recorded;
   try {
-    recorded = await runIntakeTransaction(deps, intakeID, async (tx) => recordCrops(tx, deps, { decoded, found }));
+    recorded = await runIntakeTransaction(deps, intakeID, async (tx) => recordCrops(tx, deps, { decoded, failed, found }));
   } catch (error) {
     if (found.size < 2) throw error;
     await discardIntake(deps, intakeID);
     return { kind: 'refused', requests: [...found] };
   }
-  await enqueueOutboxRows(deps.queue, recorded.map((event) => event.outboxID));
-  return { kind: 'matched', failed };
+  await enqueueOutboxRows(deps.queue, recorded.events.map((event) => event.outboxID));
+  return { kind: 'matched', failed: recorded.failed };
 }
 
 // Every page number a request can have, and the page after the last (an
