@@ -184,3 +184,47 @@ describe('retries', () => {
     expect(app.webhooks.queue.pending).toEqual([]);
   });
 });
+
+// verify-17 V17-4: a crash retried without end would strand the delivery
+// pending with its claim set, and a resend whose send failed would leave
+// its deliveries unsent.
+describe('crash retries and lost sends', () => {
+  it('fails the delivery and releases its claim after 5 crash retries, through the dead-letter consumer', async () => {
+    const { client } = await arrange(408);
+    const receiver = await registerReceiver(app, client, { url: 'https://hooks.caller-fixture.net/crash' });
+    // Every signature call dies, as a crashing consumer would after its claim.
+    app.setVaultInterceptor(async (pathname) => {
+      if (pathname === '/webhook-signatures') throw new TypeError('synthetic crash');
+    });
+    await createRequestThroughAPI(client);
+    for (let step = 0; step < 10; step += 1) {
+      await app.webhooks.drain();
+      app.clock.set(new Date(app.clock.now().getTime() + 150_000));
+    }
+    expect(receiver.received).toEqual([]);
+    expect(app.webhooks.deadLetters).toEqual([{ kind: 'delivery', deliveryID: expect.any(String), attempt: 1 }]);
+    expect(await app.sql('select status, attempts, claimed_at, next_attempt_at from webhook_deliveries')).toEqual([
+      { status: 'failed', attempts: 1, claimed_at: null, next_attempt_at: null },
+    ]);
+    expect(app.webhooks.queue.pending).toEqual([]);
+  });
+
+  it('sends a resend whose queue send failed through the sweeper', async () => {
+    const { client } = await arrange(409);
+    const receiver = await registerReceiver(app, client, { url: 'https://hooks.caller-fixture.net/resent' });
+    await createRequestThroughAPI(client);
+    await app.webhooks.drain();
+    const eventID = String(receiver.received[0]?.json['id']);
+    // Past the sweep window of the create, so only the resend can open it.
+    app.clock.set(new Date(app.clock.now().getTime() + 60 * 60_000));
+    app.webhooks.queue.failNext(1);
+    expect((await client.post(`/v1/events/${eventID}/resend`)).status).toBe(202);
+    expect(app.webhooks.queue.pending).toEqual([]);
+    app.clock.set(new Date(app.clock.now().getTime() + 6 * 60_000));
+    expect(await app.webhooks.sweep()).toBe(1);
+    await app.webhooks.drain();
+    expect(receiver.received.map((delivery) => delivery.json['id'])).toEqual([eventID, eventID]);
+    expect(await app.sql('select status, attempts from webhook_deliveries')).toEqual([{ status: 'succeeded', attempts: 1 }]);
+    expect(await app.sql('select dispatched_at is not null as dispatched from event_outbox')).toEqual([{ dispatched: true }]);
+  });
+});

@@ -3,7 +3,7 @@
 // (R1-9), and the one status transition (unit 4).
 import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { refundOpenCharges, settleChargesOnReceipt } from '@/billing/billing-contract';
+import { refundOpenCharges, settleChargesOnExpiry, settleChargesOnReceipt } from '@/billing/billing-contract';
 import type { AppTransaction } from '@/database/database-contract';
 import { createAppError } from '@/errors/app-error';
 import { recordEvent, type EventDeps, type RecordedEvent } from '@/events/events-contract';
@@ -104,7 +104,17 @@ function rowChange(step: RequestStep, now: Date) {
 async function applyCharges(tx: AppTransaction, step: RequestStep): Promise<void> {
   const { requestID } = step;
   if (step.status === 'processing' && step.statusDetail === 'received') await settleChargesOnReceipt(tx, requestID);
-  if (step.status === 'canceled' || step.status === 'expired') await refundOpenCharges(tx, requestID);
+  // Cancel refunds every line not yet settled (Billing: "Canceled before
+  // any envelope arrives: refunded"; cancel is allowed only before a
+  // return or from requires_action, where settled lines stay settled).
+  if (step.status === 'canceled') await refundOpenCharges(tx, requestID);
+  // Expiry settles the base and refunds only what can no longer happen
+  // (attestation): plan 0001, Billing, decision 13; billing-contract.ts
+  // settleChargesOnExpiry lists each line against that table.
+  if (step.status === 'expired') {
+    await settleChargesOnExpiry(tx, requestID);
+    await refundOpenCharges(tx, requestID);
+  }
 }
 
 // The request as the API shows it now, without links: every event's

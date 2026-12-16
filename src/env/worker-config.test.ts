@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
+import { WEBHOOK_DEAD_LETTER_QUEUE_NAME, WEBHOOK_MAX_CRASH_RETRIES, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
 
 const configSchema = z.object({
   name: z.string(),
@@ -19,6 +20,10 @@ const configSchema = z.object({
   services: z.array(z.object({ binding: z.string(), service: z.string() })).optional(),
   ratelimits: z.array(z.object({ name: z.string(), simple: z.object({ limit: z.number(), period: z.number() }) })).optional(),
   vars: z.record(z.string(), z.string()).optional(),
+  queues: z.object({
+    producers: z.array(z.object({ binding: z.string(), queue: z.string() })).optional(),
+    consumers: z.array(z.object({ queue: z.string(), max_retries: z.number().optional(), dead_letter_queue: z.string().optional() })).optional(),
+  }).optional(),
   env: z.record(z.string(), z.object({
     vars: z.record(z.string(), z.string()).optional(),
     workers_dev: z.boolean().optional(),
@@ -102,5 +107,17 @@ describe('worker configs', () => {
     for (const environment of [files, ...Object.values(files?.env ?? {})]) {
       expect([environment?.workers_dev, environment?.preview_urls]).toEqual([false, false]);
     }
+  });
+
+  // verify-17 V17-4: crash retries are bounded and end in the dead-letter
+  // queue, which the webhooks Worker consumes, so the paid operations per
+  // event stay within the plan's figure and no delivery is stranded.
+  it('retries a crashed webhooks message 5 times, then dead-letters it to a queue the webhooks Worker consumes', () => {
+    const consumers = configs.find(({ folder }) => folder === 'webhooks')?.config.queues?.consumers ?? [];
+    expect(consumers).toEqual([
+      expect.objectContaining({ queue: WEBHOOK_QUEUE_NAME, max_retries: WEBHOOK_MAX_CRASH_RETRIES, dead_letter_queue: WEBHOOK_DEAD_LETTER_QUEUE_NAME }),
+      expect.objectContaining({ queue: WEBHOOK_DEAD_LETTER_QUEUE_NAME, max_retries: WEBHOOK_MAX_CRASH_RETRIES }),
+    ]);
+    expect(consumers[1]?.dead_letter_queue).toBeUndefined();
   });
 });

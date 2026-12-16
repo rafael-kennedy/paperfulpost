@@ -16,15 +16,18 @@ import { createBindingQueue } from '@/queues/queues-contract';
 import { createRelayClient } from '@/relay/relay-contract';
 import { logDebugCause, logEvent } from '@/server/log-event';
 import { createVaultClient } from '@/vault/vault-contract';
+import { handleDeadLetter } from '@/webhooks/handle-dead-letter';
 import { handleWebhookMessage } from '@/webhooks/handle-webhook-message';
 import { sweepOutbox } from '@/webhooks/sweep-outbox';
 import type { WebhookDeps } from '@/webhooks/webhook-deps';
-import { WEBHOOK_QUEUE_NAME, type WebhookMessage } from '@/webhooks/webhooks-contract';
+import { WEBHOOK_DEAD_LETTER_QUEUE_NAME, WEBHOOK_QUEUE_NAME, type WebhookMessage } from '@/webhooks/webhooks-contract';
 
 type Fetcher = { fetch: (request: Request) => Promise<Response> };
 
 // A crashed attempt's claim is taken again after 2 minutes; redelivery
-// waits a little longer than that.
+// waits a little longer than that. After WEBHOOK_MAX_CRASH_RETRIES
+// (wrangler.jsonc max_retries) Queues moves the message to the dead-letter
+// queue, which this Worker also consumes.
 const RETRY_AFTER_CRASH_SECONDS = 150;
 
 // Local development only (APP_ENV local): every delivery goes to the local
@@ -85,13 +88,15 @@ async function runWithDeps(rawEnv: unknown, ctx: { waitUntil: (promise: Promise<
 
 const webhooksWorker: ExportedHandler = {
   queue: async (batch, rawEnv, ctx) => {
+    const deadLetter = batch.queue === WEBHOOK_DEAD_LETTER_QUEUE_NAME;
+    const handleBody = deadLetter ? handleDeadLetter : handleWebhookMessage;
     await runWithDeps(rawEnv, ctx, async (deps) => {
       for (const message of batch.messages as readonly QueueMessage[]) {
         try {
-          await handleWebhookMessage(deps, message.body);
+          await handleBody(deps, message.body);
           message.ack();
         } catch (error) {
-          logEvent({ level: 'error', code: 'ERR_INTERNAL', queue: WEBHOOK_QUEUE_NAME });
+          logEvent({ level: 'error', code: 'ERR_INTERNAL', queue: deadLetter ? WEBHOOK_DEAD_LETTER_QUEUE_NAME : WEBHOOK_QUEUE_NAME });
           logDebugCause(error);
           message.retry({ delaySeconds: RETRY_AFTER_CRASH_SECONDS });
         }

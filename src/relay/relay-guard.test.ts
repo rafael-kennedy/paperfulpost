@@ -79,4 +79,28 @@ describe('relay guard', () => {
     const code = await codeOf(relayFetch('https://10.0.0.1/in', post, { ownHosts: [], resolve: async () => { lookups += 1; return [PUBLIC]; }, connect }));
     expect([code, lookups]).toEqual(['ERR_URL_REFUSED', 0]);
   });
+
+  // V17-3: one deadline for the whole exchange, across hops, not an idle
+  // timeout per connection.
+  it('ends the whole exchange at the deadline, across redirect hops', async () => {
+    const hops: string[] = [];
+    const connect: RelayConnector = async ({ request, signal }) => {
+      hops.push(request.url);
+      if (hops.length === 1) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return new Response(null, { status: 307, headers: { location: 'https://hooks.caller-fixture.net/next' } });
+      }
+      // The second hop answers only when the deadline aborts it.
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          reject(new TypeError('aborted'));
+        });
+      });
+    };
+    const started = Date.now();
+    const code = await codeOf(relayFetch(URL_A, post, { ownHosts: [], resolve: async () => [PUBLIC], connect, deadlineMs: 200 }));
+    expect([code, hops]).toEqual(['ERR_URL_FETCH_FAILED', [URL_A, 'https://hooks.caller-fixture.net/next']]);
+    // A per-hop timeout would end at 150 + 200 ms or later.
+    expect(Date.now() - started).toBeLessThan(320);
+  });
 });

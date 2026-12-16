@@ -3,10 +3,13 @@
 // processor decision for plan C, and it starts only once an account buys
 // the add-on. One route, POST /deliver, signed by the webhooks Worker
 // (relay-contract.ts). Every hop is resolved and checked by relay-guard.ts
-// and connected to the checked address only (connect-pinned.ts).
+// and connected to the checked address only (connect-pinned.ts). No
+// redirect is followed: a 3xx is returned as the endpoint's answer, so the
+// signed body never reaches a host the account did not register, the same
+// as the Worker path (verify-17 V17-2).
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { lookup } from 'node:dns/promises';
-import { relayFetch } from '@/relay/relay-guard';
+import { relayFetch, type RelayConnector, type RelayResolver } from '@/relay/relay-guard';
 import { createPinnedConnector } from '@/relay/connect-pinned';
 import { readRelayDelivery, RELAY_PATH, RELAY_SIGNATURE_HEADER } from '@/relay/relay-contract';
 import { readRequiredSecret } from '@/env/env-contract';
@@ -32,9 +35,16 @@ function answer(outgoing: ServerResponse, status: number, body: unknown): void {
   outgoing.end(JSON.stringify(body));
 }
 
-export function createRelayServer(options: { readonly sharedSecret: string; readonly ownHosts: readonly string[] }) {
-  const connect = createPinnedConnector();
-  const resolve = async (hostname: string) => (await lookup(hostname, { all: true })).map((entry) => entry.address);
+// resolve and connect default to DNS and the pinned connector; tests
+// replace them.
+export function createRelayServer(options: {
+  readonly sharedSecret: string;
+  readonly ownHosts: readonly string[];
+  readonly resolve?: RelayResolver;
+  readonly connect?: RelayConnector;
+}) {
+  const connect = options.connect ?? createPinnedConnector();
+  const resolve = options.resolve ?? (async (hostname: string) => (await lookup(hostname, { all: true })).map((entry) => entry.address));
   return createServer((incoming, outgoing) => {
     void (async () => {
       if (incoming.method !== 'POST' || incoming.url !== RELAY_PATH) {
@@ -49,7 +59,9 @@ export function createRelayServer(options: { readonly sharedSecret: string; read
         return;
       }
       try {
-        const response = await relayFetch(delivery.url, { method: 'POST', headers: delivery.headers, body: delivery.body }, { ownHosts: options.ownHosts, resolve, connect });
+        const response = await relayFetch(delivery.url, { method: 'POST', headers: delivery.headers, body: delivery.body }, {
+          ownHosts: options.ownHosts, resolve, connect, redirects: 'refuse',
+        });
         answer(outgoing, 200, { status: response.status });
       } catch (error) {
         answer(outgoing, 502, { error: error instanceof AppError ? error.code : 'ERR_URL_FETCH_FAILED' });

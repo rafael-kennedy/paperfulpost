@@ -72,6 +72,29 @@ describe('advance', () => {
     expect(app.blobs.objects.size).toBe(objectsBefore + 2);
   });
 
+  // Plan 0001, Billing (decision 13): expiry does not refund the base, and
+  // refunds attestation only; cancel refunds every unperformed line.
+  it('settles pages and unbranded on expiry and refunds only attestation, while a cancel refunds them', async () => {
+    const { client } = await arrange(424);
+    const expiring = await createRequestThroughAPI(client, { fields: { branding: 'unbranded' } });
+    const canceling = await createRequestThroughAPI(client, { fields: { branding: 'unbranded' } });
+    // Attestation is not priced before plan C: a synthetic line stands in.
+    for (const id of [expiring, canceling]) {
+      await app.sql(`insert into request_charges (request_id, account_id, mode, line, quantity, unit_cents, cents, state, settles_on, created_at)
+        select request_id, account_id, mode, 'attestation', 1, 300, 300, 'refundable', 'attestation_done', created_at from request_charges where request_id = $1 and line = 'pages'`, [id]);
+    }
+    const expired = await client.post(advancePath(expiring), { json: { status: 'expired' } });
+    expect(expired.body).toMatchObject({ status: 'expired' });
+    expect((await client.post(`/v1/signature_requests/${canceling}/cancel`)).status).toBe(200);
+    const states = async (id: string) => app.sql('select line, state from request_charges where request_id = $1 order by line', [id]);
+    expect(await states(expiring)).toEqual([
+      { line: 'attestation', state: 'refunded' }, { line: 'pages', state: 'settled' }, { line: 'unbranded', state: 'settled' },
+    ]);
+    expect(await states(canceling)).toEqual([
+      { line: 'attestation', state: 'refunded' }, { line: 'pages', state: 'refunded' }, { line: 'unbranded', state: 'refunded' },
+    ]);
+  });
+
   it('refuses a live key, and a live request, with 404', async () => {
     const context = startScenario(app, 423);
     await seedPriceList(context);

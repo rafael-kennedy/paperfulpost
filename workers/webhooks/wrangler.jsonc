@@ -6,8 +6,12 @@
 // touches the database only within 15 minutes of a state change (R2-1).
 // Local values only: APP_ENV and the local receiver origin are set by
 // .dev.vars, env.production sets APP_ENV for deploys, and plan B's
-// first-deploy runbook creates the queue (4-day retention), the KV
-// namespace and the Hyperdrive config these IDs stand in for.
+// first-deploy runbook creates the queue (4-day retention), its
+// dead-letter queue pfp-webhooks-dlq, the KV namespace and the Hyperdrive
+// config these IDs stand in for. A message that crashes the consumer is
+// retried 5 times, 150 seconds apart, then moved to pfp-webhooks-dlq,
+// whose consumer (this Worker) fails the delivery and releases its claim
+// (verify-17 V17-4); wrangler dev runs both queues locally.
 // nodejs_compat is for pg.
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
@@ -65,7 +69,14 @@
         "queue": "pfp-webhooks",
         "max_batch_size": 10,
         "max_batch_timeout": 1,
-        "max_retries": 100
+        "max_retries": 5,
+        "dead_letter_queue": "pfp-webhooks-dlq"
+      },
+      {
+        "queue": "pfp-webhooks-dlq",
+        "max_batch_size": 10,
+        "max_batch_timeout": 1,
+        "max_retries": 5
       }
     ]
   },

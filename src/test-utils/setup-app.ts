@@ -21,11 +21,12 @@ import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 import { importAESKey, type VaultKeys } from '@/vault/vault-crypto';
 import { createMemoryMarkerStore } from '@/events/events-contract';
-import { createTimedQueue } from '@/test-utils/timed-queue';
+import { createTimedQueue, type TimedMessage } from '@/test-utils/timed-queue';
+import { handleDeadLetter } from '@/webhooks/handle-dead-letter';
 import { handleWebhookMessage } from '@/webhooks/handle-webhook-message';
 import { sweepOutbox } from '@/webhooks/sweep-outbox';
 import type { WebhookDeps } from '@/webhooks/webhook-deps';
-import type { WebhookMessage } from '@/webhooks/webhooks-contract';
+import { WEBHOOK_MAX_CRASH_RETRIES, type WebhookMessage } from '@/webhooks/webhooks-contract';
 
 export const TEST_START = new Date('2026-01-05T15:00:00Z');
 
@@ -141,18 +142,27 @@ export async function setupApp() {
   };
   // Runs every queue message that is due by the test clock, as the
   // Worker's queue handler would, until none is left; a message whose
-  // handling throws goes back with the Worker's 150-second retry delay.
+  // handling throws goes back with the Worker's 150-second retry delay,
+  // and after WEBHOOK_MAX_CRASH_RETRIES retries goes to the dead-letter
+  // consumer, as Queues moves it (wrangler.jsonc).
+  const deadLetters: WebhookMessage[] = [];
+  const consume = async (message: TimedMessage<WebhookMessage>): Promise<void> => {
+    try {
+      await handleWebhookMessage(webhookDeps, message.body);
+    } catch {
+      if (message.retries < WEBHOOK_MAX_CRASH_RETRIES) {
+        queue.retry(message, 150);
+        return;
+      }
+      deadLetters.push(message.body);
+      await handleDeadLetter(webhookDeps, message.body);
+    }
+  };
   const drainWebhooks = async (): Promise<void> => {
     for (let round = 0; round < 200; round += 1) {
       const due = queue.takeDue();
       if (due.length === 0) return;
-      for (const message of due) {
-        try {
-          await handleWebhookMessage(webhookDeps, message.body);
-        } catch {
-          await queue.sendBatch([{ body: message.body, delaySeconds: 150 }]);
-        }
-      }
+      for (const message of due) await consume(message);
     }
     throw new TypeError('drainWebhooks: the queue never emptied');
   };
@@ -199,6 +209,7 @@ export async function setupApp() {
       queue,
       outboxMarker,
       queries: webhookQueries,
+      deadLetters,
       drain: drainWebhooks,
       sweep: async (): Promise<number | null> => sweepOutbox(webhookDeps),
     },
@@ -235,6 +246,7 @@ export async function setupApp() {
       fetcher.handlers.clear();
       fetcher.requests.length = 0;
       queue.reset();
+      deadLetters.length = 0;
       outboxMarker.values.clear();
       outboxMarker.counts.reads = 0;
       outboxMarker.counts.writes = 0;

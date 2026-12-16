@@ -27,14 +27,26 @@ export type RelayClient = {
   readonly send: (delivery: { readonly url: string; readonly headers: Readonly<Record<string, string>>; readonly body: Uint8Array }) => Promise<{ readonly status: number }>;
 };
 
+// The relay's own deadline is 10 seconds (relay-guard.ts); the Worker
+// gives up a little later, so an attempt always ends well inside the
+// 2-minute claim window and a redelivered message never sends a duplicate
+// while it is still running (verify-17 V17-3).
+export const RELAY_CLIENT_TIMEOUT_MS = 15_000;
+
 // The Worker's side. fetcher is the Worker's own fetch; the relay URL is
 // configuration, never caller input.
-export function createRelayClient(options: { readonly relayURL: string; readonly sharedSecret: string; readonly fetcher: (request: Request) => Promise<Response> }): RelayClient {
+export function createRelayClient(options: {
+  readonly relayURL: string;
+  readonly sharedSecret: string;
+  readonly fetcher: (request: Request) => Promise<Response>;
+  readonly timeoutMs?: number;
+}): RelayClient {
   return {
     send: async (delivery) => {
       const text = JSON.stringify({ url: delivery.url, headers: delivery.headers, body: encodeBase64URL(delivery.body) } satisfies RelayDelivery);
       const response = await options.fetcher(new Request(`${options.relayURL}${RELAY_PATH}`, {
         method: 'POST', headers: { 'content-type': 'application/json', [RELAY_SIGNATURE_HEADER]: await computeHMAC(options.sharedSecret, text) }, body: text,
+        signal: AbortSignal.timeout(options.timeoutMs ?? RELAY_CLIENT_TIMEOUT_MS),
       }));
       if (!response.ok) throw createAppError('ERR_URL_FETCH_FAILED');
       return relayAnswerSchema.parse(await response.json());

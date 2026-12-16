@@ -98,7 +98,7 @@ export async function readOutboxMarker(store: MarkerStore): Promise<Date | null>
 // Reads the key and writes it only when the stored time is a minute old or
 // more. A failed read or a refused write is logged and ignored: a refused
 // write means another writer has just set it.
-async function touchOutboxMarker(store: MarkerStore, now: Date): Promise<void> {
+export async function touchOutboxMarker(store: MarkerStore, now: Date): Promise<void> {
   try {
     const last = await readOutboxMarker(store);
     const age = last === null ? Infinity : now.getTime() - last.getTime();

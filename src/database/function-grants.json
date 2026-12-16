@@ -7,6 +7,7 @@
   "admin_set_support_contact": "pfp_admin_dev",
   "custody_append": "pfp_app",
   "delivery_claim": "pfp_queue_webhooks",
+  "delivery_dead_letter": "pfp_queue_webhooks",
   "delivery_finish": "pfp_queue_webhooks",
   "delivery_record": "pfp_queue_webhooks",
   "event_resend": "pfp_app",

@@ -37,6 +37,15 @@ beforeAll(async () => {
     incoming.on('end', () => {
       const servername = incoming.socket instanceof TLSSocket ? incoming.socket.servername : null;
       seen.push({ servername, host: incoming.headers.host, path: incoming.url, body: parts.map((part) => new TextDecoder().decode(part)).join('') });
+      if (incoming.url === '/drip') {
+        // A byte every 50 ms, never ending: no idle timeout would fire.
+        outgoing.writeHead(200);
+        const timer = setInterval(() => outgoing.write('x'), 50);
+        outgoing.on('close', () => {
+          clearInterval(timer);
+        });
+        return;
+      }
       if (incoming.url === '/huge') {
         outgoing.writeHead(200);
         outgoing.end(new Uint8Array(RELAY_MAX_RESPONSE_BYTES * 2).fill(120));
@@ -54,6 +63,8 @@ afterAll(async () => {
   await new Promise((resolve) => server.close(resolve));
 });
 
+const open = (): AbortSignal => new AbortController().signal;
+
 function post(url: string): Request {
   return new Request(url, { method: 'POST', headers: { 'webhook-id': 'evt_fixture' }, body: '{"type":"fixture"}' });
 }
@@ -61,20 +72,27 @@ function post(url: string): Request {
 describe('pinned connector', () => {
   it('connects to the given address with the host name as SNI and Host', async () => {
     const connect = createPinnedConnector({ port, ca: certificate });
-    const response = await connect({ address: '127.0.0.1', hostname: HOST, request: post(`https://${HOST}/hooks?x=1`) });
+    const response = await connect({ address: '127.0.0.1', hostname: HOST, request: post(`https://${HOST}/hooks?x=1`), signal: open() });
     expect(response.status).toBe(204);
     expect(seen.at(-1)).toEqual({ servername: HOST, host: HOST, path: '/hooks?x=1', body: '{"type":"fixture"}' });
   });
 
   it('refuses a certificate that does not name the host', async () => {
     const connect = createPinnedConnector({ port, ca: certificate });
-    await expect(connect({ address: '127.0.0.1', hostname: 'other.caller-fixture.net', request: post('https://other.caller-fixture.net/x') })).rejects.toThrow();
+    await expect(connect({ address: '127.0.0.1', hostname: 'other.caller-fixture.net', request: post('https://other.caller-fixture.net/x'), signal: open() })).rejects.toThrow();
   });
 
   it('reads at most 256 KB of the answer', async () => {
     const connect = createPinnedConnector({ port, ca: certificate });
-    const response = await connect({ address: '127.0.0.1', hostname: HOST, request: post(`https://${HOST}/huge`) });
+    const response = await connect({ address: '127.0.0.1', hostname: HOST, request: post(`https://${HOST}/huge`), signal: open() });
     expect(response.status).toBe(200);
     expect((await response.arrayBuffer()).byteLength).toBeLessThanOrEqual(RELAY_MAX_RESPONSE_BYTES);
+  });
+
+  it('drops an answer dripped a byte at a time when the deadline aborts', async () => {
+    const connect = createPinnedConnector({ port, ca: certificate });
+    const started = Date.now();
+    await expect(connect({ address: '127.0.0.1', hostname: HOST, request: post(`https://${HOST}/drip`), signal: AbortSignal.timeout(300) })).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

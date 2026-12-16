@@ -2,14 +2,18 @@
 // oldest first, so polling with starting_after=<last seen> reads every
 // later event once, in order. Resend (unit 4) sends an event again to its
 // endpoints as they are now: at most 16 deliveries, each on the usual
-// retry schedule.
+// retry schedule. It opens the sweeper's window (the KV marker) and
+// event_resend leaves the outbox row undispatched, so a send that fails
+// after commit is logged, not a 500: the sweeper re-enqueues the row and
+// the consumer sends what was never attempted (verify-17 V17-4).
 import { createRoute, z } from '@hono/zod-openapi';
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { createAppError } from '@/errors/app-error';
-import { openEventSnapshot } from '@/events/events-contract';
+import { openEventSnapshot, touchOutboxMarker } from '@/events/events-contract';
 import { eventsTable } from '@/events/events-schema';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
-import { enqueueFirstAttempts } from '@/webhooks/webhooks-contract';
+import { logDebugCause, logEvent } from '@/server/log-event';
+import { enqueueFirstAttempts, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { readRequestSealings } from '@/requests/requests-contract';
 import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
@@ -105,11 +109,20 @@ export function createEventsRoutes() {
   app.openapi(routes.retrieve, async (c) => c.json(await retrieveEvent(c, c.req.valid('param').id), 200));
   app.openapi(routes.resend, async (c) => {
     const eventID = c.req.valid('param').id;
+    const { deps } = c.var;
+    // Before the transaction, as recordEvent does, so the window is open
+    // whenever the row it leaves undispatched exists.
+    await touchOutboxMarker(deps.outboxMarker, deps.clock.now());
     const deliveries = await runAccountTransaction(c, async (tx) => {
       const rows = await queryRows(tx, sql`select * from event_resend(${eventID}) as id`);
       return rows.map((row) => z.object({ id: z.uuid() }).parse(row).id);
     });
-    await enqueueFirstAttempts(c.var.deps.queue, deliveries);
+    try {
+      await enqueueFirstAttempts(deps.queue, deliveries);
+    } catch (error) {
+      logEvent({ level: 'error', code: 'ERR_INTERNAL', queue: WEBHOOK_QUEUE_NAME });
+      logDebugCause(error);
+    }
     return c.json(await retrieveEvent(c, eventID), 202);
   });
   return app;

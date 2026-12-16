@@ -47,3 +47,12 @@ export async function enqueueFirstAttempts(queue: WebhookQueue, deliveryIDs: rea
 }
 
 export const WEBHOOK_QUEUE_NAME = 'pfp-webhooks';
+// Where Queues moves a message that crashed the consumer on its first try
+// and every one of WEBHOOK_MAX_CRASH_RETRIES retries (verify-17 V17-4).
+// The same Worker consumes it (handle-dead-letter.ts). Both values match
+// workers/webhooks/wrangler.jsonc, which a config test checks.
+export const WEBHOOK_DEAD_LETTER_QUEUE_NAME = 'pfp-webhooks-dlq';
+// Retries after a crash, 150 seconds apart: 5 span the 2-minute claim
+// window several times, so a crashed attempt is taken again before the
+// message is given up.
+export const WEBHOOK_MAX_CRASH_RETRIES = 5;

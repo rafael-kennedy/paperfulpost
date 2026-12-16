@@ -4,7 +4,10 @@
 // lookup it gives Node refuses to run), and sends the endpoint's host name
 // as the TLS server name (SNI, also what the certificate is checked
 // against) and as the Host header. The answer is read up to 256 KB and the
-// rest is dropped, with a 10 second deadline for the whole exchange.
+// rest is dropped. relayFetch's signal is the deadline for the whole
+// exchange (10 seconds, connect through last byte, across hops): when it
+// aborts, the connection is destroyed wherever it is, so an endpoint that
+// drips a byte at a time cannot hold the attempt open.
 import { request as httpsRequest } from 'node:https';
 import type { IncomingMessage } from 'node:http';
 import type { LookupFunction } from 'node:net';
@@ -12,7 +15,6 @@ import { createAppError } from '@/errors/app-error';
 import type { RelayConnector } from '@/relay/relay-guard';
 
 export const RELAY_MAX_RESPONSE_BYTES = 256 * 1024;
-const RELAY_TIMEOUT_MS = 10_000;
 
 export type PinnedOptions = {
   // 443 in production; tests point it at a local TLS server.
@@ -66,20 +68,31 @@ function toHeaders(response: IncomingMessage): Headers {
 }
 
 export function createPinnedConnector(options: PinnedOptions = {}): RelayConnector {
-  return async ({ address, hostname, request }) => {
+  return async ({ address, hostname, request, signal }) => {
+    signal.throwIfAborted();
     const url = new URL(request.url);
     const body = new Uint8Array(await request.arrayBuffer());
     const headers: Record<string, string> = { ...Object.fromEntries(request.headers), host: hostname, 'content-length': String(body.length) };
     return new Promise<Response>((resolve, reject) => {
       const outgoing = httpsRequest({
         host: address, port: options.port ?? 443, servername: hostname, path: `${url.pathname}${url.search}`, method: request.method,
-        headers, lookup: refuseLookup, timeout: RELAY_TIMEOUT_MS, ...(options.ca === undefined ? {} : { ca: options.ca }),
+        headers, lookup: refuseLookup, ...(options.ca === undefined ? {} : { ca: options.ca }),
       }, (response) => {
+        signal.addEventListener('abort', () => {
+          response.destroy();
+        }, { once: true });
         readCapped(response).then((bytes) => {
+          if (signal.aborted) {
+            reject(createAppError('ERR_URL_FETCH_FAILED'));
+            return;
+          }
           resolve(new Response(bytes.length === 0 ? null : new Uint8Array(bytes), { status: response.statusCode ?? 502, headers: toHeaders(response) }));
         }, reject);
       });
-      outgoing.on('timeout', () => outgoing.destroy(createAppError('ERR_URL_FETCH_FAILED')));
+      signal.addEventListener('abort', () => {
+        outgoing.destroy(createAppError('ERR_URL_FETCH_FAILED'));
+        reject(createAppError('ERR_URL_FETCH_FAILED'));
+      }, { once: true });
       outgoing.on('error', (error) => {
         reject(createAppError('ERR_URL_FETCH_FAILED', error));
       });

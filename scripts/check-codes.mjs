@@ -82,7 +82,16 @@ for (const [path, operations] of Object.entries(spec.paths ?? {})) {
 // later writer can skip the outbox:last_write marker the idle sweeper
 // reads. Tests, generators, seed and test utilities arrange rows directly.
 const EVENT_WRITER = 'src/events/events-contract.ts';
-const EVENT_INSERT = /insert\s+into\s+"?(events|event_outbox)"?[\s(]|\.insert\(\s*(eventsTable|eventOutboxTable)\b|insertGeneratedRow\([^)]*\b(eventsTable|eventOutboxTable)\b/iu;
+// Any schema-qualified or quoted form counts (public.events,
+// "public"."event_outbox", a Drizzle table interpolated into raw SQL), so
+// a later writer cannot pass by spelling the name differently (verify-17
+// V17-5).
+const EVENT_TABLE_NAME = String.raw`(?:"?[a-z_][a-z0-9_$]*"?\s*\.\s*)?"?(?:events|event_outbox)"?(?![a-z0-9_$])`;
+const EVENT_TABLE_REF = String.raw`\$\{\s*(?:eventsTable|eventOutboxTable)\s*\}`;
+const EVENT_INSERT = new RegExp(
+  String.raw`insert\s+into\s+(?:${EVENT_TABLE_NAME}|${EVENT_TABLE_REF})|\.insert\(\s*(?:eventsTable|eventOutboxTable)\b|insertGeneratedRow\([^)]*\b(?:eventsTable|eventOutboxTable)\b`,
+  'iu',
+);
 const ARRANGES_ROWS = (path) => /\.test\.tsx?$|\/generate-[^/]+\.ts$|^src\/(seed|test-utils)\//u.test(path.replaceAll('\\', '/'));
 for (const file of [...files, ...listFiles('scripts')].filter((path) => /\.(tsx?|sql|mjs)$/u.test(path))) {
   const path = file.replaceAll('\\', '/');

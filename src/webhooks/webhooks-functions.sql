@@ -194,8 +194,25 @@ begin
 end
 $$;
 
+-- A delivery message that crashed the consumer on every try (Queues gave
+-- up after max_retries and moved it to the dead-letter queue, verify-17
+-- V17-4): the delivery is failed and its claim released, so it is neither
+-- left pending forever nor taken again. Only the attempt the message
+-- named (claimed or not yet claimed) is touched; a delivery that finished
+-- or moved on to a later attempt is left alone. Returns whether it failed
+-- the delivery.
+create or replace function delivery_dead_letter(p_delivery_id uuid, p_attempt integer) returns boolean
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  update webhook_deliveries set status = 'failed', claimed_at = null, next_attempt_at = null, updated_at = app_now()
+  where id = p_delivery_id and status = 'pending' and attempts in (p_attempt - 1, p_attempt);
+  return found;
+end
+$$;
+
 grant execute on function outbox_pending(integer), outbox_targets(uuid), delivery_record(uuid, text), outbox_mark_dispatched(uuid),
-  outbox_unsent_deliveries(uuid), delivery_claim(uuid, integer), delivery_finish(uuid, integer, integer, boolean, timestamptz)
+  outbox_unsent_deliveries(uuid), delivery_claim(uuid, integer), delivery_finish(uuid, integer, integer, boolean, timestamptz),
+  delivery_dead_letter(uuid, integer)
   to pfp_queue_webhooks;
 
 -- POST /v1/events/{id}/resend (api.md; plan 0002, unit 4), as the
@@ -203,13 +220,19 @@ grant execute on function outbox_pending(integer), outbox_targets(uuid), deliver
 -- a delivery that finished (succeeded or failed) starts over at attempt 1,
 -- an endpoint with no delivery yet gets one, one never attempted is sent
 -- again, and a delivery between attempts is left to its own schedule. Returns the deliveries to send now. The
--- event must be this key's own, and at most 30 days old.
+-- event must be this key's own, and at most 30 days old. When there is
+-- anything to send, the outbox row goes back to undispatched with
+-- enqueued_at now, so if the caller's send after commit fails, the
+-- sweeper re-enqueues the row about 5 minutes later and the consumer's
+-- next pass sends the deliveries never attempted (verify-17 V17-4); when
+-- the send works, that pass finds nothing left and marks it dispatched.
 create or replace function event_resend(p_event_id text) returns setof uuid
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_outbox event_outbox;
   v_target record;
   v_id uuid;
+  v_any boolean := false;
 begin
   select o.* into v_outbox from event_outbox o join events e on e.id = o.event_id
   where e.id = p_event_id and e.account_id = app_current_account_id() and e.mode = app_current_mode()
@@ -233,9 +256,13 @@ begin
       where d.outbox_id = v_outbox.id and d.endpoint_id = v_target.endpoint_id and d.status = 'pending' and d.attempts = 0 and d.claimed_at is null;
     end if;
     if v_id is not null then
+      v_any := true;
       return next v_id;
     end if;
   end loop;
+  if v_any then
+    update event_outbox set dispatched_at = null, enqueued_at = app_now() where id = v_outbox.id;
+  end if;
 end
 $$;
 
