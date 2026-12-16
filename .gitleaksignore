@@ -1,3 +1,4 @@
-# Fake test keys (base64 of "test-...-key-000"), not secrets. src/test-utils/setup-app.ts
-939f199b45601dc34de60773691feacfb86c5fcc83034a04890951a773ef8e2a:src/test-utils/setup-app.ts:generic-api-key:33
-939f199b45601dc34de60773691feacfb86c5fcc83034a04890951a773ef8e2a:src/test-utils/setup-app.ts:generic-api-key:36
+# Fingerprints of findings that are known not to be secrets, one per line,
+# each with a comment naming the file and why. Empty: the test secrets in
+# src/test-utils/setup-app.ts are built from repeated characters at run time,
+# so no literal key is committed. .dev.vars files are gitignored.
