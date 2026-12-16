@@ -1,0 +1,14 @@
+#!/bin/sh
+# Every commit names its plan; policy paths also need Rafael's approval.
+# Enforcement table, Trailers row (docs/architecture/conventions.md).
+msg_file="$1"
+if ! grep -qE '^Plan: docs/plans/[0-9]{4}[a-z]?-[a-z0-9-]+/plan\.md$' "$msg_file"; then
+  echo "commit-msg: add a trailer line 'Plan: docs/plans/NNNN-slug/plan.md' (AGENTS.md rule 2)." >&2
+  exit 1
+fi
+if git diff --cached --name-only | grep -qE '^(docs/process/|docs/architecture/|docs/compliance/|AGENTS\.md$|CLAUDE\.md$)'; then
+  if ! grep -qE '^Approved-by: ' "$msg_file"; then
+    echo "commit-msg: this commit changes a policy path; it needs an 'Approved-by:' trailer (AGENTS.md rule 10)." >&2
+    exit 1
+  fi
+fi

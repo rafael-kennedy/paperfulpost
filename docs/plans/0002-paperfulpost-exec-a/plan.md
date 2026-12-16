@@ -1,0 +1,1138 @@
+# Plan 0006a: paperfulpost core API (execution plan A)
+
+| Field | Value |
+|---|---|
+| Status | Approved by Rafael, 2026-12-16 03:57 UTC (revision 5, after escalation per asr.md) |
+| Requested by | Rafael |
+| Author | Claude (Opus) |
+| Date | 2026-12-16 |
+| ASR rounds | See ASR history |
+
+## Request
+
+Rafael approved plan 0006 revision 8 on 2026-12-16 at 03:20 UTC, on a
+decision card whose approve option read: "I mark it approved, create the
+paperfulpost repo and write execution plan A, which gets its own review."
+The product request is plan 0006's
+[request.md](../0001-paperfulpost/request.md). The parent plan is
+[plan.md](../0001-paperfulpost/plan.md), with the public API in
+[api.md](../0001-paperfulpost/api.md). Plan 0006's Work units section
+splits execution into plans A, B and C; this is A: units 0 to 4, 2b and
+16.
+
+On 2026-12-16 at 03:44 UTC, after the repo existed, Rafael asked: "Ok,
+we good to build to a prototype we can e2e?" Revision 4 answers with unit
+5p, which closes the loop locally with stand-ins for the accounts he has
+not set up (R4-9).
+
+**Path** (R2-8). This plan lived at `docs/plans/0006-paperfulpost/exec-a/`
+for revisions 1 and 2. OnlyHuman's `check-trailers.mjs` and AGENTS.md
+rule 2 accept only `docs/plans/NNNN-slug/plan.md`, so revision 3 moves it
+to `docs/plans/0006a-paperfulpost-exec-a/`, which both accept. The two
+commits that cited the old path (the draft and revision 2) had their
+`Plan:` trailer reworded to the new path on this unmerged branch; their
+content is unchanged, and the ASR reports name the original hashes:
+`c247932` is now `d2c1451`, and `09d67bf` is now `d98662e`.
+
+## Executive summary
+
+Plan A builds the part of paperfulpost a developer touches: a new private
+repo with OnlyHuman's tooling, the database, the public API, PDF stamping,
+the signer page with embedding, webhooks and polling, test mode, the
+TypeScript and Python SDKs, the CLI, the MCP server and the docs site. At
+the end a developer with seeded test keys can create a signature request,
+embed the signer page, receive every webhook, and drive a request to
+`completed` with test helpers. Unit 5p, added at Rafael's request for "a
+prototype we can e2e", closes the physical loop locally with stand-ins: a
+scanned, signed page uploaded to a dev-only intake page is matched by its
+QR code and completes the request, firing the real webhook. Real mail,
+Stripe, the staff console and live mode stay in plans B and C. Estimate
+3.50M tokens, 1.28M over this plan's share of plan 0006, of which 0.42M
+is intake work pulled forward from plan B. No idle cost, including after
+deploy: nothing in plan A queries the database without traffic. Risk:
+the public API is the attack surface, so every unit but 0 and 16 is
+Opus.
+
+## Goals
+
+1. A working repo `rafael-kennedy/paperfulpost` with CI, lint, the
+   process docs and the commands in its `AGENTS.md`.
+2. Every API endpoint in api.md, in test mode, with live mode refusing
+   until plans B and C land.
+3. Stamped PDFs as in plan 0006's mockup, signer page, PDF link and
+   embedding.
+4. Webhooks (rich, doorbell), the event log, polling, test helpers.
+5. TS and Python SDKs, CLI and MCP server generated from one OpenAPI spec,
+   and a docs site.
+6. An end-to-end prototype, run locally: create, sign on paper (or a
+   simulated scan), upload, QR match, `completed` webhook, with
+   stand-ins for mail and staff work (unit 5p).
+
+## Non-goals
+
+- Staff console, the real intake with its roles, custody receipts,
+  retention jobs, IMb (plan B). Unit 5p's dev intake is a local stand-in.
+- Accounts and signup UI, billing, Stripe, Lob, outbound mail (plan C).
+  Plan A creates accounts and keys with the seed and a dev-only admin
+  command.
+- Live mode. `pfp_live_` keys cannot be created until plan C; the API
+  rejects them with `authentication_error` / `live_mode_unavailable`.
+- Any deploy to Cloudflare. Plan A runs locally and in CI. The first
+  deploy needs decisions 10, 14 and 19 and is a runbook in plan B.
+- Publishing SDKs, CLI or MCP server to npm or PyPI (outward-facing;
+  waits for Rafael at go-live).
+
+**Handed to plans B and C** (R1-19). Plan B: `extend_original`,
+`release_original`, receipts and addenda, retention jobs, vision-model
+match, a Cloudflare Logpush check at first deploy. Plan C: account users
+and login, live keys, signer email for `email_delivery` accounts and its
+test-only routing, dashboard settings for embed origins and support
+contact, the static IP relay's host (a processor decision). Plan A builds
+the magic test addresses and the fixture `result` itself (units 2 and 4).
+
+Two carry-forwards from decision A4 (R2-9). Plan B's first-deploy runbook
+lists A4 as a precondition: Rafael confirms or changes it before any test
+document is reachable on the internet. Plan C either restores plan 0006's
+test "An unauthenticated browser gets 404 on a test-mode signer page" for
+unframed test pages, with the login gate, or records its retirement as a
+deviation. Plan B also inherits the idle rule for time-driven work
+(R3-8): `expires_at` transitions and retention must not poll the
+database on a timer; they use the same KV gate or Queues delayed
+messages. Plan B's real intake logs and shreds test-mode pages, as plan
+0006 says, and adds the Split step (R4-9).
+
+## Approach
+
+**In plain terms.** We copy OnlyHuman's proven skeleton (same languages,
+same tools, same lint rules) into a fresh repo so we start from something
+that already works. Then we build from the inside out: the database first,
+then the API that writes to it, then the PDF stamping, then the
+notifications, and last the developer tools, which are generated from a
+single machine-readable description of the API so they cannot disagree
+with it.
+
+**Order.** Units run in sequence 0, 1, 2, 2b, 3, 4, 5p, 16, each a PR to
+`main` in the new repo, each verified before the next starts.
+
+### Unit 0: repo bootstrap and spike (Sonnet, 220k)
+
+Copied from OnlyHuman `main` at a pinned commit, in three lists (R1-11,
+R2-7). The verbatim list was checked by reading every `from '@/` import
+on `origin/main`: each copied file imports only files in the first two
+lists. Unit 0's last step repeats that check with
+`grep -rhoE "from '@/[^']+'" src scripts` against the new tree.
+
+**Copied verbatim.**
+
+- Root: `.dependency-cruiser.cjs`, `knip.json`,
+  `tsconfig.json`, `vitest.config.ts`, `vitest.concurrency.config.ts`,
+  `playwright.config.ts`, `drizzle.config.ts`, `pnpm-workspace.yaml`,
+  `.gitignore`, `.gitleaksignore`, `.githooks/`, `.github/workflows/ci.yml`,
+  `.claude/settings.json` (the Stop hook).
+- Scripts: `check-codes.mjs`, `check-em-dashes.mjs`, `check-trailers.mjs`,
+  `register-alias.mjs`, `alias-hooks.mjs`, `agent-stop-check.sh`,
+  `run-dev.mjs` (its Worker list edited to plan A's Workers).
+- Source: `src/clock/clock-contract.ts`, `src/crypto/crypto-contract.ts`,
+  `src/env/env-contract.ts`, `src/errors/app-error.ts`,
+  `src/blobs/blobs-contract.ts`, `src/seed/create-rng.ts`,
+  `src/seed/seed-instant.ts`, `src/test-utils/block-network.ts`,
+  `read-link-token.ts`, `test-client.ts`, `src/server/log-event.ts`,
+  `serve-cached.ts` and `serve-cached.test.ts`; from `src/ui`,
+  `button.tsx`, `class-names.ts`, `notice.tsx`, `form-controls.tsx`
+  (R3-3).
+
+**Trimmed in unit 0.**
+
+- `src/errors/errors-shared.ts`: only the generic codes the copied files
+  use (`ERR_CONFIG_INVALID` and the HTTP-security ones); every OnlyHuman
+  product code removed.
+- `src/rate-limits/rate-limits-contract.ts`: the limiter kept, OnlyHuman's
+  limit keys (`RL_SIGN_UP_IP` and the rest) removed.
+- `package.json`: scripts for Vite, the SPA build and `cron:run` removed;
+  dependencies cut to what the copied files import.
+- `cspell.json`: OnlyHuman's product words removed; `flagWords` from
+  paperfulpost's glossary.
+- `eslint.config.mjs` (R3-4, R3-5): OnlyHuman's glossary rule ("Candidate,
+  not Applicant") replaced by `id-denylist` entries from paperfulpost's
+  glossary.
+- `docs/glossary.md` (R3-5), new: one word per concept with its banned
+  synonyms. Proposed entries: **account** (not customer, caller, tenant,
+  in identifiers; "caller" stays in prose about API clients), **signer**
+  (not recipient), **signature request**, short form **request** (not
+  job, order), **signature field** (not signature block), **page code**,
+  **return sheet**, **endpoint** (webhook endpoint, not hook or
+  subscription), **event**, **delivery** (one attempt set to one
+  endpoint), **outbox row**. Rafael may change any of these; the public
+  API's names already match them.
+- `src/server/http-security.ts` (R3-4): `frame-ancestors` and
+  `X-Frame-Options` become a per-route option, `'none'` and `DENY` by
+  default, and only the signer route builds them from stored origins
+  (without `X-Frame-Options`, which cannot list origins). `checkCSRF`
+  applies only to the cookie-bearing `/signer/*` routes; `/v1/*` routes
+  are bearer-key and take JSON or multipart. `Referrer-Policy:
+  no-referrer` on signer and file routes, as plan 0006 requires.
+- `src/queues/queues-contract.ts` (R3-4): OnlyHuman's `email`, `scan`,
+  `parse`, `promote` and `screening` messages removed; the producer type
+  and memory queue kept. Unit 4 adds the outbox and delivery schemas.
+- `vite.config.ts` and `src/ui/tokens.css` (R3-3): Vite kept for one
+  entry, the signer page; the proxy entries and Tailwind kept, tokens
+  replaced with a palette from the paperfulpost logo, marked for
+  Rafael's review.
+- `knip.json`: temporary ignore entries for contracts nothing uses yet,
+  each with a comment naming unit 1; unit 1's verification checks they
+  are gone.
+
+**Rewritten in unit 1** (they import OnlyHuman's schema, scenarios or
+product apps): `src/test-utils/setup-app.ts`, `scenario.ts`,
+`test-database.ts`, `global-setup.ts`, `concurrency-database.ts`,
+`src/seed/insert-generated-row.ts`, `generator-validity.test.ts`,
+`src/env/worker-config.test.ts`, `src/server/http-security.test.ts`, and
+`scripts/setup-local.ts`, `seed-local.ts`, `open-local-database.ts`,
+`check-copy.ts`. Unit 0 therefore ends with typecheck, lint, Knip and
+the copied tests passing, and no database test harness; the harness
+arrives with the schema in unit 1.
+
+**Adapted in unit 1, not copied** (they are built on OnlyHuman users,
+sessions and employers): `src/database/*.sql`, `function-grants.json`,
+`database-catalog.test.ts`, `cross-tenant-functions.test.ts`,
+`classification.ts`, and `src/copy` (the copy store, trimmed to drafts and
+release, no review page).
+
+**Not copied:** every product folder (applications, auth, candidates,
+credits, employers, enforcement, jobs, payments, postings, resume-parsing,
+screening, staff, terms, ui, web, webhooks); `src/files` (rewritten in
+unit 3); `src/server/create-web-app.ts`, `session-cookie.ts`,
+`web-deps.ts`, `web-transactions.ts`, `web-worker*`;
+`src/seed/fake-names.ts` and `scenarios/`; `src/test-utils/make-documents.ts`
+(rewritten in unit 2b for PDFs); the rest of `src/ui` and all of
+`src/web`; `index.html`, `e2e/`, `workers/`, `drizzle/`,
+`scripts/run-cron-local.mjs`.
+
+**The signer page follows OnlyHuman's UI rules unchanged** (R3-3): a
+React page built by Vite into static assets the API Worker serves, made
+only from `src/ui` components and tokens (rules 26, 27), with no server
+imports (rule 31). It reads its display data as JSON from
+`/signer/data`. One recorded exception to rule 29: its browser `fetch`
+calls live in `src/signer/signer-api-client.ts`, because there is no
+`src/web` here; that file is the page's one fetch boundary and the lint
+rule's allowed path is changed to it.
+
+**Policy files.** Copy `docs/process/`, `docs/architecture/`,
+`AGENTS.md`, `CLAUDE.md` with the product name changed and nothing else, in
+one commit with `Approved-by: Rafael, 2026-12-16, plan 0006 revision 8
+approval (decision 1: unit 0 copies the process docs)`. Filling the
+`AGENTS.md` Commands section is a second commit (R1-24); its basis is
+AGENTS.md's own text, "The first code-bearing plan adds exact commands",
+under the same approval, cited in that commit's trailer.
+`docs/compliance/processors.md` starts empty with a header naming
+decisions 14 and 15. The copied `AGENTS.md` still opens by describing a
+recruiting platform; a one-line replacement is proposed to Rafael with the
+Commands commit and lands only with his `Approved-by:`.
+
+**Plans.** Copy plan 0006 (with api.md, request.md, postal-data.md, the
+mockups and ASRs) into the new repo as `docs/plans/0001-paperfulpost/`
+and this plan as `docs/plans/0002-paperfulpost-exec-a/`. OnlyHuman keeps its files so
+its `Plan:` trailers still resolve (R1-23); a `README.md` beside them
+says the live copies moved. From the copy onward, commits in the new repo
+cite the new paths.
+
+**Spike** in `spikes/` (deleted at the end of the unit, results recorded
+under Deviations), each inside `wrangler dev` with the Workers CPU limit
+set (R1-14):
+
+- `pdf-lib` embedPdf, drawImage; `qrcode` PNG; `zxing-wasm` decode of a
+  300 dpi crop; `unpdf` (or `pdfjs-dist`, see below; pdfjs at or above
+  4.2.67, the CVE-2024-4367 fix, `isEvalSupported: false`) text
+  extraction and operator list.
+- The full create path (parse, find tags and bounds, stamp, encrypt twice)
+  on a generated 20 MB, 30-page image-heavy PDF, measuring peak memory and
+  CPU.
+- Hostile fixtures: JavaScript, open action, embedded file, 10,000 tiny
+  objects, a Flate bomb, and a 500-deep nested object.
+
+Pass: every library runs; the full path stays under the CPU limit and
+under 100 MB; hostile files are rejected or sanitized within both. The
+fallback depends on the cause (R3-12). On CPU or wall time, stamping
+moves to a Queues consumer (create returns `status_detail: printing`
+until done). On memory, which a consumer shares (128 MB), stamping goes
+page by page, and if that still fails the size cap is lowered. Rafael is
+told of any lowered cap before unit 1 starts.
+
+PDF parsing tries `unpdf` first (R3-11): OnlyHuman already runs it on
+Workers, and it bundles a serverless pdfjs build. The spike checks that
+its bundled pdfjs is at or above 4.2.67 and that `isEvalSupported: false`
+can be set. Plain `pdfjs-dist` is the fallback, used only if `unpdf`
+fails either check, with the reason recorded under Deviations.
+
+### Unit 1: schema, identity, encryption, generators, test harness (Opus, 400k)
+
+**Identity derived from the credential** (R1-2, R2-2). The one
+per-transaction setting is `pfp.api_key`, an API key HMAC, never an
+account or mode. Definer functions `app_current_account_id()` and
+`app_current_mode()` look it up in `api_keys` (unrevoked only), the
+pattern of OnlyHuman's `identity-helpers.sql`. RLS on every caller table
+checks `account_id = app_current_account_id() AND mode =
+app_current_mode()`. There is no signer-token setting: signer and PDF
+tokens reach the database only as the argument of `signer_resolve` and
+`pdf_resolve` under `pfp_public`, and each returns one request's fields,
+so a signer credential can never widen to an account.
+
+Roles, each with the definer functions it may call listed in
+`function-grants.json` and checked by the catalog test:
+
+| Role | Used by | May |
+|---|---|---|
+| `pfp_app` | API Worker | Caller tables through RLS |
+| `pfp_public` | Signer and files routes | Only `signer_resolve(token_hmac)` and `pdf_resolve(token_hmac)`, which return one request's display fields or object key |
+| `pfp_queue_webhooks` | Queues consumer and sweeper | Only definer functions: `outbox_pending(limit)`, `outbox_targets(outbox_id)` (the event's endpoints, filtered to the event's own account and mode inside the function), `delivery_record(outbox_id, endpoint_id, ...)` (refuses a pair from different accounts or modes), `outbox_mark_dispatched(outbox_id)`; no table grants, no request content beyond the encrypted payload (R2-6) |
+| `pfp_admin_dev` | Seed and dev admin command, local only | Create accounts, keys, endpoints, settings; never granted in deployed config |
+| `pfp_purge` | Retention (plan B) | Created now, unused |
+
+Tables (as in plan 0006's Data model, limited to plan A): `accounts`,
+`api_keys`, `requests`, `signature_fields` (replaces `signature_blocks`:
+adds `source` `tag`, `anchor`, `rect`, `appended`, and resolved `rect`),
+`page_codes`, `files`, `events`, `event_outbox`, `webhook_endpoints`,
+`webhook_deliveries`, `idempotency_keys`, `custody_events`,
+`audit_events`, `price_list`, `request_charges`, `platform_settings`,
+`metadata_index`, `request_logs`, `embed_origins`. Each column carries its
+`classification` token (conventions rule 10), with caller PDFs
+`restricted` (R1-3).
+
+**Encryption** (R1-4, R2-4). The real `vault` Worker is built here, as
+plan 0006 designs it: no route, `workers_dev` off, reached only by service
+binding, holding the KEKs, and doing all document crypto. Data keys never
+leave it. The API, files and queue Workers call it with one method per
+need: `sealDocument` and `openDocument` (streamed bodies for PDFs),
+`sealFields` and `openFields` (a batch of small fields in one call per API
+request). Each ciphertext carries `account_id`, `mode` and `request_id` as
+associated data, and the vault refuses an open whose stated request does
+not match, so a ciphertext cannot be swapped between requests or accounts.
+What this does not stop, as in plan 0006: a compromised calling Worker can
+ask the vault to open anything it can name. The vault's job is to keep
+KEKs and data keys out of internet-facing Workers, not to authorize
+callers. Service binding calls carry no request fee (Cloudflare Workers
+pricing). Unit 0's spike measures a 20 MB seal and open through the
+binding. Locally the vault reads its KEKs from `.dev.vars`. Encrypted
+under the request key: the stored PDFs, signer name and address,
+`metadata`, and every stored copy of metadata (`events.snapshot`,
+`idempotency_keys.response`, `webhook_deliveries` payload) (R1-9).
+
+**Metadata filter** (R1-9, R2-10). Top-level string values are indexed as
+`HMAC(account_index_key, JSON.stringify(["metadata", key, value]))` in
+`metadata_index`; list filters match on that, never on ciphertext. The
+same per-account key produces `name_hmac` as `HMAC(key,
+JSON.stringify(["name", name]))` and `address_hmac` with the label
+`"address"`, so the three uses cannot collide. The vault computes these
+HMACs; the per-account key is wrapped by `ACCOUNT_KEY_KEK` and never
+leaves it.
+
+**Custody.** `custody_events` append-only with the hash chain functions,
+so plan B builds receipts on them.
+
+**Audit** (R1-16). `audit_events` and `app_audit()` adapted from
+OnlyHuman's `identity-helpers.sql` with `actor_kind` (`api_key`,
+`admin_dev`, `system`) and `actor_id`. Constants in
+`src/audit/audit-shared.ts`: `AUDIT_API_KEY_CREATED`,
+`AUDIT_API_KEY_REVOKED`, `AUDIT_WEBHOOK_ENDPOINT_CREATED`,
+`AUDIT_WEBHOOK_ENDPOINT_UPDATED`, `AUDIT_WEBHOOK_ENDPOINT_DELETED`,
+`AUDIT_WEBHOOK_SECRET_ISSUED`,
+`AUDIT_REQUEST_DATA_DELETED`, `AUDIT_SIGNER_LINK_ROTATED`,
+`AUDIT_ACCOUNT_SETTING_CHANGED`. Rows hold IDs only.
+
+**Generators** for every table in the same commit (rule 5). One scenario
+seed: an account with test keys, an endpoint, embed origin
+`http://localhost:5173`, a support contact, and three requests at
+different statuses.
+
+### Unit 2: public API, fetch guard, relay guard (Opus, 380k)
+
+Hono routes for every endpoint in api.md and plan 0006's API section,
+with zod schemas registered through `@hono/zod-openapi` as the single
+source of the spec. `extend_original` and `release_original` return
+`invalid_request_error` / `not_available_yet` (plan B). Added to api.md's
+list (R1-12): `POST /v1/events/{id}/resend` and `GET /v1/request_logs`
+(last 7 days of the account's API calls: method, path without its query
+string, status, request ID, time; no bodies or query values, R2-11), both
+in the spec and the tenant tests.
+
+- Key auth by HMAC lookup through `pfp_app` and the identity functions.
+- Dated `Paperful-Version`, one version `2027-01-15`.
+- Idempotency as specified; replays never hold `signer_url` or `pdf_url`.
+- Errors (R1-10). Internal constants stay `ERR_` with value equal to name
+  in `src/errors/errors-shared.ts`, so the copied `check-codes.mjs` holds.
+  One literal registry `PUBLIC_ERROR_CODES` maps each to its public
+  snake-case code and `type`. `check-codes.mjs` is extended to check the
+  registry: unique public codes, every `ERR_` mapped, every public code
+  with a docs anchor. This is the recorded exception conventions require
+  for the public contract.
+- Pagination, `metadata` (4 KB JSON, 5 levels, filter via
+  `metadata_index`), `metadata` update, files, quotes, cancel,
+  `signer_link`, `delete_data`, `GET /v1/balance` (test balances).
+  `delete_data` (R3-2) returns `409` on an open request, as plan 0006
+  says. On a canceled or final one it deletes the documents, signer
+  fields and every metadata copy, deletes the request's `metadata_index`
+  rows, sets `name_hmac` and `address_hmac` to null, and revokes links;
+  the custody chain stays.
+- **One fetch guard for every caller-supplied URL** (R1-7), in
+  `src/fetch/safe-fetch.ts`, used by file-by-URL and webhook delivery:
+  HTTPS on port 443 only; no IP literals, no single-label hosts, none of
+  our own domains; `redirect: 'manual'`, each hop re-checked, at most 3; a
+  streaming byte cap (20 MB for files, 256 KB read of webhook responses);
+  10 second timeout. Workers cannot see resolved IPs, so the guard relies
+  on Workers egress never reaching private networks. Webhook endpoint URLs
+  are checked at create and update and again at delivery.
+- **The relay's guard** (R2-14) is written here, beside `safe-fetch.ts`,
+  because the static IP relay is the one component that can reach private
+  networks. It resolves the host, refuses private, loopback, link-local,
+  CGNAT, multicast and unspecified ranges for IPv4 and IPv6 (including
+  IPv4-mapped IPv6), then connects to the address it checked, sending the
+  original `Host` header and TLS SNI, so a DNS rebind between check and
+  connect has nothing to swap. Redirects are re-resolved and re-checked
+  per hop. Unit 4 only wires it into delivery.
+- **Account settings** (R1-8), set in plan A by the seed and the dev
+  admin command only. `embed_origins` (R2-12) is a table keyed by account
+  and mode: each origin parsed with `new URL()`, scheme `https`, or `http`
+  only for `localhost` and only in test mode, no path, query, fragment,
+  wildcard or credentials, stored as the serialized origin, at most 10 per
+  mode. A live signer page reads only live origins. `support_contact`: `mailto:` or `https:` only, checked at write
+  and at render.
+- Prices from `price_list` (decision 12); the seed holds the pricing
+  thread's numbers ($0.50 a page, $2.00 minimum, $1.00 unbranded),
+  marked as test values.
+- Magic test addresses (R1-19): `postal_code: "00000"` returns
+  `address_undeliverable`; `"00001"` creates normally and goes to
+  `requires_action` / `undeliverable` when advanced.
+- Rate limits on every route, keyed by API key, and on the
+  unauthenticated routes by connection (R1-22). Test-mode creates are
+  capped at 50 per account per UTC day (decision A4); the 51st returns
+  `rate_limit_error` / `test_mode_daily_limit`.
+- Webhook endpoints are capped at 16 per account per mode (R2-5); the 17th
+  returns `invalid_request_error` / `endpoint_limit_reached`.
+
+### Unit 2b: signature fields (Opus, 150k)
+
+Text tags (`{{sign}}`, `{{sign:Label}}`, `{{date}}`) and anchor text found
+with pdfjs text extraction (through `unpdf`); rectangles; an appended page when none
+are given. Unit 2b only resolves rectangles and stores them (R1-21); the
+tag white-out is drawn by unit 3 as an overlay on the outer page, leaving
+the embedded page's content stream untouched. Resolved rectangles go in
+the response and `signature_fields`. A missing tag or anchor fails the
+create with `signature_field_not_found`, nothing stored or charged.
+`make-documents.ts` is rewritten to build synthetic PDFs with tags.
+
+### Unit 3: stamping, signer page, PDF link, embedding (Opus, 190k)
+
+- **Stamping** per plan 0006's The stamped document: full size, QR in the
+  first free corner (content bounds from the pdfjs operator list),
+  96% shrink fallback, grey logo, hint, tag white-out overlay, `unbranded`
+  return sheet, cover sheet. Page codes 128-bit, alphanumeric QR.
+- **Signer page** at `/signer`: fragment token posted once to
+  `/signer/session`, which sets a cookie (R2-3). The cookie holds the
+  token's HMAC and an issue time, signed with `SIGNER_SESSION_KEY`, with
+  `HttpOnly; Secure; SameSite=Strict; Path=/signer; Max-Age=1800`. Every
+  signer request re-resolves the HMAC through `signer_resolve`. It and
+  `pdf_resolve` follow plan 0006's lifetime rule (R3-1): a link is valid
+  only while the request is `awaiting_signer`, `processing` with
+  `status_detail` `received`, or `requires_action`, and before
+  `expires_at`. They return nothing for a rotated link, deleted data, and
+  any other status, `completed`, `canceled` and `expired` included. So
+  revocation takes effect on the next request, not after 30 minutes.
+  Embedded mode: the page keeps the token in memory and sends it in an
+  `Authorization` header, never a query string (R1-22); no cookie is set.
+  `frame-ancestors` is built only from the stored, parsed origins of the
+  request's mode; with none it is `'none'`. The embedder passes its own
+  origin as a fragment parameter (`#origin=`, set by the SDK's `embed()`),
+  which the page accepts only if it is in that stored set; that origin is
+  the `targetOrigin` of `postMessage` (`paperful:loaded`,
+  `paperful:downloaded`), never `*` (R2-12). With no accepted origin the
+  page posts nothing. Rate limited by connection.
+- **`pdf_url`** on the files Worker, path token, log redaction of the
+  `/p/` segment. The files Worker resolves tokens through `pdf_resolve`
+  and fetches the object through the vault; the download button's
+  5-minute links are signed with `FILES_LINK_SIGNING_KEY`.
+- **Test-mode document access** (R1-1, decision A4). Plan 0006 says test
+  signer pages open only for the logged-in account user. Plan A has no
+  login, and a framed page can never see a paperfulpost login cookie, so
+  that rule cannot hold for embedding, which Rafael asked for. Plan A
+  instead makes test documents useless outside testing: every page of a
+  test PDF carries a diagonal "TEST: DO NOT MAIL" watermark across the
+  content, test signer and PDF links expire 24 hours after create, test
+  pages frame only on registered test-mode origins, and each account may
+  create 50 test requests a day. The real document is readable by anyone
+  holding its link for those 24 hours; plan 0006 did not allow that, so it
+  is decision A4, carried to plan B's first deploy and plan C (see Handed
+  to plans B and C). Recorded under Deviations.
+- **Accessibility** (R1-15): the signer page meets WCAG 2.2 AA and shows
+  the accommodation note (copy key `signer.accommodation`); axe runs in
+  the Playwright smoke test.
+- Signer page words are copy keys with placeholder text for Rafael.
+
+### Unit 4: events, outbox, webhooks, polling, test helpers (Opus, 230k)
+
+- **Outbox to queue** (R1-17, R2-1, R2-5). Each state change writes
+  `events` and `event_outbox` rows in one transaction. After commit the
+  Worker enqueues the outbox ID. The consumer reads the event's endpoints
+  through `outbox_targets`, enqueues one delivery message per endpoint,
+  and sets the row's `dispatched_at`. With no endpoints it sets
+  `dispatched_at` at once, so polling-only accounts leave nothing behind.
+  Idempotency is enforced by the database (R3-7): `delivery_record`
+  inserts the (outbox ID, endpoint ID) row into `webhook_deliveries`
+  under a unique constraint before the delivery message is sent, and
+  skips the send on conflict, so two copies of one outbox message produce
+  one delivery.
+- **Recovery without an idle database.** Neon suspends compute after 5
+  idle minutes, so nothing may query it on a timer. Every event is
+  written by one library function, `recordEvent` in
+  `src/events/record-event.ts`, which writes the `events` row, the
+  outbox row and the KV marker; no other code inserts into either table,
+  and a check in `check-codes.mjs` enforces it, so plans B and C cannot
+  add an event writer that skips the marker (R3-8). Before the event
+  transaction, `recordEvent` writes a KV key `outbox:last_write` holding
+  the current time, skipping the write when its last read of the key is
+  under 60 seconds old (KV allows one write a second per key; a refused
+  write is ignored because a recent one already stands). A cron trigger
+  every minute reads only that key. If it is absent or more than 15
+  minutes old, the run ends with no database query. Otherwise it reads up
+  to 500 undispatched outbox rows whose `enqueued_at` is more than 5
+  minutes old, oldest first, through `outbox_pending`, re-enqueues them
+  and updates `enqueued_at`, so a row that is only slow is sent again at
+  most every 5 minutes (R3-7). A lost enqueue therefore gets about 3
+  recovery passes inside the 15-minute window. With no new state changes,
+  the sweeper stops querying 15 minutes after the last one; webhook
+  retries still write the database at their scheduled times for up to 3
+  days, which is traffic-driven and bounded by the retry schedule (R3-8). Cost when idle: one KV read a minute, about 43,000 a
+  month, inside the Workers Paid plan's 10 million included reads.
+- **Paid operations per event** (principles rule 2). Queues bills write,
+  read and delete per message. One event is 3 operations for the outbox
+  message, plus for each endpoint (at most 16) 1 write, up to 11 reads
+  (one per attempt) and 1 delete: at most 3 + 16 x 13 = 211 Queues
+  operations and 176 outbound fetches, typically 6 operations and 1 fetch
+  for one healthy endpoint. Each state change adds at most one KV write
+  (usually none, since each Worker isolate writes the key at most once a
+  minute), and each delivery attempt one database write.
+- **Delivery.** Standard Webhooks signing (hand-written: HMAC-SHA256 over
+  `id.timestamp.body`, tested against the spec's vectors), rich or
+  doorbell payloads (both with `metadata`), the fetch guard, retries with
+  backoff at 1 m, 5 m, 30 m, 2 h, 6 h, then every 12 h to 3 days (11
+  attempts), then `failed` (R1-18: api.md's 3 days wins over the parent's
+  24 hours; noted under Deviations). Queues message retention at its
+  maximum (4 days); the sweeper covers any gap.
+- `GET /v1/events` with `starting_after`; `resend`.
+- **Test helpers.** `advance` walks a request through every public status
+  and outcome, writing the same custody events and outbox rows the real
+  path will, and fills a fixture `result` with a synthetic scan `file_`
+  (R1-19). The receipt is plan B's. Refuses live keys and live requests
+  with 404.
+- **Static IP** (R1-25). The delivery branch for `static_ip` endpoints and
+  the relay's container definition are written and tested locally, using
+  unit 2's relay guard. `webhook_endpoints.static_ip` stays `false` and is not settable
+  through the API until the add-on exists; choosing the relay's host is a
+  processor decision for plan C.
+
+### Unit 5p: prototype loop with stand-ins (Opus, 420k)
+
+Added in revision 4 for Rafael's "build to a prototype we can e2e" (see
+Request). It uses no account Rafael has not set up: no Lob, Stripe, PO
+box, domain or key escrow. Everything runs on a laptop and in CI.
+
+**Where it lives** (R4-1). A separate dev-only Worker,
+`workers/intake-dev/`, on OnlyHuman's `workers/devtools` pattern: no
+`env.production` block, its own database login for `pfp_intake_dev`, its
+own Vite entry and asset directory, which the API Worker's assets never
+include. Its code is `src/intake/intake-dev-worker.ts` and the page
+`src/intake/intake-page.tsx`. The match logic (crop decode, page code and
+hint lookup, transition) is in plain modules under `src/intake/` that
+plan B's staff Worker imports. The page's fetch boundary is
+`src/intake/intake-api-client.ts`, a second recorded rule 29 exception.
+Its POSTs pass `checkCSRF` (Origin equals the intake's own origin).
+
+**Mail stand-in.** `src/mail/mail-contract.ts` with a fake provider that
+stores the letter PDF it would have sent, sealed under the request key
+through the vault, and returns a fake tracking ID. `delivery: mail`
+requests in test mode use it and move to `processing` / `in_mail`.
+Stored letters are viewable only from the intake-dev Worker, and are
+deleted with the request's data. Plan C adds Lob behind the same
+contract (R4-6).
+
+**Charges.** Test-mode charges are already written from `price_list` in
+unit 2 and shown by `GET /v1/balance`. No payment provider is needed;
+Stripe is plan C.
+
+**Intake sequence** (R4-2). The Match step of plan 0006's intake, built
+as plan B needs it:
+
+1. **Upload.** PDF, JPEG or PNG only, checked by magic bytes; at most
+   20 MB and 50 pages or photos. Sealed on arrival under a per-intake key
+   through the vault, as plan 0006 does for intake uploads.
+2. **Match.** The browser renders the scan with `pdfjs-dist` (at or above
+   4.2.67, `isEvalSupported: false`) inside a sandboxed iframe with no
+   access to the page's state (R4-4), finds each QR, crops it, and sends
+   the crop PNG and its location. The server decodes the crop with
+   `zxing-wasm`, HMACs the code and looks it up through `intake_match`.
+   A crop that does not decode to a code is a failed page, whatever the
+   browser claimed.
+3. **Typed hint** (R4-3). A page that does not decode can be matched by
+   typing its 8-character hint. Each page stores a keyed HMAC of its hint
+   and page number. The request must already be fixed by another decoded
+   page of the same intake, or by its `sr_` ID typed into the page; the
+   hint is checked only against that request. The custody event records
+   `match_method: manual_code`.
+4. **One request per intake.** An intake whose pages match more than one
+   request is refused with the list of requests found, and nothing is
+   written. Plan 0006's Split step, which writes one derived scan per
+   request, is plan B's.
+5. **Received.** The first match moves the request to `processing` /
+   `received` and fires `signature_request.updated`, through the same
+   transition function `advance` uses (R4-5).
+6. **Result file.** The server builds the result as a regenerated PDF:
+   `embedPage` for PDF pages, and photos decoded and re-encoded with
+   `embedJpg` or `embedPng`, which drops EXIF. It is sealed under the
+   request key. No object key comes from the browser.
+7. **Complete.** One form, "Accept and complete" (outcome `signed`) or
+   "Refused" (outcome `refused`), calling `intake_complete(intake_id,
+   outcome)`. It refuses any request not in `awaiting_signer`,
+   `processing` / `received` or `requires_action`, so canceled,
+   completed, expired and data-deleted requests are refused. `signed`
+   needs every page of the request matched; otherwise the request goes
+   to `requires_action` / `missing_page`. Completion fires
+   `signature_request.completed` through the shared transition.
+
+The intake runs only on test-mode codes. That inverts plan 0006's rule
+that a test page reaching the box is logged and shredded; plan B
+restores the rule for the real intake (see Handed to plans B and C and
+Deviations, R4-9).
+
+**Database access.** A `pfp_intake_dev` role with definer functions
+`intake_match`, `intake_match_hint` and `intake_complete`, test mode
+only, granted only in the intake-dev Worker's local config; listed in
+`function-grants.json`.
+
+**Scan simulator** for automated runs, `scripts/simulate-scan.ts`, using
+the Playwright browser already in the tooling: it renders each stamped
+page at 200 dpi (`pdfjs-dist`, `isEvalSupported: false`), rotates it up
+to 2 degrees, scales it 97 to 100%, adds grey noise and JPEG
+compression, draws a synthetic scribble inside each signature field, and
+writes a scan PDF.
+
+**Manual path** (R4-7). Rafael can print a test PDF, sign it, photograph
+or scan it, and upload it. This runs on his machine, not in an agent
+session. `pnpm manual` starts the stack with a separate state directory
+(`.wrangler/manual/`, gitignored), so his signature never sits in the
+state agents use, and `pnpm manual:wipe` deletes it. The README says to
+run the wipe before any agent session in that checkout. Photos lose EXIF
+at step 6.
+
+### Unit 16: developer tools (Sonnet, 650k)
+
+- OpenAPI 3.1 emitted from the routes; CI fails if the committed
+  `openapi.json` differs from a fresh emit.
+- TypeScript SDK `paperful`: types from `openapi-typescript`, a thin
+  hand-written client with auto-pagination, retries with automatic
+  idempotency keys, `webhooks.verify`, test helpers, and an `embed()`
+  helper for the signer page.
+- Python SDK `paperful`: `openapi-python-client` output plus a thin
+  wrapper with the same features. Managed with `uv` (`uv.lock`), tested
+  with `pytest`, scanned with `pip-audit` in CI (R1-13).
+- CLI `paperful` (TypeScript on Node, `npx paperful`): `login` stores a
+  test key in `~/.config/paperful/config.json` with mode 0600, as the
+  GitHub CLI does without a keychain helper; `listen --forward-to` polls
+  `/v1/events` every 2 seconds (backing off to 30 seconds after 5
+  minutes without events, back to 2 on the next one, and exiting with a
+  message after 8 hours without events, R3-10) and replays each event to localhost signed
+  with a local secret `whsec_local_...` printed at start, which the
+  developer puts in their handler, as Stripe's CLI does; `trigger`;
+  `logs tail` (over `/v1/request_logs`); `events resend`.
+- MCP server (stdio, `@modelcontextprotocol/sdk`): tools `create_quote`,
+  `create_signature_request`, `get_signature_request`.
+- Docs site: `vitepress` building markdown guides plus reference pages
+  rendered from the spec, served from R2 behind the API Worker at `/docs`
+  until decision 10 gives a domain. `llms.txt` and a `.md` twin per page.
+  Guide words beyond reference text are Rafael's or marked placeholder.
+
+**New dependencies** (R1-13):
+
+| Package | Where | Why | Install script |
+|---|---|---|---|
+| `pdf-lib` | api | Stamping, cover sheet, return sheet | None |
+| `qrcode` | api | QR PNG | None |
+| `zxing-wasm` | intake-dev Worker (crop decode), tests, plan B | QR decode | None |
+| `pdfjs-dist` (>= 4.2.67) | intake page (sandboxed iframe), scan simulator | Render scans and stamped pages in the browser, `isEvalSupported: false` | None |
+| `unpdf` (bundled pdfjs >= 4.2.67), `pdfjs-dist` only as fallback | api | Tags, anchors, content bounds; `unpdf` already runs on Workers in OnlyHuman | None |
+| `@hono/zod-openapi` | api | Spec from routes | None |
+| `openapi-typescript` | dev | TS types | None |
+| `@modelcontextprotocol/sdk` | mcp | MCP server | None |
+| `vitepress` | docs (dev) | Docs site | esbuild, already allowlisted in OnlyHuman |
+| `openapi-python-client`, `httpx`, `pytest`, `pip-audit` | Python SDK (uv) | Generator, HTTP client, tests, audit | n/a |
+
+No `keytar`. Playwright is already in OnlyHuman's tooling.
+
+## Work units
+
+| # | Unit | Model tier | Why this tier | Token estimate |
+|---|---|---|---|---|
+| 0 | Repo bootstrap and Workers library spike | Sonnet | Copies and trims a working setup against an import check; spike is mechanical | 220k |
+| 1 | Schema, identity functions, roles, vault, audit, generators, test harness | Opus | Identity derivation, RLS per account and mode, vault crypto and append-only grants are easy to get subtly wrong | 400k |
+| 2 | Public API, fetch guard, relay guard | Opus | Authn, tenant isolation and SSRF on a public API | 380k |
+| 2b | Signature fields | Opus | A misplaced field means a wrong outcome | 150k |
+| 3 | Stamping, signer page, PDF link, embedding | Opus | The one unauthenticated document route | 190k |
+| 4 | Events, outbox, webhooks, polling, test helpers | Opus | Owns the outbox concurrency, consumer idempotency and the idle-cost gate (R3-13) | 230k |
+| 5p | Prototype loop: mail stand-in, dev intake Worker, scan simulator, full-loop e2e | Opus | QR match is the product's core correctness path, and plan B builds on it | 420k |
+| 16 | OpenAPI, SDKs, CLI, MCP server, docs site | Sonnet | Generated from the spec; the routes it needs are unit 2's | 650k |
+| | ASR rounds on this plan (4 run) | Opus | Public API and personal data | 440k |
+| | Author revisions | Opus | Same | 140k |
+| | Verification, one round per unit (8 x 35k) | Opus | Same | 280k |
+| | **Total** | | | 3.50M |
+
+Plan 0006 allotted these units 1.86M plus about 0.36M of its review
+lines, 2.22M in all. Plan A is 1.28M over that share. Unit 5p (0.42M)
+is intake match work moved forward from plan B, so plan B's share drops
+by about that much. The other 0.86M comes from moving identity work and
+the test harness into unit 1, the added API routes, Opus for unit 4 and
+a realistic review count; plan 0006's 4.84M total holds only if plans B
+and C absorb it, which is unlikely. The overrun is recorded here so the
+retrospective can see it.
+
+## Data model changes
+
+As in plan 0006's Data model, limited to the tables listed under Unit 1.
+New versus the parent: `signature_fields` replaces `signature_blocks`;
+`event_outbox`, `metadata_index`, `request_logs`, `files` and `events`
+added, plus `embed_origins` (per account and mode); `accounts` gains
+`index_key_wrapped`; `event_outbox` has `enqueued_at` and `dispatched_at`
+with a partial index on undispatched rows; `webhook_deliveries` is unique
+on (outbox ID, endpoint ID). All are new tables in a
+new database, so the first migration is `0000_initial` with its down file;
+there is nothing to roll back to. Generators: one per table in
+`src/<area>/generate-*.ts`, in the same commit as the table.
+
+## Tests
+
+Integration (vitest with PGlite) unless marked. Each alarms on the named
+breakage.
+
+**Tenant and identity**
+
+- A catalog test fails if any caller-data table lacks the account-and-mode
+  RLS policy, or if any definer function is missing from
+  `function-grants.json` (ported from OnlyHuman). Alarms on new tables
+  without isolation.
+- Table-driven over every caller route (requests, files, quotes,
+  metadata, `signer_link`, `delete_data`, endpoints, events, resend,
+  request logs, balance): account B's key gets 404 on account A's object.
+  Alarms on tenant leaks.
+- Setting `pfp.api_key` to a garbage or revoked HMAC, or to a valid
+  signer or PDF token's HMAC, yields no rows on any caller table under
+  `pfp_app`. Alarms on identity from a trusted setting, and on a signer
+  credential widening to its account (R2-2).
+- Webhook delivery across tenants (R2-6): two accounts, each with test
+  and live endpoints. An event from account A in test mode produces
+  deliveries only to A's test endpoints, and `delivery_record` refuses an
+  outbox ID from A paired with an endpoint of B, or of A's other mode.
+  Alarms on one customer's rich payload reaching another's URL.
+- A test key cannot see live rows, and a live key is refused. Alarms on
+  mode leaks.
+
+**Unauthenticated routes** (R1-5)
+
+- A revoked, expired or unknown signer token returns 404, and a token for
+  request A never serves request B's PDF.
+- After `signer_link`, the previous `signer_url` and `pdf_url` return
+  404; cancel revokes both. A signer session cookie obtained before
+  `signer_link`, cancel, `delete_data`, test-mode expiry or `advance` to
+  `completed` gets 404 on its next request, as do the old `signer_url`
+  and `pdf_url` (R3-1), and the cookie carries `HttpOnly`, `Secure`,
+  `SameSite=Strict` and `Path=/signer` (R2-3). Alarms on a revoked link
+  that still serves its document.
+- A file link with a changed signature, a changed object key or a past
+  expiry returns 403, and the vault Worker has no route in its config.
+- No stored row holds a raw signer or PDF token. Alarms on tokens at
+  rest.
+- The signer token never appears in request logs; the `pdf_url` path
+  segment is redacted; a list call with `metadata[...]` filters stores
+  its path without the query (R2-11).
+- A test-mode link older than 24 hours returns 404, every page of a test
+  PDF carries the watermark, and the 51st test create of a UTC day is
+  refused (R2-9). Alarms on test mode as a free document service.
+
+**Embedding and settings** (R1-8)
+
+- An origin with `;`, a space, a path, `*` or a bare scheme is refused at
+  write, and `http://localhost` is refused for live mode; a stored origin
+  set produces exactly that mode's origins in `frame-ancestors`; none
+  produces `'none'`. An `#origin=` not in the set gets no `postMessage`.
+- A `javascript:` or `data:` support contact is refused at write and not
+  rendered if present.
+- Playwright smoke (one): the embed example page frames the signer page,
+  receives `paperful:downloaded` at its own origin only, and passes axe
+  with no WCAG 2.2 AA violations.
+
+**Data handling**
+
+- `custody_events` and `audit_events` cannot be updated or deleted by
+  `pfp_app` (R3-6), and altering a custody row makes chain verification
+  fail. Alarms on an editable log.
+- Objects in R2 and the encrypted columns are unreadable without the data
+  key. Alarms on plaintext at rest.
+- `delete_data` removes documents, signer fields, metadata copies, the
+  request's `metadata_index` rows and its name and address HMACs, keeps
+  the chain, and writes `AUDIT_REQUEST_DATA_DELETED`; afterwards a filter
+  on the old metadata value returns nothing. On an open request it
+  returns `409` and changes nothing (R3-2). Alarms on deletion gaps.
+- Key create and revoke, endpoint create, update and delete, and secret
+  issue each write their audit row with IDs only. Alarms on missing SOC2 evidence.
+- A metadata filter returns only matching rows of the caller's account.
+  Alarms on filter leaks.
+- Idempotency: replay returns the saved response without `signer_url` or
+  `pdf_url`; a changed body returns 409; another account's key never
+  collides.
+
+**Fetch guard** (R1-7)
+
+- File URLs and webhook endpoints with `http:`, a non-443 port, an IP
+  literal, a single-label host, our own domain, or a redirect to any of
+  those are refused, at create and at delivery. The relay guard refuses a
+  hostname resolving to 10.0.0.1, `::ffff:10.0.0.1` or 169.254.169.254,
+  and with a resolver that answers public then private, it connects to
+  the first, checked address. Alarms on server-side request forgery and
+  DNS rebinding (R2-14).
+- A file URL streaming past 20 MB is cut off without buffering. Alarms on
+  memory blowups.
+
+**API contract**
+
+- Every `ERR_` maps to a unique public code with a docs anchor, and every
+  public code appears in the emitted OpenAPI spec's error responses,
+  checked by `check-codes.mjs` (R2-15).
+- The committed `openapi.json` equals a fresh emit.
+
+**PDFs**
+
+- A tag-free PDF gets an appended signature page; `{{sign}}` returns its
+  rectangle; a missing anchor returns `signature_field_not_found` and
+  stores nothing.
+- The stamped PDF has no JavaScript, open action, annotation or embedded
+  file from the hostile fixtures, and each page's QR decodes to its code.
+- A page with all four corners covered falls back to 96%.
+- For `unbranded`, each page's embedded form XObject content stream is
+  byte-identical to the input page, and a return sheet is appended.
+
+**Events and webhooks**
+
+- Signatures match the Standard Webhooks test vectors; rich and doorbell
+  bodies both carry `metadata`.
+- An event whose enqueue failed is still delivered by the sweeper. Alarms
+  on silent webhook loss.
+- With `outbox:last_write` absent or 16 minutes old, a sweeper run makes
+  zero database queries (the test's database client counts them). Alarms
+  on an always-on database (R2-1).
+- An event for an account with no endpoints is marked dispatched and is
+  not re-enqueued by a later sweeper run; 600 undispatched rows are swept
+  oldest first across two runs (R2-5). Alarms on endless re-enqueue and on
+  a backlog that hides lost events.
+- The same outbox message processed twice concurrently produces one
+  delivery per endpoint, and a row enqueued 2 minutes ago is not
+  re-enqueued (R3-7). Alarms on duplicate webhooks.
+- Retries follow the schedule and stop at 3 days as `failed`.
+- `GET /v1/events?starting_after` returns every event once, in order,
+  across 3 pages.
+- `advance` refuses a live key or live request with 404.
+
+**Prototype loop** (unit 5p)
+
+- Playwright full loop (one): create a request through the API with
+  `delivery: link` and `metadata`, download the PDF from the embedded
+  signer page, run the scan simulator, upload to `/dev/intake`, accept.
+  The local webhook receiver gets `signature_request.updated` then
+  `signature_request.completed`, the latter with a
+  valid signature and the `metadata`; `GET` shows `completed`,
+  `result.outcome: signed` and a downloadable result file; the old
+  `signer_url` returns 404. Alarms on any break in the product's core
+  path.
+- A crop that does not decode to the code the browser claims is refused;
+  a typed hint that is not one of the request's codes matches nothing.
+  Alarms on a forged match.
+- No deploy config names the intake-dev Worker, and no API Worker module
+  imports `src/intake/intake-dev-worker.ts` or the `pfp_intake_dev`
+  login (a dependency-cruiser rule). Alarms on the stand-in leaking into
+  a deploy (R4-1).
+- `intake_complete` refuses a live, canceled, completed or data-deleted
+  request; a scan missing one page of three goes to `requires_action` /
+  `missing_page`, not `signed`; a scan matching two requests is refused
+  with nothing written; a ZIP or HTML upload is refused; a photo with GPS
+  EXIF yields a result file with no EXIF (R4-2).
+- A typed hint matches only within a request fixed by a decoded page or
+  a typed `sr_` ID, and its custody event says `manual_code` (R4-3).
+- The full-loop test asserts event order `updated` (received) then
+  `completed`, the same as `advance` (R4-5).
+- A `delivery: mail` create stores exactly one sealed letter with its
+  cover sheet and moves to `in_mail` with the fake tracking ID (R4-6).
+
+**SDKs and CLI**
+
+- TS and Python `webhooks.verify` accept a signed fixture and reject a
+  one-byte change.
+- CLI `listen` delivers a triggered event to a local server with a valid
+  signature under the printed local secret.
+
+## Security and privacy
+
+Plan 0006's Security and privacy section applies whole. Plan A specifics:
+
+| Data | Classification | Read by | Written by | Logged? | Retention |
+|---|---|---|---|---|---|
+| Caller PDFs and stamped PDFs | `restricted`, encrypted per request | Owning account (API, signer link, PDF link), system | Caller, system | Hash and key only | Plan 0006 Retention (jobs in plan B) |
+| Uploaded scans (unit 5p) | `restricted`, sealed under a per-intake key on arrival | Intake-dev Worker (local only) | Intake-dev Worker | Crop hashes only | Until the intake completes or is refused; `pnpm manual:wipe` for the manual path |
+| Result files and fake-mail letters (unit 5p) | `restricted`, sealed under the request key | Owning account; letters only from the intake-dev Worker | System | No | As caller PDFs; deleted by `delete_data` |
+| Signer name, address | `confidential`, encrypted | Owning account | Caller | No | As above |
+| `metadata` and every stored copy (events, idempotency, deliveries) | `confidential`, encrypted under the request key | Owning account, its webhooks | Caller | No | With request; events 30 days; idempotency 24 hours |
+| `metadata_index`, `name_hmac`, `address_hmac` | `internal` (keyed HMACs) | System | System | No | Until `delete_data` or the request's retention |
+| Webhook endpoint secrets | `restricted`, wrapped by `WEBHOOK_SECRET_KEK` | System | System | No | Until rotated |
+| API key, signer and PDF token HMACs | `restricted` | System | System | No | Until revoked |
+| Request logs | `internal` (no bodies) | Owning account | System | n/a | 7 days |
+
+- Development uses only generated data (rule 8). Fixtures are synthetic
+  PDFs built by test code.
+- Secrets plan A reads, all from local `.dev.vars`; no production secrets
+  are created or read by agents:
+
+| Config key | Worker | Purpose |
+|---|---|---|
+| `API_KEY_PEPPER` | api | API key HMAC |
+| `SIGNER_LINK_PEPPER` | api, files | Signer and PDF token HMAC |
+| `SIGNER_SESSION_KEY` | api | Signer session cookie |
+| `FILES_LINK_SIGNING_KEY` | api, files | 5-minute download links |
+| `DOCUMENT_KEK` | vault | Wraps request data keys |
+| `ACCOUNT_KEY_KEK` | vault | Wraps per-account HMAC keys |
+| `WEBHOOK_SECRET_KEK` | vault | Wraps endpoint secrets |
+
+- The dev admin command (`pnpm admin`) runs only against the local
+  database with `pfp_admin_dev`, refuses any non-local connection string,
+  and writes audit rows (R1-25).
+
+## Compliance impact
+
+Plan 0006's Compliance impact applies. Plan A processes no real personal
+data and runs no production system, so decisions 14, 15, 19 and 20 gate
+nothing here. Section 2 items are met as listed under Security and Tests.
+Section 4: the signer page meets WCAG 2.2 AA. Section 5: audit rows from
+the first code; Python included in the vulnerability scan. Section 6: no
+product LLM calls in plan A.
+
+## Cost impact
+
+- Idle: $0 now, since nothing is deployed, and $0 after plan B deploys
+  this design. The sweeper reads one KV key a minute and touches Neon
+  only within 15 minutes of a state change (R2-1); the relay is not
+  started.
+- CI (R1-25): OnlyHuman's CI run takes about 6 minutes; plan A adds a
+  Python job (about 2 minutes) and one Playwright smoke (about 2 minutes),
+  so about 10 Linux minutes a run. The full-loop test (about 3 minutes)
+  runs only on pushes to `main` and nightly, about 600 minutes a month
+  (R4-8). At 20 runs a day on working days, about
+  4,400 minutes a month. GitHub's current Linux 2-core rate is $0.006 a
+  minute (GitHub's runner pricing page, checked 2026-12-16). With the
+  full loop, about 5,000 minutes a month. OnlyHuman already uses the
+  account's 3,000 free private minutes (its budget is exhausted), so the
+  range is about $12 a month if the free pool were all paperfulpost's,
+  and about $30 if none of it is (R2-13, R4-8). Decision A3.
+- Marginal: none.
+
+## Open decisions for Rafael
+
+| # | Decision | Kind | Recommended default | Tradeoff | Gates units |
+|---|---|---|---|---|---|
+| A1 | Generate SDKs with open-source generators plus thin hand-written clients, not Stainless or Speakeasy | default-proceeds | Open source | No monthly fee; less polish than a paid generator | 16 |
+| A2 | CLI `listen` polls the event log instead of opening a tunnel | default-proceeds | Polling | No tunnel service or new processor; up to 2 seconds of delay | 16 |
+| A3 | Raise the GitHub Actions budget so CI runs (about $12 to $30 a month for paperfulpost, depending on how much of the free pool OnlyHuman uses) | blocking (spend) | Yes | Without it CI cannot gate merges; local checks stand in | Merges to main |
+| A4 | Test-mode documents: open to the link holder but watermarked on every page, 24-hour links, registered origins only, 50 test requests a day, instead of plan 0006's login-only rule | default-proceeds | As stated | Makes embedding testable, which login-only cannot; a test PDF is readable by anyone with its link for a day | 3 |
+
+## ASR history
+
+| Round | File | Verdict |
+|---|---|---|
+| 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED (1 blocker, 16 majors, 8 minors) |
+| 2 | [asr-02.md](asr-02.md) | CHANGES REQUIRED (1 blocker, 7 majors, 7 minors) |
+| 3 | [asr-03.md](asr-03.md) | CHANGES REQUIRED (0 blockers, 5 majors, 8 minors) |
+| 4 | [asr-04.md](asr-04.md) | CHANGES REQUIRED (0 blockers, 2 majors, 7 minors), all in unit 5p |
+
+Revision 2 answers every round 1 finding, revision 3 every round 2
+finding, revision 4 every round 3 finding plus unit 5p, and revision 5
+every round 4 finding; the R IDs are cited where each fix lands. Both reports name the
+plan's old path and the commits' original hashes (see Request, Path).
+
+### Rebuttals
+
+- **R1-1** asked for a decision from Rafael. It is A4, default-proceeds,
+  because it is not in planning.md's blocking list (no spend, processor,
+  policy, or irreversible action) and plan A deploys nothing. Revision 2
+  also said plan A "builds the restrictive form either way"; round 2
+  rightly called that inaccurate, since A4 serves the real test document
+  to its link holder for 24 hours. Revision 3 drops the claim and carries
+  A4 to plan B's first deploy as a precondition (R2-9).
+
+## Verification
+
+| Round | File | Verdict |
+|---|---|---|
+
+## Concerns
+
+_None yet._
+
+## Deviations
+
+- Unit 0 verification minors (verify-01.md), left as recorded here.
+  V1-1: OnlyHuman's README saying the live copies moved was added on its
+  plan branch after unit 0; this copy's Request links and copy path were
+  edited after approval only to point at the new paths. V1-2: the
+  one-line replacement for AGENTS.md's description is proposed to Rafael
+  in the thread, and lands only with his `Approved-by:`. V1-3: the size
+  cap and vault buffering were put to Rafael directly before unit 1.
+- Vault document sealing (from the unit 0 spike). WebCrypto AES-GCM does
+  not stream, so the vault seals documents in 64 KB chunks, each
+  encrypted with the request key and with the chunk index and a final
+  flag as associated data, so chunks cannot be reordered or truncated.
+  This keeps a document's crypto memory to one chunk.
+- PDF upload cap 10 MB pending Rafael's decision on the size card;
+  unit 3 measures on a deployed Worker before any raise.
+
+- From plan 0006: test-mode document access (A4); webhook retries 3 days
+  (api.md) instead of the parent's 24 hours; two routes added to api.md
+  (`POST /v1/events/{id}/resend`, `GET /v1/request_logs`);
+  `signature_blocks` renamed `signature_fields`; two error codes added
+  (`test_mode_daily_limit`, `endpoint_limit_reached`) and a 16-endpoint
+  cap per account and mode; embed origins stored per mode, with the
+  embedder's origin passed as `#origin=`.
+- None from plan 0006's encryption design: revision 2 had the vault hand
+  data keys to the API Worker, and revision 3 returns to the parent's
+  vault-does-all-crypto structure (R2-4).
+- Plan path moved to `docs/plans/0006a-paperfulpost-exec-a/` (R2-8).
+- Unit 5p pulls plan 0006's intake Match step forward into a local,
+  test-mode-only stand-in, at Rafael's request for an end-to-end
+  prototype. It skips plan 0006's separate roles, Split step (it refuses
+  multi-request intakes instead), content check and attestation, which
+  plan B builds. It completes test-mode pages, where plan 0006 logs and
+  shreds them at intake; plan B restores that rule for the real intake
+  (R4-9).
+- Conventions rule 29: the intake page's fetch boundary is
+  `src/intake/intake-api-client.ts` (R4-1).
+- Conventions rule 29: the signer page's fetch boundary is
+  `src/signer/signer-api-client.ts`, not `src/web/api-client.ts` (R3-3).
+- PDF parsing through `unpdf` rather than plain `pdfjs-dist` unless the
+  spike rules it out (R3-11).
+
+**Unit 0 results** (2026-12-16 run). Source: OnlyHuman
+`origin/main` at `c15c5baf7681b4fb5a80bcc4df9cd7dc91118d3ea2200293ea5af4bc629acde3`.
+
+- Copy deviations. `.gitignore`: the new repo's `main` already held GitHub's
+  Node template, so it was kept and OnlyHuman's extra entries (`.wrangler/`,
+  `.dev.vars`, `tmp/` and others) were appended instead of overwriting it.
+  `vitest.config.ts`: the `globalSetup` line is removed because
+  `src/test-utils/global-setup.ts` is a unit 1 rewrite; unit 1 restores it.
+  `src/server/log-event.ts` (copied verbatim, then one edit): the
+  `daily_cron` event with a `job` field is replaced by a plain `info` event,
+  because `job` is a banned glossary word and plan A has no cron.
+  `src/rate-limits/rate-limits-contract.ts`: with every limit key removed,
+  `RateLimitName` is `` `RL_${string}` `` and `RATE_LIMIT_RULES` is empty until
+  unit 2. `package.json`: `build` and `cron:run` are removed; `dev` stays
+  (`run-dev.mjs`) and `drizzle-kit` stays because the copied
+  `drizzle.config.ts` imports it. `.gitleaksignore`, `.github/workflows/ci.yml`
+  and `playwright.config.ts` are verbatim and still name files and scripts
+  (`setup-app.ts`, `test:e2e`) that do not exist yet; unit 1 fixes them.
+  Mentioned in conventions but not copied: `docs/decisions/0002-design.md`.
+- Import check: `grep -rhoE "from '@/[^']+'" src scripts` lists 6 distinct
+  imports and every target exists. Passing at the end of the unit:
+  `pnpm typecheck`, `pnpm lint` (ESLint, dependency-cruiser, check-codes,
+  check-em-dashes, cspell glossary, Knip) and `pnpm test` (3 tests).
+- Spike environment. Workerd 1.20261208.1 under `wrangler dev` 4.173.1 on
+  Linux, two Workers (api and vault) in one session with a service binding,
+  `nodejs_compat`, `limits.cpu_ms` 30000. Local workerd does not enforce
+  `cpu_ms` or the 128 MB isolate limit, and `process.memoryUsage()` returns
+  zeros there. CPU is therefore measured as the change in the summed
+  user and system ticks of the workerd processes (`/proc`), and memory as the
+  change in their summed resident set size sampled every 5 ms. The memory
+  figure is a proxy: it includes buffers workerd holds outside the isolate (just
+  receiving the 20 MB body, with no parsing, costs +58 MB), and V8 may not
+  return freed pages. Baseline RSS with the libraries loaded is about 285 MB.
+  Production enforcement of the real limits is not verified by this spike.
+- Libraries, all inside workerd: `pdf-lib` 1.17.1 `embedPdf` and `drawImage`
+  pass. `qrcode` 1.5.4 passes only through `qrcode/lib/server.js`
+  (`toBuffer` PNG, needs `nodejs_compat` for `pngjs`); the package's default
+  Worker resolution picks its browser build, which has no `toBuffer`. `zxing-wasm`
+  3.1.9 passes: the reader wasm is imported with a `CompiledWasm` rule and
+  passed to `prepareZXingModule` through `instantiateWasm`; a 360 by 360
+  pixel (1.2 inch at 300 dpi) noisy QR crop decoded to the exact text.
+  `unpdf` 3.1.0 passes: text extraction, text positions (the `{{sign}}` tag
+  found with its transform and width) and `getOperatorList` all work.
+- unpdf's bundled pdfjs is 6.5.438 (`getResolvedPDFJS().version`), at or
+  above 4.2.67, so the CVE-2024-4367 fix is present. `isEvalSupported: false`
+  is accepted but does nothing: pdfjs 6.x no longer has the option, and the
+  bundle contains no `eval(` or `new Function` at all, so there is no eval
+  path to disable. Plain `pdfjs-dist` is not needed. Two behaviors to design
+  for in unit 3: pdfjs detaches (transfers) the Uint8Array it is given, so it
+  needs its own copy; and without `standardFontDataUrl` it logs a warning
+  about `LiberationSans-Regular.ttf` (harmless for text and bounds).
+- Full create path on a generated 30-page, 20.0 MB image-heavy PDF (random
+  Flate image per page, `{{sign}}` tags on 10 pages): guard, pdfjs open, tags
+  and bounds (text positions plus operator list per page), stamp a QR on every
+  page and save, then AES-GCM encrypt twice. Found all 10 tags. CPU 530 to
+  770 ms over six runs (naive 660 to 770, lean 530 to 560), wall 430 to 590
+  ms, far under the 30 s limit set. Memory: naive variant +170 to +190 MB, lean
+  variant (one input copy, stages in sequence, no IV concatenation) +141 to
+  +153 MB over a 285 MB baseline, against a +58 MB floor for receiving the
+  body alone. By this proxy the 20 MB case does NOT meet the 100 MB target.
+  Ladder of whole-path RSS increase (lean variant, floor in brackets): 5 MB
+  +49 (13), 10 MB +77 (30), 15 MB +121 (44), 20 MB +141 to +153 (58). Reading
+  the proxy generously (subtract the floor) the 20 MB case is about 85 to 95
+  MB, which is at the limit with no margin, and nothing verifies it against
+  the real 128 MB isolate. A Queues consumer shares the 128 MB limit, so the
+  plan's first fallback (move stamping to a consumer) does not help; the
+  second (page by page) is not available with `pdf-lib`, which must parse the
+  whole file. Recommendation: unit 3 measures in a deployed Worker before
+  fixing the cap, and plans for a cap near 10 to 12 MB. Per plan, Rafael is
+  told of any lowered cap before unit 1 starts; this is that notice.
+- Hostile fixtures (all generated by code), run through a guard of a
+  `pdf-lib` structural scan plus a bounded inflate check:
+  JavaScript (OpenAction with `/S /JavaScript`): rejected, 8 ms, 0 MB.
+  Open action and additional actions (URI, Launch): rejected, 4 ms. Embedded
+  file (`/Names /EmbeddedFiles`, `/EF`): rejected, 4 ms. For these three,
+  copying the pages into a fresh document (`copyPages`) also removes every
+  finding (sanitized output re-scanned with no residual), so "sanitize" is
+  available as an alternative to rejecting. 10,000 tiny objects: accepted,
+  107 ms in the guard, 210 ms CPU, +13 MB; pdfjs also opens it in 16 ms.
+  500-deep nested array: accepted, 2 ms, and pdfjs opens it; a 50,000-deep
+  one is rejected by `pdf-lib` as an invalid object (5 ms). Flate bomb (about
+  1 MB inflating to 1 GiB of zeros): the guard rejects it (`inflate_cap`, 64 MB
+  per stream and 200 MB total) in 288 to 346 ms wall, +57 MB. Two findings
+  matter here. First, unguarded `unpdf` on the same file did not stop: it
+  inflated everything, 16.7 s wall, 19 s CPU, +4.2 GB RSS, so a guard is
+  mandatory before pdfjs sees a file. Second, workerd's `DecompressionStream`
+  ignores backpressure and inflated the whole bomb (+1.0 GB RSS) before a
+  cap could cancel it, even when fed 4 KB at a time. The working guard uses
+  `pako`'s streaming `Inflate` (a dependency of `pdf-lib` already) and counts
+  output without keeping it. Unit 2 or 3 should add `pako` to the New
+  dependencies table, since importing it directly needs it as a direct dependency.
+- Vault through a service binding, 20 MB: the API Worker sends the body to the
+  vault Worker (AES-GCM seal, associated data `acct|test|req`), gets the sealed
+  bytes back, sends them again to open, and the SHA-256 of the result
+  equals the input. Seal 92 to 118 ms wall, open 142 to 159 ms, 310 to 360 ms
+  CPU in total, round trip equal in both runs, +101 to +189 MB RSS across both
+  isolates. WebCrypto AES-GCM is not streaming, so the vault buffers the
+  whole document (body, ciphertext and the IV-prefixed copy); the plan's
+  "streamed bodies" for `sealDocument` hold at the binding but not inside
+  the cipher. Unit 1 should either accept that or chunk documents into
+  independently sealed segments.
+- Not run: nothing in the spike was skipped. The limits above (CPU limit and the
+  128 MB isolate limit) could not be exercised locally.
+
+## Token actuals
+
+Estimate and ratio use input (incl. cache writes) plus output. Cache reads are
+recorded separately. See `docs/process/planning.md`.
+
+| # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
+|---|---|---|---|---|---|---|
+
+## Retrospective
+
+_Required if any ratio exceeds 1.5._

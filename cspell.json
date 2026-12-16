@@ -1,0 +1,29 @@
+{
+  "version": "0.2",
+  "$comment": "Glossary enforcement only (docs/glossary.md, paperfulpost). Run with --report flagged so ordinary unknown words are not reported. Policy folders are skipped: they change only with Rafael's approval, and legal text may need the word.",
+  "flagWords": [
+    "customer",
+    "customers",
+    "tenant",
+    "tenants",
+    "recipient",
+    "recipients"
+  ],
+  "ignorePaths": [
+    "node_modules",
+    "dist",
+    ".wrangler",
+    "drizzle",
+    "tmp",
+    "pnpm-lock.yaml",
+    "docs/plans",
+    "docs/research",
+    "docs/decisions",
+    "docs/concerns",
+    "docs/glossary.md",
+    "docs/architecture/conventions.md",
+    "docs/process",
+    "docs/compliance",
+    "docs/architecture"
+  ]
+}
