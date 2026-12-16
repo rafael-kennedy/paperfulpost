@@ -4,10 +4,11 @@
 // instead, stored as the code of the page after the last. Like the links,
 // the codes leave this Worker only in the stamped PDF: the database holds
 // keyed HMACs of each code and of its 8-character hint with its page, for
-// intake (unit 5p, plan B). The key is the signer link pepper, as in the
-// seed (Deviations, unit 1); unit 5p may give page codes their own.
+// intake (unit 5p, plan B), under PAGE_CODE_PEPPER (unit 5p gave page
+// codes their own key, so the intake never holds the signer link pepper).
 import type { Mode } from '@/accounts/accounts-shared';
-import { computeHMAC, createPageCode } from '@/crypto/crypto-contract';
+import { createPageCode } from '@/crypto/crypto-contract';
+import { hashPageCode, hashPageHint } from '@/requests/requests-contract';
 import type { pageCodesTable } from '@/requests/requests-schema';
 import type { APIDeps } from '@/server/api-context';
 
@@ -28,8 +29,8 @@ export async function issuePageCodes(
   const rows = await Promise.all(printed.map(async (code, index) => {
     const page = branded ? index + 1 : request.returnedPages + 1;
     return {
-      codeHMAC: await computeHMAC(deps.secrets.signerLinkPepper, code),
-      hintHMAC: await computeHMAC(deps.secrets.signerLinkPepper, `${code.slice(0, 8)}:${String(page)}`),
+      codeHMAC: await hashPageCode(deps.secrets.pageCodePepper, code),
+      hintHMAC: await hashPageHint(deps.secrets.pageCodePepper, { hint: code.slice(0, 8), page }),
       requestID: request.requestID, accountID: request.accountID, mode: request.mode, page, createdAt: now,
     };
   }));

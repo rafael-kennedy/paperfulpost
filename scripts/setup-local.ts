@@ -6,9 +6,10 @@ import { mkdir } from 'node:fs/promises';
 import { applyDatabase } from '@/database/apply-database';
 import { encodeBase64URL, generateRandomToken } from '@/crypto/crypto-contract';
 import {
-  createClientRunner, LOCAL_DATABASE_NAME, openSuperuserClient, readDevVars, WORKER_NAMES, writeDevVars, type WorkerName,
+  createClientRunner, openSuperuserClient, readLocalDatabaseName, readDevVars, WORKER_NAMES, writeDevVars, type WorkerName,
 } from './open-local-database.ts';
 
+const LOCAL_DATABASE_NAME = readLocalDatabaseName();
 const admin = await openSuperuserClient('postgres');
 const exists = await admin.query('select 1 from pg_database where datname = $1', [LOCAL_DATABASE_NAME]);
 if (exists.rowCount === 0) await admin.query(`create database ${LOCAL_DATABASE_NAME}`);
@@ -31,19 +32,23 @@ const secrets = {
   SIGNER_LINK_PEPPER: secret('SIGNER_LINK_PEPPER', () => generateRandomToken()),
   SIGNER_SESSION_KEY: secret('SIGNER_SESSION_KEY', () => generateRandomToken()),
   FILES_LINK_SIGNING_KEY: secret('FILES_LINK_SIGNING_KEY', () => generateRandomToken()),
+  PAGE_CODE_PEPPER: secret('PAGE_CODE_PEPPER', () => generateRandomToken()),
   DOCUMENT_KEK: secret('DOCUMENT_KEK', aesKey),
   ACCOUNT_KEY_KEK: secret('ACCOUNT_KEY_KEK', aesKey),
   WEBHOOK_SECRET_KEK: secret('WEBHOOK_SECRET_KEK', aesKey),
 };
 const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
-  api: ['API_KEY_PEPPER', 'SIGNER_LINK_PEPPER', 'SIGNER_SESSION_KEY', 'FILES_LINK_SIGNING_KEY'],
+  api: ['API_KEY_PEPPER', 'SIGNER_LINK_PEPPER', 'SIGNER_SESSION_KEY', 'FILES_LINK_SIGNING_KEY', 'PAGE_CODE_PEPPER'],
   vault: ['DOCUMENT_KEK', 'ACCOUNT_KEY_KEK', 'WEBHOOK_SECRET_KEK'],
   files: ['SIGNER_LINK_PEPPER', 'FILES_LINK_SIGNING_KEY'],
   webhooks: [],
+  'intake-dev': ['PAGE_CODE_PEPPER'],
 };
 // Local webhooks go to pnpm webhooks:receive (scripts/webhook-receiver.ts),
 // whatever URL an endpoint names, so nothing leaves the machine.
-const extra: Record<WorkerName, Record<string, string>> = { api: {}, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' } };
+const extra: Record<WorkerName, Record<string, string>> = {
+  api: {}, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' }, 'intake-dev': {},
+};
 for (const worker of WORKER_NAMES) {
   await mkdir(new URL(`../workers/${worker}/`, import.meta.url), { recursive: true });
   await writeDevVars(worker, { APP_ENV: 'local', ...extra[worker], ...Object.fromEntries(perWorker[worker].map((name) => [name, secrets[name]])) });

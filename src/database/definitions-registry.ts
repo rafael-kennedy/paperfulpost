@@ -1,6 +1,7 @@
 // Canonical SQL definitions, applied in this order after every migration
 // run. Policies first need the identity helpers; feature functions and
-// triggers then need app_audit.
+// triggers then need app_audit. The dev intake's grants and policies come
+// last, since they name the other features' tables and functions.
 export const DEFINITION_FILES = [
   'src/database/identity-helpers.sql',
   'src/database/base-policies.sql',
@@ -10,4 +11,5 @@ export const DEFINITION_FILES = [
   'src/signer/signer-functions.sql',
   'src/webhooks/webhooks-functions.sql',
   'src/custody/custody-functions.sql',
+  'src/intake/intake-functions.sql',
 ] as const;

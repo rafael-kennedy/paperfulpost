@@ -1,0 +1,75 @@
+// The dev intake (plan 0002, unit 5p, R4-1): local only. It has no
+// env.production block, no route, no workers.dev or preview URL, and no
+// other config names it (src/env/worker-config.test.ts); the Worker
+// itself refuses to run unless APP_ENV is local or test, and answers only
+// INTAKE_ORIGIN, its own local origin (verify-20, V20-6). pnpm dev runs it
+// on 8788 in its own session with its own copies of the vault and pdf
+// Workers, sharing the API session's local R2 and KV state. Its database
+// login, pfp_intake_dev_login, exists only in create-local-roles.sql. Its
+// page and renderer are Vite's dist-intake/ (vite.intake.config.ts),
+// which the API Worker's assets never include. Wrangler bundles the zxing
+// reader's .wasm import as a compiled module. nodejs_compat is for pg.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "pfp-intake-dev",
+  "main": "../../src/intake/intake-dev-worker.ts",
+  "dev": {
+    "port": 8788
+  },
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "vars": {
+    "INTAKE_ORIGIN": "http://localhost:8788"
+  },
+  "preview_urls": false,
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "../../dist-intake",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "run_worker_first": true
+  },
+  "hyperdrive": [
+    {
+      "binding": "DB_INTAKE_DEV",
+      "id": "00000000000000000000000000000005",
+      "localConnectionString": "postgres://pfp_intake_dev_login:local@localhost:5432/paperfulpost"
+    }
+  ],
+  "services": [
+    {
+      "binding": "VAULT",
+      "service": "pfp-vault"
+    },
+    {
+      "binding": "PDF",
+      "service": "pfp-pdf"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "OUTBOX_STATE",
+      "id": "00000000000000000000000000000004"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "WEBHOOK_QUEUE",
+        "queue": "pfp-webhooks"
+      }
+    ]
+  },
+  "r2_buckets": [
+    {
+      "binding": "DOCUMENTS",
+      "bucket_name": "pfp-documents"
+    }
+  ]
+}

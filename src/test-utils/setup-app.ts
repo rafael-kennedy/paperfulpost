@@ -21,6 +21,10 @@ import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 import { importAESKey, type VaultKeys } from '@/vault/vault-crypto';
 import { createMemoryMarkerStore } from '@/events/events-contract';
+import { createFakeMailProvider } from '@/mail/mail-contract';
+import { createIntakeDevApp } from '@/intake/create-intake-dev-app';
+import { createQRDecoder } from '@/intake/decode-qr-crop';
+import { readReaderWasm } from '@/test-utils/read-stamped-pdf';
 import { createTimedQueue, type TimedMessage } from '@/test-utils/timed-queue';
 import { handleDeadLetter } from '@/webhooks/handle-dead-letter';
 import { handleWebhookMessage } from '@/webhooks/handle-webhook-message';
@@ -44,6 +48,7 @@ export const TEST_SECRETS = {
   webhookSecretKEK: testKey(3),
   signerSessionKey: `test-signer-session-key-${'0'.repeat(16)}`,
   filesLinkSigningKey: `test-files-link-signing-key-${'0'.repeat(16)}`,
+  pageCodePepper: `test-page-code-pepper-${'0'.repeat(16)}`,
 } as const;
 
 // The secrets the API Worker reads.
@@ -52,6 +57,7 @@ export const TEST_API_SECRETS = {
   signerLinkPepper: TEST_SECRETS.signerLinkPepper,
   signerSessionKey: TEST_SECRETS.signerSessionKey,
   filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey,
+  pageCodePepper: TEST_SECRETS.pageCodePepper,
 } as const;
 
 // The signer page's built HTML stands in for Vite's output in tests; the
@@ -74,6 +80,8 @@ export async function importTestVaultKeys(fills: { document: number; account: nu
 // The API's own origins in tests. Caller file URLs and endpoints in tests
 // use other hosts, answered by the fake fetcher below.
 export const TEST_ORIGINS = { app: 'https://app.paperfulpost.test', files: 'https://files.paperfulpost.test' } as const;
+// The intake-dev Worker's own origin (unit 5p), local only.
+export const TEST_INTAKE_ORIGIN = 'http://localhost:8788';
 
 // Outbound fetches for caller URLs: a handler per URL, set by each test.
 // An unregistered URL fails as an unreachable host would.
@@ -129,7 +137,7 @@ export async function setupApp() {
   const api = createAPIApp({
     resolveDeps: () => ({
       database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
-      queue, outboxMarker, secrets: TEST_API_SECRETS,
+      queue, outboxMarker, secrets: TEST_API_SECRETS, mail: createFakeMailProvider({ vault, blobs }),
     }),
   });
   // The webhooks Worker's database, counting every query it sends, so a
@@ -170,9 +178,17 @@ export async function setupApp() {
     resolveDeps: () => ({ database: db, vault, blobs, clock, rateLimiter, secrets: { signerLinkPepper: TEST_SECRETS.signerLinkPepper, filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey },
       appOrigin: TEST_ORIGINS.app }),
   });
+  // The dev intake (unit 5p) on its own origin, with the real decoder.
+  const intake = createIntakeDevApp({
+    resolveDeps: () => ({
+      origin: TEST_INTAKE_ORIGIN, database: db, vault, pdf, blobs, clock, queue, outboxMarker, decodeQR: createQRDecoder({ wasmBinary: readReaderWasm() }),
+      secrets: { pageCodePepper: TEST_SECRETS.pageCodePepper }, assets: fetchTestAssets,
+    }),
+  });
   const sql = async <Row,>(text: string, params: unknown[] = []): Promise<Row[]> => (await pg.query<Row>(text, params)).rows;
   const hashAPIKey = async (rawKey: string): Promise<string> => computeHMAC(TEST_SECRETS.apiKeyPepper, rawKey);
   const hashLinkToken = async (token: string): Promise<string> => computeHMAC(TEST_SECRETS.signerLinkPepper, token);
+  const hashPageCode = async (code: string): Promise<string> => computeHMAC(TEST_SECRETS.pageCodePepper, code);
 
   return {
     pg,
@@ -191,6 +207,7 @@ export async function setupApp() {
     // beyond the database; the files app serves pdf_url and download links.
     api,
     files,
+    intake,
     blobs,
     rateLimiter,
     fetcher,
@@ -199,6 +216,7 @@ export async function setupApp() {
     sql,
     hashAPIKey,
     hashLinkToken,
+    hashPageCode,
     // What seed scenarios need: the test vault and the test peppers.
     scenarioDeps: { vault, hashAPIKey, hashLinkToken } satisfies ScenarioDeps,
     // The webhooks Worker (unit 4): its deps, the queue and KV it shares
@@ -218,13 +236,15 @@ export async function setupApp() {
     transact: async <T,>(options: { role: DBRole; apiKeyHMAC: string | null }, work: (tx: AppTransaction) => Promise<T>): Promise<T> =>
       runInTransaction(db, { ...options, clockOverride: clock.now() }, work),
     // Raw SQL as a role with pfp.api_key set to any value (a real HMAC, a
-    // forged one or a signer token's), rolled back unless told to commit.
+    // forged one or a signer token's), and pfp.intake_id to any intake ID,
+    // rolled back unless told to commit.
     // Returns the ERR code the database raised, or the rows. The admin
     // login role is accepted too, as the local admin command connects.
-    callAs: async (call: { role: DBRole | 'pfp_admin_dev_login'; apiKeyHMAC?: string | null; commit?: boolean; text: string; params?: unknown[] }): Promise<CallOutcome> => {
+    callAs: async (call: { role: DBRole | 'pfp_admin_dev_login'; apiKeyHMAC?: string | null; intakeID?: string; commit?: boolean; text: string; params?: unknown[] }): Promise<CallOutcome> => {
       await pg.exec('begin');
       try {
-        await pg.query(`select set_config('pfp.api_key', $1, true), set_config('pfp.now', $2, true)`, [call.apiKeyHMAC ?? '', clock.now().toISOString()]);
+        await pg.query(`select set_config('pfp.api_key', $1, true), set_config('pfp.now', $2, true), set_config('pfp.intake_id', $3, true)`,
+          [call.apiKeyHMAC ?? '', clock.now().toISOString(), call.intakeID ?? '']);
         await pg.exec(`set local role ${call.role}`);
         const rows = (await pg.query<Record<string, unknown>>(call.text, call.params ?? [])).rows;
         await pg.exec(call.commit === true ? 'commit' : 'rollback');

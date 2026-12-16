@@ -5,6 +5,7 @@ import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { refundOpenCharges, settleChargesOnExpiry, settleChargesOnReceipt } from '@/billing/billing-contract';
 import type { AppTransaction } from '@/database/database-contract';
+import { computeHMAC } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
 import { recordEvent, type EventDeps, type RecordedEvent } from '@/events/events-contract';
 import type { EventType } from '@/events/events-shared';
@@ -17,6 +18,18 @@ import type { SealingContext, VaultClient } from '@/vault/vault-contract';
 
 
 const modeSchema = z.enum(['test', 'live']);
+
+// Page codes and hints are stored only as these keyed HMACs (plan 0001,
+// page codes). The intake computes the same from what it decodes or what
+// is typed, so the form lives here, once.
+export async function hashPageCode(pepper: string, code: string): Promise<string> {
+  return computeHMAC(pepper, code);
+}
+
+// A hint is the code's first 8 characters, bound to its page number.
+export async function hashPageHint(pepper: string, hint: { readonly hint: string; readonly page: number }): Promise<string> {
+  return computeHMAC(pepper, `${hint.hint}:${String(hint.page)}`);
+}
 
 // The sealing context of each listed request this key can see.
 export async function readRequestSealings(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, SealingContext>> {
@@ -33,7 +46,7 @@ export async function readRequestSealings(tx: AppTransaction, requestIDs: readon
 // for a cancel, and unit 5p's intake and plan B's staff and mail work
 // will call it for theirs, so a test request moves exactly as a live one:
 // the same row change, custody entry, charge change and event.
-export type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff';
+export type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff' | 'mail';
 
 export type RequestStep = {
   readonly requestID: string;

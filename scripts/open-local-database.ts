@@ -2,14 +2,24 @@
 // local Postgres and the per-Worker .dev.vars files.
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import pg from 'pg';
+import { z } from 'zod';
 import type { SQLRunner } from '@/database/sql-runner';
 
 export const LOCAL_DATABASE_NAME = 'paperfulpost';
+
+// pnpm manual sets PFP_MANUAL=1 for setup:local and db:seed, which then
+// work on the manual run's own database (scripts/manual-database.cjs).
+export function readLocalDatabaseName(): string {
+  if (process.env['PFP_MANUAL'] !== '1') return LOCAL_DATABASE_NAME;
+  return z.object({ MANUAL_DATABASE_NAME: z.string() }).parse(createRequire(import.meta.url)('./manual-database.cjs')).MANUAL_DATABASE_NAME;
+}
 // Plan A's Workers with a .dev.vars. The api Worker's config arrives in
 // unit 2; its .dev.vars is written now so the seed can hash its test key.
 // The webhooks Worker's holds no secret, only the local receiver origin.
-export const WORKER_NAMES = ['api', 'vault', 'files', 'webhooks'] as const;
+// intake-dev is the local-only dev intake (unit 5p).
+export const WORKER_NAMES = ['api', 'vault', 'files', 'webhooks', 'intake-dev'] as const;
 export type WorkerName = (typeof WORKER_NAMES)[number];
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

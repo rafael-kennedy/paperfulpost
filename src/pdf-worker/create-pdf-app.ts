@@ -9,15 +9,45 @@
 import { Hono, type Context } from 'hono';
 import { AppError, createAppError, createParamError } from '@/errors/app-error';
 import { inspectPDF } from '@/pdf-worker/inspect-pdf';
-import { PDF_FIELDS_HEADER, PDF_PARAM, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readRequestedFieldsHeader, readStampHeader } from '@/pdf-worker/pdf-worker-contract';
+import {
+  PDF_FIELDS_HEADER, PDF_PARAM, PDF_SCAN_HEADER, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readRequestedFieldsHeader, readScanHeader, readStampHeader,
+} from '@/pdf-worker/pdf-worker-contract';
 import { readPDFLayout } from '@/pdf-worker/read-pdf-layout';
 import { resolveSignatureFields } from '@/pdf-worker/resolve-signature-fields';
 import { stampPDF } from '@/pdf-worker/stamp-pdf';
+import { buildScanResult, type ScanSource } from '@/pdf-worker/build-scan-result';
+import { loadScanPDF } from '@/pdf-worker/inspect-pdf';
 import { respondToError } from '@/server/http-security';
+import { MAX_SCAN_BYTES } from '@/files/files-shared';
 
 async function readPDFBody(c: Context): Promise<Uint8Array> {
   if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
   return new Uint8Array(await c.req.arrayBuffer());
+}
+
+// A returned scan's files, read no further than the upload cap allows
+// (verify-20, V20-3): a longer body is refused before it is all held.
+async function readScanBody(c: Context): Promise<Uint8Array> {
+  if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
+  if (Number(c.req.header('content-length') ?? 0) > MAX_SCAN_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
+  const reader = c.req.raw.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    length += next.value.length;
+    if (length > MAX_SCAN_BYTES) {
+      await reader.cancel();
+      throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
+    }
+    chunks.push(next.value);
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
 }
 
 // A refusal keeps its param, which names the field it is about; anything
@@ -60,6 +90,29 @@ export function createPDFApp() {
       throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
     }
     return new Response(new Uint8Array(stamped), { status: 200, headers: { 'content-type': 'application/pdf' } });
+  });
+
+  // A returned scan (unit 5p): its page count, then its result file.
+  app.post(PDF_WORKER_PATHS.scanInspect, async (c) => c.json({ pageCount: (await loadScanPDF(await readPDFBody(c), PDF_PARAM)).getPageCount() }));
+
+  app.post(PDF_WORKER_PATHS.scanResult, async (c) => {
+    const instructions = readScanHeader(c.req.header(PDF_SCAN_HEADER));
+    const body = await readScanBody(c);
+    if (body.length !== instructions.sources.reduce((sum, source) => sum + source.length, 0)) throw createAppError('ERR_INVALID_REQUEST');
+    let offset = 0;
+    const sources: ScanSource[] = instructions.sources.map((source) => {
+      const bytes = body.subarray(offset, offset + source.length);
+      offset += source.length;
+      return { kind: source.kind, bytes };
+    });
+    let result: Uint8Array;
+    try {
+      result = await buildScanResult(sources, instructions.pages);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+    }
+    return new Response(new Uint8Array(result), { status: 200, headers: { 'content-type': 'application/pdf' } });
   });
 
   return app;

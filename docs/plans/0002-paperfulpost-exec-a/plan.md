@@ -99,7 +99,12 @@ deviation. Plan B also inherits the idle rule for time-driven work
 (R3-8): `expires_at` transitions and retention must not poll the
 database on a timer; they use the same KV gate or Queues delayed
 messages. Plan B's real intake logs and shreds test-mode pages, as plan
-0006 says, and adds the Split step (R4-9).
+0006 says, and adds the Split step (R4-9). Unit 5p hands plan B the
+field transform: signature fields are stored in the caller's page
+coordinates, and a stamped page shrunk to 96% for its stamp draws them
+moved (scale about the top left), so plan B's field checks, and any
+blank-field check on a scan, must map fields through the stamped page's
+transform; unit 5p's simulator and intake do not.
 
 ## Approach
 
@@ -2152,6 +2157,110 @@ _None yet._
     into the rewritten `src/test-utils/make-documents.ts`, which writes
     PDFs byte by byte with MediaBox, CropBox, `/Rotate` and turned text,
     so tests control every box; its callers use `makePlainPDF`.
+- Unit 5p choices and departures, each with its reason.
+  - Status names. The plan says a mailed test request moves to
+    `processing` / `in_mail`; `in_mail` is a detail of `awaiting_signer`
+    in the lifecycle and the `requests_status_detail` check, so it moves
+    to `awaiting_signer` / `in_mail`, through the shared transition with
+    source `mail` and a custody `tracking_id`. The letter is sent after
+    the create commits; if the provider fails, the error is logged and
+    the request stays at `printing`.
+  - Result file key. The plan says the result is sealed under the request
+    key. It is sealed under a file key of its own as `purpose: scan`, as
+    unit 4's fixture scan is (`sealAndStoreScan`), because the files
+    table, `GET /v1/files/{id}` and `delete_data`'s crypto-shredding all
+    work per file key. Letters are sealed under the request key as
+    planned (kind `letter`, bound to their object key), and `delete_data`
+    returns and removes the letter's key.
+  - Page code pepper. Page codes and hints now use `PAGE_CODE_PEPPER`, a
+    secret of the API and the intake-dev Worker only, so the intake never
+    holds the signer link pepper. Seeded page codes stay random stand-ins
+    under the link pepper, since nobody holds their plaintext.
+  - Intake identity. `pfp_intake_dev` sets `pfp.intake_id` per
+    transaction; `app_current_intake_*` honor it only for that role, and
+    RLS policies let it reach only the one test request its intake
+    matched, and only while that intake is open (verify-20, V20-2), so
+    `transitionSignatureRequest` runs unchanged (R4-5). Completion is
+    therefore two calls in one transaction: `intake_complete(outcome,
+    pages)` locks the intake, refuses if its matched pages differ from the
+    set the result was built from (V20-5) and decides the step; after the
+    transition, `intake_close(state)` closes the intake and drops its key.
+    `custody_append` accepts that identity, with actor
+    `intake_dev:{intake id}`. Uploads are sealed under a per-intake key
+    with the subject account `intake` (no account owns a scan before it
+    matches) and the new document kind `intake_scan`.
+  - Crops name their file and its page; the server numbers scan pages
+    from the page counts it took at upload (verify-20, V20-4), and refuses
+    a crop that is not a PNG of at most 2,000 pixels a side (V20-3).
+  - One call per batch of crops. The page sends every crop it found in
+    one match call; a call whose pages name two requests rolls back,
+    discards the intake and answers 409 with the requests. Typed hints are
+    one call per page.
+  - Upload body. Uploads are JSON with base64 files, not multipart, so the
+    one `checkCSRF` (Origin and a JSON body) covers every POST unchanged.
+  - Renderer. `pdfjs-dist` 6.5.438 has no eval path at all, so there is no
+    `isEvalSupported` option to set; the renderer's CSP allows no eval
+    either (`script-src 'self' 'wasm-unsafe-eval'`, for zxing). pdfjs
+    runs on the frame's thread (`globalThis.pdfjsWorker`), since an
+    opaque origin cannot start a Worker from the page's origin, and
+    renders with the print intent, since a hidden frame never runs
+    `requestAnimationFrame`. The intake-dev Worker's built assets carry
+    `Access-Control-Allow-Origin: *` for the opaque-origin frame; they
+    hold no data. The renderer is the second named exception to
+    `pdf-parsers-only-in-pdf-worker` (browser code in a sandboxed frame),
+    held by its own rule to pdfjs only.
+  - Rule 29 exception: `src/intake/intake-api-client.ts`, added to the
+    browser rule next to `signer-api-client.ts`, as planned (R4-1).
+  - Result regeneration runs in the pdf Worker (`/scan/result`): PDF pages
+    through unit 3's allowlisting copier, JPEGs rewritten without
+    metadata segments (APP0 JFIF and APP14 Adobe kept; the EXIF
+    orientation becomes the page's `/Rotate`) before `embedJpg`, PNGs
+    re-encoded by `embedPng`. `/scan/inspect` counts a scanned PDF's
+    pages (20 MB, 50 pages). After verify-20: a JPEG ends at its first EOI
+    after a scan, so data a phone appends is dropped (V20-1); a PNG is
+    held to 6 megapixels and a JPEG to 50, from their headers, and the
+    body to 20 MB in all (V20-3).
+  - Scan simulator fields. The scribble is drawn at each field's
+    displayed-page coordinates on the stamped page after the cover sheet,
+    without the 96% shrink transform a page may have; see Handed to plans
+    B and C. `e2e/prototype-loop.e2e.ts` runs the script as a process.
+  - No `/v1` route serves file content; the loop checks the result file's
+    `GET /v1/files/{id}` object and downloads the PDF from the dev intake.
+  - The old `signer_url` check: the signer page's HTML is served for any
+    link, so the loop asserts the token exchange (`POST /signer/session`)
+    answers 404 and the page shows the unavailable notice.
+  - The webhook receiver now keeps each body's raw text, so the loop
+    checks signatures with its own endpoint's secret.
+  - Deploy guard. The intake-dev config has no `env` block at all, no
+    route and no URL; the Worker refuses unless `APP_ENV` is `local` or
+    `test`; `worker-config.test.ts` checks its config and that no other
+    config names it; the dependency-cruiser rule
+    `dev-intake-never-deployed` refuses any module a deployable Worker
+    reaches importing `src/intake/`; `intake-boundary.test.ts` allows the
+    role name only in the dev intake, its SQL, the role type, its config
+    and tests.
+    After verify-20 (V20-6, V20-7): the Worker answers only its configured
+    origin (`INTAKE_ORIGIN`, a local http origin) and takes POSTs only from
+    it; the `APP_ENV` check is tested; the rule's Worker list is read from
+    the `workers/*/wrangler.jsonc` configs; the role-name check reads every
+    file git sees and allows only the named SQL files; and a production
+    apply is checked to leave no login role in either dev-only role.
+  - Manual path. `pnpm manual` is `pnpm dev` with its R2 and KV state in
+    `.wrangler/manual/` and its own database, `paperfulpost_manual`, set
+    up and seeded at each start through Wrangler's per-binding
+    `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_*` overrides; `pnpm
+    manual:wipe` deletes the state directory and drops that database
+    (verify-20, V20-10). The README says to run the wipe before any agent
+    session.
+  - Deleting a request's data discards any open dev intake matched to it
+    and removes its scans (verify-20, V20-9).
+  - The loop downloads the stamped PDF from the signer page embedded in
+    the stand-in embedder, as planned (verify-20, V20-11).
+  - CI runs the `@loop` test on pushes to main and on a nightly schedule;
+    pull requests run the other critical tests.
+  - Two complexity splits in existing code to stay within the lint limits:
+    `createSignatureRequest` (mailing moved to `mailIfMailed`) and the JPEG
+    segment reader.
 - From plan 0006: test-mode document access (A4); webhook retries 3 days
   (api.md) instead of the parent's 24 hours; two routes added to api.md
   (`POST /v1/events/{id}/resend`, `GET /v1/request_logs`);
@@ -2293,6 +2402,7 @@ recorded separately. See `docs/process/planning.md`.
 | 2b | Signature fields | 150k | not measured | not measured | not measured | subagent, no counter available |
 | 3 | Stamping, signer page, PDF link, embedding | 190k | not measured | not measured | not measured | subagent, no counter available |
 | 4 | Events, outbox, webhooks, polling, test helpers | 230k | not measured | not measured | not measured | subagent, no counter available |
+| 5p | Prototype loop: mail stand-in, dev intake Worker, scan simulator, full-loop e2e | 420k | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 
