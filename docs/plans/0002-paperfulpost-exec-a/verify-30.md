@@ -234,3 +234,162 @@ carry a large shared `/Differences` or `/Widths`, so an 88 KB upload runs
 the Worker out of 128 MB on both paths (V30-1); and the probe's
 `maxImageSize: 0` empties every Type 3 glyph that draws an image, so a
 Chrome or LibreOffice letter with an emoji is refused at upload (V30-2).
+
+## Response
+
+Fixed in `85cd05d` on `claude/streaming-pdf`. Both majors are closed;
+one related case is left refused (below).
+
+### V30-1
+
+Read in pdf.js 6.5.438 (`preEvaluateFont`, `translateFont`,
+`extractDataStructures`, `_simpleFontToUnicode`, `extractWidths`,
+`Dict.getArray`): per font dictionary it builds a map from the
+encoding's `/Differences` and a Unicode map over it, an array from
+`/Widths` or from `/W` and `/W2` (ranges looped), and copies
+`/FontMatrix`, `/FontBBox`, `/DW2` and a descriptor's `/FontBBox` on each
+read (`getArray` slices). `/ToUnicode`, CMaps and `/CIDToGIDMap` were
+already dropped by the probe and charged or dropped by the analysis copy.
+A shared `/FontMatrix` of 400,000 entries named by 199 Type 3 fonts took
+the rewrite 3.7 s of CPU before; a shared descriptor `/FontBBox` 1.5 s.
+
+- Probe (`build-stamp-probe.ts`, `isDroppedFontKey`): a font other than
+  Type 3 (own `/Subtype` not `/Type3` and no `/CharProcs`) loses
+  `/Widths`, an `/Encoding` dict, `/FontMatrix` and `/FontBBox`, keeping
+  a named encoding; every font loses `/W`, `/W2` and `/DW2`. None chooses
+  an operator. A Type 3 font keeps its encoding, widths, matrix and box.
+- Graph (`build-execution-graph.ts`, `chargeFontEntries`): each distinct
+  font is charged, once, the lengths of its encoding's `/Differences`,
+  `/Widths`, `/W`, `/W2`, `/DW2`, `/FontMatrix`, `/FontBBox` and its
+  descriptor's `/FontBBox`, and the same for its first descendant,
+  against the 262,144 entry cap. On the probe only Type 3 fonts still
+  carry them. On the analysis copy (`chargeDocument`) every font does:
+  the verifier's out-of-heap was in `readPDFLayout` on the analysis copy
+  as much as in the probe (with the probe fixed alone, the 88 KB file
+  still ran out of heap there), so the same charge now refuses it there
+  before pdf.js reads the copy.
+
+Verifier's files and new ones, child Node at `--max-old-space-size=128`,
+survey and rewrite (`inspectPDF` then `resolvePDFFields`):
+
+| File | Before | After, survey | After, rewrite |
+|---|---|---|---|
+| `e-20000-199` (88 KB, Type 1) | out of heap | refused, 0.16 s | refused, 0.09 s |
+| `wid-100000-199` (433 KB, Type 1) | out of heap | refused, 0.45 s | refused, 0.30 s |
+| `e-50000-50`, `e-250000-3`, `enc-*`, `wid-20000-199` | out of heap | refused, under 0.4 s | refused, under 0.2 s |
+| `e-250000-1`, `e-100000-1`, `e-50000-1` (one font) | incremental | incremental, 0.4 to 0.7 s | accepted |
+| 199 Type 3 fonts sharing 20,000 names or 100,000 widths | out of heap | refused, under 0.4 s | refused |
+| 199 Type 3 fonts sharing a 400,000 entry `/FontMatrix` or `/FontBBox` | 3.7 s on the rewrite | `too_complex`, 0.2 s | refused, 0.9 s |
+| 199 TrueType fonts sharing a descriptor with a 400,000 entry `/FontBBox` | 1.5 s | refused, 1.3 s | refused, 0.9 s |
+| 199 Type 1 fonts sharing 1,300 names or 1,300 widths (just under the cap) | | incremental, 1.0 s | accepted, 1.5 s |
+
+Refused means `ERR_PDF_UNPROCESSABLE` (the analysis copy's graph); a
+file the skeleton sends to the rewrite first is `too_complex` there.
+Real fonts measured: the 15 real-shaped files and the LibreOffice and
+Chrome exports have at most 128 `/Differences` names and 127 widths a
+font, and 2,152 widths in all (75 fonts).
+
+Tests (`check-stamp-order.test.ts`): "surveys fonts sharing one large
+/Differences or /Widths within 128 MB of heap and 2 s" (the 88 KB and
+433 KB files, their Type 3 forms, and the two just under the cap, in a
+128 MB child) and "refuses in the probe Type 3 fonts sharing one large
+/Differences or /Widths, and leaves them out of other fonts" (the probe
+directly, so the analysis copy cannot stand in for it). On `4a02bbd`
+both are red (child out of heap; the probe returns `[0]` for all four).
+Single mutations, each restored: charge call removed (2 red),
+`/Differences` term removed (2 red), array keys emptied (2 red), probe
+drop off (1 red: the Type 1 fonts are then charged and refused).
+
+### V30-2
+
+Read in pdf.js 6.5.438 `buildPaintImageXObject`: the size check
+(`W * H > maxImageSize`) comes before anything else and throws when
+errors are not ignored, which the Type 3 glyph evaluator never does; an
+image mask then goes to `createMask` (one opaque pixel is
+`paintSolidColorImageMask`, others `compileType3Glyph`), any other image
+to `paintImageXObject`, with a soft mask or mask adding a balanced
+`save`, `setGState`, `restore`, and optional content a marked-content
+pair. Replacing images with empty forms would add form frames and graph
+nodes; a one-pixel image keeps the operator shape pdf.js emits.
+
+- `build-stamp-probe.ts` (`copyImage`): an XObject whose `/Subtype`
+  resolves to `/Image` becomes `<< /Type /XObject /Subtype /Image /Width
+  1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 >>` with one
+  byte, or, when `/IM` or `/ImageMask` is true, a 1 x 1 stencil mask
+  with `/BitsPerComponent 1`. `/SMask`, `/Mask`, `/OC`, `/Decode` and the
+  colour space are left out (none moves a graphics state).
+- `check-stamp-order.ts`: `maxImageSize` 1, so pdf.js accepts and draws
+  the pixel, in pages and glyphs alike.
+
+| File | Before | After, survey | After, rewrite |
+|---|---|---|---|
+| `chrome-emoji.pdf` | `content_unbalanced`, refused | incremental, stamped (477) | accepted `[0]`, stamped (504) |
+| `emoji.pdf` (LibreOffice, `/OpenAction`) | refused | `active_content` | accepted `[0]`, stamped (495) |
+| `t3-img`, `t3-rgbimg` | `content_unbalanced`, refused | incremental | accepted `[0]` |
+| Glyph drawing an `/ImageMask true` XObject | | incremental | accepted `[0]` |
+| Glyph drawing an RGB XObject with `/SMask` | | incremental | accepted `[0]` |
+| Glyph with a 1 x 1 inline image | | incremental | accepted `[0]` |
+| Glyph with an 8 x 2 inline image mask | | `content_unbalanced` | refused |
+
+Test (`stamp-incremental.test.ts`, "stamps a letter whose Type 3 colour
+emoji glyphs draw images, as Chrome and LibreOffice write them"):
+synthetic Chrome shape (flipped font matrix, descriptor, `/ToUnicode`,
+`/CIDToGIDMap`, a `d1` empty glyph and a `d0` glyph `cm /Xg17D Do`
+drawing a 2 x 2 RGB image with a soft mask), the same with a stencil
+mask, and the LibreOffice shape (`q ... cm /Im19 Do Q`, codes from 1)
+are stamped in the tail in pdf.js's canvas; the LibreOffice shape with
+`/OpenAction` goes to the rewrite as `active_content`, gets pushes `[0]`
+and is stamped there. Red on `4a02bbd` (`content_unbalanced`), red with
+`maxImageSize` back at 0, red with the image replacement removed.
+
+Left refused: a Type 3 glyph with an inline image of more than one
+pixel (dvips's TeX bitmap fonts). Inline image bytes are the caller's
+content; replacing them in the probe means finding `EI` as pdf.js does,
+which is the kind of second reading rounds 21 to 25 removed, and a
+larger `maxImageSize` would let pdf.js decode inline images in page
+content that the charge does not count. The file is refused on both
+paths, never stamped wrongly. Stated in the plan's accepted residual
+risk.
+
+### Dense 30-page timing
+
+The plan's Execution note now gives both: the dense 30-page files survey
+in 2.3 to 2.7 s of wall time and about 2.8 to 3.6 s of CPU (this round:
+`dense-30` 2.56 to 2.59 s wall, 3.39 to 3.41 s CPU; `dense-30-objstm`
+2.32 to 2.48 s wall, 2.79 to 3.00 s CPU, three runs each, 128 MB heap).
+
+### Real files and regressions
+
+All through the contract client, stamps as dark pixels in the corner box
+in pdf.js on `@napi-rs/canvas`, 128 MB heap:
+
+- `/tmp/v26/corpus15`: as before, 13 of 15 incremental and stamped on
+  both paths (475 to 3,928), the two `spike-out-unbalanced` files
+  `content_unbalanced` and stamped through the rewrite (pushes
+  `[0,3,0]`, `[0,3]`).
+- `/tmp/v31/lo`: `header`, `offer`, `trans` go to the rewrite
+  (`/OpenAction`) and are stamped (pushes `[0,0,0,0]`, `[0]`, `[0,0]`).
+- `/tmp/v32/lo`: `chrome-emoji` incremental and stamped on both paths;
+  `emoji`, `heavy`, `heavy2`, `heavy3` (`active_content`) and
+  `heavy-noaction`, `heavy3-noaction` (`broken_structure`) accepted on
+  the rewrite with all-zero pushes and stamped on every page (28 pages
+  each). `emoji`, `heavy`, `heavy2` and `heavy-noaction` were refused on
+  `4a02bbd` (a Type 3 emoji glyph). On some pages of `heavy` the stamp is
+  in the top right corner (the bottom right is text), so the bottom box
+  counts 154 to 284 there; checked by eye.
+- Verify-25 to verify-29 probe sets: 190 files from `/tmp/v26` to
+  `/tmp/v31` (originals only), each in its own 128 MB process, survey
+  (with the tail stamped when incremental) and rewrite (stamped when
+  accepted): the verdicts and stamp presence are identical on
+  `4a02bbd` and `85cd05d` for all 190, none crashed or timed out. The
+  only incremental file without a bottom-right stamp
+  (`shared_cell_10p_40k`, pages filled at the bottom) is the same on
+  both.
+
+### Runs
+
+On `85cd05d`: `pnpm typecheck` exit 0; `pnpm lint` exit 0; `pnpm test`
+48 files, 369 tests, exit 0; `pnpm test:concurrency` 5 files, 5 tests,
+exit 0; `pnpm test:e2e --trace off` (headless shell 1243) 6 of 6
+`@critical`, exit 0. No wrangler, workerd, webhook-receiver or vite
+process left running.
