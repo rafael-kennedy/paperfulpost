@@ -3,6 +3,7 @@
 // chunks bound to account, mode, request, index and a final flag; fields
 // bound to their name; index HMACs under a per-account key.
 import { describe, expect, it } from 'vitest';
+import { decodeBase64URL } from '@/crypto/crypto-contract';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient, type DocumentSealingContext } from '@/vault/vault-contract';
 import { DOCUMENT_CHUNK_BYTES } from '@/vault/vault-crypto';
@@ -43,13 +44,21 @@ async function contextFor(subject: { accountID: string; mode: 'test' | 'live'; s
   return { ...subject, ...(await app.vault.createDataKey(subject)), document: { kind: 'original', objectID: 'file_one' } };
 }
 
-async function seal(context: DocumentSealingContext, document: Uint8Array): Promise<Uint8Array> {
-  return readAll(await app.vault.sealDocument(context, streamOf(document)));
+// pieceSize 'whole' sends the bytes as one piece, as an in-process caller
+// with the whole file in memory does.
+type PieceSize = number | 'whole';
+
+function piecesOf(bytes: Uint8Array, pieceSize: PieceSize): ReadableStream<Uint8Array> {
+  return streamOf(bytes, pieceSize === 'whole' ? Math.max(1, bytes.length) : pieceSize);
 }
 
-async function openToBytes(context: DocumentSealingContext, sealed: Uint8Array): Promise<Uint8Array | string> {
+async function seal(context: DocumentSealingContext, document: Uint8Array, pieceSize: PieceSize = 10_000): Promise<Uint8Array> {
+  return readAll(await app.vault.sealDocument(context, piecesOf(document, pieceSize)));
+}
+
+async function openToBytes(context: DocumentSealingContext, sealed: Uint8Array, pieceSize: PieceSize = 7_777): Promise<Uint8Array | string> {
   try {
-    return await readAll(await app.vault.openDocument(context, streamOf(sealed, 7_777)));
+    return await readAll(await app.vault.openDocument(context, piecesOf(sealed, pieceSize)));
   } catch (error) {
     return error instanceof Error ? error.message : 'failed';
   }
@@ -78,6 +87,53 @@ function join(parts: readonly Uint8Array[]): Uint8Array {
   return total;
 }
 
+// The sealed format written out independently of vault-crypto.ts, so a
+// change to the format, which would strand every stored document, fails
+// here: the header, then per 64 KB chunk a 4-byte length, a 12-byte IV and
+// the AES-GCM ciphertext and tag, with associated data
+// ["pfp-document-v1", account, mode, subject, kind, object ID, index, final].
+async function unwrapTestDataKey(context: DocumentSealingContext): Promise<CryptoKey> {
+  const { documentKEK } = await importTestVaultKeys({ document: 1, account: 2, webhook: 3 });
+  const wrapped = decodeBase64URL(context.dataKeyWrapped);
+  const raw = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: wrapped.slice(0, 12), additionalData: encoder.encode(JSON.stringify(['pfp-data-key-v1', context.accountID, context.mode, context.subjectID])) },
+    documentKEK,
+    wrapped.slice(12),
+  );
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+function referenceAAD(context: DocumentSealingContext, index: number, final: boolean): Uint8Array<ArrayBuffer> {
+  return encoder.encode(JSON.stringify(['pfp-document-v1', context.accountID, context.mode, context.subjectID, context.document.kind, context.document.objectID, index, final]));
+}
+
+async function sealByReference(context: DocumentSealingContext, document: Uint8Array): Promise<Uint8Array> {
+  const key = await unwrapTestDataKey(context);
+  const count = Math.max(1, Math.ceil(document.length / DOCUMENT_CHUNK_BYTES));
+  const parts: Uint8Array[] = [new Uint8Array([0x50, 0x46, 0x50, 0x44, 0x01])];
+  for (let index = 0; index < count; index += 1) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const plaintext = document.slice(index * DOCUMENT_CHUNK_BYTES, (index + 1) * DOCUMENT_CHUNK_BYTES);
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: referenceAAD(context, index, index === count - 1) }, key, plaintext));
+    const length = new Uint8Array(4);
+    new DataView(length.buffer).setUint32(0, iv.length + ciphertext.length);
+    parts.push(length, iv, ciphertext);
+  }
+  return join(parts);
+}
+
+async function openByReference(context: DocumentSealingContext, sealed: Uint8Array): Promise<Uint8Array> {
+  const key = await unwrapTestDataKey(context);
+  const { header, records } = splitRecords(sealed);
+  expect(header).toEqual(new Uint8Array([0x50, 0x46, 0x50, 0x44, 0x01]));
+  const chunks = await Promise.all(records.map(async (record, index) => new Uint8Array(await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: record.slice(4, 16), additionalData: referenceAAD(context, index, index === records.length - 1) },
+    key,
+    record.slice(16),
+  ))));
+  return join(chunks);
+}
+
 function contains(haystack: Uint8Array, needle: string): boolean {
   return new TextDecoder().decode(haystack).includes(needle);
 }
@@ -87,10 +143,23 @@ describe('vault', () => {
     const context = await contextFor({ accountID: 'acct_A', mode: 'test', subjectID: 'sr_one' });
     for (const length of [0, 1, DOCUMENT_CHUNK_BYTES - 1, DOCUMENT_CHUNK_BYTES, DOCUMENT_CHUNK_BYTES + 1, 3 * DOCUMENT_CHUNK_BYTES + 12_345]) {
       const document = makeDocument(length);
-      const sealed = await seal(context, document);
-      expect(contains(sealed, 'SYNTHETIC-DOCUMENT-MARKER')).toBe(false);
-      expect(splitRecords(sealed).records).toHaveLength(Math.max(1, Math.ceil(length / DOCUMENT_CHUNK_BYTES)));
-      expect(await openToBytes(context, sealed)).toEqual(document);
+      // In small pieces, and as one piece that spans many chunks.
+      for (const pieceSize of [10_000, 'whole'] as const) {
+        const sealed = await seal(context, document, pieceSize);
+        expect(contains(sealed, 'SYNTHETIC-DOCUMENT-MARKER')).toBe(false);
+        expect(splitRecords(sealed).records).toHaveLength(Math.max(1, Math.ceil(length / DOCUMENT_CHUNK_BYTES)));
+        expect(await openToBytes(context, sealed)).toEqual(document);
+        expect(await openToBytes(context, sealed, 'whole')).toEqual(document);
+      }
+    }
+  });
+
+  it('keeps the stored format, so documents sealed before a change still open', async () => {
+    const context = await contextFor({ accountID: 'acct_A', mode: 'test', subjectID: 'sr_one' });
+    for (const length of [0, DOCUMENT_CHUNK_BYTES, 3 * DOCUMENT_CHUNK_BYTES + 12_345]) {
+      const document = makeDocument(length);
+      expect(await openToBytes(context, await sealByReference(context, document), 'whole')).toEqual(document);
+      expect(await openByReference(context, await seal(context, document, 'whole'))).toEqual(document);
     }
   });
 
@@ -138,9 +207,40 @@ describe('vault', () => {
       cutMidRecord: sealed.slice(0, sealed.length - 100),
       alteredByte: join([header, first, second, third, altered]),
       noRecords: header,
+      trailingByte: join([sealed, Uint8Array.of(0)]),
+      trailingRecord: join([sealed, last]),
     };
     const opened = await Promise.all(Object.entries(tampered).map(async ([name, bytes]) => `${name}: ${String(await openToBytes(context, bytes))}`));
     expect(opened).toEqual(Object.keys(tampered).map((name) => `${name}: ERR_VAULT_OPEN_FAILED`));
+  });
+
+  it('opens correctly when the caller reuses one buffer for every piece', async () => {
+    // A caller (or runtime) may hand over views of one buffer it then
+    // overwrites. A record held between pieces must not change under it
+    // (verify-19 V19-2).
+    const context = await contextFor({ accountID: 'acct_A', mode: 'test', subjectID: 'sr_one' });
+    const document = makeDocument(2 * DOCUMENT_CHUNK_BYTES + 321);
+    const sealed = await seal(context, document);
+    const pieceSize = 5_000;
+    const shared = new Uint8Array(pieceSize);
+    let offset = 0;
+    const reused = new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) => {
+          if (offset >= sealed.length) {
+            controller.close();
+            return;
+          }
+          const piece = sealed.subarray(offset, offset + pieceSize);
+          shared.fill(0xff);
+          shared.set(piece);
+          controller.enqueue(shared.subarray(0, piece.length));
+          offset += pieceSize;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    expect(await readAll(await app.vault.openDocument(context, reused))).toEqual(document);
   });
 
   it('seals fields that open only under their own request and field name', async () => {

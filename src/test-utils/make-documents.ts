@@ -20,6 +20,9 @@ export type SyntheticPage = {
   readonly mediaBox?: readonly [number, number, number, number];
   readonly cropBox?: readonly [number, number, number, number];
   readonly rotate?: 0 | 90 | 180 | 270;
+  // Operators written before the text as given, for content a careful
+  // generator would not write, such as unbalanced q and Q.
+  readonly rawOperators?: string;
 };
 
 function escapePDFString(text: string): string {
@@ -64,7 +67,7 @@ function buildStream(dictionary: string, content: string, compress: boolean): st
 
 // The page's content streams: its text, then its form draws.
 function listContents(page: SyntheticPage): string[] {
-  const text = buildTextOperators(page.texts ?? []);
+  const text = `${page.rawOperators ?? ''}${buildTextOperators(page.texts ?? [])}`;
   const draws = page.form?.draws ?? 0;
   if (page.form?.splitDraws !== true) return [`${text}\n${(page.form?.drawWith ?? '/Fm0 Do\n').repeat(draws)}`];
   return [`${text}\n/Fm0`, ...Array.from({ length: draws }, (_, index) => (index === draws - 1 ? ' Do' : ' Do\n/Fm0'))];

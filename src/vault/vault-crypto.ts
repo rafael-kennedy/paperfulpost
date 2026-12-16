@@ -99,7 +99,6 @@ function chunkAAD(context: DocumentSealingContext, index: number, final: boolean
 }
 
 function concatBytes(left: Uint8Array, right: Uint8Array): Uint8Array {
-  if (left.length === 0) return right;
   const joined = new Uint8Array(left.length + right.length);
   joined.set(left);
   joined.set(right, left.length);
@@ -116,25 +115,32 @@ async function sealRecord(key: CryptoKey, plaintext: Uint8Array, aad: Uint8Array
 
 // Plaintext in, sealed records out. A chunk is sealed only once more bytes
 // are known to follow it, so the last one carries the final flag; an empty
-// document is one empty final chunk.
+// document is one empty final chunk. Input is copied once into a fixed
+// chunk buffer, so one large piece costs time linear in its size.
 export async function createSealTransform(keys: VaultKeys, context: DocumentSealingContext): Promise<TransformStream<Uint8Array, Uint8Array>> {
   const key = await unwrapDataKey(keys, context);
-  let pending: Uint8Array = new Uint8Array(0);
+  const pending = new Uint8Array(DOCUMENT_CHUNK_BYTES);
+  let filled = 0;
   let index = 0;
   return new TransformStream<Uint8Array, Uint8Array>({
     start: (controller) => {
       controller.enqueue(DOCUMENT_HEADER.slice());
     },
     transform: async (chunk, controller) => {
-      pending = concatBytes(pending, chunk);
-      while (pending.length > DOCUMENT_CHUNK_BYTES) {
-        controller.enqueue(await sealRecord(key, pending.subarray(0, DOCUMENT_CHUNK_BYTES), chunkAAD(context, index, false)));
-        pending = pending.slice(DOCUMENT_CHUNK_BYTES);
-        index += 1;
+      for (let offset = 0; offset < chunk.length;) {
+        if (filled === DOCUMENT_CHUNK_BYTES) {
+          controller.enqueue(await sealRecord(key, pending, chunkAAD(context, index, false)));
+          index += 1;
+          filled = 0;
+        }
+        const taken = Math.min(DOCUMENT_CHUNK_BYTES - filled, chunk.length - offset);
+        pending.set(chunk.subarray(offset, offset + taken), filled);
+        filled += taken;
+        offset += taken;
       }
     },
     flush: async (controller) => {
-      controller.enqueue(await sealRecord(key, pending, chunkAAD(context, index, true)));
+      controller.enqueue(await sealRecord(key, pending.subarray(0, filled), chunkAAD(context, index, true)));
     },
   });
 }
@@ -142,31 +148,38 @@ export async function createSealTransform(keys: VaultKeys, context: DocumentSeal
 type RecordReader = { readonly push: (chunk: Uint8Array) => void; readonly next: () => Uint8Array | null; readonly leftover: () => number };
 
 // Splits the sealed stream into its header-checked, length-prefixed records.
+// Records are read in place from a read position; a push copies only the
+// unread bytes, at most one partial record, and the new piece, so one
+// large piece costs time linear in its size. The copy also means a held
+// record never shares memory with a piece the caller may reuse.
 function createRecordReader(): RecordReader {
   let buffer: Uint8Array = new Uint8Array(0);
+  let position = 0;
   let headerChecked = false;
+  const unread = (): number => buffer.length - position;
   const checkHeader = (): boolean => {
     if (headerChecked) return true;
-    if (buffer.length < DOCUMENT_HEADER.length) return false;
-    if (!DOCUMENT_HEADER.every((byte, position) => buffer[position] === byte)) throw createAppError('ERR_VAULT_OPEN_FAILED');
-    buffer = buffer.slice(DOCUMENT_HEADER.length);
+    if (unread() < DOCUMENT_HEADER.length) return false;
+    if (!DOCUMENT_HEADER.every((byte, offset) => buffer[position + offset] === byte)) throw createAppError('ERR_VAULT_OPEN_FAILED');
+    position += DOCUMENT_HEADER.length;
     headerChecked = true;
     return true;
   };
   return {
     push: (chunk) => {
-      buffer = concatBytes(buffer, chunk);
+      buffer = concatBytes(buffer.subarray(position), chunk);
+      position = 0;
     },
     next: () => {
-      if (!checkHeader() || buffer.length < LENGTH_BYTES) return null;
-      const length = new DataView(buffer.buffer, buffer.byteOffset).getUint32(0);
+      if (!checkHeader() || unread() < LENGTH_BYTES) return null;
+      const length = new DataView(buffer.buffer, buffer.byteOffset + position).getUint32(0);
       if (length > IV_BYTES + DOCUMENT_CHUNK_BYTES + TAG_BYTES) throw createAppError('ERR_VAULT_OPEN_FAILED');
-      if (buffer.length < LENGTH_BYTES + length) return null;
-      const record = buffer.slice(LENGTH_BYTES, LENGTH_BYTES + length);
-      buffer = buffer.slice(LENGTH_BYTES + length);
+      if (unread() < LENGTH_BYTES + length) return null;
+      const record = buffer.subarray(position + LENGTH_BYTES, position + LENGTH_BYTES + length);
+      position += LENGTH_BYTES + length;
       return record;
     },
-    leftover: () => (headerChecked ? buffer.length : buffer.length + 1),
+    leftover: () => (headerChecked ? unread() : unread() + 1),
   };
 }
 

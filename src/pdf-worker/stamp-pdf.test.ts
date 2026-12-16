@@ -3,6 +3,7 @@
 // as the API does.
 import { describe, expect, it } from 'vitest';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { getDocumentProxy } from 'unpdf';
 import { createPageCode } from '@/crypto/crypto-contract';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
@@ -90,6 +91,32 @@ describe('the stamped PDF', () => {
     // Bottom right on the shrunk and the plain page; bottom left where a
     // drawing fills the bottom right.
     expect(boxes.map((x) => Math.round(x ?? -1))).toEqual([552, 30, 552]);
+  });
+
+  it('draws the stamp in the same place on a page whose content leaves q or Q unbalanced', async () => {
+    // Each caller page ends scaled and moved, inside a q it never closes,
+    // or after Q operators that pop more states than it pushed. A viewer
+    // that let that state reach the stamp would draw the stamp scaled and
+    // moved too.
+    const skew = '0.5 0 0 0.5 100 100 cm ';
+    const text = (label: string) => [{ text: `Synthetic ${label} page`, x: 72, y: 700 }];
+    const bytes = makePDF([
+      { texts: text('balanced') },
+      { texts: text('unclosed'), rawOperators: `q q ${skew}` },
+      { texts: text('surplus'), rawOperators: `Q Q Q ${skew}` },
+    ]);
+    const stamped = await client.stampPDF(bytes, { instructions: { mode: 'test', branding: 'standard', requested: [], reference: null, codes: codes(4) }, param: 'file' });
+    const viewer = await getDocumentProxy(stamped.slice(), { verbosity: 0 });
+    // The hint's page counter, such as "2/4", where pdfjs draws it.
+    const counters: string[] = [];
+    for (const number of [2, 3, 4]) {
+      const items = (await (await viewer.getPage(number)).getTextContent()).items;
+      const counter = items.find((run) => 'str' in run && /^\d\/4$/u.test(run.str));
+      counters.push(counter !== undefined && 'str' in counter ? counter.transform.map((value: number) => Math.round(value)).join(' ') : 'missing');
+    }
+    await viewer.loadingTask.destroy();
+    expect(counters[0]).toMatch(/^6 0 0 6 5\d\d [23]\d$/u);
+    expect(counters).toEqual([counters[0], counters[0], counters[0]]);
   });
 
   it('carries the test watermark on every page in test mode, and none in live mode', async () => {
