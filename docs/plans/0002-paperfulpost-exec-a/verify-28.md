@@ -289,3 +289,152 @@ group hides the stamp in pdf.js on both paths (V28-1); the same gap
 lets a 1 KB upload build soft mask groups past the Worker's heap
 (V28-2); and, older than this round, the analysis copy multiplies a
 shared resource map by the forms that share it (V28-3).
+
+## Response
+
+Plan updated: Security analysis item 4 (the probe, a new "The execution
+graph" paragraph, what fails a page, cost, and "Accepted residual
+risk") and Execution ("Verify-28 fixes"). Two commits: `1369e12`
+(V28-3, the analysis copy alone, since main's rewrite has the same
+path) and `3c9f7f6` (the execution graph and every test below).
+
+### Root cause: four walks of where content runs
+
+The charge (`measure-content-streams.ts`), the cell search
+(`list-tiling-cells.ts`), the Type 3 context rule and the cell page each
+enumerated streams on their own, so a place one walk entered and another
+did not (soft mask groups, this round) became a gap. They are replaced
+by one traversal, `build-execution-graph.ts`, that every consumer reads:
+
+- Nodes: page content, forms, soft mask groups, tiling cells and Type 3
+  glyph procedures, each keyed by stream and the resources pdf.js runs it
+  with (a form's or group's own or the caller's, a cell's own merged over
+  its selector's, a glyph's font's own or each context that names the
+  font). Content without a solidus names no resource, so it is one node
+  in every context and has no edges.
+- Edges, with multiplicity: `Do` (any form the resources name, times the
+  `Do` count), `gs` (any soft mask group named by a graphics state's
+  `/SMask`, times the `gs` count), pattern selection (every cell the
+  resources name, once per run of a stream whose content has `scn` or
+  `SCN`, however its colour space was named), and font loading (glyph
+  procedures of every Type 3 font named directly or as a state's
+  `/Font`, once per document).
+- Consumers: `chargeStampProbe` and `chargeDocument` charge the graph
+  (runs capped at 60,000 a page and 300,000 in all, nesting at 64 streams
+  and 4 cells on any path, cycles refused except a stream naming itself,
+  which pdf.js cuts as a circular reference); the Type 3 rule reads each
+  font's contexts from it; `build-stamp-probe.ts` selects each of its
+  cell nodes on the cell pages and adds those pages to it as nodes whose
+  edges are the cells. `list-tiling-cells.ts` is deleted;
+  `scan-content.ts` is the one content scan.
+- Caps: 8,192 nodes and 262,144 listed entries (resource map entries,
+  each map once, plus context-bound targets per context), past which the
+  file is `too_complex`.
+
+### V28-1: soft mask groups are nodes, and their resources are contexts
+
+- A group's resources (its own, or the caller's) are a context like any
+  other, so a Type 3 font without resources named in the group and on
+  another page has two contexts and is refused.
+- Tests: `type3InSoftMaskGroup` (the verifier's two-page file) routed in
+  `stamp-incremental.test.ts`, and refused at `/inspect` in
+  `stamp-pdf.test.ts`. Both red on `d80eb1e` (incremental, accepted).
+- The verifier's one-page control (page text in the font before the
+  group) is now refused too: the rule counts contexts, not the order
+  within a page. This is the same over-refusal the rule already makes
+  for a font in a page and in a cell on that page.
+
+### V28-2: soft mask groups are charged per `gs`
+
+- Each `gs` is charged as the costliest group in reach (plus a run's
+  operators), with the cells that group selects inside it.
+- Measured (child process, 128 MB of heap, CPU): 100 KiB group set 100
+  times 0.14 s `too_complex` (before: out of heap); 1000 KiB group 30
+  and 80 times 0.25 s each `too_complex` (before: 13 s and 40 s with
+  more heap); group selecting a 70 KiB cell 100 and 300 times 0.14 and
+  0.15 s `too_complex` (before: out of heap); one `gs` of a 1000 KiB
+  group 0.80 s, incremental.
+- Tests: both 100-times files in the heap alarm in
+  `check-stamp-order.test.ts`, `too_complex` in under 2 s. Red on
+  `d80eb1e` (the child ran out of heap), and red with the `gs` edge
+  removed from the graph.
+
+### V28-3: each shared map is copied and listed once
+
+- `build-analysis-copy.ts`: `copyEntries` is memoized by source map and
+  category, the copy registered once and named by reference, and the
+  entries copied in all are capped at 262,144 (`unbounded`, so
+  `pdf_unprocessable`). In the graph each map is listed once, and the
+  costliest form of a shared list is measured once.
+- Measured (survey, 128 MB of heap): 198 KB (N 300, M 10,000) 0.59 s,
+  incremental; 320 KB (N 1,000, M 10,000) 0.78 s; 660 KB (N 1,000, M
+  30,000) 1.08 s; 1.85 MB 0.15 s, `too_complex`. With the copy fix alone
+  the 660 KB file still took 9.0 s, all in `listTilingCells`, which the
+  graph replaces. A variant whose forms each draw a name of the shared
+  map (a cycle through the forms) is refused in 0.29 and 0.58 s.
+- Test: the N 1,000, M 10,000 file in the heap alarm, under 2 s (the
+  alarm's size bound raised to 400 KiB for it). Red on `d80eb1e` (out of
+  heap), and red with only `build-analysis-copy.ts` reverted.
+
+### V28-4: each distinct cell node is selected once, on as many pages as needed
+
+- The cell pages hold the graph's cell nodes, each once, and are packed
+  so each page's charge (cells plus our forms) stays under the 1 MiB
+  page cap; a cell larger than the cap alone gets a page, which the
+  charge refuses. A cell naming no resource is one node however many
+  pages name it.
+- Test: 30 pages each filling with one shared 40 KiB cell stay
+  incremental (`stamp-incremental.test.ts`); red on `d80eb1e`
+  (`too_complex`). The verifier's 8 KiB and 10-page variants also stay
+  incremental and stamped on both paths (stamp corner 240 dark pixels
+  in pdf.js).
+
+### V28-5: one routed probe per edge kind
+
+- `stamp-incremental.test.ts` routes a bare `ID` cell selected through
+  `/CSP cs` and named only in a form's own resources
+  (`cellInFormResources`), a soft mask group's (`cellInSoftMaskGroupResources`),
+  a Type 3 font's (`cellInType3FontResources`), and a cell's resources
+  merged over the page's (`cellInMergedCellResources`: the inner cell
+  draws `/X`, harmless under the page's resources, a bare `ID` form
+  under the outer cell's own).
+- These pass on `d80eb1e` (the old search covered them); they pin the
+  graph. Each mutation of `build-execution-graph.ts`, applied alone and
+  restored: forms edge removed, 9 probes go incremental (the probe's
+  own page draws by `Do`); soft mask groups not listed,
+  `type3InSoftMaskGroup` and `cellInSoftMaskGroupResources`; fonts not
+  loaded, `cellInType3FontResources` and the three Type 3 context
+  probes (`type3SharedByPages`, `type3InPageAndCell`,
+  `type3InSoftMaskGroup`); merge replaced by the cell's own resources,
+  `cellInMergedCellResources`.
+
+### V28-6: residual risk statement corrected
+
+- The paragraph now says every rule takes its contexts from the
+  execution graph, names the places it covers (page content, forms, soft
+  mask groups, tiling cells, Type 3 glyph procedures), says V28-1 was a
+  traversal gap rather than a cache or data stream, and asks a pdf.js
+  upgrade to check that list and rerun the verify-25 to verify-28
+  probes.
+
+### Runs
+
+| Command | Result |
+|---|---|
+| `pnpm typecheck` | exit 0 |
+| `pnpm lint` | exit 0 |
+| `pnpm test` | exit 0, 48 files, 362 tests, 50.4 s |
+| `pnpm test:concurrency` | exit 0, 5 files, 5 tests |
+| `pnpm test:e2e --trace off` (headless shell 1243) | exit 0, 6 of 6 `@critical` |
+
+Real-shaped files (`/tmp/v26/corpus15`): 13 of 15 survey `incremental`
+and are stamped, both matplotlib files included (their stamped pages
+2 and 3 render the QR in pdf.js with page 3 rendered first);
+`spike-out-unbalanced.current` and `.form` survey `content_unbalanced`
+and are stamped by the rewrite. Survey CPU: the dense 30-page files 3.24
+and 3.24 s (3.19 and 3.06 s at `b582429`), the rest at most 0.35 s.
+
+Not changed: a cycle of two or more streams (for example two cells each
+selecting the other) is refused as `too_complex` where pdf.js would cut
+it, since what pdf.js cuts then depends on the path; no real file found
+has one.

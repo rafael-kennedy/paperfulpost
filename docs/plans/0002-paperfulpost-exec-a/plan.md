@@ -2706,16 +2706,45 @@ What changes, and why it is acceptable:
      the page's stack (the page content, forms, soft mask groups, Type 3
      glyph procedures, tiling pattern cells) gets a sentinel line width
      of another random value appended. After the caller's pages the
-     probe has one more page whose forms select every tiling cell in
-     reach (`list-tiling-cells.ts`), each under the resources it would be
-     selected with: a page's, a form's, a soft mask group's or a Type 3
-     font's own, and a cell's own merged over its selector's as pdf.js
-     merges them (`merge-pattern-resources.ts`). Which cells pdf.js builds
-     in a page's flow depends on the colour space selected before `scn`,
-     which the probe cannot always reproduce (the skeleton keeps no
-     colour spaces, and an emptied function or profile changes how one
-     parses; V27-1), so every cell is built and walked from that page
+     probe has cell pages whose forms select every tiling cell node of
+     the execution graph (below) once, under resources that name it, so
+     pdf.js builds it with the resources it runs with in a viewer (a
+     cell's own merged over its selector's, `merge-pattern-resources.ts`).
+     The cells are packed so each cell page stays under the 1 MiB page
+     cap (V28-4); a cell whose content names no resource is one node and
+     is selected once however many pages name it. Which cells pdf.js
+     builds in a page's flow depends on the colour space selected before
+     `scn`, which the probe cannot always reproduce (the skeleton keeps
+     no colour spaces, and an emptied function or profile changes how one
+     parses; V27-1), so every cell is built and walked from those pages
      whether or not the flow selects it.
+   - **The execution graph** (`build-execution-graph.ts`, since
+     verify-28). Rounds 21 to 28 kept finding that separate walks of
+     where content runs (the cost charge, the cell search, the Type 3
+     context rule, the cell page) disagreed: the charge never entered
+     soft mask groups, so their resources were no font context (V28-1)
+     and their rebuilds went uncharged (V28-2). Now one traversal of the
+     probe builds a graph, and every rule reads it. Its nodes are the
+     streams pdf.js 6.5.438 runs, each with the resources it runs them
+     with: page content (the page's), forms drawn by `Do` (their own or
+     the caller's), soft mask groups run by `gs` (their own or the
+     caller's; pdf.js does not cache a state with `/SMask`, so each `gs`
+     builds the group again), tiling cells selected by `scn` or `SCN`
+     whatever colour space named the pattern (their own merged over the
+     selector's, built once per operator list that selects them), and
+     Type 3 glyph procedures (once per document per font, with the font's
+     own resources or each context that names the font). Its edges are
+     those draws, with multiplicity: a `Do` or `gs` may run any form or
+     group its resources name (names are counted, not matched), a stream
+     that may select a pattern builds every cell its resources name, and
+     a context that names a font loads its glyphs. Content with no
+     solidus names no resource (pdf.js's lexer makes names only from
+     `/`), so it is one node in every context, with no edges. Resource
+     maps are listed once each, however many contexts share them
+     (V28-3). The graph is refused as `too_complex` past 8,192 nodes or
+     262,144 listed entries. The charge, the context rule and the cell
+     pages all come from it, so a new kind of edge reaches every rule at
+     once.
    - **The walk.** pdf.js's `getOperatorList` for each page (with
      `page.cleanup()` after it), and the glyph lists of each Type 3 font
      the page sets (by `setFont` or by a graphics state's `/Font`, V26-2;
@@ -2748,8 +2777,9 @@ What changes, and why it is acceptable:
      unless the caller pops past it, which is past 24; V27-5); tiling
      cells nested more than 4 deep (`too_complex`); and a Type 3 font
      without `/Resources` whose glyph procedures name any resource (a `/`
-     anywhere in them) and that is found with two sets of resources, a
-     cell's merged set counting as its own (V27-2): pdf.js builds such a
+     anywhere in them) and that is found with two sets of resources in
+     the execution graph (a page's, a form's, a soft mask group's, a
+     glyph's, or a cell's merged set; V27-2, V28-1): pdf.js builds such a
      font's glyph lists once per document with the resources of whichever
      page loads it first, and a viewer loads pages in the order a reader
      shows them, so no probe order checks every list a viewer could
@@ -2791,31 +2821,40 @@ What changes, and why it is acceptable:
      document). Such a file goes to the rewrite (and is refused there) as
      `too_complex`. Real pages measured 2 to 520 KB; the dense 30-page
      file counts 839,000 operators. Emptied shading data leaves pdf.js
-     nothing to parse at `sh`. A tiling cell is charged inside the charge
-     of each stream whose content may select it (`scn` or `SCN` anywhere
-     in it), with its resources merged as pdf.js merges them, so a form's
-     draws multiply its cells as pdf.js builds them once per operator
-     list (V27-3); a cell selected inside its own build is skipped, as
-     pdf.js skips it. Our walk of pdf.js's lists is capped at 3 million
-     operators besides.
+     nothing to parse at `sh`. The charge is taken over the execution
+     graph: each node once per run, each `Do` or `gs` as the costliest
+     form or soft mask group in reach times the operators counted, each
+     tiling cell inside the charge of each stream whose content may
+     select it (`scn` or `SCN` anywhere in it), so a form's draws
+     multiply its cells and a group's (V27-3, V28-2), and each glyph
+     procedure once at its costliest context. Runs (the product of the
+     multiplicities) are capped at 60,000 a page and 300,000 in all,
+     nesting at 64 streams and 4 cells on any path, and a cycle is
+     refused, except a stream naming itself, which pdf.js does not run
+     inside itself (a circular reference). Our walk of pdf.js's lists is
+     capped at 3 million operators besides.
    - **Accepted residual risk.** The probe is pdf.js reading a copy of
-     the caller's content, not the signer's file. What stays unsimulated
-     is pdf.js behaviour that depends on context the probe does not
-     carry: the bytes of data streams (fonts, images, functions, colour
-     profiles, CMaps), the colour spaces the skeleton drops, the order in
-     which a viewer loads pages, and state pdf.js caches per document
-     keyed by object. Six rounds of verification each found one more
-     such dependency (colour-space-selected patterns, glyph lists built
-     with the first page's resources, cached pattern lists). The rules
-     above close those by refusing the constructs (unselected cells are
-     built anyway, context-bound glyphs and deep nests are refused) rather
-     than by simulating pdf.js more closely, and the cases left are those
-     where a data stream's bytes or another per-document cache would
-     change which operators pdf.js emits for content it has already
-     read. We know of none in 6.5.438; one found later is a correctness
-     risk (a stamp pdf.js does not draw goes to `requires_action` at
-     intake), not a disclosure. A pdf.js upgrade must rerun the
-     verify-25 to verify-27 probes.
+     the caller's content, not the signer's file. Every rule takes its
+     inputs from one traversal, the execution graph, which covers the
+     places pdf.js 6.5.438 runs content in a page's graphics state stack:
+     page content, forms, soft mask groups, tiling pattern cells and
+     Type 3 glyph procedures, with the resources each runs with. V28-1
+     was a traversal that missed one of those places, not a cache or a
+     data stream; a pdf.js upgrade must check that list against the new
+     evaluator (a new operator that runs a stream, or a new way to name
+     resources) and rerun the verify-25 to verify-28 probes. Beyond the
+     list, what stays unsimulated is pdf.js behaviour that depends on
+     context the probe does not carry: the bytes of data streams (fonts,
+     images, functions, colour profiles, CMaps), the colour spaces the
+     skeleton drops, and the order in which a viewer loads pages. The
+     rules close those by refusing the constructs (unselected cells are
+     built anyway, context-bound glyphs and deep nests are refused)
+     rather than by simulating pdf.js more closely. What is left is a
+     data stream's bytes or a per-document cache changing which
+     operators pdf.js emits for content it has already read; we know of
+     none in 6.5.438. One found later is a correctness risk (a stamp
+     pdf.js does not draw goes to `requires_action` at intake), not a
+     disclosure.
    A pushed state too many costs only a `q`/`Q` pair; one too few would
    misplace the stamp in pdf.js, a correctness risk (a misplaced QR goes
    to `requires_action` at intake), not a disclosure.
@@ -3175,6 +3214,19 @@ selects every tiling cell on a page of its own, context-bound Type 3
 fonts and cells nested past 4 are refused on both paths, cells are
 charged per selecting stream and each operator list is walked once.
 Real-shaped files: 13 of 15 stay incremental, as before.
+
+**Verify-28 fixes (2026-12-16).** Verification 28 failed the branch on
+three majors (V28-1: a Type 3 font loaded in a soft mask group escaped
+the context rule; V28-2: soft mask groups rebuilt per `gs` went
+uncharged, a 1 KB upload past 128 MB; V28-3: the analysis copy copied a
+shared resource map once per resources dict, 198 KB out of heap) and
+three minors (V28-4: every cell use on one probe page; V28-5: the cell
+search's paths unpinned; V28-6: the residual risk statement); the fixes
+are in `verify-28.md`, "Response". The analysis copy copies each map
+once (a separate commit, since main's rewrite has the same path). The
+charge, the cell search, the context rule and the cell pages now read
+one execution graph (Security analysis, item 4). Real-shaped files: 13
+of 15 stay incremental; the dense 30-page files survey in 3.2 s.
 
 ## Token actuals
 
