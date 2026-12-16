@@ -803,7 +803,7 @@
       "Metadata": {
         "type": "object",
         "additionalProperties": {},
-        "description": "Any JSON object up to 4 KB serialized, 5 levels deep and 50 keys. No personal data. Top-level string values can be filtered on."
+        "description": "Any JSON object up to 4 KB serialized, 5 levels deep and 50 keys. No personal data. On signature requests, top-level string values can be filtered on."
       },
       "SignatureRequestMetadataUpdate": {
         "type": "object",
@@ -840,6 +840,9 @@
           },
           "price": {
             "$ref": "#/components/schemas/Price"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
           }
         },
         "required": [
@@ -848,7 +851,8 @@
           "livemode",
           "created",
           "page_count",
-          "price"
+          "price",
+          "metadata"
         ]
       },
       "QuoteCreate": {
@@ -1220,6 +1224,9 @@
           },
           "deleted": {
             "type": "boolean"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
           }
         },
         "required": [
@@ -1230,7 +1237,8 @@
           "purpose",
           "size",
           "page_count",
-          "deleted"
+          "deleted",
+          "metadata"
         ]
       },
       "FileCreate": {
@@ -1247,6 +1255,9 @@
               "document"
             ],
             "default": "document"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
           }
         }
       },
@@ -1290,6 +1301,9 @@
               "null"
             ],
             "description": "The signing secret, only in the create response."
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
           }
         },
         "required": [
@@ -1300,7 +1314,8 @@
           "url",
           "enabled_events",
           "payload_style",
-          "secret"
+          "secret",
+          "metadata"
         ]
       },
       "WebhookEndpointCreate": {
@@ -1315,6 +1330,7 @@
             "items": {
               "type": "string",
               "enum": [
+                "*",
                 "signature_request.created",
                 "signature_request.updated",
                 "signature_request.requires_action",
@@ -1326,8 +1342,15 @@
                 "account.suspended"
               ]
             },
+            "minItems": 1,
             "maxItems": 9,
-            "default": []
+            "default": [
+              "*"
+            ],
+            "description": "[\"*\"] for every event type, or a non-empty list of event types. An empty list is refused.",
+            "example": [
+              "*"
+            ]
           },
           "payload_style": {
             "type": "string",
@@ -1336,6 +1359,9 @@
               "doorbell"
             ],
             "default": "rich"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
           }
         },
         "required": [
@@ -1354,6 +1380,7 @@
             "items": {
               "type": "string",
               "enum": [
+                "*",
                 "signature_request.created",
                 "signature_request.updated",
                 "signature_request.requires_action",
@@ -1365,13 +1392,28 @@
                 "account.suspended"
               ]
             },
-            "maxItems": 9
+            "minItems": 1,
+            "maxItems": 9,
+            "description": "[\"*\"] for every event type, or a non-empty list of event types. An empty list is refused.",
+            "example": [
+              "*"
+            ]
           },
           "payload_style": {
             "type": "string",
             "enum": [
               "rich",
               "doorbell"
+            ]
+          },
+          "metadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Metadata"
+              },
+              {
+                "description": "Merged into the stored metadata: each key given replaces its value, and a key set to null is removed."
+              }
             ]
           }
         }

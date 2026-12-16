@@ -21,6 +21,9 @@ const REFUSED_ORIGINS = [
   ['credentials', 'https://user@a.caller-fixture.net'],
   ['a query', 'https://a.caller-fixture.net?x=1'],
   ['plain http off localhost', 'http://a.caller-fixture.net'],
+  ['a port above 65535', 'https://a.caller-fixture.net:65536'],
+  ['port 0', 'https://a.caller-fixture.net:0'],
+  ['a port with a leading zero', 'https://a.caller-fixture.net:0443'],
 ] as const;
 
 const REFUSED_CONTACTS = ['javascript:alert(1)', 'data:text/html,<b>hi</b>', 'http://help.caller-fixture.net', 'mailto:a b@caller-fixture.net', 'https://help.caller-fixture.net/"onload'];
@@ -47,6 +50,13 @@ describe('embed origins', () => {
   it('stores a valid https origin, and at most 10 per mode', async () => {
     const account = await seedAccount(startScenario(app, 103));
     expect(parseEmbedOrigin('HTTPS://App.Caller-Fixture.net:8443', 'live')).toBe('https://app.caller-fixture.net:8443');
+    expect(parseEmbedOrigin('https://app.caller-fixture.net:65535', 'live')).toBe('https://app.caller-fixture.net:65535');
+    // A default port is dropped, as the browser drops it from the origin a
+    // postMessage carries; the table refuses the unnormalized form.
+    expect(parseEmbedOrigin('https://app.caller-fixture.net:443', 'live')).toBe('https://app.caller-fixture.net');
+    expect(parseEmbedOrigin('http://localhost:80', 'test')).toBe('http://localhost');
+    expect((await addOrigin(account.accountID, 'test', 'https://app.caller-fixture.net:443')).code).toBe('ERR_SETTING_INVALID');
+    expect((await addOrigin(account.accountID, 'test', 'http://localhost:80')).code).toBe('ERR_SETTING_INVALID');
     for (let index = 0; index < 10; index += 1) {
       const outcome = await app.callAs({ role: 'pfp_admin_dev_login', commit: true, text: 'select admin_add_embed_origin($1, $2, $3)', params: [account.accountID, 'test', `https://app${String(index)}.caller-fixture.net`] });
       expect(outcome.code).toBeNull();

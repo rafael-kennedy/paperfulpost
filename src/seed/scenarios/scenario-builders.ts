@@ -72,7 +72,7 @@ export async function seedWebhookEndpoint(
   const endpointID = generateTypedID(context.rng, 'we');
   const issued = await context.deps.vault.issueWebhookSecret({ accountID: account.accountID, mode: account.mode, subjectID: endpointID });
   const row = generateWebhookEndpoint({
-    ...account, id: endpointID, secretWrapped: issued.secretWrapped, secretKeyVersion: issued.keyVersion, enabledEvents: [], createdAt: context.now, updatedAt: context.now,
+    ...account, id: endpointID, secretWrapped: issued.secretWrapped, secretKeyVersion: issued.keyVersion, enabledEvents: ['*'], createdAt: context.now, updatedAt: context.now,
   }, context.rng);
   await insertGeneratedRow(context.sql, webhookEndpointsTable, row);
   return { endpointID, secret: issued.secret };

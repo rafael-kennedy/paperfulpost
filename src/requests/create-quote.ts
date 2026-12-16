@@ -42,5 +42,6 @@ export async function createQuote(c: APIContext, body: { readonly input: QuoteIn
     created: toISO(c.var.deps.clock.now()),
     page_count: priced.pageCount,
     price: toPriceObject(priceRequest(priced.priceList, { pageCount: priced.pageCount, branding: body.input.branding })),
+    metadata: body.input.metadata ?? {},
   };
 }

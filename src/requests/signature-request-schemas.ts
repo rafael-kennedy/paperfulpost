@@ -3,7 +3,7 @@
 // the runtime validation and the emitted spec.
 import { z } from '@hono/zod-openapi';
 import { BRANDING_STYLES, DELIVERY_METHODS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
-import { prefixedIDSchema } from '@/server/api-schemas';
+import { metadataSchema, prefixedIDSchema } from '@/server/api-schemas';
 
 // Multipart sends every value as a string, so these accept "true", "false"
 // and numeric strings beside the JSON types.
@@ -14,25 +14,6 @@ function integerParam(min: number, max: number) {
 function numberParam(min: number, max: number) {
   return z.union([z.number(), z.string().regex(/^-?\d+(\.\d+)?$/u).transform(Number)]).pipe(z.number().min(min).max(max));
 }
-
-// metadata (Rafael, 2026-12-16): any JSON object, at most 4 KB serialized
-// and 5 levels deep. Plan 0002 adds Stripe's caps of 50 keys of up to 40
-// characters, which also bound the index HMACs one call computes.
-export const METADATA_MAX_BYTES = 4096;
-const METADATA_MAX_DEPTH = 5;
-const METADATA_MAX_KEYS = 50;
-
-function measureDepth(value: unknown): number {
-  if (Array.isArray(value)) return 1 + Math.max(0, ...value.map(measureDepth));
-  if (typeof value === 'object' && value !== null) return 1 + Math.max(0, ...Object.values(value).map(measureDepth));
-  return 0;
-}
-
-export const metadataSchema = z.record(z.string().min(1).max(40), z.unknown()).superRefine((value, context) => {
-  if (Object.keys(value).length > METADATA_MAX_KEYS) context.addIssue({ code: 'custom', message: 'too many keys' });
-  if (new TextEncoder().encode(JSON.stringify(value)).length > METADATA_MAX_BYTES) context.addIssue({ code: 'custom', message: 'over 4 KB' });
-  if (measureDepth(value) > METADATA_MAX_DEPTH) context.addIssue({ code: 'custom', message: 'over 5 levels' });
-}).openapi('Metadata', { description: 'Any JSON object up to 4 KB serialized, 5 levels deep and 50 keys. No personal data. Top-level string values can be filtered on.' });
 
 // US only in v1 (plan 0006). postal_code "00000" is the test address that
 // USPS cannot deliver to.
@@ -169,6 +150,8 @@ export const quoteSchema = z.object({
   created: z.string(),
   page_count: z.number().int(),
   price: priceSchema,
+  // Echoed from the body: a quote stores nothing (V3-6).
+  metadata: metadataSchema,
 }).openapi('Quote');
 
 export const listRequestsQuerySchema = z.object({

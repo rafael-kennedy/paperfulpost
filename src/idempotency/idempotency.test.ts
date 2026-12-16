@@ -55,4 +55,32 @@ describe('Idempotency-Key', () => {
     expect(b.body['id']).not.toBe(a.body['id']);
     expect(b.body['signer_url']).toMatch(/^https:\/\//u);
   });
+
+  it('replays a signer_link rotation without its links, and rotates only once', async () => {
+    const { form, first } = await arrange();
+    const created = await first.post('/v1/signature_requests', { form: form('Test Signer') });
+    const path = `/v1/signature_requests/${String(created.body['id'])}/signer_link`;
+    const rotated = await first.post(path, { idempotencyKey: 'rotate-1' });
+    expect(rotated.status).toBe(200);
+    expect(rotated.body['signer_url']).toMatch(/^https:\/\//u);
+    const tokens = await app.sql('select signer_token_hmac, pdf_token_hmac from requests');
+    const replay = await first.post(path, { idempotencyKey: 'rotate-1' });
+    expect([replay.status, replay.headers.get('idempotent-replayed')]).toEqual([200, 'true']);
+    expect(replay.body).toEqual({ ...rotated.body, signer_url: null, pdf_url: null });
+    expect(await app.sql('select signer_token_hmac, pdf_token_hmac from requests')).toEqual(tokens);
+  });
+
+  it('lets a retry take over a claim left without a response once its 60 second lease ends', async () => {
+    const { form, first } = await arrange();
+    await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'crashed' });
+    // As if the isolate died after the claim and before the response was saved.
+    await app.sql('update idempotency_keys set response_status = null, response_sealed = null, request_id = null');
+    const early = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'crashed' });
+    expect([early.status, errorCode(early)]).toEqual([409, 'idempotency_key_in_use']);
+    app.clock.advance(61_000);
+    const retried = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'crashed' });
+    expect([retried.status, retried.headers.get('idempotent-replayed')]).toEqual([201, null]);
+    const replay = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'crashed' });
+    expect([replay.status, replay.body['id']]).toEqual([201, retried.body['id']]);
+  });
 });

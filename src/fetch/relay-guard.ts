@@ -29,10 +29,18 @@ const BLOCKED_V4: readonly CIDR[] = [
   [[198, 18, 0, 0], 15], [[198, 51, 100, 0], 24], [[203, 0, 113, 0], 24], [[224, 0, 0, 0], 4], [[240, 0, 0, 0], 4],
 ];
 
-// IPv6 ranges refused outright. IPv4-mapped, IPv4-compatible, NAT64 and
-// 6to4 addresses are checked by the IPv4 address they carry.
+// IPv6 ranges refused outright (IANA IPv6 special-purpose registry, the
+// ones not globally reachable, checked 2026-12): discard-only and dummy
+// prefixes, the IETF protocol block 2001::/23 (Teredo, benchmarking,
+// ORCHID; the few anycast services in it never host a caller's endpoint),
+// documentation, local-use NAT64 64:ff9b:1::/48 (its IPv4 sits at a
+// different offset and is local by definition), SRv6 SIDs, unique local,
+// link-local, site-local and multicast. IPv4-mapped, IPv4-translated,
+// IPv4-compatible, well-known NAT64 and 6to4 addresses are checked by the
+// IPv4 address they carry.
 const BLOCKED_V6: readonly CIDR[] = [
-  [[0x01, 0x00, 0, 0, 0, 0, 0, 0], 64], [[0x20, 0x01, 0x0d, 0xb8], 32], [[0x20, 0x01, 0, 0], 32],
+  [[0x01, 0x00, 0, 0, 0, 0, 0, 0], 64], [[0x01, 0x00, 0, 0, 0, 0, 0, 0x01], 64], [[0x20, 0x01, 0x00, 0x00], 23],
+  [[0x20, 0x01, 0x0d, 0xb8], 32], [[0x3f, 0xff], 20], [[0x00, 0x64, 0xff, 0x9b, 0x00, 0x01], 48], [[0x5f, 0x00], 16],
   [[0xfc], 7], [[0xfe, 0x80], 10], [[0xfe, 0xc0], 10], [[0xff], 8],
 ];
 
@@ -98,12 +106,17 @@ function isPublicIPv4(bytes: readonly number[]): boolean {
 }
 
 // The IPv4 address an IPv6 address stands for, if any.
+// Prefixes whose last 32 bits are an IPv4 address: IPv4-mapped
+// ::ffff:0:0/96, IPv4-translated ::ffff:0:0:0/96, IPv4-compatible ::/96
+// and well-known NAT64 64:ff9b::/96.
+const IPV4_TAIL_PREFIXES: readonly CIDR[] = [
+  [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff], 96], [[0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0], 96],
+  [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 96], [[0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0], 96],
+];
+
 function readEmbeddedIPv4(bytes: readonly number[]): number[] | null {
-  const zeros = (from: number, to: number) => bytes.slice(from, to).every((byte) => byte === 0);
-  if (zeros(0, 10) && bytes[10] === 0xff && bytes[11] === 0xff) return bytes.slice(12, 16);
-  if (zeros(0, 12)) return bytes.slice(12, 16);
-  if (matchesCIDR(bytes, [[0x00, 0x64, 0xff, 0x9b], 32])) return bytes.slice(12, 16);
-  if (bytes[0] === 0x20 && bytes[1] === 0x02) return bytes.slice(2, 6);
+  if (IPV4_TAIL_PREFIXES.some((range) => matchesCIDR(bytes, range))) return bytes.slice(12, 16);
+  if (matchesCIDR(bytes, [[0x20, 0x02], 16])) return bytes.slice(2, 6);
   return null;
 }
 
@@ -112,9 +125,9 @@ export function isPublicAddress(address: string): boolean {
   if (v4 !== null) return isPublicIPv4(v4);
   const v6 = parseIPv6(address.replace(/^\[|\]$/gu, ''));
   if (v6 === null) return false;
+  if (BLOCKED_V6.some((range) => matchesCIDR(v6, range))) return false;
   const embedded = readEmbeddedIPv4(v6);
-  if (embedded !== null) return isPublicIPv4(embedded);
-  return !BLOCKED_V6.some((range) => matchesCIDR(v6, range));
+  return embedded === null || isPublicIPv4(embedded);
 }
 
 // Resolves once and checks every answer; returns the first, which is the

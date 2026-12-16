@@ -11,35 +11,46 @@ import type { APIContext } from '@/server/api-context';
 // The upload cap plus room for the other fields.
 const MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 
-type Nested = { [key: string]: Nested | string };
+// The field tree is built from Maps, so no field name can reach
+// Object.prototype while it is built (V3-1).
+type FieldNode = string | FieldTree;
+type FieldTree = Map<string, FieldNode>;
+
+// Names that reach Object.prototype or a constructor through a plain
+// object. Refused outright, never skipped, so a caller learns at once.
+const FORBIDDEN_SEGMENTS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
 function splitBracketPath(name: string): string[] | null {
   const match = /^([A-Za-z0-9_]+)((?:\[[A-Za-z0-9_]*\])*)$/u.exec(name);
   if (match === null) return null;
   const rest = [...(match[2] ?? '').matchAll(/\[([A-Za-z0-9_]*)\]/gu)].map((part) => part[1] ?? '');
-  return [match[1] ?? '', ...rest];
+  const path = [match[1] ?? '', ...rest];
+  return path.some((segment) => FORBIDDEN_SEGMENTS.has(segment)) ? null : path;
 }
 
-function setPath(target: Nested, path: readonly string[], value: string): void {
+function setPath(target: FieldTree, path: readonly string[], value: string): void {
   let node = target;
   for (const [index, key] of path.entries()) {
     if (index === path.length - 1) {
-      node[key] = value;
+      node.set(key, value);
       return;
     }
-    const child = node[key];
+    const child = node.get(key) ?? new Map<string, FieldNode>();
     if (typeof child === 'string') throw createParamError('ERR_INVALID_REQUEST', path.slice(0, index + 1).join('.'));
-    node = child ?? (node[key] = {});
+    node.set(key, child);
+    node = child;
   }
 }
 
-// Objects keyed 0, 1, 2 ... become arrays, as signature_fields[0][page].
-function toPlain(node: Nested | string): unknown {
+// Maps keyed 0, 1, 2 ... become arrays, as signature_fields[0][page]. The
+// plain objects are built by Object.fromEntries, which defines own
+// properties and never invokes the __proto__ setter.
+function toPlain(node: FieldNode): unknown {
   if (typeof node === 'string') return node;
-  const keys = Object.keys(node);
-  const plain = Object.fromEntries(keys.map((key) => [key, toPlain(node[key] ?? '')]));
-  if (keys.length > 0 && keys.every((key, position) => key === String(position))) return keys.map((key) => plain[key]);
-  return plain;
+  const keys = [...node.keys()];
+  const values = [...node.values()].map(toPlain);
+  if (keys.length > 0 && keys.every((key, position) => key === String(position))) return values;
+  return Object.fromEntries(keys.map((key, position) => [key, values[position]]));
 }
 
 export type UploadBody<T> = { readonly input: T; readonly upload: Uint8Array | null };
@@ -71,8 +82,8 @@ async function readMultipartForm(c: APIContext, maxUploadBytes: number): Promise
 
 // Bracketed field names become nested objects; the one blob allowed is
 // the PDF, named file.
-async function collectFields(form: FormData, maxUploadBytes: number): Promise<{ fields: Nested; upload: Uint8Array | null }> {
-  const fields: Nested = {};
+async function collectFields(form: FormData, maxUploadBytes: number): Promise<{ fields: FieldTree; upload: Uint8Array | null }> {
+  const fields: FieldTree = new Map();
   let upload: Uint8Array | null = null;
   for (const [name, value] of form.entries()) {
     if (typeof value !== 'string') {

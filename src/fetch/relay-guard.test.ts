@@ -33,10 +33,20 @@ describe('relay guard', () => {
   it.each([
     ['10.0.0.1'], ['::ffff:10.0.0.1'], ['169.254.169.254'], ['127.0.0.1'], ['100.64.0.1'], ['::1'], ['fd00::1'], ['fe80::1'],
     ['64:ff9b::a00:1'], ['2002:a00:1::'], ['0.0.0.0'], ['224.0.0.1'],
+    // V3-9: IPv4-translated, local-use NAT64 and the other IANA special-purpose IPv6 ranges.
+    ['::ffff:0:10.0.0.1'], ['::ffff:0:a00:1'], ['64:ff9b:1::a00:1'], ['64:ff9b:1:ffff::808:808'], ['2001:2::1'], ['2001:20::1'],
+    ['100::1'], ['100:0:0:1::1'], ['3fff::1'], ['5f00::1'], ['fec0::1'], ['::'],
   ])('refuses a host resolving to %s', async (address) => {
     const { targets, connect } = recordingConnector();
     const code = await codeOf(relayFetch(URL_A, post, { ownHosts: [], resolve: async () => [address], connect }));
     expect([code, targets]).toEqual(['ERR_URL_REFUSED', []]);
+  });
+
+  // The positive control: public answers, also when carried in a v6 form.
+  it.each([[PUBLIC], ['2606:4700::1111'], ['::ffff:93.184.216.34'], ['64:ff9b::5db8:d822']])('connects to a host resolving to %s', async (address) => {
+    const { targets, connect } = recordingConnector();
+    const response = await relayFetch(URL_A, post, { ownHosts: [], resolve: async () => [address], connect });
+    expect([response.status, targets.map((target) => target.address)]).toEqual([200, [address]]);
   });
 
   it('refuses a host when any one of its answers is private', async () => {

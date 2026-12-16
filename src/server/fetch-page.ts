@@ -1,17 +1,22 @@
 // Cursor pagination over (created_at, id) (api.md, Pagination): limit,
 // starting_after or ending_before, and has_more. A cursor is an object ID
 // the same key can see; anything else is parameter_invalid.
+//
+// The cursor row's position is read inside the query, never through a JS
+// Date: Postgres keeps microseconds and a Date keeps milliseconds, so a
+// round trip would repeat the cursor row or skip its neighbours (V3-3).
 import { asc, desc, sql, type SQL } from 'drizzle-orm';
-import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import type { AnyPgColumn, AnyPgTable } from 'drizzle-orm/pg-core';
 import { createParamError } from '@/errors/app-error';
 
 export type PageQuery = { readonly limit: number; readonly starting_after?: string | undefined; readonly ending_before?: string | undefined };
-export type Cursor = { readonly createdAt: Date; readonly id: string };
+export type Cursor = { readonly id: string };
 
 export type PageSource<Row> = {
   // The list's natural direction: newest first for most lists, oldest
   // first for the event log, which polling reads forward (api.md, Webhooks).
   readonly direction: 'asc' | 'desc';
+  readonly table: AnyPgTable;
   readonly columns: { readonly createdAt: AnyPgColumn; readonly id: AnyPgColumn };
   readonly findCursor: (id: string) => Promise<Cursor | null>;
   readonly select: (cursorCondition: SQL | undefined, orderBy: SQL[], limit: number) => Promise<Row[]>;
@@ -22,9 +27,10 @@ async function readCursorCondition<Row>(source: PageSource<Row>, cursorID: strin
   const cursor = await source.findCursor(cursorID);
   if (cursor === null) throw createParamError('ERR_INVALID_REQUEST', scan.param);
   const { createdAt, id } = source.columns;
-  return scan.direction === 'desc'
-    ? sql`(${createdAt}, ${id}) < (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id})`
-    : sql`(${createdAt}, ${id}) > (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id})`;
+  // Same table name inside and out: the inner qualified names bind to the
+  // subquery's own FROM, and row level security applies to it as well.
+  const position = sql`(select ${createdAt}, ${id} from ${source.table} where ${id} = ${cursor.id})`;
+  return scan.direction === 'desc' ? sql`(${createdAt}, ${id}) < ${position}` : sql`(${createdAt}, ${id}) > ${position}`;
 }
 
 export async function fetchPage<Row>(page: PageQuery, source: PageSource<Row>): Promise<{ rows: Row[]; hasMore: boolean }> {

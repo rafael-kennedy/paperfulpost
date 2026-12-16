@@ -1057,11 +1057,13 @@ _None yet._
   an error status rather than a stream that fails after a 200.
 - Webhook routing (corrected after verify-02, V2-1). `outbox_targets`
   returns every non-deleted endpoint of the event's account and mode whose
-  `enabled_events` includes the event type (empty means all), narrowed to
+  `enabled_events` holds `*` or includes the event type, narrowed to
   the request's `webhook_endpoint_id` when one is set. This matches api.md
   and plan 0006's per-request `webhook_endpoint`, so it is not a deviation
   in substance; it is kept here because the earlier text misdescribed it.
   The delivery test covers fan-out to two endpoints and the narrowing.
+  After verify-03 (V3-5), "every type" is stored as `{*}` rather than an
+  empty list; see the unit 2 `enabled_events` entry.
 - Page code HMACs in the seed use the signer link pepper; unit 5p picks
   its own key for page codes and may change this.
 - Unit 0's knip temporary ignores are gone. Copied files with no caller
@@ -1107,20 +1109,34 @@ _None yet._
   - `delete_data` is the security definer function `request_delete_data`
     (granted to `pfp_app`), so the request row, files, metadata index,
     event snapshots, webhook payloads, saved idempotent responses and the
-    custody entry change in one transaction. It returns the object keys;
-    the route deletes them after the commit and before answering. If an
-    object delete fails, the call fails and the files rows already say
-    deleted. Plan B's retention purge (`pfp_purge`) must sweep objects
-    whose files row is deleted (the key is derived from the file ID);
-    until then such an object stays sealed in R2. After deletion the
-    request reads `data_deleted: true` and `metadata: {}`.
+    custody entry change in one transaction. After verify-03 (V3-4) the
+    same transaction also drops each file's wrapped data key and sealed
+    metadata (`files.data_key_wrapped` is nullable, migration
+    `0002_api_fixes`), so a stored document can no longer be opened from
+    the commit on (crypto-shredding). `files.object_key` and
+    `requests.stamped_object_key` stay set until the object is removed:
+    the function returns every key still stored, also on a repeat call,
+    and the route removes each and then calls `request_object_removed`
+    (granted to `pfp_app`) to forget it. If a remove fails the call fails,
+    and a retry removes what is left before it answers 200. The stamped
+    document (unit 3) is sealed under the request key, which delete_data
+    keeps, so it relies on that retry; `requests_deleted_data` no longer
+    requires `stamped_object_key` to be null. After deletion the request
+    reads `data_deleted: true` and `metadata: {}`.
   - Idempotency. Saved responses for requests are sealed under the
-    request key with the field `idempotency_response:<row ID>`; other
-    responses (files, endpoints with the secret removed, quotes, deleted
-    requests) are stored plain with a `json.` prefix, because they hold
-    no personal data. A replay of a request whose data was deleted
-    renders the current object. Keys are claimed with an insert, so a
-    concurrent duplicate gets `idempotency_key_in_use`.
+    request key with the field `idempotency_response:<row ID>`. After
+    verify-03 (V3-6) a file or endpoint response that holds metadata is
+    sealed the same way under that object's key (`request_id` then names
+    the file or endpoint); other responses (endpoints with the secret
+    removed and no metadata, files without metadata, deleted requests)
+    are stored plain with a `json.` prefix. A replay of a request whose
+    data was deleted, or of a file whose key delete_data dropped, renders
+    the current object. Keys are claimed with an insert, so a concurrent
+    duplicate gets `idempotency_key_in_use`. A claim with no saved
+    response is a 60 second lease (V3-10): if the isolate dies between
+    claim and save, a retry after the lease takes the key over and runs
+    the work again, as a call without a key would, instead of getting
+    `idempotency_key_in_use` for 24 hours.
   - Pagination order. Requests, endpoints and request logs list newest
     first; events list oldest first, so polling with `starting_after`
     reads forward (api.md, Webhooks). Events list the last 30 days and
@@ -1142,14 +1158,36 @@ _None yet._
     test mode; `refundable` and `settled` come from the charge lines.
   - Metadata. Plan 0006 caps metadata at 4 KB and 5 levels; plan A adds
     Stripe's 50 keys of up to 40 characters, which also bound the index
-    HMACs per call. Only top-level string values are filterable. A
+    HMACs per call. **These two caps narrow the contract Rafael approved
+    ("any JSON object up to 4 KB") and need his acknowledgement
+    (verify-03, V3-7); they stay until he decides.** The keys
+    `__proto__`, `constructor` and `prototype` are refused (V3-1); a
+    `__proto__` key in a JSON body is dropped by the schema library
+    before it is seen. Only top-level string values are filterable. A
     metadata update merges, and a key set to null is removed.
+  - Metadata on every object (verify-03, V3-6). `file` and
+    `webhook_endpoint` take `metadata` at create (and an endpoint at
+    update, merged as for requests), sealed under the object's own data
+    key: a file has one already; an endpoint gets one (new nullable
+    columns `data_key_wrapped`, `key_version`, `metadata_sealed`) the
+    first time it has metadata. `quote` echoes the body's metadata, since
+    a quote stores nothing. Metadata is not filterable on these objects.
+  - `enabled_events` (verify-03, V3-5). `["*"]` subscribes to every event
+    type, as in Stripe, and is the default when the field is omitted; it
+    is stored as `{*}`. An empty list, or `*` mixed with types, is
+    refused with `parameter_invalid`, so an empty list can never read as
+    "all". api.md only says "`enabled_events` filter", so this follows
+    the Stripe convention it copies. Migration `0002_api_fixes` turns
+    stored empty lists into `{*}` and adds a table check.
   - Cancel is allowed from `awaiting_signer` and `requires_action` only;
     it revokes the links and refunds the refundable charges.
   - Embed origins are parsed with a strict pattern (scheme, lowercase
     host, optional port) rather than `new URL()`, because `new URL()`
     accepts and rewrites inputs such as a trailing slash, which the
-    plan forbids. The admin functions `admin_add_embed_origin`,
+    plan forbids. After verify-03 (V3-11) a default port (`:443`, `:80`)
+    is dropped so the stored origin equals the browser's serialized
+    origin, and a port must be 1 to 65535 with no leading zero; the
+    table refuses the unnormalized forms. The admin functions `admin_add_embed_origin`,
     `admin_remove_embed_origin` and `admin_set_support_contact`
     (`pfp_admin_dev`) refuse the same values again, as do the table
     checks. Endpoints have no admin function, since the API creates
@@ -1173,7 +1211,17 @@ _None yet._
     `RATE_LIMIT_RULES`.
   - Multipart bodies without a Content-Length are read whole by
     `formData()` before the per-file cap applies; the Workers request
-    body limit bounds them.
+    body limit bounds them. Field names are built into a tree of Maps,
+    and a path segment `__proto__`, `constructor` or `prototype` is
+    refused with `parameter_invalid` (verify-03, V3-1).
+  - Cursor pagination compares against the cursor row's
+    `(created_at, id)` inside SQL, because a JS `Date` drops the
+    microseconds Postgres keeps (verify-03, V3-3).
+  - The relay guard refuses every IANA special-purpose IPv6 range that is
+    not globally reachable (2001::/23 as a whole, 3fff::/20, 5f00::/16,
+    100:0:0:1::/64 and local-use NAT64 64:ff9b:1::/48 added) and checks
+    IPv4-translated `::ffff:0:0:0/96` by its IPv4 address (verify-03,
+    V3-9).
 - From plan 0006: test-mode document access (A4); webhook retries 3 days
   (api.md) instead of the parent's 24 hours; two routes added to api.md
   (`POST /v1/events/{id}/resend`, `GET /v1/request_logs`);

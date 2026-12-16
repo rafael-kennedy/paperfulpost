@@ -119,3 +119,26 @@ export function createVaultClient(fetcher: (request: Request) => Promise<Respons
       postJSON('/webhook-secrets', endpoint, z.object({ secret: z.string(), secretWrapped: z.string(), keyVersion: z.number() })),
   };
 }
+
+const metadataObjectSchema = z.record(z.string(), z.unknown());
+
+// An object's metadata as one sealed field named metadata, under the
+// object's own key (R1-9; V3-6 for files and endpoints). Empty metadata is
+// stored as none.
+export async function sealMetadataField(vault: VaultClient, sealing: SealingContext, metadata: Readonly<Record<string, unknown>>): Promise<string | null> {
+  if (Object.keys(metadata).length === 0) return null;
+  return (await vault.sealFields(sealing, { metadata: JSON.stringify(metadata) }))['metadata'] ?? null;
+}
+
+// {} when there is none, or its data was deleted.
+export async function openMetadataField(vault: VaultClient, sealing: SealingContext, sealed: string | null): Promise<Record<string, unknown>> {
+  if (sealed === null) return {};
+  const opened = (await vault.openFields(sealing, { metadata: sealed }))['metadata'] ?? '{}';
+  let raw: unknown;
+  try {
+    raw = JSON.parse(opened);
+  } catch (error) {
+    throw createAppError('ERR_VAULT_OPEN_FAILED', error);
+  }
+  return metadataObjectSchema.parse(raw);
+}

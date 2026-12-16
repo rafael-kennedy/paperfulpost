@@ -20,7 +20,7 @@ import { generateRequestCharge } from '@/billing/generate-request-charge';
 import { eventOutboxTable, eventsTable } from '@/events/events-schema';
 import { generateEvent, generateEventWithDeletedSnapshot, generateOutboxRow } from '@/events/generate-event';
 import { filesTable } from '@/files/files-schema';
-import { generateFile } from '@/files/generate-file';
+import { generateFile, generateFileWithDeletedData } from '@/files/generate-file';
 import { idempotencyKeysTable } from '@/idempotency/idempotency-schema';
 import { generateIdempotencyKey } from '@/idempotency/generate-idempotency-key';
 import { requestLogsTable } from '@/request-logs/request-logs-schema';
@@ -63,6 +63,7 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generatePageCode', table: pageCodesTable, build: (p, rng) => generatePageCode({ accountID: p.accountID, requestID: p.requestID, page: 9 }, rng) },
   { name: 'generateMetadataIndexEntry', table: metadataIndexTable, build: (p, rng) => generateMetadataIndexEntry({ accountID: p.accountID, requestID: p.requestID }, rng) },
   { name: 'generateFile', table: filesTable, build: (p, rng) => generateFile({ accountID: p.accountID }, rng) },
+  { name: 'generateFileWithDeletedData', table: filesTable, build: (p, rng) => generateFileWithDeletedData({ accountID: p.accountID }, rng) },
   { name: 'generateEvent', table: eventsTable, build: (p, rng) => generateEvent({ accountID: p.accountID, requestID: p.requestID }, rng) },
   { name: 'generateEventWithDeletedSnapshot', table: eventsTable, build: (p, rng) => generateEventWithDeletedSnapshot({ accountID: p.accountID, requestID: p.requestID }, rng) },
   { name: 'generateOutboxRow', table: eventOutboxTable, build: (p, rng) => generateOutboxRow({ accountID: p.accountID, eventID: p.spareEventID }, rng) },

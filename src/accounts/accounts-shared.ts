@@ -8,17 +8,35 @@ export const API_KEY_PREFIXES = { test: 'pfp_test_', live: 'pfp_live_' } as cons
 
 // Embedding origins (R1-8): an origin goes into a frame-ancestors header,
 // so anything beyond scheme, host and port could inject a directive. Plain
-// http is allowed only for localhost in test mode. Returns the normalized
-// origin, or null when refused. The table checks hold the same rule again.
-const ORIGIN_SHAPE = /^(https?):\/\/([a-z0-9.-]+)(:[0-9]{1,5})?$/u;
+// http is allowed only for localhost in test mode. Returns the origin as a
+// browser serializes it (lower case, no default port), so it equals the
+// origin a postMessage carries, or null when refused. A port is 1 to 65535
+// with no leading zero (V3-11). The table checks hold the same rule again.
+const ORIGIN_SHAPE = /^(https?):\/\/([a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?$/u;
+const DEFAULT_PORTS = { http: 80, https: 443 } as const;
+const MAX_PORT = 65535;
+
+function isValidHost(host: string): boolean {
+  return !host.startsWith('.') && !host.endsWith('.') && !host.includes('..');
+}
+
+// The port as stored: none for the scheme's default, null when out of range.
+function normalizePort(scheme: 'http' | 'https', port: string | undefined): string | null {
+  if (port === undefined || Number(port) === DEFAULT_PORTS[scheme]) return '';
+  return Number(port) > MAX_PORT ? null : `:${port}`;
+}
+
+function isAllowedScheme(scheme: 'http' | 'https', host: string, mode: Mode): boolean {
+  return scheme === 'https' || (mode === 'test' && host === 'localhost');
+}
 
 export function parseEmbedOrigin(raw: string, mode: Mode): string | null {
   const match = ORIGIN_SHAPE.exec(raw.toLowerCase());
-  if (match === null) return null;
-  const [, scheme, host] = match;
-  if (host === undefined || host.startsWith('.') || host.endsWith('.') || host.includes('..')) return null;
-  if (scheme === 'http' && (mode !== 'test' || host !== 'localhost')) return null;
-  return match[0];
+  const scheme = match?.[1];
+  const host = match?.[2] ?? '';
+  if ((scheme !== 'http' && scheme !== 'https') || !isValidHost(host) || !isAllowedScheme(scheme, host, mode)) return null;
+  const port = normalizePort(scheme, match?.[3]);
+  return port === null ? null : `${scheme}://${host}${port}`;
 }
 
 // The support contact shown on the signer page (R2-12): mailto: or https:

@@ -1,8 +1,10 @@
 // Node-only. A fresh database on local Postgres for the concurrency suite,
 // reached as the superuser to seed and as the real login roles to race.
 import pg from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { applyDatabase } from '@/database/apply-database';
 import type { SQLRunner } from '@/database/sql-runner';
+import type { AppDatabase } from '@/database/database-contract';
 import { computeHMAC } from '@/crypto/crypto-contract';
 import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';
 import { platformSettingsTable } from '@/platform-settings/platform-settings-schema';
@@ -36,6 +38,9 @@ export type RaceDatabase = {
   // Runs one call in its own transaction on its own connection, as the
   // given login with the given key HMAC; resolves to the error code or null.
   readonly callAs: (call: RaceCall) => Promise<string | null>;
+  // A pooled database as a login role, for running the Workers' own code
+  // (runInTransaction) on parallel connections.
+  readonly openDatabase: (login: string) => AppDatabase;
   readonly close: () => Promise<void>;
 };
 
@@ -93,6 +98,7 @@ export async function openRaceDatabase(): Promise<RaceDatabase> {
         connection.release();
       }
     },
+    openDatabase: (login) => drizzle({ client: poolFor(login) }),
     close: async () => {
       await Promise.all([...pools.values()].map(async (pool) => pool.end()));
       await superuser.end();

@@ -1,11 +1,12 @@
 // POST /v1/signature_requests/{id}/delete_data (R3-2). The database
 // function refuses an open request with 409 and otherwise removes every
-// personal field, metadata copy and index HMAC and revokes the links in one
-// transaction; the stored documents are then deleted by key, before the
-// response says the data is gone. The custody chain stays. If an object
-// delete fails after the commit, the call fails but a retry finds no keys
-// left. The files rows say deleted and the key derives from the file ID,
-// so plan B's retention purge must sweep such objects (plan Deviations).
+// personal field, metadata copy and index HMAC, revokes the links and drops
+// each file's data key in one transaction, so the stored documents cannot
+// be opened from then on (crypto-shredding, V3-4). It returns the keys of
+// the objects still stored, also on a repeat call; each is removed and then
+// forgotten one by one. If a remove fails the call fails, and a retry
+// finishes what is left before the response says the data is gone. The
+// custody chain stays.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { queryRows } from '@/database/database-contract';
@@ -20,7 +21,10 @@ const keyRowSchema = z.object({ object_key: z.string() });
 export async function deleteRequestData(c: APIContext, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const objectKeys = await runAccountTransaction(c, async (tx) =>
     (await queryRows(tx, sql`select object_key from request_delete_data(${requestID})`)).map((row) => keyRowSchema.parse(row).object_key));
-  await removeStoredObjects(c.var.deps, objectKeys);
+  for (const objectKey of objectKeys) {
+    await removeStoredObjects(c.var.deps, [objectKey]);
+    await runAccountTransaction(c, async (tx) => tx.execute(sql`select request_object_removed(${requestID}, ${objectKey})`));
+  }
   const body = await retrieveSignatureRequest(c, requestID);
   // Nothing about the request is personal any more, so the saved copy is
   // plain.

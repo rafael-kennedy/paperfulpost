@@ -6,7 +6,7 @@
 // metadata, so they are sealed under that request's key (R1-9), bound to
 // their own row. Responses about nothing personal (files, endpoints, quotes)
 // are stored as plain JSON. Failed requests save nothing, as Stripe does.
-import { and, eq, lte } from 'drizzle-orm';
+import { and, eq, isNull, lte, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
@@ -16,6 +16,11 @@ import { idempotencyKeysTable } from '@/idempotency/idempotency-schema';
 import type { SealingContext, VaultClient } from '@/vault/vault-contract';
 
 const KEY_TTL_MS = 24 * 60 * 60 * 1000;
+// A claim with no saved response is a lease (V3-10): if the isolate dies
+// between claim and save, a retry after this long takes the key over
+// instead of getting idempotency_key_in_use for 24 hours. The retry then
+// runs the work again, as a call without a key would.
+const CLAIM_LEASE_MS = 60 * 1000;
 const PLAIN_PREFIX = 'json.';
 
 export function readIdempotencyKey(header: string | undefined): string | null {
@@ -64,7 +69,11 @@ type SavedRow = { readonly id: string; readonly requestSHA256: string; readonly 
 
 async function claimKey<Body>(scope: IdempotencyScope<Body>, key: string): Promise<{ claimed: string } | { existing: SavedRow }> {
   return scope.transact(async (tx) => {
-    await tx.delete(idempotencyKeysTable).where(and(eq(idempotencyKeysTable.key, key), lte(idempotencyKeysTable.expiresAt, scope.owner.now)));
+    const leaseStart = new Date(scope.owner.now.getTime() - CLAIM_LEASE_MS);
+    await tx.delete(idempotencyKeysTable).where(and(eq(idempotencyKeysTable.key, key), or(
+      lte(idempotencyKeysTable.expiresAt, scope.owner.now),
+      and(isNull(idempotencyKeysTable.responseStatus), lte(idempotencyKeysTable.createdAt, leaseStart)),
+    )));
     const inserted = await tx.insert(idempotencyKeysTable).values({
       accountID: scope.owner.accountID, mode: scope.owner.mode, key, requestSHA256: scope.fingerprint,
       createdAt: scope.owner.now, expiresAt: new Date(scope.owner.now.getTime() + KEY_TTL_MS),

@@ -60,6 +60,7 @@ export type StoredFile = {
   readonly dataKeyWrapped: string;
   readonly keyVersion: number;
   readonly inspected: InspectedPDF;
+  readonly metadataSealed?: string | null;
 };
 
 async function collectStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
@@ -83,7 +84,7 @@ export async function insertStoredFile(tx: AppTransaction, stored: StoredFile, o
   await tx.insert(filesTable).values({
     id: stored.fileID, accountID: owner.accountID, mode: owner.mode, purpose: 'document', objectKey: stored.objectKey,
     sha256: stored.inspected.sha256, pageCount: stored.inspected.pageCount, byteSize: stored.inspected.byteSize,
-    dataKeyWrapped: stored.dataKeyWrapped, keyVersion: stored.keyVersion, createdAt: owner.now,
+    dataKeyWrapped: stored.dataKeyWrapped, keyVersion: stored.keyVersion, metadataSealed: stored.metadataSealed ?? null, createdAt: owner.now,
   });
 }
 

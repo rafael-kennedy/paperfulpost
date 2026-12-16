@@ -31,7 +31,8 @@ create policy price_list_select on price_list for select to pfp_app using (true)
 
 -- Key HMACs and endpoint secrets are never readable by the API role.
 grant select (id, account_id, mode, name, key_hint, created_at, revoked_at) on api_keys to pfp_app;
-grant select (id, account_id, mode, url, secret_key_version, payload_style, enabled_events, static_ip, created_at, updated_at, deleted_at)
+grant select (id, account_id, mode, url, secret_key_version, payload_style, enabled_events, static_ip, created_at, updated_at, deleted_at,
+  data_key_wrapped, key_version, metadata_sealed)
   on webhook_endpoints to pfp_app;
 grant insert, update on webhook_endpoints to pfp_app;
 

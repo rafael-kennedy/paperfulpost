@@ -20,17 +20,21 @@ create trigger requests_audit after update on requests
 -- delete_data (plan 0002, unit 2, R3-2). Refuses an open request with
 -- ERR_REQUEST_OPEN and changes nothing. On a canceled or final request it
 -- removes the signer fields, metadata and every stored copy of it (event
--- snapshots, delivery payloads, saved idempotent responses), the request's
--- metadata_index rows and name and address HMACs, revokes both links, and
--- marks its files deleted. The custody chain stays and gains an entry.
--- Returns the object keys whose stored documents the API then deletes; a
--- second call returns none. Runs as the caller's API key, held to its own
--- account and mode like every pfp_app read.
+-- snapshots, delivery payloads, saved idempotent responses of the request
+-- and its files), the request's metadata_index rows and name and address
+-- HMACs, revokes both links, and marks its files deleted. Each file's
+-- wrapped data key and sealed metadata go in the same transaction, so its
+-- stored document can no longer be opened (crypto-shredding, V3-4). The
+-- custody chain stays and gains an entry.
+-- Returns the object keys still stored: the files' objects and the stamped
+-- document. object_key and stamped_object_key stay set until the API has
+-- removed each object and called request_object_removed, so a repeat call
+-- returns what a failed attempt left behind. Runs as the caller's API key,
+-- held to its own account and mode like every pfp_app read.
 create or replace function request_delete_data(p_request_id text) returns table (object_key text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_request requests;
-  v_keys text[];
 begin
   select * into v_request from requests
   where id = p_request_id and account_id = app_current_account_id() and mode = app_current_mode()
@@ -38,37 +42,63 @@ begin
   if v_request.id is null then
     perform app_raise('ERR_NOT_FOUND');
   end if;
-  if v_request.data_deleted_at is not null then
-    return;
+  if v_request.data_deleted_at is null then
+    if v_request.status not in ('completed', 'canceled', 'expired') then
+      perform app_raise('ERR_REQUEST_OPEN');
+    end if;
+    update files f set data_key_wrapped = null, metadata_sealed = null, deleted_at = app_now()
+    where f.id in (v_request.file_id, v_request.result_scan_file_id)
+      and f.account_id = v_request.account_id and f.mode = v_request.mode and f.deleted_at is null;
+    update requests set
+      signer_name_sealed = null, signer_address_sealed = null, metadata_sealed = null,
+      name_hmac = null, address_hmac = null, signer_token_hmac = null, pdf_token_hmac = null,
+      data_deleted_at = app_now(), updated_at = app_now()
+    where id = v_request.id;
+    delete from metadata_index m
+    where m.request_id = v_request.id and m.account_id = v_request.account_id and m.mode = v_request.mode;
+    update webhook_deliveries d set payload_sealed = null
+    from events e
+    where d.event_id = e.id and e.request_id = v_request.id
+      and e.account_id = v_request.account_id and e.mode = v_request.mode and d.payload_sealed is not null;
+    update events e set snapshot_sealed = null
+    where e.request_id = v_request.id and e.account_id = v_request.account_id and e.mode = v_request.mode;
+    update idempotency_keys i set response_sealed = null
+    where i.request_id in (v_request.id, v_request.file_id, v_request.result_scan_file_id)
+      and i.account_id = v_request.account_id and i.mode = v_request.mode;
+    perform custody_append(v_request.id, 'request.data_deleted', '{}'::jsonb);
   end if;
-  if v_request.status not in ('completed', 'canceled', 'expired') then
-    perform app_raise('ERR_REQUEST_OPEN');
+  return query
+    select f.object_key from files f
+    where f.id in (v_request.file_id, v_request.result_scan_file_id)
+      and f.account_id = v_request.account_id and f.mode = v_request.mode
+      and f.deleted_at is not null and f.object_key is not null
+    union all
+    select r.stamped_object_key from requests r where r.id = v_request.id and r.stamped_object_key is not null;
+end
+$$;
+
+-- After delete_data, once the API has removed one stored object: forgets
+-- its key, so later calls stop returning it. Only for a request whose data
+-- was deleted, and only keys of that request's own objects.
+create or replace function request_object_removed(p_request_id text, p_object_key text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare
+  v_request requests;
+begin
+  select * into v_request from requests
+  where id = p_request_id and account_id = app_current_account_id() and mode = app_current_mode()
+    and data_deleted_at is not null
+  for update;
+  if v_request.id is null then
+    perform app_raise('ERR_NOT_FOUND');
   end if;
-  select array_remove(array_agg(f.object_key) || v_request.stamped_object_key, null) into v_keys
-  from files f
+  update files f set object_key = null
   where f.id in (v_request.file_id, v_request.result_scan_file_id)
-    and f.account_id = v_request.account_id and f.mode = v_request.mode;
-  update files f set object_key = null, deleted_at = app_now()
-  where f.id in (v_request.file_id, v_request.result_scan_file_id)
-    and f.account_id = v_request.account_id and f.mode = v_request.mode and f.deleted_at is null;
-  update requests set
-    signer_name_sealed = null, signer_address_sealed = null, metadata_sealed = null,
-    name_hmac = null, address_hmac = null, signer_token_hmac = null, pdf_token_hmac = null,
-    stamped_object_key = null, data_deleted_at = app_now(), updated_at = app_now()
-  where id = v_request.id;
-  delete from metadata_index m
-  where m.request_id = v_request.id and m.account_id = v_request.account_id and m.mode = v_request.mode;
-  update webhook_deliveries d set payload_sealed = null
-  from events e
-  where d.event_id = e.id and e.request_id = v_request.id
-    and e.account_id = v_request.account_id and e.mode = v_request.mode and d.payload_sealed is not null;
-  update events e set snapshot_sealed = null
-  where e.request_id = v_request.id and e.account_id = v_request.account_id and e.mode = v_request.mode;
-  update idempotency_keys i set response_sealed = null
-  where i.request_id = v_request.id and i.account_id = v_request.account_id and i.mode = v_request.mode;
-  perform custody_append(v_request.id, 'request.data_deleted', '{}'::jsonb);
-  return query select unnest(coalesce(v_keys, '{}'::text[]));
+    and f.account_id = v_request.account_id and f.mode = v_request.mode
+    and f.deleted_at is not null and f.object_key = p_object_key;
+  update requests set stamped_object_key = null where id = v_request.id and stamped_object_key = p_object_key;
 end
 $$;
 
 grant execute on function request_delete_data(text) to pfp_app;
+grant execute on function request_object_removed(text, text) to pfp_app;

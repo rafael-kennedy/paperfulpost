@@ -57,7 +57,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
   join webhook_endpoints w on w.account_id = e.account_id and w.mode = e.mode
   where o.id = p_outbox_id
     and w.deleted_at is null
-    and (cardinality(w.enabled_events) = 0 or e.type = any(w.enabled_events))
+    and ('*' = any(w.enabled_events) or e.type = any(w.enabled_events))
     and (r.webhook_endpoint_id is null or w.id = r.webhook_endpoint_id)
   order by w.id
 $$;

@@ -12,5 +12,6 @@
   "outbox_targets": "pfp_queue_webhooks",
   "pdf_resolve": "pfp_public",
   "request_delete_data": "pfp_app",
+  "request_object_removed": "pfp_app",
   "signer_resolve": "pfp_public"
 }

@@ -92,8 +92,9 @@ export function createEventsRoutes() {
     const listed = await runAccountTransaction(c, async (tx) => {
       const page = await fetchPage(c.req.valid('query'), {
         direction: 'asc',
-        columns: { createdAt: eventsTable.createdAt, id: eventsTable.id },
-        findCursor: async (id) => (await tx.select({ createdAt: eventsTable.createdAt, id: eventsTable.id }).from(eventsTable).where(eq(eventsTable.id, id)))[0] ?? null,
+        table: eventsTable,
+      columns: { createdAt: eventsTable.createdAt, id: eventsTable.id },
+        findCursor: async (id) => (await tx.select({ id: eventsTable.id }).from(eventsTable).where(eq(eventsTable.id, id)))[0] ?? null,
         select: async (cursor, orderBy, limit) => tx.select(eventColumns).from(eventsTable).where(and(since, cursor)).orderBy(...orderBy).limit(limit),
       });
       return { data: await serializeEvents(c, tx, page.rows), has_more: page.hasMore };

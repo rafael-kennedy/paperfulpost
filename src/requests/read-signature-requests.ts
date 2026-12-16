@@ -13,6 +13,7 @@ import {
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { RequestStatus } from '@/requests/requests-shared';
 import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
+import { isReservedMetadataKey } from '@/server/api-schemas';
 import { fetchPage, type PageQuery } from '@/server/fetch-page';
 
 export async function retrieveSignatureRequest(c: APIContext, requestID: string, links: IssuedLinks | null = null): Promise<SignatureRequestObject> {
@@ -34,16 +35,17 @@ export type ListRequestsFilters = {
 
 // metadata[key]=value pairs from the query string; values are matched by
 // HMAC through metadata_index, never against ciphertext.
-// A key given twice is refused rather than guessed at.
+// A key given twice is refused rather than guessed at, and so is a key
+// that names an object's prototype (V3-1): it could never be stored.
 export function readMetadataFilters(query: Readonly<Record<string, readonly string[] | undefined>>): Record<string, string> {
-  const filters: Record<string, string> = {};
+  const filters = new Map<string, string>();
   for (const [name, values] of Object.entries(query)) {
     const match = /^metadata\[([^\]]{1,40})\]$/u.exec(name);
     if (match?.[1] === undefined) continue;
-    if (values?.length !== 1 || values[0] === undefined) throw createParamError('ERR_INVALID_REQUEST', name);
-    filters[match[1]] = values[0];
+    if (values?.length !== 1 || values[0] === undefined || isReservedMetadataKey(match[1])) throw createParamError('ERR_INVALID_REQUEST', name);
+    filters.set(match[1], values[0]);
   }
-  return filters;
+  return Object.fromEntries(filters);
 }
 
 function buildConditions(filters: ListRequestsFilters, metadataHMACs: readonly string[]): SQL[] {
@@ -66,8 +68,9 @@ export async function listSignatureRequests(c: APIContext, query: { readonly pag
     const conditions = buildConditions(query.filters, metadataHMACs);
     const page = await fetchPage(query.page, {
       direction: 'desc',
+      table: requestsTable,
       columns: { createdAt: requestsTable.createdAt, id: requestsTable.id },
-      findCursor: async (id) => (await tx.select({ createdAt: requestsTable.createdAt, id: requestsTable.id }).from(requestsTable).where(eq(requestsTable.id, id)))[0] ?? null,
+      findCursor: async (id) => (await tx.select({ id: requestsTable.id }).from(requestsTable).where(eq(requestsTable.id, id)))[0] ?? null,
       select: async (cursor, orderBy, limit) => selectRequestRecords(tx, { where: and(...conditions, cursor), orderBy, limit }),
     });
     return { page, children: await readRequestChildren(tx, page.rows.map((record) => record.id)) };

@@ -5,6 +5,7 @@ import { createAppError } from '@/errors/app-error';
 import { fingerprintRequest, readIdempotencyKey, runIdempotent, type IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { readRequestSealings } from '@/requests/requests-contract';
 import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
+import type { SealingContext } from '@/vault/vault-contract';
 
 export type IdempotentRoute<Body> = {
   readonly body: unknown;
@@ -13,6 +14,9 @@ export type IdempotentRoute<Body> = {
   readonly status: number;
   // How to show a request whose saved response delete_data removed.
   readonly renderDeleted?: (requestID: string) => Promise<Body>;
+  // The key a sealed saved response opens under, for routes whose subject
+  // is not a request (a file or an endpoint with metadata, V3-6).
+  readonly readSealing?: (subjectID: string) => Promise<SealingContext>;
 };
 
 export async function runIdempotentRoute<Body>(c: APIContext, route: IdempotentRoute<Body>, work: () => Promise<IdempotentOutcome<Body>>): Promise<Body> {
@@ -26,11 +30,11 @@ export async function runIdempotentRoute<Body>(c: APIContext, route: IdempotentR
     vault: deps.vault,
     responseSchema: route.responseSchema,
     renderDeleted: route.renderDeleted ?? (async () => Promise.reject(createAppError('ERR_INTERNAL'))),
-    readSealing: async (requestID) => {
+    readSealing: route.readSealing ?? (async (requestID) => {
       const sealing = (await runAccountTransaction(c, async (tx) => readRequestSealings(tx, [requestID]))).get(requestID);
       if (sealing === undefined) throw createAppError('ERR_INTERNAL');
       return sealing;
-    },
+    }),
   }, route.status, work);
   if (result.replayed) c.header('Idempotent-Replayed', 'true');
   return result.body;

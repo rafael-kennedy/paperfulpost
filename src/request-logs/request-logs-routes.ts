@@ -38,9 +38,10 @@ export function createRequestLogsRoutes() {
     const since = gte(requestLogsTable.createdAt, new Date(c.var.deps.clock.now().getTime() - RETENTION_MS));
     const page = await runAccountTransaction(c, async (tx) => fetchPage(c.req.valid('query'), {
       direction: 'desc',
+      table: requestLogsTable,
       columns: { createdAt: requestLogsTable.createdAt, id: requestLogsTable.id },
       findCursor: async (id) => (z.uuid().safeParse(id).success
-        ? (await tx.select({ createdAt: requestLogsTable.createdAt, id: requestLogsTable.id }).from(requestLogsTable).where(eq(requestLogsTable.id, id)))[0] ?? null
+        ? (await tx.select({ id: requestLogsTable.id }).from(requestLogsTable).where(eq(requestLogsTable.id, id)))[0] ?? null
         : null),
       select: async (cursor, orderBy, limit) => tx.select(logColumns).from(requestLogsTable).where(and(since, cursor)).orderBy(...orderBy).limit(limit),
     }));

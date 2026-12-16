@@ -47,4 +47,38 @@ describe('webhook endpoints', () => {
     expect([response.status, errorCode(response)]).toEqual([400, 'url_refused']);
     expect(await app.sql('select url from webhook_endpoints')).toEqual(before);
   });
+
+  it('takes ["*"] for every event type, defaults to it, and refuses an empty or mixed list', async () => {
+    const context = startScenario(app, 84);
+    const account = await seedAccount(context);
+    const client = createTestClient(app, account.testKey.raw);
+    const created = await client.post('/v1/webhook_endpoints', { json: { url: 'https://hooks.caller-fixture.net/all' } });
+    expect([created.status, created.body['enabled_events']]).toEqual([201, ['*']]);
+    for (const enabled of [[], ['*', 'signature_request.completed']]) {
+      const refused = await client.post('/v1/webhook_endpoints', { json: { url: 'https://hooks.caller-fixture.net/x', enabled_events: enabled } });
+      expect([refused.status, errorCode(refused), (refused.body['error'] as { param: string }).param]).toEqual([400, 'parameter_invalid', 'enabled_events']);
+      const update = await client.post(`/v1/webhook_endpoints/${String(created.body['id'])}`, { json: { enabled_events: enabled } });
+      expect([update.status, errorCode(update)]).toEqual([400, 'parameter_invalid']);
+    }
+    expect(await app.sql('select enabled_events from webhook_endpoints')).toEqual([{ enabled_events: ['*'] }]);
+  });
+
+  it('keeps metadata sealed, returns it everywhere, merges updates and replays it', async () => {
+    const context = startScenario(app, 85);
+    const account = await seedAccount(context);
+    const client = createTestClient(app, account.testKey.raw);
+    const request = { json: { url: 'https://hooks.caller-fixture.net/m', metadata: { team: 'payroll-blue', region: 'east' } }, idempotencyKey: 'endpoint-m' };
+    const created = await client.post('/v1/webhook_endpoints', request);
+    expect([created.status, created.body['metadata']]).toEqual([201, { team: 'payroll-blue', region: 'east' }]);
+    const stored = await app.sql<{ metadata_sealed: string }>('select metadata_sealed from webhook_endpoints');
+    expect(stored[0]?.metadata_sealed).not.toContain('payroll-blue');
+    const replay = await client.post('/v1/webhook_endpoints', request);
+    expect([replay.headers.get('idempotent-replayed'), replay.body]).toEqual(['true', { ...created.body, secret: null }]);
+    expect(JSON.stringify(await app.sql('select response_sealed from idempotency_keys'))).not.toContain('payroll-blue');
+    const path = `/v1/webhook_endpoints/${String(created.body['id'])}`;
+    const updated = await client.post(path, { json: { metadata: { region: null, tier: 'gold' } } });
+    expect(updated.body['metadata']).toEqual({ team: 'payroll-blue', tier: 'gold' });
+    expect((await client.get(path)).body['metadata']).toEqual({ team: 'payroll-blue', tier: 'gold' });
+    expect(((await client.get('/v1/webhook_endpoints')).body['data'] as { metadata: unknown }[]).map((row) => row.metadata)).toEqual([{ team: 'payroll-blue', tier: 'gold' }]);
+  });
 });

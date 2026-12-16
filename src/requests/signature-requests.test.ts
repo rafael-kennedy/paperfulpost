@@ -1,7 +1,7 @@
 // The signature_request routes' alarms: metadata filters stay inside the
 // caller's account, delete_data removes the request's data and keeps its
 // custody chain, the test-mode daily cap holds, and live keys are refused.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { seedAccount, seedAPIKey, seedPriceList, seedRequest, type SeededAccount } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
@@ -82,6 +82,29 @@ describe('delete_data', () => {
     expect(await app.sql(`select action from audit_events where subject_id = $1 and action = 'AUDIT_REQUEST_DATA_DELETED'`, [id])).toHaveLength(1);
     expect(ids(await client.get('/v1/signature_requests?metadata[ref]=erase-me'))).toEqual([]);
     expect((await client.get(`/v1/signature_requests/${id}`)).body['metadata']).toEqual({});
+  });
+});
+
+describe('delete_data when an object remove fails', () => {
+  it('shreds the file key at once, and a retry removes what is left before answering 200', async () => {
+    const { client, pdf } = await arrange(67);
+    const id = await create(client, pdf, { ref: 'retry-me' });
+    expect((await client.post(`/v1/signature_requests/${id}/cancel`)).status).toBe(200);
+    const remove = vi.spyOn(app.blobs, 'remove').mockRejectedValueOnce(new TypeError('object store unavailable'));
+
+    const failed = await client.post(`/v1/signature_requests/${id}/delete_data`);
+    expect([failed.status, errorCode(failed)]).toEqual([500, 'internal_error']);
+    // The object is still stored, but its key is gone, so it cannot be opened.
+    expect(app.blobs.objects.size).toBe(1);
+    expect(await app.sql<{ pending: boolean; key: string | null }>('select object_key is not null as pending, data_key_wrapped as key from files'))
+      .toEqual([{ pending: true, key: null }]);
+
+    const retried = await client.post(`/v1/signature_requests/${id}/delete_data`);
+    expect([retried.status, retried.body['data_deleted']]).toEqual([200, true]);
+    expect(app.blobs.objects.size).toBe(0);
+    expect(await app.sql('select object_key from files where object_key is not null')).toEqual([]);
+    expect(remove).toHaveBeenCalledTimes(2);
+    remove.mockRestore();
   });
 });
 

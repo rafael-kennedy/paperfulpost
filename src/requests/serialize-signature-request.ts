@@ -6,14 +6,14 @@ import { z } from 'zod';
 import { MODES } from '@/accounts/accounts-shared';
 import { readRequestPrices, type Price } from '@/billing/billing-contract';
 import type { AppTransaction } from '@/database/database-contract';
-import { openRequestMetadata, toRequestSealing } from '@/requests/requests-contract';
+import { toRequestSealing } from '@/requests/requests-contract';
 import { requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import {
   BRANDING_STYLES, DELIVERY_METHODS, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES,
 } from '@/requests/requests-shared';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import { toISO } from '@/server/api-schemas';
-import type { VaultClient } from '@/vault/vault-contract';
+import { openMetadataField, type VaultClient } from '@/vault/vault-contract';
 
 export const requestColumns = {
   id: requestsTable.id, accountID: requestsTable.accountID, mode: requestsTable.mode, status: requestsTable.status,
@@ -118,7 +118,7 @@ export async function serializeSignatureRequest(vault: VaultClient, record: Requ
     data_deleted: record.dataDeletedAt !== null,
     signer_url: extra.links?.signerURL ?? null,
     pdf_url: extra.links?.pdfURL ?? null,
-    metadata: await openRequestMetadata(vault, toRequestSealing(record), record.metadataSealed),
+    metadata: await openMetadataField(vault, toRequestSealing(record), record.metadataSealed),
   };
 }
 

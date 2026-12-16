@@ -21,8 +21,24 @@ export function generateFile(overrides: Partial<FileRow> & { readonly accountID:
     byteSize: Math.min(MAX_GENERATED_BYTES, pageCount * rng.integer(20_000, 300_000)),
     dataKeyWrapped: generateOpaqueText(rng, 80),
     keyVersion: 1,
+    metadataSealed: null,
     createdAt: daysAfterSeed(-rng.integer(0, 60)),
     deletedAt: null,
+    ...overrides,
+  };
+}
+
+// After delete_data (V3-4): the data key and metadata are gone, so the
+// object cannot be opened; its key stays until the object itself is
+// removed, which a failed remove can leave pending.
+export function generateFileWithDeletedData(overrides: Partial<FileRow> & { readonly accountID: string }, rng: Rng): FileRow {
+  const file = generateFile(overrides, rng);
+  return {
+    ...file,
+    dataKeyWrapped: null,
+    metadataSealed: null,
+    objectKey: rng.chance(0.9) ? null : file.objectKey,
+    deletedAt: daysAfterSeed(0),
     ...overrides,
   };
 }
