@@ -1425,7 +1425,8 @@ _None yet._
     is accepted, its copy holding the empty definition pdf-lib read
     (create in 0.05 s of layout, against 12 s before). Caps added: 32 MiB
     of decoded content in all while building the copy (forms nobody
-    draws included), and 4 MiB per re-serialized stream. Measured
+    draws included; 16 MiB since verify-09, V9-4), and 4 MiB per
+    re-serialized stream. Measured
     locally (same machine as below), the dense 30-page contract: the
     copy is 7.2 MB, `buildAnalysisCopy` with the caps takes 0.31 to 0.35
     s against 0.11 s for the caps alone on the original before, so the
@@ -1438,6 +1439,93 @@ _None yet._
     MediaBox and `/Rotate` and a CropBox were identical on the original
     and on the copy, and the rectangle tests in
     `resolve-signature-fields.test.ts` pass unchanged on the copy.
+  - Font data in the analysis copy (verify-09, V9-1 to V9-4). The copy
+    closed content streams by construction but still handed pdfjs font
+    data it expands with no cap: `/W` ranges, CMap ranges and
+    `/CIDToGIDMap` (one map entry per code), CFF charstrings (validated
+    at a cost exponential in subroutine depth), and raw streams pdfjs
+    inflated itself. Same rule as for content: pdfjs may only see data
+    we have rewritten and charged. What the copy keeps and drops now:
+    font programs (`/FontFile`, `/FontFile2`, `/FontFile3`) and
+    `/CIDToGIDMap` are dropped from every copied dictionary (the map
+    only selects glyphs in a program); a stream under `/ToUnicode`,
+    `/Encoding` or `/UseCMap` is decoded and rewritten by
+    `src/files/rewrite-cmap.ts`, which reads it as pdfjs's `parseCMap`
+    does and writes a new CMap of only hex strings and integers
+    (codespace ranges, `bfchar`, `bfrange` with a string, integer or
+    array target, `cidchar`, `cidrange`, `/WMode`, and a `usecmap` of a
+    plain name); every other stream kept (such as `/CIDSet` or a font
+    descriptor's `/Metadata`) is decoded and written without `/Filter`,
+    `/DecodeParms` or `/F`. A stream with a filter pdf-lib cannot decode,
+    or with a predictor (pdf-lib ignores `/Predictor`, so its bytes would
+    be wrong), is refused, content streams included. Font dictionaries,
+    `/Widths`, `/W`, `/W2`, `/Encoding` dictionaries and descriptors are
+    copied as before. Caps, each refused with `pdf_unprocessable`: 2 MiB
+    a kept stream and 4 MiB in all once decoded (the suggested 1 MiB is
+    raised because a full ToUnicode of Unifont, 57,087 mappings in
+    `bfchar`, is 0.81 MB, and surrogate pairs make that 1 MB); 262,144
+    mapped codes a document, counted for each font dictionary in the
+    page resources (used or not), on the font and its descendants: for
+    `/W` and `/W2`, last minus first plus one for each range (a `/W2`
+    range has three values) and the element count of each array; for
+    each CMap, last minus first plus one for each `bfrange` and
+    `cidrange` (an array target: the smaller of that and its length), one
+    for each `bfchar` and `cidchar`, and 65,536 for a `usecmap` (Identity's
+    size; pdfjs is given no other built-in CMap). A CMap or descendant
+    shared by several fonts is charged once for each, since pdfjs builds
+    the tables per font. The build limit on decoded content is 16 MiB,
+    the document content cap (V9-4), so the copy's worst case is about
+    16 MiB of content streams plus up to twice the 4 MiB of other
+    streams (a CMap rewritten from literal strings grows), plus
+    dictionaries; the verifier's 78 KB file with eight undrawn 3.9 MB
+    forms made a 31 MB copy and is now refused (five such forms are).
+    Realistic CJK fonts, measured with a fully embedded font (every glyph
+    in `/W` and in a `bfchar` ToUnicode, the most a producer writes):
+    IPAGothic 24,178 codes, WenQuanYi Zen Hei 87,245, Unifont 114,175,
+    so the cap admits three fonts of the size of WenQuanYi or two of
+    Unifont; subset fonts, which most producers embed, are far smaller.
+    WenQuanYi inspects in 0.17 s and lays out in 0.29 s in all, and a
+    single CMap at the cap (262,144 codes) costs 0.25 s and about 60 MB of
+    extra peak RSS (a `/W` at the cap 0.1 s and about 30 MB). The
+    verifier's one-line files now: `/W [0 20000000 500]` and the
+    16,777,215-code `bfrange` are refused in under 10 ms; the 32 MB
+    `/CIDToGIDMap` and the 5-glyph nested-subroutine CFF are accepted and
+    laid out in 0.2 s and 0.1 s (6.2 s and 8 s before), since the copy
+    drops them. Text fidelity, checked by comparing `getTextContent`
+    items (string, transform, width, height, EOL) and the layout on the
+    old copy (with programs) and the new one: identical, to 1e-12, for
+    the dense contract, the verify-08 rotation probe, a LibreOffice
+    export with an embedded TrueType subset and a Type1 font, the same
+    file re-saved by cairo (CIDFontType2 with ToUnicode, CFF), the
+    synthetic TrueType and CFF fonts of `src/test-utils/make-font-pdf.ts`
+    (their programs give every glyph 1,000 units, unlike `/Widths`), the
+    three CJK files, and a Type0 font with an embedded `/Encoding` CMap
+    and a ToUnicode with literal strings and array targets. Not kept,
+    and out of scope here (it would mean reading the program in our
+    code): text that only a font program's built-in encoding gives, a
+    simple Type1 or CFF font with neither `/Encoding` nor `/ToUnicode`
+    (older TeX output does this). Its glyph positions stay where
+    `/Widths` puts them, but its text reads as the standard encoding,
+    so a tag set in it is not found (`signature_field_not_found`,
+    stored and charged nothing). A simple font other than the standard
+    14 without `/Widths`, which the spec does not allow, may also lose
+    the advances pdfjs took from its program.
+    Inflate guard (V9-3): a stream body now starts where pdf-lib starts
+    it (after `stream` and space CR LF, CR LF, a lone CR or a LF, else
+    at once), and each zlib body is inflated from its start until the
+    zlib data ends or breaks, not to the first `endstream` or to
+    `/Length`: a prefix inflates to a prefix, so this counts at least
+    what any reader's end yields. Since a start inside another stream's
+    data is inflated again, input read is budgeted at twice the file
+    plus 16 MiB (a 9 MB file of 500 nested starts took the guard 14.6 s
+    unbudgeted and is refused in 0.13 s); input is pushed in 1 KiB
+    slices so a real stream overruns its end by at most that. What
+    remains unmodelled: anything pdfjs does on these structures that we
+    have not counted. The Worker's CPU and memory limits stay the final
+    backstop: such a request fails with a 5xx, nothing is stored or
+    charged, and its cost is bounded by the CPU limit. Measured after the
+    change: the dense 30-page contract inspects in 0.36 to 0.45 s, as
+    before.
     Seam for unit 3: its operator list pass must also run on the
     `AnalysisCopy`, and extend the copy (patterns, shadings, soft masks,
     annotation appearances, all dropped now) with each stream it adds

@@ -81,7 +81,7 @@ function writeHexByte(out: ByteWriter, byte: number): void {
 
 // A name's bytes after the solidus, with #xx escapes read as pdfjs reads
 // them: two hex digits of either case make a byte, anything else is kept.
-function decodeName(content: Uint8Array, token: ContentToken): number[] {
+export function decodeName(content: Uint8Array, token: ContentToken): number[] {
   const bytes: number[] = [];
   for (let index = token.start + 1; index < token.end;) {
     const byte = content[index] ?? 0;
@@ -129,7 +129,7 @@ function readEscape(content: Uint8Array, index: number): { readonly bytes: reado
 }
 
 // A literal string's bytes, with nested parentheses and escapes read.
-function decodeLiteralString(content: Uint8Array, token: ContentToken): number[] {
+export function decodeLiteralString(content: Uint8Array, token: ContentToken): number[] {
   const bytes: number[] = [];
   let depth = 1;
   for (let index = token.start + 1; index < token.end;) {
@@ -166,7 +166,7 @@ function isPlainLiteralString(content: Uint8Array, token: ContentToken): boolean
 
 // A hex string's bytes: whitespace and other non-hex bytes are skipped,
 // and an odd last digit is followed by 0, as pdfjs reads it.
-function decodeHexString(content: Uint8Array, token: ContentToken): number[] {
+export function decodeHexString(content: Uint8Array, token: ContentToken): number[] {
   const bytes: number[] = [];
   let high = -1;
   for (let index = token.start + 1; index < token.end && content[index] !== GREATER_THAN; index += 1) {

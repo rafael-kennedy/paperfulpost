@@ -146,7 +146,7 @@ Types: `invalid_request_error` (400, 404, 409, 415), `authentication_error` (401
 
 ## pdf_unprocessable
 
-400, `invalid_request_error`. The PDF could not be read, or its page content is too large or complex to read in bounded time (more than 4 MB or 60,000 text strings on a page, or 16 MB or 300,000 strings in all, counting a repeated form each time it is drawn). Save it again from its source application, or split it, and retry.
+400, `invalid_request_error`. The PDF could not be read, or its page content is too large or complex to read in bounded time (more than 4 MB or 60,000 text strings on a page, or 16 MB or 300,000 strings in all, counting a repeated form each time it is drawn), or its fonts map too many character codes (more than 262,144 in all, counting widths and character maps once for each font that uses them). Save it again from its source application, or split it, and retry.
 
 <a id="signature_field_not_found"></a>
 

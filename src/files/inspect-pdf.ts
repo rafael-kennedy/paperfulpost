@@ -17,7 +17,10 @@ import { buildAnalysisCopy, type AnalysisCopy } from '@/files/build-analysis-cop
 // 300 ms while leaving room for large scanned pages.
 const MAX_INFLATED_STREAM_BYTES = 64 * 1024 * 1024;
 const MAX_INFLATED_TOTAL_BYTES = 200 * 1024 * 1024;
-const INFLATE_INPUT_SLICE = 16 * 1024;
+// Input is pushed in small slices, since up to one slice past a stream's
+// end is read and counted against the input budget.
+const INFLATE_INPUT_SLICE = 1024;
+const MAX_INFLATE_SLACK_BYTES = 16 * 1024 * 1024;
 
 export type InspectedPDF = { readonly pageCount: number; readonly sha256: string; readonly byteSize: number };
 
@@ -44,47 +47,79 @@ function indexOfASCII(bytes: Uint8Array, text: string, from: number): number {
   return -1;
 }
 
-// Each stream body between "stream" and "endstream". A stream that is not
-// zlib data fails to inflate and is skipped; the parser decides about it.
-function* listStreamBodies(bytes: Uint8Array): Generator<Uint8Array> {
+const SPACE = 0x20;
+const CARRIAGE_RETURN = 0x0d;
+const LINE_FEED = 0x0a;
+
+// Where pdf-lib starts a body after the keyword "stream": past " " CR LF,
+// CR LF, a lone CR or LF, or at once (verify-09, V9-3: a lone CR was
+// missed, so its stream was never inflated here).
+function readBodyStart(bytes: Uint8Array, keywordEnd: number): number {
+  let index = keywordEnd;
+  if (bytes[index] === SPACE && bytes[index + 1] === CARRIAGE_RETURN && bytes[index + 2] === LINE_FEED) return index + 3;
+  if (bytes[index] === CARRIAGE_RETURN) index += 1;
+  if (bytes[index] === LINE_FEED) index += 1;
+  return index;
+}
+
+// A zlib header (RFC 1950): deflate, and a valid check value. pako
+// refuses anything else at once.
+function hasZlibHeader(bytes: Uint8Array, start: number): boolean {
+  const method = bytes[start] ?? 0;
+  const flags = bytes[start + 1] ?? 0;
+  return (method & 0x0f) === 8 && (method * 256 + flags) % 31 === 0;
+}
+
+// Where each stream body may start. pdf-lib ends a body at /Length or,
+// failing that, at an "endstream" with nesting, and pdfjs differently
+// again, so we do not look for the end: a body is inflated from its start
+// until the zlib data ends or breaks, which yields at least what any
+// reader's end would. A stream that is not zlib data is skipped; the
+// parser decides about it.
+function* listStreamStarts(bytes: Uint8Array): Generator<number> {
   for (let start = indexOfASCII(bytes, 'stream', 0); start !== -1; start = indexOfASCII(bytes, 'stream', start + 6)) {
     const isEnd = start >= 3 && bytes[start - 3] === 0x65 && bytes[start - 2] === 0x6e && bytes[start - 1] === 0x64;
-    if (isEnd) continue;
-    let bodyStart = start + 6;
-    if (bytes[bodyStart] === 0x0d) bodyStart += 1;
-    if (bytes[bodyStart] !== 0x0a) continue;
-    const end = indexOfASCII(bytes, 'endstream', bodyStart + 1);
-    if (end === -1) return;
-    yield bytes.subarray(bodyStart + 1, end);
-    start = end;
+    const bodyStart = readBodyStart(bytes, start + 6);
+    if (!isEnd && hasZlibHeader(bytes, bodyStart)) yield bodyStart;
   }
 }
 
 const OVER_CAP = Symbol('over-cap');
 
-// Inflated bytes of one stream, counted and dropped; throws OVER_CAP once
-// the stream or the running total passes its cap.
-function countInflated(body: Uint8Array, alreadyInflated: number): number {
+type InflateBudget = { inflated: number; consumed: number; readonly maxConsumed: number };
+
+// Inflates from start, counting and dropping the output; throws OVER_CAP
+// once the stream or the running total passes its cap, or once the input
+// read from all starts passes its budget. A start inside another
+// stream's data is inflated again from there, so nested starts could
+// otherwise cost the file size each.
+function countInflated(bytes: Uint8Array, start: number, budget: InflateBudget): void {
   let inflated = 0;
   const inflator = new Inflate();
   inflator.onData = (chunk: Uint8Array) => {
     inflated += chunk.length;
-    if (inflated > MAX_INFLATED_STREAM_BYTES || alreadyInflated + inflated > MAX_INFLATED_TOTAL_BYTES) {
+    budget.inflated += chunk.length;
+    if (inflated > MAX_INFLATED_STREAM_BYTES || budget.inflated > MAX_INFLATED_TOTAL_BYTES) {
       // pako calls onData synchronously, so this ends the push at once.
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by checkInflatedSize below
       throw OVER_CAP;
     }
   };
-  for (let offset = 0; offset < body.length && inflator.err === constants.Z_OK; offset += INFLATE_INPUT_SLICE) {
-    inflator.push(body.subarray(offset, offset + INFLATE_INPUT_SLICE), offset + INFLATE_INPUT_SLICE >= body.length);
+  for (let offset = start; offset < bytes.length && inflator.err === constants.Z_OK; offset += INFLATE_INPUT_SLICE) {
+    const slice = bytes.subarray(offset, offset + INFLATE_INPUT_SLICE);
+    budget.consumed += slice.length;
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by checkInflatedSize below
+    if (budget.consumed > budget.maxConsumed) throw OVER_CAP;
+    inflator.push(slice, offset + INFLATE_INPUT_SLICE >= bytes.length);
   }
-  return inflated;
 }
 
 function checkInflatedSize(bytes: Uint8Array, param: string): void {
-  let total = 0;
+  // Each real stream is read once, plus at most a slice past its end;
+  // pako sets err to Z_STREAM_END when the zlib data ends.
+  const budget: InflateBudget = { inflated: 0, consumed: 0, maxConsumed: 2 * bytes.length + MAX_INFLATE_SLACK_BYTES };
   try {
-    for (const body of listStreamBodies(bytes)) total += countInflated(body, total);
+    for (const start of listStreamStarts(bytes)) countInflated(bytes, start, budget);
   } catch (error) {
     if (error === OVER_CAP) throw createParamError('ERR_PDF_UNPROCESSABLE', param);
     throw error;

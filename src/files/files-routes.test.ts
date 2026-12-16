@@ -3,12 +3,16 @@
 // no metadata, and a replay of its create shows the file as it is now.
 // Content that would cost pdfjs too long (V6-2) is refused at upload, and
 // pdfjs reads only the analysis copy whose content was measured (V8-2).
+// Font data pdfjs expands is charged or dropped from that copy (V9-1 to
+// V9-4).
 import { describe, expect, it } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
+import { deflate } from 'pako';
 import { makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
+import { makeNestedSubroutineCFF, makeOneFontPDF, makeRawPDF, type RawObject } from '@/test-utils/make-font-pdf';
 
 const app = useTestApp();
 
@@ -103,5 +107,107 @@ describe('page content caps', () => {
     const uploaded = await upload(client, shadowed);
     const request = await client.post('/v1/signature_requests', { json: { file: uploaded.body['id'], signer: { name: 'Test Signer' } } });
     expect([uploaded.status, request.status, performance.now() - started < 2_000]).toEqual([201, 201, true]);
+  }, 60_000);
+});
+
+const encodeLatin1 = (text: string): Uint8Array => Uint8Array.from(text, (character) => character.charCodeAt(0));
+const DESCRIPTOR = '<< /Type /FontDescriptor /FontName /X /Flags 4 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80';
+const TYPE0 = '<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H /DescendantFonts [6 0 R] >>';
+const CID_TEXT = 'BT /F1 12 Tf 72 720 Td <0041> Tj ET';
+const HELVETICA_TEXT = 'BT /F1 12 Tf 72 720 Td (hello) Tj ET';
+
+function describeCIDFont(entries: string): string {
+  return `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /X /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 7 0 R ${entries} >>`;
+}
+
+function makeToUnicodePDF(cmap: string): Uint8Array {
+  return makeOneFontPDF('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>', HELVETICA_TEXT, [{ dictionary: '/Filter /FlateDecode', data: deflate(cmap) }]);
+}
+
+// Five Type0 fonts in one page's resources, sharing one descendant whose
+// /W gives 60,000 codes a width: pdfjs builds the table for each font.
+function makeSharedWidthsPDF(): Uint8Array {
+  const names = Array.from({ length: 5 }, (_, index) => `/F${String(index + 1)} ${String(8 + index)} 0 R`).join(' ');
+  return makeRawPDF([
+    '<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << ${names} >> >> /Contents 4 0 R >>`,
+    { dictionary: '', data: encodeLatin1(CID_TEXT) }, 'null', describeCIDFont('/W [0 59999 500]'), `${DESCRIPTOR} >>`,
+    ...Array.from({ length: 5 }, () => TYPE0),
+  ]);
+}
+
+// A page naming five forms of 3.9 MB of vector drawing it never draws.
+function makeUndrawnFormsPDF(): Uint8Array {
+  const body = deflate('10 10 m 20 20 l S\n'.repeat(Math.floor(3_900_000 / 18)));
+  const names = Array.from({ length: 5 }, (_, index) => `/Fm${String(index)} ${String(5 + index)} 0 R`).join(' ');
+  const forms: RawObject[] = Array.from({ length: 5 }, () => ({ dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Filter /FlateDecode', data: body }));
+  return makeRawPDF([
+    '<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << ${names} >> >> /Contents 4 0 R >>`,
+    { dictionary: '', data: encodeLatin1('BT ET') }, ...forms,
+  ]);
+}
+
+// Zlib data of stored blocks, 500 of which hold "stream", a line feed and
+// a zlib header, then 9 MB of empty blocks: inflated from each start to
+// its end, it would cost the guard 500 passes over 9 MB (15 s).
+function makeNestedStartsStream(): Uint8Array {
+  const start = [...encodeLatin1('stream\n'), 0x78, 0x01];
+  const blocks = Array.from({ length: 500 }, () => [0, start.length, 0, 0xff - start.length, 0xff, ...start]).flat();
+  const zlibData = new Uint8Array(2 + blocks.length + 5 * 1_800_001);
+  zlibData.set([0x78, 0x01, ...blocks]);
+  for (let offset = 2 + blocks.length; offset < zlibData.length; offset += 5) zlibData.set([0, 0, 0, 0xff, 0xff], offset);
+  zlibData[zlibData.length - 5] = 1;
+  return zlibData;
+}
+
+const TRUETYPE_FONT = '<< /Type /Font /Subtype /TrueType /BaseFont /X /FirstChar 32 /LastChar 126 /FontDescriptor 6 0 R >>';
+
+describe('font data caps', () => {
+  it('refuse font tables, CMaps and streams past their caps quickly, and drop font programs so a costly one costs nothing', async () => {
+    const context = startScenario(app, 93);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    const refused = [
+      // verify-09, V9-1: a /W range of 20,000,000 codes (1 KB), and a
+      // ToUnicode range of 16,777,215, each seconds and gigabytes in pdfjs.
+      makeOneFontPDF(TYPE0, CID_TEXT, [describeCIDFont('/W [0 20000000 500]'), `${DESCRIPTOR} >>`]),
+      makeToUnicodePDF('begincmap 1 begincodespacerange <00000000> <FFFFFFFF> endcodespacerange 1 beginbfrange <00000000> <00FFFFFE> <0041> endbfrange endcmap'),
+      // 300,000 codes in all from one shared /W of 60,000: charged per font.
+      makeSharedWidthsPDF(),
+      // V9-3: a font program of 70 MB of zeros after "stream" and a lone CR,
+      // which the inflate guard did not see.
+      makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: deflate(new Uint8Array(70_000_000)), afterKeyword: '\r' }]),
+      // A kept stream past 2 MiB once decoded: 3 MiB of spaces as a CMap.
+      makeToUnicodePDF(' '.repeat(3 * 1024 * 1024)),
+      // V9-4: 19.5 MB of forms no Do draws, past the 16 MiB build limit.
+      makeUndrawnFormsPDF(),
+      // Zlib starts nested in one stream: refused by the guard's input budget.
+      makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: makeNestedStartsStream() }]),
+    ];
+    for (const [index, pdf] of refused.entries()) {
+      const started = performance.now();
+      const response = await upload(client, pdf);
+      expect([response.status, errorCode(response), performance.now() - started < 2_000], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true]);
+    }
+
+    // V9-2 and V9-1: a 5-glyph CFF program whose charstrings cost pdfjs
+    // 8 s to validate, and a 32 MB /CIDToGIDMap (6 s). The copy drops
+    // both, so the files are accepted and a request is created at once.
+    const dropped = [
+      makeOneFontPDF('<< /Type /Font /Subtype /Type1 /BaseFont /X /FirstChar 32 /LastChar 126 /FontDescriptor 6 0 R >>', HELVETICA_TEXT, [
+        `${DESCRIPTOR} /FontFile3 7 0 R >>`, { dictionary: '/Subtype /Type1C /Filter /FlateDecode', data: deflate(makeNestedSubroutineCFF(5)) },
+      ]),
+      makeOneFontPDF(TYPE0, CID_TEXT, [
+        describeCIDFont('/CIDToGIDMap 8 0 R'), `${DESCRIPTOR} /FontFile2 9 0 R >>`,
+        { dictionary: '/Filter /FlateDecode', data: deflate(new Uint8Array(32_000_000).fill(1)) }, { dictionary: '', data: new Uint8Array(1_000) },
+      ]),
+    ];
+    for (const [index, pdf] of dropped.entries()) {
+      const started = performance.now();
+      const uploaded = await upload(client, pdf);
+      const request = await client.post('/v1/signature_requests', { json: { file: uploaded.body['id'], signer: { name: 'Test Signer' } } });
+      expect([uploaded.status, request.status, performance.now() - started < 2_000], `dropped ${String(index)}`).toEqual([201, 201, true]);
+    }
   }, 60_000);
 });

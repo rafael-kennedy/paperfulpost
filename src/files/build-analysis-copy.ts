@@ -18,20 +18,50 @@
 // only /Font, /XObject and the /Font of /ExtGState entries, and an
 // XObject that is not a form becomes an empty stub of the same subtype.
 // Text extraction reads none of what is dropped.
+//
+// Since verify-09 the same holds for font data: pdfjs may only see data we
+// have rewritten and charged. Font programs (/FontFile, /FontFile2,
+// /FontFile3) and /CIDToGIDMap are dropped: pdfjs validated every CFF
+// charstring, at a cost exponential in subroutine depth, and text
+// extraction takes widths from /Widths or /W and text from the encoding
+// and /ToUnicode. CMaps are rewritten by rewrite-cmap.ts, and they and
+// the widths in /W and /W2 are charged as mapped codes against one
+// document cap. Every other stream kept is decoded here under a cap and
+// written unfiltered, so pdfjs inflates nothing we did not count. What
+// we have not modelled is left to the Worker's CPU and memory limits:
+// the request then fails with a 5xx, and nothing is stored or charged.
 import { decodePDFRawStream, PDFArray, PDFBool, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFContext, type PDFObject } from 'pdf-lib';
 import { createParamError } from '@/errors/app-error';
 import { canonicalizeContent, CANONICAL_UNBOUNDED } from '@/files/canonicalize-content';
 import { LINE_FEED } from '@/files/read-content-token';
 import { chargeDocument, MAX_PAGE_CONTENT_BYTES } from '@/files/measure-content-streams';
+import { rewriteCMap, type CodeBudget } from '@/files/rewrite-cmap';
 
 // What readPDFLayout (and unit 3's operator list pass) may be given: only
 // this module builds one.
 export type AnalysisCopy = { readonly kind: 'analysis_copy'; readonly bytes: Uint8Array; readonly pageCount: number };
 
-// All the content decoded to build the copy, forms nobody draws included.
-const MAX_DECODED_TOTAL_BYTES = 32 * 1024 * 1024;
+// All the content decoded to build the copy, forms nobody draws included:
+// the document cap on content (verify-09, V9-4). The copy is written
+// uncompressed, so this bounds its content streams too.
+const MAX_DECODED_CONTENT_BYTES = 16 * 1024 * 1024;
+// Every other stream kept (CMaps and font data pdfjs does not interpret),
+// decoded and written unfiltered (verify-09, V9-3).
+const MAX_DATA_STREAM_BYTES = 2 * 1024 * 1024;
+const MAX_DATA_TOTAL_BYTES = 4 * 1024 * 1024;
+// Codes mapped by /W, /W2 and CMaps in the document (verify-09, V9-1).
+// pdfjs makes a map entry for each. A fully embedded CJK font, every glyph
+// in its ToUnicode and /W, is 24,000 to 115,000 (plan 0002, Deviations).
+const MAX_MAPPED_CODES = 262_144;
 const DECODE_SLICE = 64 * 1024;
-const STRIPPED_KEYS: ReadonlySet<PDFName> = new Set([PDFName.of('Resources'), PDFName.of('CharProcs')]);
+const STRIPPED_KEYS: ReadonlySet<PDFName> = new Set(['Resources', 'CharProcs', 'FontFile', 'FontFile2', 'FontFile3', 'CIDToGIDMap'].map((key) => PDFName.of(key)));
+// Kept streams are written decoded, so their filters go; /F names an
+// external file pdfjs would not read anyway.
+const STREAM_KEYS: ReadonlySet<PDFName> = new Set(['Length', 'Filter', 'DecodeParms', 'F', 'FFilter', 'FDecodeParms', 'DL'].map((key) => PDFName.of(key)));
+// pdfjs parses a stream under these keys as a CMap; pdf-lib's parse reads
+// /UseCMap too.
+const CMAP_KEYS: ReadonlySet<PDFName> = new Set(['ToUnicode', 'Encoding', 'UseCMap'].map((key) => PDFName.of(key)));
+const WIDTH_KEYS: ReadonlySet<PDFName> = new Set(['W', 'W2'].map((key) => PDFName.of(key)));
 const NAMES = {
   Font: PDFName.of('Font'), XObject: PDFName.of('XObject'), ExtGState: PDFName.of('ExtGState'), Subtype: PDFName.of('Subtype'),
   Type: PDFName.of('Type'), Form: PDFName.of('Form'), Image: PDFName.of('Image'), Type3: PDFName.of('Type3'),
@@ -45,8 +75,13 @@ type Copy = {
   readonly resources: Map<PDFDict, PDFRef>;
   readonly fonts: Map<PDFDict, PDFRef>;
   readonly forms: Map<PDFRawStream, PDFRef>;
-  readonly decoded: { total: number };
+  readonly cmaps: Map<PDFRawStream, { readonly ref: PDFRef; readonly codes: number }>;
+  readonly content: DecodeBudget;
+  readonly data: DecodeBudget;
+  readonly codes: CodeBudget;
 };
+
+type DecodeBudget = { used: number; readonly cap: number; readonly perStream: number };
 
 function unbounded(): never {
   // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by buildAnalysisCopy
@@ -62,10 +97,21 @@ function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function copyDictionary(copy: Copy, dict: PDFDict): PDFDict {
+function copyEntry(copy: Copy, key: PDFName, value: PDFObject): PDFObject {
+  const stream = copy.source.lookup(value);
+  if (CMAP_KEYS.has(key) && stream instanceof PDFRawStream) return copyCMap(copy, stream).ref;
+  return copyValue(copy, value);
+}
+
+function copyDictionary(copy: Copy, dict: PDFDict, stripped: ReadonlySet<PDFName> = STRIPPED_KEYS): PDFDict {
   const copied = copy.target.obj({});
-  for (const [key, value] of dict.entries()) if (!STRIPPED_KEYS.has(key)) copied.set(key, copyValue(copy, value));
+  for (const [key, value] of dict.entries()) if (!stripped.has(key) && !STRIPPED_KEYS.has(key)) copied.set(key, copyEntry(copy, key, value));
   return copied;
+}
+
+// A stream that is not content, written decoded, its bytes charged.
+function copyDataStream(copy: Copy, stream: PDFRawStream): PDFRawStream {
+  return PDFRawStream.of(copyDictionary(copy, stream.dict, STREAM_KEYS), decodeBounded(copy.data, stream));
 }
 
 // A direct object as pdf-lib sees it. Strings become hex strings, which
@@ -74,7 +120,7 @@ function copyDictionary(copy: Copy, dict: PDFDict): PDFDict {
 function copyDirect(copy: Copy, value: PDFObject | undefined): PDFObject {
   if (value instanceof PDFDict) return copyDictionary(copy, value);
   if (value instanceof PDFArray) return copy.target.obj(value.asArray().map((element) => copyValue(copy, element)));
-  if (value instanceof PDFRawStream) return PDFRawStream.of(copyDictionary(copy, value.dict), value.contents);
+  if (value instanceof PDFRawStream) return copyDataStream(copy, value);
   if (value instanceof PDFString || value instanceof PDFHexString) return PDFHexString.of(toHex(value.asBytes()));
   if (value instanceof PDFName || value instanceof PDFNumber || value instanceof PDFBool) return value;
   return PDFNull;
@@ -90,19 +136,86 @@ function copyValue(copy: Copy, value: PDFObject): PDFObject {
   return ref;
 }
 
+// pdf-lib decodes Flate and LZW without predictors, so a stream with one
+// would be written wrong; it is refused, as is a filter pdf-lib does not
+// know (decodePDFRawStream throws).
+function hasPredictor(stream: PDFRawStream): boolean {
+  const parameters = stream.dict.lookup(PDFName.of('DecodeParms'));
+  const list = parameters instanceof PDFArray ? parameters.asArray().map((element) => stream.dict.context.lookup(element)) : [parameters];
+  return list.some((entry) => {
+    const predictor = entry instanceof PDFDict ? entry.lookup(PDFName.of('Predictor')) : undefined;
+    return predictor instanceof PDFNumber && predictor.asNumber() > 1;
+  });
+}
+
 // A stream's decoded bytes, read in slices so neither one stream nor the
 // document can pass its cap.
-function decodeContent(copy: Copy, stream: PDFRawStream): Uint8Array {
+function decodeBounded(budget: DecodeBudget, stream: PDFRawStream): Uint8Array {
+  if (hasPredictor(stream)) unbounded();
   const decoder = decodePDFRawStream(stream);
   const chunks: Uint8Array[] = [];
   let length = 0;
   for (let chunk = decoder.getBytes(DECODE_SLICE); chunk.length > 0; chunk = decoder.getBytes(DECODE_SLICE)) {
     length += chunk.length;
-    copy.decoded.total += chunk.length;
-    if (length > MAX_PAGE_CONTENT_BYTES || copy.decoded.total > MAX_DECODED_TOTAL_BYTES) unbounded();
+    budget.used += chunk.length;
+    if (length > budget.perStream || budget.used > budget.cap) unbounded();
     chunks.push(new Uint8Array(chunk));
   }
   return joinParts(chunks, false);
+}
+
+function decodeContent(copy: Copy, stream: PDFRawStream): Uint8Array {
+  return decodeBounded(copy.content, stream);
+}
+
+// A CMap, rewritten from its decoded bytes into a new stream (see
+// rewrite-cmap.ts) once, with the codes it maps. The codes are charged
+// by chargeFontTables, for each font that uses it.
+function copyCMap(copy: Copy, stream: PDFRawStream): { readonly ref: PDFRef; readonly codes: number } {
+  const known = copy.cmaps.get(stream);
+  if (known !== undefined) return known;
+  const rewritten = rewriteCMap(decodeBounded(copy.data, stream), { used: 0, cap: copy.codes.cap });
+  const copied = { ref: copy.target.register(PDFRawStream.of(copy.target.obj({}), rewritten.bytes)), codes: rewritten.codes };
+  copy.cmaps.set(stream, copied);
+  return copied;
+}
+
+function addCodes(copy: Copy, codes: number): void {
+  copy.codes.used += Math.max(0, codes);
+  if (copy.codes.used > copy.codes.cap) unbounded();
+}
+
+// The codes pdfjs gives a width (extractWidths): a range "first last
+// value" covers last - first + 1 codes, an array one per element (/W2
+// takes three elements a code, so this overcharges it). In /W a range
+// has one value, in /W2 three.
+function chargeWidths(copy: Copy, key: PDFName, value: PDFObject): void {
+  const widths = copy.source.lookup(value);
+  if (!(widths instanceof PDFArray)) return;
+  const rangeValues = key === PDFName.of('W2') ? 3 : 1;
+  const elements = widths.asArray().map((element) => copy.source.lookup(element));
+  for (let index = 0; index + 1 < elements.length;) {
+    const [first, last] = [elements[index], elements[index + 1]];
+    if (last instanceof PDFArray) addCodes(copy, last.size());
+    else if (first instanceof PDFNumber && last instanceof PDFNumber) addCodes(copy, Math.floor(last.asNumber()) - Math.ceil(first.asNumber()) + 1);
+    index += last instanceof PDFArray ? 2 : 2 + rangeValues;
+  }
+}
+
+// What loading a font costs pdfjs in map entries: the codes of the widths
+// and CMaps in its dictionary and its descendant fonts. pdfjs builds these
+// tables for each font dictionary it loads, so a CMap or descendant that
+// many fonts share is charged for each of them.
+function chargeFontTables(copy: Copy, font: PDFDict): void {
+  const descendants = copy.source.lookup(font.get(PDFName.of('DescendantFonts')));
+  const parts = [font, ...(descendants instanceof PDFArray ? descendants.asArray().map((element) => lookupDict(copy.source, element)) : [])];
+  for (const dict of parts) {
+    for (const [key, value] of dict?.entries() ?? []) {
+      const stream = copy.source.lookup(value);
+      if (WIDTH_KEYS.has(key)) chargeWidths(copy, key, value);
+      if (CMAP_KEYS.has(key) && stream instanceof PDFRawStream) addCodes(copy, copyCMap(copy, stream).codes);
+    }
+  }
 }
 
 // pdfjs reads a page's /Contents array as one stream with a line feed
@@ -169,6 +282,7 @@ function copyFont(copy: Copy, value: PDFObject | undefined): PDFObject {
   const font = lookupDict(copy.source, value);
   if (font === undefined) return value === undefined ? PDFNull : copyValue(copy, value);
   return registerLater(copy, { map: copy.fonts, key: font }, () => {
+    chargeFontTables(copy, font);
     const copied = copyDictionary(copy, font);
     if (copy.source.lookup(font.get(NAMES.Subtype)) !== NAMES.Type3) return copied;
     copied.set(NAMES.Subtype, NAMES.Type3);
@@ -241,7 +355,10 @@ export async function buildAnalysisCopy(document: PDFDocument, param: string): P
   try {
     const target = await PDFDocument.create({ updateMetadata: false });
     const copy: Copy = {
-      source: document.context, target: target.context, refs: new Map(), resources: new Map(), fonts: new Map(), forms: new Map(), decoded: { total: 0 },
+      source: document.context, target: target.context, refs: new Map(), resources: new Map(), fonts: new Map(), forms: new Map(), cmaps: new Map(),
+      content: { used: 0, cap: MAX_DECODED_CONTENT_BYTES, perStream: MAX_PAGE_CONTENT_BYTES },
+      data: { used: 0, cap: MAX_DATA_TOTAL_BYTES, perStream: MAX_DATA_STREAM_BYTES },
+      codes: { used: 0, cap: MAX_MAPPED_CODES },
     };
     copyPages(copy, document, target);
     const bytes = await target.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });

@@ -12,6 +12,7 @@ import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-
 import { createAnalysisCopy, readPDFLayout } from '@/files/files-contract';
 import { resolveSignatureFields } from '@/requests/resolve-signature-fields';
 import { makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
+import { makeFontPDF } from '@/test-utils/make-font-pdf';
 
 const app = useTestApp();
 
@@ -108,6 +109,26 @@ describe('signature fields', () => {
     // "Signature:" in Helvetica 12 is 54.696 points wide.
     const placed = { x: 130.7, y: 93, width: 180, height: 36, source: 'anchor' };
     expect(fieldsOf(response)).toEqual([field({ page: 1, ...placed }), field({ page: 2, ...placed })]);
+  });
+
+  // verify-09, V9-2: the analysis copy drops font programs, so text and
+  // positions must come from the encoding and /Widths alone, as they did
+  // with the programs.
+  it('reads tags and anchors in embedded TrueType and CFF fonts from their encoding and /Widths', async () => {
+    const client = await arrange(208);
+    const texts = [{ text: 'Signature:', x: 72, y: 100, size: 12 }, { text: '{{sign}}', x: 300, y: 400, size: 12 }];
+    // "Signature:" is 5,020 units in the synthetic /Widths, 60.24 points at
+    // 12; the programs' advances of 1,000 would make it 120.
+    const expected = [
+      field({ page: 1, x: 300, y: 397, width: 180, height: 36, source: 'tag' }),
+      field({ page: 1, x: 136.24, y: 93, width: 180, height: 36, source: 'anchor' }),
+    ];
+    for (const kind of ['truetype', 'cff'] as const) {
+      const response = await create(client, makeFontPDF(kind, texts), {
+        'signature_fields[0][anchor]': 'Signature:', 'signature_fields[0][offset_x]': '4', 'signature_fields[0][offset_y]': '-4',
+      });
+      expect(fieldsOf(response), kind).toEqual(expected);
+    }
   });
 
   it('fails a missing anchor or a near-miss of a tag with signature_field_not_found, storing and charging nothing', async () => {
