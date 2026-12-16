@@ -1,0 +1,75 @@
+import { sql, type SQL } from 'drizzle-orm';
+import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
+import { z } from 'zod';
+import { toAppError } from '@/errors/app-error';
+
+export type AppDatabase = PgDatabase<PgQueryResultHKT>;
+export type AppTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
+
+// The request roles (plan 0002, role table). pfp_admin_dev is local only
+// and kept out of this list so no Worker code path can name it.
+export const DB_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_purge'] as const;
+export type DBRole = (typeof DB_ROLES)[number] | 'pfp_admin_dev';
+
+export type TransactionOptions = {
+  readonly role: DBRole;
+  // HMAC(API_KEY_PEPPER, key) for pfp_app; null for every other role. The
+  // database derives account and mode from it (R1-2); nothing else about
+  // identity is ever set.
+  readonly apiKeyHMAC: string | null;
+  // Set only by the test and local clock; production databases ignore it
+  // because platform_settings.clock_override_allowed is false there.
+  readonly clockOverride: Date | null;
+};
+
+const DEADLOCK = '40P01';
+const SERIALIZATION = '40001';
+const MAX_ATTEMPTS = 3;
+
+// Every database access runs here: one transaction, its role switched, and
+// the key HMAC and clock set as transaction-local settings through bound
+// parameters.
+export async function runInTransaction<T>(
+  db: AppDatabase,
+  options: TransactionOptions,
+  work: (tx: AppTransaction) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await db.transaction(async (tx) => {
+        await tx.execute(sql.raw(`set local role ${options.role}`));
+        await tx.execute(
+          sql`select set_config('pfp.api_key', ${options.apiKeyHMAC ?? ''}, true), set_config('pfp.now', ${options.clockOverride?.toISOString() ?? ''}, true)`,
+        );
+        return work(tx);
+      });
+    } catch (error) {
+      if (attempt < MAX_ATTEMPTS && isRetryable(error)) continue;
+      throw toAppError(error);
+    }
+  }
+}
+
+function isRetryable(error: unknown): boolean {
+  const code = readSQLState(error) ?? readSQLState(readCause(error));
+  return code === DEADLOCK || code === SERIALIZATION;
+}
+
+function readCause(error: unknown): unknown {
+  return typeof error === 'object' && error !== null && 'cause' in error ? error.cause : undefined;
+}
+
+function readSQLState(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
+  return typeof error.code === 'string' ? error.code : undefined;
+}
+
+// Rows from a function call. Callers validate them with a schema (rule 17).
+const executeResultSchema = z.object({ rows: z.array(z.record(z.string(), z.unknown())) });
+
+// Both drivers (pg and PGlite) return { rows }; the shape is checked here,
+// the one boundary for raw query results.
+export async function queryRows(tx: AppTransaction, query: SQL): Promise<Record<string, unknown>[]> {
+  const result: unknown = await tx.execute(query);
+  return executeResultSchema.parse(result).rows;
+}

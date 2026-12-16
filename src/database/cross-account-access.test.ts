@@ -1,0 +1,187 @@
+// Plan 0002 Tests, account isolation and identity (R1-2, R2-2): identity
+// comes only from the pfp.api_key HMAC, and every row pfp_app can read or
+// write is held to that key's account and mode. Adapted from OnlyHuman's
+// cross-account function tests.
+import { sql } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import { queryRows } from '@/database/database-contract';
+import { useTestApp } from '@/test-utils/setup-app';
+import { startScenario } from '@/test-utils/scenario';
+import { insertGeneratedRow } from '@/seed/insert-generated-row';
+import { seedAccount, seedAPIKey, seedRequest, seedWebhookEndpoint, type ScenarioContext, type SeededAccount } from '@/seed/scenarios/scenario-builders';
+import type { Mode } from '@/accounts/accounts-shared';
+import { embedOriginsTable } from '@/accounts/accounts-schema';
+import { generateEmbedOrigin } from '@/accounts/generate-embed-origin';
+import { eventOutboxTable, eventsTable } from '@/events/events-schema';
+import { generateEvent, generateOutboxRow } from '@/events/generate-event';
+import { filesTable } from '@/files/files-schema';
+import { generateFile } from '@/files/generate-file';
+import { idempotencyKeysTable } from '@/idempotency/idempotency-schema';
+import { generateIdempotencyKey } from '@/idempotency/generate-idempotency-key';
+import { requestLogsTable } from '@/request-logs/request-logs-schema';
+import { generateRequestLog } from '@/request-logs/generate-request-log';
+import { webhookDeliveriesTable } from '@/webhooks/webhooks-schema';
+import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
+
+const app = useTestApp();
+
+// Every account-scoped table gets rows of this account in this mode.
+async function fillMode(context: ScenarioContext, account: SeededAccount, mode: Mode): Promise<string> {
+  const owner = { accountID: account.accountID, mode };
+  const request = await seedRequest(context, account, { status: 'awaiting_signer', mode });
+  const endpoint = await seedWebhookEndpoint(context, owner);
+  const event = generateEvent({ ...owner, requestID: request.requestID }, context.rng);
+  await insertGeneratedRow(context.sql, eventsTable, event);
+  const outbox = generateOutboxRow({ ...owner, eventID: event.id }, context.rng);
+  await insertGeneratedRow(context.sql, eventOutboxTable, outbox);
+  await insertGeneratedRow(context.sql, webhookDeliveriesTable, generateWebhookDelivery({ ...owner, outboxID: outbox.id, endpointID: endpoint.endpointID, eventID: event.id }, context.rng));
+  await insertGeneratedRow(context.sql, filesTable, generateFile(owner, context.rng));
+  await insertGeneratedRow(context.sql, idempotencyKeysTable, generateIdempotencyKey(owner, context.rng));
+  await insertGeneratedRow(context.sql, requestLogsTable, generateRequestLog({ ...owner, apiKeyID: account.testKey.id }, context.rng));
+  await insertGeneratedRow(context.sql, embedOriginsTable, generateEmbedOrigin(owner, context.rng));
+  return request.requestID;
+}
+
+async function arrangeTwoAccounts() {
+  const context = startScenario(app, 4242);
+  const a = await seedAccount(context);
+  const b = await seedAccount(context);
+  const liveKeyA = await seedAPIKey(context, a, 'live');
+  const requestA = await fillMode(context, a, 'test');
+  await fillMode(context, a, 'live');
+  const requestB = await fillMode(context, b, 'test');
+  // A custody chain for A's request, appended as A's own key.
+  const appended = await app.callAs({ role: 'pfp_app', apiKeyHMAC: a.testKey.hmac, commit: true, text: `select custody_append($1, 'request.created', '{}'::jsonb)`, params: [requestA] });
+  expect(appended.code).toBeNull();
+  return { context, a, b, liveKeyA, requestA, requestB };
+}
+
+// Tables with an account_id that pfp_app can see no column of. Any other
+// account_id table is checked below, so none is skipped silently.
+const UNREADABLE_BY_APP = ['audit_events'];
+
+// Every account_id table pfp_app can read at least one column of, column
+// grants included (api_keys and webhook_endpoints have only those).
+async function listScopedTables(): Promise<string[]> {
+  const rows = await app.sql<{ name: string; readable: boolean }>(`
+    select c.table_name as name, has_any_column_privilege('pfp_app', format('public.%I', c.table_name), 'select') as readable
+    from information_schema.columns c
+    where c.table_schema = 'public' and c.column_name = 'account_id' order by 1`);
+  expect(rows.filter((row) => !row.readable).map((row) => row.name)).toEqual(UNREADABLE_BY_APP);
+  return rows.filter((row) => row.readable).map((row) => row.name);
+}
+
+// count(*) needs select on any one column, so column-granted tables count
+// too. A permission error is -1, which every caller treats as a failure.
+async function countVisible(apiKeyHMAC: string, table: string, where = 'true'): Promise<number> {
+  const outcome = await app.callAs({ role: 'pfp_app', apiKeyHMAC, text: `select count(*)::int as n from ${table} where ${where}` });
+  if (outcome.code !== null) return -1;
+  return Number(outcome.rows[0]?.['n']);
+}
+
+describe('identity and account isolation', () => {
+  it('shows a test key only its own account and test mode in every table pfp_app can read', async () => {
+    const world = await arrangeTwoAccounts();
+    const tables = await listScopedTables();
+    expect(tables).toEqual(expect.arrayContaining(['api_keys', 'webhook_endpoints', 'requests']));
+    const leaks: string[] = [];
+    for (const table of tables) {
+      const ownKey = table === 'accounts' ? 'id' : 'account_id';
+      const own = await countVisible(world.a.testKey.hmac, table);
+      if (own <= 0) leaks.push(`${table}: account A sees none of its own rows (${String(own)})`);
+      const foreign = await countVisible(world.a.testKey.hmac, table, `${ownKey} <> '${world.a.accountID}'`);
+      if (foreign !== 0) leaks.push(`${table}: account A sees ${String(foreign)} rows of another account`);
+      const otherMode = table === 'accounts' ? 0 : await countVisible(world.a.testKey.hmac, table, `mode <> 'test'`);
+      if (otherMode !== 0) leaks.push(`${table}: A's test key sees ${String(otherMode)} live rows`);
+      const fromB = await countVisible(world.b.testKey.hmac, table, `${ownKey} = '${world.a.accountID}'`);
+      if (fromB !== 0) leaks.push(`${table}: account B sees ${String(fromB)} of A's rows`);
+    }
+    expect(leaks).toEqual([]);
+  });
+
+  it('derives identity through runInTransaction exactly as the Workers set it', async () => {
+    const world = await arrangeTwoAccounts();
+    const rows = await app.transact({ role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac }, async (tx) =>
+      queryRows(tx, sql`select id, mode, app_current_account_id() as account_id from requests order by id`));
+    expect(rows).toEqual([{ id: world.requestA, mode: 'test', account_id: world.a.accountID }]);
+  });
+
+  it('gives no identity to a garbage, revoked, live, closed-account, signer-token or PDF-token HMAC', async () => {
+    const world = await arrangeTwoAccounts();
+    const revoked = await seedAPIKey(world.context, world.b, 'test');
+    await app.sql('update api_keys set revoked_at = now() where id = $1', [revoked.id]);
+    const closed = await seedAccount(world.context);
+    await app.sql('update accounts set closed_at = now() where id = $1', [closed.accountID]);
+    const [link] = await app.sql<{ signer: string; pdf: string }>(
+      'select signer_token_hmac as signer, pdf_token_hmac as pdf from requests where id = $1', [world.requestA]);
+    const settings: Record<string, string> = {
+      garbage: 'forged-value', empty: '', revoked: revoked.hmac, live: world.liveKeyA.hmac, closed: closed.testKey.hmac,
+      signerToken: link?.signer ?? 'missing', pdfToken: link?.pdf ?? 'missing',
+      // The raw key instead of its HMAC: a Worker that forgot to hash.
+      rawKey: world.a.testKey.raw,
+    };
+    const tables = (await listScopedTables()).concat(['price_list']);
+    const visible: string[] = [];
+    for (const [name, hmac] of Object.entries(settings)) {
+      for (const table of tables) {
+        const rows = await countVisible(hmac, table);
+        if (table === 'price_list' ? rows < 0 : rows !== 0) visible.push(`${name} ${table}: ${String(rows)}`);
+      }
+    }
+    expect(visible).toEqual([]);
+  });
+
+  it('refuses writes into another account or mode, and updates nothing of another account', async () => {
+    const world = await arrangeTwoAccounts();
+    const insert = async (account: string, mode: string) => app.callAs({
+      role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac,
+      text: `insert into request_logs (account_id, mode, api_key_id, method, path, status, request_ref) values ($1, $2, 'key_x', 'GET', '/v1/events', 200, 'req_x')`,
+      params: [account, mode],
+    });
+    expect((await insert(world.a.accountID, 'test')).code).toBeNull();
+    expect((await insert(world.b.accountID, 'test')).code).toMatch(/row-level security/u);
+    expect((await insert(world.a.accountID, 'live')).code).toMatch(/row-level security/u);
+    const update = await app.callAs({
+      role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: `update requests set status_detail = 'in_mail' where id = $1 returning id`, params: [world.requestB],
+    });
+    expect(update).toEqual({ code: null, rows: [] });
+    const move = await app.callAs({
+      role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: `update requests set mode = 'live' where id = $1`, params: [world.requestA],
+    });
+    expect(move.code).toMatch(/row-level security/u);
+  });
+
+  it('refuses every pfp_app function that takes a request from another account', async () => {
+    const world = await arrangeTwoAccounts();
+    // A new function taking an object ID fails here until it is listed and
+    // shown to refuse another account.
+    const functions = await app.sql<{ name: string }>(`
+      select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname not like 'app\\_%' and has_function_privilege('pfp_app', p.oid, 'execute')
+        and pg_get_function_identity_arguments(p.oid) ~ 'p_[a-z_]*id ' order by 1`);
+    expect(functions.map((row) => row.name)).toEqual(['custody_append']);
+    const append = async (hmac: string, requestID: string) => app.callAs({
+      role: 'pfp_app', apiKeyHMAC: hmac, text: `select custody_append($1, 'status.advanced', '{}'::jsonb)`, params: [requestID],
+    });
+    expect((await append(world.b.testKey.hmac, world.requestA)).code).toBe('ERR_NOT_FOUND');
+    expect((await append(world.a.testKey.hmac, world.requestB)).code).toBe('ERR_NOT_FOUND');
+    expect((await append(world.a.testKey.hmac, world.requestA)).code).toBeNull();
+  });
+
+  it('matches a metadata filter only within the account that computed it', async () => {
+    const context = startScenario(app, 77);
+    const a = await seedAccount(context);
+    const b = await seedAccount(context);
+    const metadata = { caller_ref: 'offer-4411' };
+    const requestA = await seedRequest(context, a, { status: 'awaiting_signer', metadata });
+    await seedRequest(context, b, { status: 'awaiting_signer', metadata });
+    const [hmacA] = await app.vault.computeIndexHMACs(a.indexKey, [['metadata', 'caller_ref', 'offer-4411']]);
+    const [hmacB] = await app.vault.computeIndexHMACs(b.indexKey, [['metadata', 'caller_ref', 'offer-4411']]);
+    expect(hmacA).not.toBe(hmacB);
+    const filter = async (hmac: string, entry: string | undefined) => app.callAs({
+      role: 'pfp_app', apiKeyHMAC: hmac, text: 'select request_id from metadata_index where entry_hmac = $1', params: [entry],
+    });
+    expect((await filter(a.testKey.hmac, hmacA)).rows).toEqual([{ request_id: requestA.requestID }]);
+    expect((await filter(a.testKey.hmac, hmacB)).rows).toEqual([]);
+  });
+});

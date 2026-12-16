@@ -13,39 +13,8 @@
     "e2e/**/*.ts"
   ],
   "ignoreExportsUsedInFile": true,
-  // TEMPORARY (plan 0002, unit 0): these copied contracts and UI files have no
-  // caller until unit 1 (schema, identity, harness), unit 2 (API) and unit 3
-  // (signer page) land. Unit 1's verification checks that every entry here is gone.
-  "ignore": [
-    "src/blobs/blobs-contract.ts",
-    "src/clock/clock-contract.ts",
-    "src/crypto/crypto-contract.ts",
-    "src/env/env-contract.ts",
-    "src/queues/queues-contract.ts",
-    "src/rate-limits/rate-limits-contract.ts",
-    "src/seed/create-rng.ts",
-    "src/seed/seed-instant.ts",
-    "src/server/http-security.ts",
-    "src/server/log-event.ts",
-    "src/test-utils/read-link-token.ts",
-    "src/test-utils/test-client.ts",
-    "src/ui/button.tsx",
-    "src/ui/class-names.ts",
-    "src/ui/form-controls.tsx",
-    "src/ui/notice.tsx"
-  ],
   "ignoreDependencies": [
-    "tailwindcss",
-    // TEMPORARY (unit 1 removes; used by the files ignored above).
-    "@hono/zod-validator",
-    "class-variance-authority",
-    "clsx",
-    "hono",
-    "react",
-    "react-dom",
-    "tailwind-merge",
-    "@types/react",
-    "@types/react-dom"
+    "tailwindcss"
   ],
   "ignoreIssues": {
     "src/errors/errors-shared.ts": [

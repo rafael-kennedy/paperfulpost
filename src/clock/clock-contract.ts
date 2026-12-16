@@ -4,8 +4,6 @@ export type Clock = {
   readonly override: () => Date | null;
 };
 
-export const systemClock: Clock = { now: () => new Date(), override: () => null };
-
 export type TestClock = Clock & {
   readonly set: (at: Date) => void;
   readonly advance: (milliseconds: number) => void;
@@ -27,4 +25,3 @@ export function createTestClock(start: Date): TestClock {
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
-export const DAY = 24 * HOUR;

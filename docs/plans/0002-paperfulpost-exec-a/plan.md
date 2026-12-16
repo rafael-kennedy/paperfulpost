@@ -554,6 +554,16 @@ Stored letters are viewable only from the intake-dev Worker, and are
 deleted with the request's data. Plan C adds Lob behind the same
 contract (R4-6).
 
+**Page-code lookup re-checks account and mode** (verify-02, V2-6). The
+foreign keys from `page_codes`, `metadata_index`, `signature_fields`,
+`request_charges`, `events.request_id`, `requests.file_id` and
+`requests.webhook_endpoint_id` reference by ID alone, so a row could name
+another account's object. The intake match, and any other definer path
+that follows one of these references, must join on `account_id` and
+`mode` as well as the ID (as `outbox_targets` does), and a test must show
+a page code whose request belongs to another account or mode matches
+nothing.
+
 **Charges.** Test-mode charges are already written from `price_list` in
 unit 2 and shown by `GET /v1/balance`. No payment provider is needed;
 Stripe is plan C.
@@ -663,6 +673,10 @@ at step 6.
 | `@modelcontextprotocol/sdk` | mcp | MCP server | None |
 | `vitepress` | docs (dev) | Docs site | esbuild, already allowlisted in OnlyHuman |
 | `openapi-python-client`, `httpx`, `pytest`, `pip-audit` | Python SDK (uv) | Generator, HTTP client, tests, audit | n/a |
+| `drizzle-orm` | api, vault, scripts | Schema, migrations and typed queries (OnlyHuman's stack); added in unit 1 (V2-4) | None |
+| `pg` | scripts, concurrency tests | Local Postgres driver for setup, seed and the concurrency suite (OnlyHuman's stack); added in unit 1 (V2-4) | None |
+| `@electric-sql/pglite` | tests (dev) | In-process Postgres for the integration harness (OnlyHuman's stack, named under Tests); added in unit 1 (V2-4) | None |
+| `@types/pg` | dev | Types for `pg`; added in unit 1 (V2-4) | None |
 
 No `keytar`. Playwright is already in OnlyHuman's tooling.
 
@@ -992,9 +1006,85 @@ _None yet._
   not stream, so the vault seals documents in 64 KB chunks, each
   encrypted with the request key and with the chunk index and a final
   flag as associated data, so chunks cannot be reordered or truncated.
+  The associated data also names the document's kind (`original`,
+  `stamped`, `result_scan` or `letter`) and its object ID (file ID or
+  object key), so two documents of one request cannot be swapped in
+  storage (V2-7). Sealed fields stay bound to subject and field name;
+  units that store copies of a field under one request name the field
+  per row (for example with the event ID).
   This keeps a document's crypto memory to one chunk.
 - PDF upload cap 10 MB pending Rafael's decision on the size card;
   unit 3 measures on a deployed Worker before any raise.
+- Unit 1 choices, each the smallest sound reading of the plan.
+  Queue functions: `outbox_pending`, `outbox_targets`, `delivery_record`
+  and `outbox_mark_dispatched` are complete, not stubs, because the plan
+  names them as unit 1 roles' grants and the cross-account delivery test
+  is in unit 1's Tests; unit 4 adds attempt recording and the consumer.
+  Endpoint and setting admin functions wait for unit 2, which has their
+  first caller; unit 1 has `admin_create_account`, `admin_create_api_key`
+  (test keys only) and `admin_revoke_api_key`. `pfp_admin_dev` is created
+  in every database but has a login role only locally
+  (`create-local-roles.sql`); the seed itself runs as the owner, as
+  OnlyHuman's does. Audit rows are written by triggers on `api_keys`,
+  `embed_origins`, `accounts`, `requests` and `webhook_endpoints`, so no
+  write path can skip one; the actor is the key, else `admin_dev` when
+  the caller (the SET ROLE target, else the login) is a non-superuser
+  member of `pfp_admin_dev`, so `pfp_admin_dev_login` counts with or
+  without SET ROLE (V2-2), else `system`. The PGlite test snapshot now
+  creates the local login roles too, so tests can act as
+  `pfp_admin_dev_login`.
+- Unit 1 verification fixes (verify-02). `pfp_app` reads every
+  `requests` column except `signer_token_hmac` and `pdf_token_hmac`
+  (column grants), as the Security table says; it still writes them on
+  issue and rotation, and the catalog test fails if any request role can
+  read them (V2-8). `platform_settings` has its generator,
+  `generatePlatformSettings`, used by the test baseline, the concurrency
+  database and `pnpm db:seed` (V2-5). The cross-account test now covers
+  every `account_id` table `pfp_app` can read any column of, and fails if
+  a table other than `audit_events` is unreadable (V2-3).
+- Live identity. A live key resolves to no identity unless
+  `platform_settings.live_mode_enabled` is true, and
+  `admin_create_api_key` refuses live keys with
+  `ERR_LIVE_MODE_UNAVAILABLE`; plan A creates no live key. Closed accounts
+  and revoked keys also resolve to none.
+- Vault subjects. The vault's associated data names a `subjectID`, which
+  is the request ID for request data; an uploaded file uses its file ID
+  until it is attached. Vault failures are 500 (`ERR_VAULT_OPEN_FAILED`),
+  not 4xx, because only our own Workers can call it. The open route
+  decrypts the first chunk before answering, so a wrong subject or key is
+  an error status rather than a stream that fails after a 200.
+- Webhook routing (corrected after verify-02, V2-1). `outbox_targets`
+  returns every non-deleted endpoint of the event's account and mode whose
+  `enabled_events` includes the event type (empty means all), narrowed to
+  the request's `webhook_endpoint_id` when one is set. This matches api.md
+  and plan 0006's per-request `webhook_endpoint`, so it is not a deviation
+  in substance; it is kept here because the earlier text misdescribed it.
+  The delivery test covers fan-out to two endpoints and the narrowing.
+- Page code HMACs in the seed use the signer link pepper; unit 5p picks
+  its own key for page codes and may change this.
+- Unit 0's knip temporary ignores are gone. Copied files with no caller
+  in unit 1 were deleted rather than kept behind an ignore:
+  `src/blobs/blobs-contract.ts`, `src/queues/queues-contract.ts`,
+  `src/rate-limits/rate-limits-contract.ts`,
+  `src/test-utils/read-link-token.ts`, `src/test-utils/test-client.ts` and
+  `src/ui/*.tsx` (with `react`, `react-dom`, `class-variance-authority`,
+  `clsx`, `tailwind-merge` and their types). Unused exports were trimmed
+  from the copied `crypto-contract.ts` (passwords, TOTP, recovery and
+  numeric codes, `sealText`), `env-contract.ts` and `clock-contract.ts`
+  (`systemClock`, `DAY`). Units 2, 3 and 4 restore what they use from
+  unit 0's commit or from OnlyHuman at the pinned commit.
+  `src/ui/tokens.css` stays.
+- CI and config. `.gitleaksignore` held OnlyHuman's fingerprints for a
+  file that differs here; it now holds only a comment, since gitleaks
+  finds nothing in the tracked tree. `ci.yml` drops the Playwright install
+  and the `@critical` step until unit 3 adds `e2e/` and `test:e2e`;
+  `test:concurrency` runs against the CI Postgres service.
+- Test names. The plan's "Tenant and identity" tests live in
+  `src/database/cross-account-access.test.ts` and
+  `src/database/database-catalog.test.ts`, because the glossary check
+  forbids that word in `src/`. The worker config test checks only folders
+  that hold a `wrangler.jsonc` (`workers/api` has only a local `.dev.vars`
+  until unit 2).
 
 - From plan 0006: test-mode document access (A4); webhook retries 3 days
   (api.md) instead of the parent's 24 hours; two routes added to api.md
@@ -1132,6 +1222,7 @@ recorded separately. See `docs/process/planning.md`.
 
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| 1 | Schema, identity functions, roles, vault, audit, generators, test harness | 400k | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 

@@ -1,0 +1,23 @@
+import type { idempotencyKeysTable } from '@/idempotency/idempotency-schema';
+import type { Rng } from '@/seed/create-rng';
+import { generateHex, generateOpaqueText } from '@/seed/generate-random-text';
+import { daysAfterSeed, SEED_DAY_MS } from '@/seed/seed-instant';
+
+export type IdempotencyKeyRow = typeof idempotencyKeysTable.$inferInsert;
+
+// The SDKs send a UUID; curl users send anything up to 255 characters.
+export function generateIdempotencyKey(overrides: Partial<IdempotencyKeyRow> & { readonly accountID: string }, rng: Rng): IdempotencyKeyRow {
+  const createdAt = daysAfterSeed(-rng.integer(0, 23) / 24);
+  return {
+    id: rng.uuid(),
+    mode: 'test',
+    key: rng.chance(0.8) ? rng.uuid() : `ref-${String(rng.integer(1, 999_999))}-retry`,
+    requestSHA256: generateHex(rng, 64),
+    responseStatus: 201,
+    requestID: null,
+    responseSealed: `v1.${generateOpaqueText(rng, 600)}`,
+    createdAt,
+    expiresAt: new Date(createdAt.getTime() + SEED_DAY_MS),
+    ...overrides,
+  };
+}

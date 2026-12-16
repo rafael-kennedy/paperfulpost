@@ -1,5 +1,7 @@
 // The @critical browser test runs against the full local stack: Postgres,
-// both Wrangler processes and Vite, seeded with the local demo.
+// both Wrangler processes (api and vault) and Vite, seeded with the
+// developer account scenario. Plan 0002 unit 3 adds the e2e folder, the
+// test:e2e script and the signer page this config serves.
 import { defineConfig } from '@playwright/test';
 
 // Rule 5 waiver: Playwright requires a default export.
