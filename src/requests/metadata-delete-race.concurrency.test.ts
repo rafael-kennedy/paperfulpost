@@ -12,7 +12,7 @@ import { createAPIApp } from '@/server/create-api-app';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { openRaceDatabase, type RaceDatabase } from '@/test-utils/concurrency-database';
-import { importTestVaultKeys, TEST_ORIGINS, TEST_SECRETS } from '@/test-utils/setup-app';
+import { fetchTestAssets, importTestVaultKeys, TEST_API_SECRETS, TEST_ORIGINS } from '@/test-utils/setup-app';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 
@@ -65,9 +65,9 @@ describe('metadata update racing delete_data', () => {
     const pdfApp = createPDFApp();
     const api = createAPIApp({
       resolveDeps: () => ({
-        database: race.openDatabase('pfp_app_login'), vault: gated.vault, pdf: createPDFWorkerClient(async (pdfRequest) => pdfApp.fetch(pdfRequest)), blobs: createMemoryBlobStore(), clock: systemClock,
+        database: race.openDatabase('pfp_app_login'), publicDatabase: race.openDatabase('pfp_public_login'), assets: fetchTestAssets, vault: gated.vault, pdf: createPDFWorkerClient(async (pdfRequest) => pdfApp.fetch(pdfRequest)), blobs: createMemoryBlobStore(), clock: systemClock,
         rateLimiter: createMemoryRateLimiter(() => new Date()), fetcher: async () => Promise.reject(new TypeError('no network')), origins: TEST_ORIGINS,
-        secrets: { apiKeyPepper: TEST_SECRETS.apiKeyPepper, signerLinkPepper: TEST_SECRETS.signerLinkPepper },
+        secrets: TEST_API_SECRETS,
       }),
     });
     const post = async (path: string, body?: unknown) => api.request(`https://api.paperfulpost.test${path}`, {

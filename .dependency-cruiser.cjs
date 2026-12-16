@@ -10,6 +10,9 @@ const NOT_FEATURES = '^src/(ui|web|server|seed|test-utils)/';
 const SHARED_INFRASTRUCTURE = ['^src/errors/app-error\\.ts$', '^src/database/classification\\.ts$'];
 // What only the pdf Worker may load (verify-11, V11-3), and its one door.
 const PDF_PARSERS = 'node_modules/(pdf-lib|@pdf-lib|unpdf|pdfjs-dist|pako)/';
+// The signer page's one fetch boundary (plan 0002, unit 3, R3-3): browser
+// code, held to the same rule as .tsx files.
+const SIGNER_API_CLIENT = '^src/signer/signer-api-client\\.ts$';
 const PDF_WORKER_CONTRACT = '^src/pdf-worker/pdf-worker-contract\\.ts$';
 
 module.exports = {
@@ -43,10 +46,10 @@ module.exports = {
       name: 'browser-never-reaches-server',
       comment: 'Rule 31: browser code imports server modules only with import type.',
       severity: 'error',
-      from: { path: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/'] },
+      from: { path: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT] },
       to: {
         path: '^src/',
-        pathNot: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', '-shared\\.ts$', '^src/copy/copy-drafts\\.json$', '^src/errors/app-error\\.ts$'],
+        pathNot: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, '-shared\\.ts$', '^src/copy/copy-drafts\\.json$', '^src/errors/app-error\\.ts$'],
         dependencyTypesNot: ['type-only'],
       },
     },
@@ -73,10 +76,10 @@ module.exports = {
     },
     {
       name: 'pdf-worker-sends-nothing',
-      comment: 'verify-11, V11-5: the pdf Worker imports no socket API, so it has no connect (its fetch is disabled in disable-egress.ts).',
+      comment: 'verify-11, V11-5 and verify-12, V12-3: the pdf Worker imports no socket or HTTP client module (cloudflare:sockets, or node:net, tls, http, https, http2 or dgram), so the only way out is fetch, which disable-egress.ts disables. Its Worker also runs without nodejs_compat.',
       severity: 'error',
       from: { path: '^src/pdf-worker/' },
-      to: { path: '^cloudflare:sockets$' },
+      to: { path: '^(cloudflare:sockets|(node:)?(net|tls|http|https|http2|dgram))$' },
     },
     {
       name: 'radix-only-in-ui',

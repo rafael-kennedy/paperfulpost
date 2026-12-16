@@ -1,6 +1,7 @@
 // pnpm db:seed: wipes the local database's data and seeds the developer
 // account scenario, sealing with the local vault keys and hashing with the
 // local peppers from .dev.vars. Local only: refuses any other server.
+import { mkdir, writeFile } from 'node:fs/promises';
 import { computeHMAC } from '@/crypto/crypto-contract';
 import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';
 import { platformSettingsTable } from '@/platform-settings/platform-settings-schema';
@@ -41,9 +42,14 @@ await insertGeneratedRow(context.sql, platformSettingsTable, generatePlatformSet
 const world = await scenarioDeveloperAccount(context);
 await client.end();
 
+// For the e2e smoke test: the test key, so it can create a request through
+// the local API. tmp/ is gitignored; the key is synthetic and local only.
+await mkdir('tmp', { recursive: true });
+await writeFile('tmp/local-seed.json', `${JSON.stringify({ testKey: world.testKey.raw }, null, 2)}\n`);
+
 console.log(`Seeded the developer account ${world.accountID} (synthetic data, local only).`);
 console.log(`  Test API key:      ${world.testKey.raw}`);
 console.log(`  Webhook endpoint:  ${world.endpoint.endpointID}, secret ${world.endpoint.secret}`);
 for (const request of world.requests) {
-  console.log(`  Request ${request.requestID}${request.signerToken === null ? '' : `  signer token ${request.signerToken}, PDF token ${request.pdfToken ?? ''}`}`);
+  console.log(`  Request ${request.requestID}${request.signerToken === null ? '' : `  signer page /signer/${request.signerLinkID ?? ''}#token=${request.signerToken}, PDF token ${request.pdfToken ?? ''}`}`);
 }

@@ -10,14 +10,18 @@ import { seedAccount, seedRequest, type SeededRequest } from '@/seed/scenarios/s
 
 const app = useTestApp();
 
-async function resolve(fn: 'signer_resolve' | 'pdf_resolve', token: string | null): Promise<string[]> {
-  const outcome = await app.callAs({ role: 'pfp_public', text: `select request_id from ${fn}($1)`, params: [await app.hashLinkToken(token ?? '')] });
+// signer_resolve takes the signer token and the link ID of the page's
+// path, which must name the same request (verify-13, V13-3).
+async function resolve(fn: 'signer_resolve' | 'pdf_resolve', token: string | null, linkID: string | null = null): Promise<string[]> {
+  const text = fn === 'signer_resolve' ? 'select request_id from signer_resolve($1, $2)' : 'select request_id from pdf_resolve($1)';
+  const params = [await app.hashLinkToken(token ?? ''), ...(fn === 'signer_resolve' ? [await app.hashLinkToken(linkID ?? '')] : [])];
+  const outcome = await app.callAs({ role: 'pfp_public', text, params });
   expect(outcome.code).toBeNull();
   return outcome.rows.map((row) => String(row['request_id']));
 }
 
 async function resolvesBoth(request: SeededRequest): Promise<boolean> {
-  const signer = await resolve('signer_resolve', request.signerToken);
+  const signer = await resolve('signer_resolve', request.signerToken, request.signerLinkID);
   const pdf = await resolve('pdf_resolve', request.pdfToken);
   expect(signer).toEqual(pdf);
   return signer.length === 1 && signer[0] === request.requestID;
@@ -40,23 +44,27 @@ describe('signer and PDF link resolution', () => {
     ];
     for (const request of [...allowed, other]) expect(await resolvesBoth(request)).toBe(true);
     // The PDF token is not a signer token, and the reverse.
-    expect(await resolve('signer_resolve', other.pdfToken)).toEqual([]);
+    expect(await resolve('signer_resolve', other.pdfToken, other.signerLinkID)).toEqual([]);
     expect(await resolve('pdf_resolve', other.signerToken)).toEqual([]);
+    // A token and another request's link ID resolve nothing.
+    expect(await resolve('signer_resolve', other.signerToken, allowed[0]?.signerLinkID ?? null)).toEqual([]);
   });
 
-  it('resolves nothing once a link is rotated, canceled, completed, past checking, expired, older than 24 hours in test mode, or its data deleted', async () => {
+  it('resolves nothing once a link is rotated, canceled, completed, past checking, expired, created over 24 hours ago in test mode, or its data deleted', async () => {
     const { context, account } = await arrange();
     const changes: Record<string, string> = {
-      rotated: `signer_token_hmac = 'rotated-a', pdf_token_hmac = 'rotated-b'`,
+      rotated: `signer_token_hmac = 'rotated-a', signer_link_hmac = 'rotated-c', pdf_token_hmac = 'rotated-b'`,
       canceled: `status = 'canceled', status_detail = 'by_caller', canceled_at = now()`,
       completed: `status = 'completed', status_detail = null, outcome = 'signed'`,
       expired: `status = 'expired', status_detail = null`,
       checking: `status = 'processing', status_detail = 'checking'`,
       pastExpiresAt: `expires_at = $2::timestamptz - interval '1 second'`,
-      testLinkAged: `links_issued_at = $2::timestamptz - interval '24 hours 1 second'`,
+      // Counted from create, so a rotation the moment before does not help
+      // (decision A4, verify-13 V13-4).
+      testLinkAged: `created_at = $2::timestamptz - interval '24 hours 1 second', links_issued_at = $2::timestamptz`,
       dataDeleted: `status = 'canceled', status_detail = 'by_caller', data_deleted_at = now(), signer_name_sealed = null,
         signer_address_sealed = null, metadata_sealed = null, name_hmac = null, address_hmac = null, stamped_object_key = null,
-        signer_token_hmac = null, pdf_token_hmac = null`,
+        signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null`,
       accountClosed: 'updated_at = now()',
     };
     const stillResolving: string[] = [];
@@ -66,7 +74,7 @@ describe('signer and PDF link resolution', () => {
       const params = change.includes('$2') ? [request.requestID, app.clock.now().toISOString()] : [request.requestID];
       await app.sql(`update requests set ${change} where id = $1`, params);
       if (name === 'accountClosed') await app.sql('update accounts set closed_at = now() where id = $1', [account.accountID]);
-      if ((await resolve('signer_resolve', request.signerToken)).length > 0) stillResolving.push(`${name} signer`);
+      if ((await resolve('signer_resolve', request.signerToken, request.signerLinkID)).length > 0) stillResolving.push(`${name} signer`);
       if ((await resolve('pdf_resolve', request.pdfToken)).length > 0) stillResolving.push(`${name} pdf`);
       if (name === 'accountClosed') await app.sql('update accounts set closed_at = null where id = $1', [account.accountID]);
     }
@@ -84,7 +92,7 @@ describe('signer and PDF link resolution', () => {
     expect(await resolvesBoth(live)).toBe(true);
   });
 
-  it('gives pfp_public no table and no function but the two resolvers', async () => {
+  it('gives pfp_public no table and no function but the resolvers', async () => {
     const tables = await app.sql<{ name: string }>(`
       select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r' and has_table_privilege('pfp_public', c.oid, 'select, insert, update, delete')`);
@@ -92,14 +100,14 @@ describe('signer and PDF link resolution', () => {
     const functions = await app.sql<{ name: string }>(`
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and has_function_privilege('pfp_public', p.oid, 'execute') order by 1`);
-    expect(functions.map((row) => row.name)).toEqual(['pdf_resolve', 'signer_resolve']);
+    expect(functions.map((row) => row.name)).toEqual(['files_resolve_download', 'pdf_resolve', 'signer_frame_origins', 'signer_resolve']);
   });
 
   it('stores no raw signer or PDF token anywhere', async () => {
     const { context, account, other } = await arrange();
     const more = await seedRequest(context, account, { status: 'requires_action' });
-    const tokens = [other.signerToken, other.pdfToken, more.signerToken, more.pdfToken].filter((token) => token !== null);
-    expect(tokens).toHaveLength(4);
+    const tokens = [other.signerToken, other.signerLinkID, other.pdfToken, more.signerToken, more.signerLinkID, more.pdfToken].filter((token) => token !== null);
+    expect(tokens).toHaveLength(6);
     const columns = await app.sql<{ table: string; column: string }>(`
       select table_name as table, column_name as column from information_schema.columns
       where table_schema = 'public' and data_type in ('text', 'jsonb', 'ARRAY') and table_name <> '__migrations'`);

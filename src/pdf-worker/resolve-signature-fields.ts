@@ -8,7 +8,7 @@
 // reads, so the API never holds a page's text runs.
 import { createParamError } from '@/errors/app-error';
 import type { PageLayout } from '@/pdf-worker/build-page-layout';
-import type { RequestedField, ResolvedField } from '@/pdf-worker/pdf-worker-contract';
+import { APPENDED_FIELD, type RequestedField, type ResolvedField } from '@/pdf-worker/pdf-worker-contract';
 import type { PDFLayout } from '@/pdf-worker/read-pdf-layout';
 import type { SIGNATURE_FIELD_KINDS } from '@/requests/requests-shared';
 
@@ -20,8 +20,6 @@ type Size = { readonly width: number; readonly height: number };
 // Room for a handwritten signature or date when a tag or anchor gives only
 // a position.
 const FIELD_SIZE: Readonly<Record<FieldKind, Size>> = { sign: { width: 180, height: 36 }, date: { width: 108, height: 24 } };
-// Unit 2's appended signature page: US Letter, one field near the top.
-const APPENDED_FIELD: Rect = { x: 72, y: 576, width: 288, height: 72 };
 // Bounds the rows one create writes and, since it is checked as each
 // field is found, the work a page of many tags or anchor matches costs;
 // signature_fields itself allows 20.
@@ -181,5 +179,5 @@ export function resolveSignatureFields(layout: PDFLayout, requested: readonly Fi
     else addField(fields, checkRect(layout, field, param));
   }
   if (fields.length > 0) return fields;
-  return [{ ...APPENDED_FIELD, source: 'appended', kind: 'sign', label: null, anchorText: null, page: layout.pages.length + 1, tagBoxes: [] }];
+  return [{ ...APPENDED_FIELD, source: 'appended', label: null, anchorText: null, page: layout.pages.length + 1, tagBoxes: [] }];
 }

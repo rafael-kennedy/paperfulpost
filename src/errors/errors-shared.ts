@@ -3,6 +3,8 @@
 export const ERR_INVALID_REQUEST = 'ERR_INVALID_REQUEST';
 export const ERR_PARAMETER_MISSING = 'ERR_PARAMETER_MISSING';
 export const ERR_CSRF_REJECTED = 'ERR_CSRF_REJECTED';
+// A signer page download link with a bad signature or past its expiry (unit 3).
+export const ERR_FILE_LINK_INVALID = 'ERR_FILE_LINK_INVALID';
 export const ERR_RATE_LIMITED = 'ERR_RATE_LIMITED';
 export const ERR_CONFIG_INVALID = 'ERR_CONFIG_INVALID';
 export const ERR_INTERNAL = 'ERR_INTERNAL';
@@ -89,6 +91,7 @@ export const PUBLIC_ERROR_CODES = {
   ERR_API_KEY_MISSING: { status: 401, type: 'authentication_error', code: 'api_key_missing', message: 'Send your API key as a bearer token or as the basic auth user name.' },
   ERR_API_KEY_INVALID: { status: 401, type: 'authentication_error', code: 'invalid_api_key', message: 'The API key is not valid. Check that it is current and was copied whole.' },
   ERR_LIVE_MODE_UNAVAILABLE: { status: 401, type: 'authentication_error', code: 'live_mode_unavailable', message: 'Live mode is not available yet. Use a pfp_test_ key.' },
+  ERR_FILE_LINK_INVALID: { status: 403, type: 'authentication_error', code: 'file_link_invalid', message: 'This download link is not valid or has expired. Download the document again from the signer page.' },
   ERR_CSRF_REJECTED: { status: 403, type: 'authentication_error', code: 'csrf_rejected', message: 'The request did not come from the signer page. Reload the page and try again.' },
   ERR_TEST_MODE_DAILY_LIMIT: { status: 429, type: 'rate_limit_error', code: 'test_mode_daily_limit', message: 'This account created 50 test signature requests today (UTC). Try again tomorrow.' },
   ERR_RATE_LIMITED: { status: 429, type: 'rate_limit_error', code: 'rate_limited', message: 'Too many requests. Slow down and retry with backoff.' },

@@ -7,11 +7,13 @@
   "admin_set_support_contact": "pfp_admin_dev",
   "custody_append": "pfp_app",
   "delivery_record": "pfp_queue_webhooks",
+  "files_resolve_download": "pfp_public",
   "outbox_mark_dispatched": "pfp_queue_webhooks",
   "outbox_pending": "pfp_queue_webhooks",
   "outbox_targets": "pfp_queue_webhooks",
   "pdf_resolve": "pfp_public",
   "request_delete_data": "pfp_app",
   "request_object_removed": "pfp_app",
+  "signer_frame_origins": "pfp_public",
   "signer_resolve": "pfp_public"
 }

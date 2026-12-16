@@ -1,6 +1,7 @@
 // The integration harness (testing.md): a real database with every role,
-// policy and function, the real vault and pdf apps and the API app (unit 2). Unit 3
-// adds the signer and files apps, unit 4 the queue consumer.
+// policy and function, the real vault and pdf apps, the API app (unit 2)
+// with the signer routes and the files app (unit 3). Unit 4 adds the queue
+// consumer.
 import { afterAll, beforeAll, beforeEach, inject } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -11,6 +12,7 @@ import { runInTransaction, type AppDatabase, type AppTransaction, type DBRole } 
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { ScenarioDeps } from '@/seed/scenarios/scenario-builders';
 import { createAPIApp } from '@/server/create-api-app';
+import { createFilesApp } from '@/files/create-files-app';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { openSnapshot, seedBaseline } from '@/test-utils/test-database';
@@ -32,7 +34,26 @@ export const TEST_SECRETS = {
   documentKEK: testKey(1),
   accountKeyKEK: testKey(2),
   webhookSecretKEK: testKey(3),
+  signerSessionKey: `test-signer-session-key-${'0'.repeat(16)}`,
+  filesLinkSigningKey: `test-files-link-signing-key-${'0'.repeat(16)}`,
 } as const;
+
+// The secrets the API Worker reads.
+export const TEST_API_SECRETS = {
+  apiKeyPepper: TEST_SECRETS.apiKeyPepper,
+  signerLinkPepper: TEST_SECRETS.signerLinkPepper,
+  signerSessionKey: TEST_SECRETS.signerSessionKey,
+  filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey,
+} as const;
+
+// The signer page's built HTML stands in for Vite's output in tests; the
+// routes serve it as they would the real one.
+export const TEST_SIGNER_HTML = '<!doctype html><title>signer page</title><div id="root"></div>';
+
+export async function fetchTestAssets(request: Request): Promise<Response> {
+  if (new URL(request.url).pathname === '/signer.html') return new Response(TEST_SIGNER_HTML, { headers: { 'content-type': 'text/html' } });
+  return new Response('not found', { status: 404 });
+}
 
 export async function importTestVaultKeys(fills: { document: number; account: number; webhook: number }): Promise<VaultKeys> {
   return {
@@ -97,9 +118,13 @@ export async function setupApp() {
   const fetcher = createFakeFetcher();
   const api = createAPIApp({
     resolveDeps: () => ({
-      database: db, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
-      secrets: { apiKeyPepper: TEST_SECRETS.apiKeyPepper, signerLinkPepper: TEST_SECRETS.signerLinkPepper },
+      database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
+      secrets: TEST_API_SECRETS,
     }),
+  });
+  const files = createFilesApp({
+    resolveDeps: () => ({ database: db, vault, blobs, clock, rateLimiter, secrets: { signerLinkPepper: TEST_SECRETS.signerLinkPepper, filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey },
+      appOrigin: TEST_ORIGINS.app }),
   });
   const sql = async <Row,>(text: string, params: unknown[] = []): Promise<Row[]> => (await pg.query<Row>(text, params)).rows;
   const hashAPIKey = async (rawKey: string): Promise<string> => computeHMAC(TEST_SECRETS.apiKeyPepper, rawKey);
@@ -118,8 +143,10 @@ export async function setupApp() {
     setPDFInterceptor: (intercept: PDFInterceptor | null): void => {
       interceptPDF = intercept;
     },
-    // The public API app and what it reaches beyond the database.
+    // The public API app (with the signer page) and what it reaches
+    // beyond the database; the files app serves pdf_url and download links.
     api,
+    files,
     blobs,
     rateLimiter,
     fetcher,

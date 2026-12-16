@@ -1,0 +1,126 @@
+// Plan 0002 Tests, PDFs (unit 3): the stamped document. Each case calls
+// the pdf Worker's /stamp route in process through its contract client,
+// as the API does.
+import { describe, expect, it } from 'vitest';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { createPageCode } from '@/crypto/crypto-contract';
+import { createPDFApp } from '@/pdf-worker/create-pdf-app';
+import { createPDFWorkerClient, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
+import { formatReference } from '@/pdf-worker/stamp-sheets';
+import { COLLIDING_NAMES, HOSTILE_STRINGS, makeCollidingNamesPDF, makeCornerPDF, makeHostilePDF, makePDF, makePlainPDF } from '@/test-utils/make-documents';
+import { decodePageQRCodes, hasWatermark, readPageContents, readPageForms } from '@/test-utils/read-stamped-pdf';
+
+const pdfApp = createPDFApp();
+const client = createPDFWorkerClient(async (request) => pdfApp.fetch(request));
+
+function codes(count: number): string[] {
+  return Array.from({ length: count }, () => createPageCode());
+}
+
+async function stamp(bytes: Uint8Array, instructions: Partial<StampInstructions> & { readonly codes: string[] }): Promise<PDFDocument> {
+  const stamped = await client.stampPDF(bytes, { instructions: { mode: 'test', branding: 'standard', requested: [], reference: null, ...instructions }, param: 'file' });
+  return PDFDocument.load(stamped);
+}
+
+const latin1 = new TextDecoder('latin1');
+
+describe('the stamped PDF', () => {
+  it('leaves behind the JavaScript, actions, annotations, attachments, form fields and external references of a hostile file, page resources included, and each page QR code decodes to its page code', async () => {
+    const pageCodes = codes(2);
+    // The hostile page has no field, so a signature page is appended: two
+    // pages to stamp.
+    const stamped = await stamp(await makeHostilePDF(), { codes: pageCodes, mode: 'live' });
+    const text = latin1.decode(await stamped.save({ useObjectStreams: false }));
+    // pdf-lib gives every new page an empty /Annots array; no annotation
+    // object is carried.
+    const parts = ['/JavaScript', '/JS', '/OpenAction', '/Annot\n', '/Link', '/Widget', '/AA', '/EmbeddedFiles', '/AcroForm', '/URI', 'attachment.txt', 'synthetic.field',
+      '/Launch', '/GoToR', '/Ref', '/FS', '/URL', '/OPI', '/Alternates', '/FFilter', '/FDecodeParms', '/Usage', '/Extra', '/Launcher', '/Remote', '/Next', '/Metadata', '/Filespec',
+      ...HOSTILE_STRINGS];
+    for (const part of parts) expect(text, part).not.toContain(part);
+    // No external data key (/F followed by a string or a dict) anywhere.
+    expect(text).not.toMatch(/\/F\s*[(<]/u);
+    // The page's drawing resources themselves are kept: the hostile form,
+    // font, graphics state, color space and properties are still named.
+    const [form] = readPageForms(stamped, stamped.getPage(1));
+    const resources = form?.dict.lookup(PDFName.of('Resources'), PDFDict);
+    expect(['XObject', 'Font', 'ExtGState', 'ColorSpace', 'Properties'].map((category) => resources?.lookup(PDFName.of(category), PDFDict).keys().map(String).sort())).toEqual([
+      ['/Ha', '/Hb', '/Hd', '/Hj', '/Ht', '/Hu', '/Hx'], expect.arrayContaining(['/Hf']), ['/Hg'], ['/Hc'], ['/Hp'],
+    ]);
+    const [, ...signerPages] = stamped.getPages();
+    expect(signerPages).toHaveLength(2);
+    for (const [index, page] of signerPages.entries()) {
+      const { texts } = await decodePageQRCodes(readPageContents(stamped, page));
+      expect(texts).toEqual([`PL${pageCodes[index] ?? ''}`]);
+    }
+  });
+
+  it('keeps fonts, XObjects, Type 3 glyphs and color spaces whose names are the keys of an action or a file specification', async () => {
+    const stamped = await stamp(await makeCollidingNamesPDF(), { codes: codes(2) });
+    const [form] = readPageForms(stamped, stamped.getPage(1));
+    const resources = form?.dict.lookup(PDFName.of('Resources'), PDFDict);
+    const fonts = resources?.lookup(PDFName.of('Font'), PDFDict);
+    expect(fonts?.keys().map(String)).toEqual(expect.arrayContaining([...COLLIDING_NAMES, 'T3'].map((name) => `/${name}`)));
+    for (const name of COLLIDING_NAMES) expect(fonts?.lookup(PDFName.of(name), PDFDict).get(PDFName.of('BaseFont')), name).toBe(PDFName.of('Helvetica'));
+    const glyphs = fonts?.lookup(PDFName.of('T3'), PDFDict).lookup(PDFName.of('CharProcs'), PDFDict);
+    expect(glyphs?.keys().map(String).sort()).toEqual(['/F', '/S']);
+    for (const name of ['F', 'S']) expect(glyphs?.lookup(PDFName.of(name))).toBeInstanceOf(PDFRawStream);
+    const xobjects = resources?.lookup(PDFName.of('XObject'), PDFDict);
+    expect(xobjects?.keys().map(String).sort()).toEqual(['/F', '/S']);
+    for (const name of ['F', 'S']) expect(xobjects?.lookup(PDFName.of(name))).toBeInstanceOf(PDFRawStream);
+    const colorSpaces = resources?.lookup(PDFName.of('ColorSpace'), PDFDict);
+    expect([colorSpaces?.get(PDFName.of('F')), colorSpaces?.get(PDFName.of('S'))]).toEqual([PDFName.of('DeviceRGB'), PDFName.of('Pattern')]);
+    for (const name of ['JS', 'URI']) expect(colorSpaces?.lookup(PDFName.of(name), PDFArray).get(0), name).toBe(PDFName.of('Separation'));
+  });
+
+  it('puts the stamp in the first free corner, and shrinks a page whose four corners are all taken to 96%', async () => {
+    const corner = (x: number, y: number) => ({ text: 'Synthetic corner text', x, y });
+    const bytes = await makeCornerPDF([
+      { texts: [corner(470, 40), corner(30, 40), corner(470, 740), corner(30, 740)] },
+      { fills: [[480, 0, 132, 90]] },
+      { texts: [{ text: 'Synthetic body text', x: 72, y: 400 }] },
+    ]);
+    // No field is placed, so a signature page is appended: four codes.
+    const stamped = await stamp(bytes, { codes: codes(4) });
+    const [, full, drawn, plain] = stamped.getPages();
+    if (full === undefined || drawn === undefined || plain === undefined) throw new TypeError('missing pages');
+    const draws = [full, drawn, plain].map((page) => readPageContents(stamped, page).find((content) => content.includes(' Do Q')) ?? '');
+    expect(draws[0]).toMatch(/^q 0\.96 0 0 0\.96 0 31\.68 cm/u);
+    expect(draws[1]).toMatch(/^q 1 0 0 1 0 0 cm/u);
+    const boxes = await Promise.all([full, drawn, plain].map(async (page) => (await decodePageQRCodes(readPageContents(stamped, page))).box?.x));
+    // Bottom right on the shrunk and the plain page; bottom left where a
+    // drawing fills the bottom right.
+    expect(boxes.map((x) => Math.round(x ?? -1))).toEqual([552, 30, 552]);
+  });
+
+  it('carries the test watermark on every page in test mode, and none in live mode', async () => {
+    const test = await stamp(makePlainPDF(2), { codes: codes(3) });
+    expect(test.getPages().map((page) => hasWatermark(readPageContents(test, page)))).toEqual([true, true, true, true]);
+    const live = await stamp(makePlainPDF(2), { codes: codes(3), mode: 'live' });
+    expect(live.getPages().map((page) => hasWatermark(readPageContents(live, page)))).toEqual([false, false, false, false]);
+  });
+
+  it('keeps each unbranded page as sent, its form content byte for byte, with no stamp, and appends a return sheet with the reference', async () => {
+    const original = makePDF([
+      { texts: [{ text: 'Synthetic first page {{sign}}', x: 72, y: 700 }] },
+      { texts: [{ text: 'Synthetic second page', x: 72, y: 700 }] },
+    ], { compress: true });
+    const reference = createPageCode();
+    const stamped = await stamp(original, { branding: 'unbranded', codes: [], reference, mode: 'live' });
+    const source = await PDFDocument.load(original);
+    const pages = stamped.getPages();
+    // Cover sheet, two pages, return sheet.
+    expect(pages).toHaveLength(4);
+    source.getPages().forEach((sourcePage, index) => {
+      const sourceContent = source.context.lookup(sourcePage.node.get(PDFName.of('Contents')));
+      const page = pages[index + 1];
+      if (!(sourceContent instanceof PDFRawStream) || page === undefined) throw new TypeError('missing content');
+      const [form] = readPageForms(stamped, page);
+      expect(form?.getContents()).toEqual(sourceContent.getContents());
+      expect(form?.dict.get(PDFName.of('Filter'))).toBe(sourceContent.dict.get(PDFName.of('Filter')));
+      expect(readPageContents(stamped, page).some((content) => content.startsWith('q 0 g\n'))).toBe(false);
+    });
+    const sheet = readPageContents(stamped, stamped.getPage(3)).join('\n').toUpperCase();
+    const hex = Array.from(formatReference(reference), (character) => character.charCodeAt(0).toString(16).padStart(2, '0')).join('').toUpperCase();
+    expect(sheet).toContain(hex);
+  });
+});

@@ -41,16 +41,17 @@ grant select, insert on signature_fields, page_codes, events, event_outbox, requ
 grant select, insert, update on files, request_charges to pfp_app;
 grant insert, update on requests to pfp_app;
 
--- Signer and PDF token HMACs are read only by the definer functions behind
--- the public routes (verification V2-8). The API writes them on issue and
--- rotation but never reads them, so pfp_app may select every other column.
+-- Signer and PDF token HMACs, and the signer link ID's HMAC, are read only
+-- by the definer functions behind the public routes (verification V2-8).
+-- The API writes them on issue and rotation but never reads them, so
+-- pfp_app may select every other column.
 do $$
 begin
   execute (
     select format('grant select (%s) on requests to pfp_app', string_agg(quote_ident(attname), ', ' order by attnum))
     from pg_attribute
     where attrelid = 'public.requests'::regclass and attnum > 0 and not attisdropped
-      and attname not in ('signer_token_hmac', 'pdf_token_hmac')
+      and attname not in ('signer_token_hmac', 'signer_link_hmac', 'pdf_token_hmac')
   );
 end
 $$;

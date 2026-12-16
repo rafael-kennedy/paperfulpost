@@ -15,14 +15,16 @@
 // stores itself.
 import { z } from 'zod';
 import { createAppError, createParamError } from '@/errors/app-error';
-import { MAX_PDF_PAGES } from '@/files/files-shared';
-import { SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
+import { MAX_PDF_BYTES, MAX_PDF_PAGES } from '@/files/files-shared';
+import { MODES } from '@/accounts/accounts-shared';
+import { BRANDING_STYLES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
 import { logEvent } from '@/server/log-event';
 
-export const PDF_WORKER_PATHS = { inspect: '/inspect', fields: '/fields' } as const;
+export const PDF_WORKER_PATHS = { inspect: '/inspect', fields: '/fields', stamp: '/stamp' } as const;
 // The signature fields asked for travel as JSON in one header, beside the
-// PDF as the body.
+// PDF as the body; so do the stamp's instructions.
 export const PDF_FIELDS_HEADER = 'x-pdf-fields';
+export const PDF_STAMP_HEADER = 'x-pdf-stamp';
 // The param the pdf Worker names for an error about the PDF itself; the
 // caller puts its own in its place.
 export const PDF_PARAM = 'file';
@@ -36,6 +38,11 @@ const refusalSchema = z.object({ error: z.enum(PDF_REFUSAL_CODES), param: z.stri
 
 // An answer is a few kilobytes: at most 100 fields.
 const MAX_ANSWER_BYTES = 1024 * 1024;
+// The stamped PDF (unit 3): the caller's pages as they are, plus the
+// stamp, cover sheet and any appended page or return sheet, which add
+// well under a megabyte. Twice the upload cap leaves room for a page
+// split over several streams, which is joined and compressed again.
+const MAX_STAMPED_BYTES = 2 * MAX_PDF_BYTES;
 // Wall time the API waits. The pdf Worker's own CPU limit ends a costly
 // parse sooner; this ends a call that hangs for any other reason.
 const PDF_WORKER_TIMEOUT_MS = 60_000;
@@ -77,6 +84,42 @@ const inspectAnswerSchema = z.object({ inspected: inspectedPDFSchema });
 const fieldsAnswerSchema = z.object({ inspected: inspectedPDFSchema, fields: z.array(resolvedFieldSchema).min(1).max(100) });
 export type PDFFieldsAnswer = z.infer<typeof fieldsAnswerSchema>;
 
+// The appended signature page's one field (unit 2b), on US Letter. It is
+// here so the API can require exactly this rectangle and kind (verify-12,
+// V12-1).
+export const APPENDED_FIELD = { x: 72, y: 576, width: 288, height: 72, kind: 'sign' } as const;
+
+// A page code (plan 0001, page codes): 128 random bits as 26 Crockford
+// base32 characters, which fit QR alphanumeric mode.
+export const PAGE_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
+
+// What the stamp needs besides the PDF (unit 3). The fields are resolved
+// again in the pdf Worker from the same request, so the tag white-out
+// comes from the pdf Worker's own reading, not from the API. codes holds
+// one page code per page the signer gets back (the document's pages, then
+// any appended signature page); an unbranded request has none and a
+// reference for its return sheet instead.
+const stampInstructionsSchema = z.object({
+  mode: z.enum(MODES),
+  branding: z.enum(BRANDING_STYLES),
+  requested: requestedFieldsSchema,
+  codes: z.array(z.string().regex(PAGE_CODE_PATTERN)).max(MAX_PDF_PAGES + 1),
+  reference: z.string().regex(PAGE_CODE_PATTERN).nullable(),
+});
+export type StampInstructions = z.infer<typeof stampInstructionsSchema>;
+
+export function readStampHeader(text: string | undefined): StampInstructions {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text ?? '');
+  } catch {
+    throw createAppError('ERR_INVALID_REQUEST');
+  }
+  const parsed = stampInstructionsSchema.safeParse(raw);
+  if (!parsed.success) throw createAppError('ERR_INVALID_REQUEST');
+  return parsed.data;
+}
+
 // The fields header, read in the pdf Worker.
 export function readRequestedFieldsHeader(text: string | undefined): RequestedField[] {
   let raw: unknown;
@@ -98,44 +141,101 @@ export type PDFWorkerClient = {
   // fields asked for, placed on the pages pdfjs read from the analysis
   // copy, or the appended page's field when there are none.
   readonly resolvePDFFields: (bytes: Uint8Array, call: { readonly requested: readonly RequestedField[]; readonly param: string }) => Promise<PDFFieldsAnswer>;
+  // The stamped PDF the signer gets (unit 3), built from the original the
+  // pdf Worker inspects again. The API trusts it no further than its size
+  // and that it is a PDF: it cannot check what it does not parse.
+  readonly stampPDF: (bytes: Uint8Array, call: { readonly instructions: StampInstructions; readonly param: string }) => Promise<Uint8Array>;
 };
 
 const TOO_LARGE = Symbol('too-large');
 
 // The body, refused past the cap without reading on.
-async function readBounded(response: Response): Promise<string> {
-  if (response.body === null) return '';
+async function readBoundedBytes(response: Response, maxBytes: number): Promise<Uint8Array> {
+  if (response.body === null) return new Uint8Array(0);
   const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let text = '';
+  const chunks: Uint8Array[] = [];
   let length = 0;
   for (let next = await reader.read(); !next.done; next = await reader.read()) {
     length += next.value.length;
-    if (length > MAX_ANSWER_BYTES) {
+    if (length > maxBytes) {
       await reader.cancel();
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by fetchAnswer
       throw TOO_LARGE;
     }
-    text += decoder.decode(next.value, { stream: true });
+    chunks.push(next.value);
   }
-  return text + decoder.decode();
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
+async function readBounded(response: Response): Promise<string> {
+  return new TextDecoder().decode(await readBoundedBytes(response, MAX_ANSWER_BYTES));
 }
 
 type Call = { readonly path: string; readonly bytes: Uint8Array; readonly headers: Readonly<Record<string, string>>; readonly param: string };
 type Answer = { readonly status: number; readonly body: unknown };
 
+async function sendCall(fetcher: (request: Request) => Promise<Response>, call: Call): Promise<Response> {
+  return fetcher(new Request(`https://pdf.internal${call.path}`, {
+    method: 'POST', headers: { 'content-type': 'application/pdf', ...call.headers }, body: new Uint8Array(call.bytes), signal: AbortSignal.timeout(PDF_WORKER_TIMEOUT_MS),
+  }));
+}
+
 // null when the call failed in any way: thrown, aborted, cut off, too
 // large or not JSON.
 async function fetchAnswer(fetcher: (request: Request) => Promise<Response>, call: Call): Promise<Answer | null> {
   try {
-    const response = await fetcher(new Request(`https://pdf.internal${call.path}`, {
-      method: 'POST', headers: { 'content-type': 'application/pdf', ...call.headers }, body: new Uint8Array(call.bytes), signal: AbortSignal.timeout(PDF_WORKER_TIMEOUT_MS),
-    }));
+    const response = await sendCall(fetcher, call);
     const body: unknown = JSON.parse(await readBounded(response));
     return { status: response.status, body };
   } catch {
     return null;
   }
+}
+
+const PDF_MAGIC = '%PDF-';
+
+// The stamped PDF, or the refusal as for the other calls. Its bytes are
+// read under their own cap and must start as a PDF.
+async function fetchStamped(fetcher: (request: Request) => Promise<Response>, call: Call): Promise<Uint8Array> {
+  let response: Response;
+  try {
+    response = await sendCall(fetcher, call);
+  } catch {
+    return failPDFWorker(call);
+  }
+  if (response.status !== 200 || response.headers.get('content-type') !== 'application/pdf') {
+    const answer = await readJSONAnswer(response);
+    return answer === null ? failPDFWorker(call) : refuseOrFail(answer, call);
+  }
+  try {
+    const bytes = await readBoundedBytes(response, MAX_STAMPED_BYTES);
+    if (new TextDecoder().decode(bytes.subarray(0, PDF_MAGIC.length)) === PDF_MAGIC) return bytes;
+  } catch {
+    // Cut off or too large: a failure, below.
+  }
+  return failPDFWorker(call);
+}
+
+async function readJSONAnswer(response: Response): Promise<Answer | null> {
+  try {
+    return { status: response.status, body: JSON.parse(await readBounded(response)) };
+  } catch {
+    return null;
+  }
+}
+
+function refuseOrFail(answer: Answer, call: Call): never {
+  if (answer.status >= 400 && answer.status < 500) {
+    const refusal = refusalSchema.safeParse(answer.body);
+    if (refusal.success) throw createParamError(refusal.data.error, refusal.data.param === PDF_PARAM ? call.param : refusal.data.param);
+  }
+  return failPDFWorker(call);
 }
 
 async function callPDFWorker<T>(fetcher: (request: Request) => Promise<Response>, call: Call, schema: z.ZodType<T>): Promise<T> {
@@ -144,11 +244,7 @@ async function callPDFWorker<T>(fetcher: (request: Request) => Promise<Response>
     const parsed = schema.safeParse(answer.body);
     if (parsed.success) return parsed.data;
   }
-  if (answer !== null && answer.status >= 400 && answer.status < 500) {
-    const refusal = refusalSchema.safeParse(answer.body);
-    if (refusal.success) throw createParamError(refusal.data.error, refusal.data.param === PDF_PARAM ? call.param : refusal.data.param);
-  }
-  return failPDFWorker(call);
+  return answer === null ? failPDFWorker(call) : refuseOrFail(answer, call);
 }
 
 // The pdf Worker failed rather than refused: its own logs say why. The
@@ -182,13 +278,22 @@ function matchesAnchorOrTag(field: ResolvedField, anchors: readonly RequestedAnc
 
 function isAppendedAlone({ fields: [first, ...others], inspected }: PDFFieldsAnswer, requested: readonly RequestedField[]): boolean {
   if (first === undefined || others.length > 0 || requested.length > 0) return false;
-  return first.page === inspected.pageCount + 1 && hasText(first, { label: null, anchorText: null });
+  const exact = first.kind === APPENDED_FIELD.kind && RECT_KEYS.every((key) => first[key] === APPENDED_FIELD[key]);
+  return exact && first.page === inspected.pageCount + 1 && hasText(first, { label: null, anchorText: null });
+}
+
+// Every requested anchor is found at least once (verify-12, V12-2): the
+// pdf Worker refuses one it cannot find, so an answer without it is not
+// its answer.
+function findsEveryAnchor(fields: readonly ResolvedField[], anchors: readonly RequestedAnchor[]): boolean {
+  return anchors.every((anchor) => fields.some((field) => field.source === 'anchor' && field.kind === anchor.kind && hasText(field, { label: anchor.label ?? null, anchorText: anchor.anchor })));
 }
 
 // The fields as the API can check them without parsing (verify-11, V11-2):
 // on the document's pages; each requested rectangle once, in order, as
-// asked; anchors and their kind and label as asked; tag boxes only on tags;
-// and the appended page's field only alone, with nothing requested.
+// asked; anchors and their kind and label as asked, each requested anchor
+// at least once; tag boxes only on tags; and the appended page's field
+// only alone, with nothing requested, exactly where the pdf Worker puts it.
 function checkFieldsAnswer(answer: PDFFieldsAnswer, requested: readonly RequestedField[]): boolean {
   const { fields, inspected } = answer;
   if (fields.some((field) => field.source !== 'tag' && field.tagBoxes.length > 0)) return false;
@@ -206,7 +311,7 @@ function checkFieldsAnswer(answer: PDFFieldsAnswer, requested: readonly Requeste
     if (!matchesRect(field, rects[nextRect])) return false;
     nextRect += 1;
   }
-  return nextRect === rects.length;
+  return nextRect === rects.length && findsEveryAnchor(fields, anchors);
 }
 
 // The fetcher is the service binding's fetch in a Worker, or the pdf app's
@@ -219,5 +324,6 @@ export function createPDFWorkerClient(fetcher: (request: Request) => Promise<Res
       const answer = await callPDFWorker(fetcher, call, fieldsAnswerSchema);
       return checkFieldsAnswer(answer, requested) ? answer : failPDFWorker(call);
     },
+    stampPDF: async (bytes, { instructions, param }) => fetchStamped(fetcher, { path: PDF_WORKER_PATHS.stamp, bytes, headers: { [PDF_STAMP_HEADER]: JSON.stringify(instructions) }, param }),
   };
 }

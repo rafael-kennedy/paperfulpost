@@ -25,7 +25,7 @@ export async function cancelSignatureRequest(c: APIContext, requestID: string, b
     if (status === undefined) throw createAppError('ERR_NOT_FOUND');
     if (!CANCELABLE.includes(status)) throw createAppError('ERR_REQUEST_NOT_CANCELABLE');
     await tx.update(requestsTable).set({
-      status: 'canceled', statusDetail: 'by_caller', canceledAt: now, updatedAt: now, signerTokenHMAC: null, pdfTokenHMAC: null,
+      status: 'canceled', statusDetail: 'by_caller', canceledAt: now, updatedAt: now, signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null,
     }).where(and(eq(requestsTable.id, requestID), inArray(requestsTable.status, CANCELABLE)));
     await refundOpenCharges(tx, requestID);
     await tx.execute(sql`select custody_append(${requestID}, 'request.canceled', '{"by":"caller"}'::jsonb)`);

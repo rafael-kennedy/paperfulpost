@@ -38,6 +38,7 @@ const secrets = {
 const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
   api: ['API_KEY_PEPPER', 'SIGNER_LINK_PEPPER', 'SIGNER_SESSION_KEY', 'FILES_LINK_SIGNING_KEY'],
   vault: ['DOCUMENT_KEK', 'ACCOUNT_KEY_KEK', 'WEBHOOK_SECRET_KEK'],
+  files: ['SIGNER_LINK_PEPPER', 'FILES_LINK_SIGNING_KEY'],
 };
 for (const worker of WORKER_NAMES) {
   await mkdir(new URL(`../workers/${worker}/`, import.meta.url), { recursive: true });

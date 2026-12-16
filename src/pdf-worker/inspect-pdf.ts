@@ -27,7 +27,10 @@ const MAX_INFLATED_TOTAL_BYTES = 200 * 1024 * 1024;
 const INFLATE_INPUT_SLICE = 1024;
 const MAX_INFLATE_SLACK_BYTES = 16 * 1024 * 1024;
 
-export type CheckedPDF = { readonly inspected: InspectedPDF; readonly analysisCopy: AnalysisCopy };
+// document is the caller's PDF as the bounded loader parsed it, which
+// stamping (unit 3) draws its pages from, so pdf-lib never loads the
+// caller's bytes any other way.
+export type CheckedPDF = { readonly inspected: InspectedPDF; readonly analysisCopy: AnalysisCopy; readonly document: PDFDocument };
 
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d];
 
@@ -327,5 +330,5 @@ export async function inspectPDF(bytes: Uint8Array, param: string): Promise<Chec
   if (pageCount < 1) throw createParamError('ERR_PDF_UNPROCESSABLE', param);
   if (pageCount > MAX_PDF_PAGES) throw createParamError('ERR_PDF_TOO_MANY_PAGES', param);
   const analysisCopy = await buildAnalysisCopy(document, param);
-  return { inspected: { pageCount }, analysisCopy };
+  return { inspected: { pageCount }, analysisCopy, document };
 }

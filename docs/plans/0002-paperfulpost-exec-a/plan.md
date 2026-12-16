@@ -663,9 +663,14 @@ at step 6.
 
 | Package | Where | Why | Install script |
 |---|---|---|---|
-| `pdf-lib` | api | Stamping, cover sheet, return sheet | None |
-| `qrcode` | api | QR PNG | None |
-| `zxing-wasm` | intake-dev Worker (crop decode), tests, plan B | QR decode | None |
+| `pdf-lib` | pdf Worker | Stamping, cover sheet, return sheet (unit 3 runs them in the pdf Worker) | None |
+| `qrcode` | pdf Worker | QR modules only (`create()`), drawn as vector rectangles, no PNG and no `nodejs_compat`; pinned to 1.5.4; added in unit 3 | None |
+| `@types/qrcode` | dev | Types for `qrcode`; added in unit 3 | None |
+| `zxing-wasm` | intake-dev Worker (crop decode), tests, plan B | QR decode; pinned to 3.1.9; added in unit 3 for the stamping tests | None |
+| `react`, `react-dom` | signer page | The signer page (R3-3), as OnlyHuman's SPA; added in unit 3 | None |
+| `class-variance-authority`, `clsx`, `tailwind-merge` | signer page | What the copied `src/ui` components import; added in unit 3 | None |
+| `@types/react`, `@types/react-dom` | dev | Types; added in unit 3 | None |
+| `@axe-core/playwright` | dev | WCAG 2.2 AA scan in the Playwright smoke (R1-15); added in unit 3 | None |
 | `pdfjs-dist` (>= 4.2.67) | intake page (sandboxed iframe), scan simulator | Render scans and stamped pages in the browser, `isEvalSupported: false` | None |
 | `unpdf` (bundled pdfjs >= 4.2.67), `pdfjs-dist` only as fallback | api | Tags, anchors, content bounds; `unpdf` already runs on Workers in OnlyHuman; added in unit 2b, pinned to 3.1.0 (bundled pdfjs 6.5.438, the spike's version) | None |
 | `@hono/zod-openapi` | api | Spec from routes; added in unit 2 | None |
@@ -1021,7 +1026,135 @@ _None yet._
 
 - Unit 2b verify-12 minors V12-1 to V12-3 (appended field exact match,
   every requested anchor present, node egress modules in the pdf Worker)
-  are fixed at the start of unit 3.
+  are fixed at the start of unit 3, in one commit; see "PDF analysis in
+  its own Worker".
+- Unit 3, content bounds (the QR corner) come from our own interpreter
+  over the analysis copy's content (`find-drawn-corners.ts`: paths,
+  rectangles, strokes padded by line width, images and forms by their
+  matrix, `sh` as the whole page) plus the pdfjs text boxes unit 2b already
+  reads, not from the pdfjs operator list. Reason: the operator list
+  stops a page at the first resource the analysis copy dropped and reads
+  streams the copy did not measure, so it would be an unbounded read. The
+  interpreter reads only the copy's rewritten, charged content, counts
+  operators across the document (4,000,000 cap) and on the cap marks
+  every corner taken, which falls back to the 96% shrink.
+- Unit 3, the caller's page is placed on the stamped page as a form
+  XObject by our own copier (`embed-original-page.ts`), not pdf-lib's
+  `embedPage`. Reason: `embedPage` inflates with pdf-lib's unbounded
+  decoder and carries the page's annotations and actions. The copier
+  keeps a single content stream's bytes and filter untouched (so the
+  unbranded page is byte-identical), joins several streams through the
+  bounded decoder, and copies the page's resources through an allowlist
+  (`page-resource-allowlist.ts`, verify-13 V13-1): per kind of object
+  (font, descriptor, font file, encoding, form and image XObject,
+  graphics state, soft mask, color space, function, pattern, shading,
+  marked content properties) only the keys drawing reads. Every other
+  key is dropped, including `/Ref`, `/OPI`, `/Alternates`, `/OC`,
+  `/Metadata` and a stream's `/F`, `/FFilter` and `/FDecodeParms`, and a
+  dict that names an action or a file specification, or an XObject that
+  is neither a form nor an image, is dropped whole. A name map (`/Font`,
+  `/XObject`, `/CharProcs` and the like) is not judged that way, since
+  its keys are resource or glyph names such as `/F` or `/S` (verify-14
+  V14-1); each of its values must be a dict or a stream, judged as
+  above, or in a color space map an array or one of `/DeviceGray`,
+  `/DeviceRGB`, `/DeviceCMYK` and `/Pattern`. Any other value (a plain
+  name, string, number, boolean or array) and any value judged hostile
+  is dropped with its entry, an array where a name map goes is dropped
+  whole, and a stream is kept only where its kind is a stream (verify-15
+  V15-1). Nothing of the
+  catalog or the page dict is copied, so annotations, attachments, forms
+  and open actions never reach the signer either.
+- Unit 3, the stamp is a vector QR (`qrcode`'s `create()`, version 2, EC
+  level Q, 25 modules, alphanumeric `PT` or `PL` plus the 26-character
+  page code, so a test page never reads as a live one), not a PNG, so
+  the pdf Worker needs no `nodejs_compat`. The cover sheet has the logo,
+  title, instructions and the #10 window address box with placeholder
+  copy; no IMb (plan B).
+- Unit 3, the unbranded return sheet's reference is stored as one more
+  `page_codes` row, at page count + 1, holding the reference's HMAC, so
+  intake resolves both through the same table; no new column.
+- Unit 3, the stamped PDF the pdf Worker returns is capped at 20 MB (twice
+  the upload cap) and the API accepts it only as a 200 labeled
+  `application/pdf`, read whole under that cap, starting with `%PDF-`;
+  anything else is `pdf_unprocessable` with nothing stored or charged. The
+  API does not parse it (it never loads a PDF parser), so its content is
+  trusted as the pdf Worker's own output.
+- Unit 3, signature fields stay in the caller's page coordinates. On a
+  page shrunk to 96% they are drawn moved (scale about the top left).
+  Unit 5p and plan B's intake must map them through the stamped page's
+  transform (recorded under Handed to plans B and C by the next unit
+  that edits it).
+- Unit 3, the signer URL is `{app}/signer/{link ID}#token=...`, not
+  `/signer#token=...`. Reason: frame-ancestors must be set on the HTML
+  response, before the page's script can send the token, so the server
+  needs to find the request. The link ID is 128 random bits, issued and
+  rotated with the tokens and stored only as its HMAC
+  (`requests.signer_link_hmac`, migration `0004_signer_link_id`).
+  `signer_frame_origins(link HMAC)` returns the request's mode's stored
+  origins while its links are live, else none. It was first the request
+  ID, which let anyone holding a request ID (webhooks, caller logs,
+  support threads) learn whether the request was live and, through its
+  origins, whose it was (verify-13, V13-3); a request ID now opens and
+  shows nothing. The page sends the link ID with the token (session body,
+  or the `Paperful-Signer-Link` header beside the bearer in a frame), and
+  `signer_resolve(token HMAC, link HMAC)` requires both to name the same
+  request. api.md does not fix the shape: `signer_url` stays an opaque
+  URL. Links issued before the migration have no link ID and need a
+  `signer_link` rotation; none were issued outside local development.
+- Unit 3, the signer page is built by Vite into `dist/` and served by the
+  API Worker through a Workers Static Assets binding (`run_worker_first`,
+  `html_handling: none`) so every response gets the security headers.
+  Locally `APP_ORIGIN` is now `http://localhost:8787`; Vite on 5173
+  serves only the stand-in embedder (`e2e/embed-example.html`), a stored
+  test-mode origin in the seed. `pnpm dev` builds the page first.
+- Unit 3, `pdf_url` and the download button's 5-minute links are served
+  by their own Worker, `pfp-files` (`workers/files/`), with invocation
+  logs off because they record the URL; the app logs `/p/[redacted]`.
+  The download link is `{files}/d/{payload}.{HMAC}`. Its payload names
+  the request, the stamped object and the signer link generation (a
+  short hash of the current signer token HMAC), and
+  `files_resolve_download` re-checks at download that the request's
+  links are live, the object is its stamped PDF and the generation is
+  current, so every revocation, `signer_link` rotation included, ends a
+  link minted before it on its next call (verify-13, V13-2; the route
+  test's every-old-door table checks it). The signer page fetches the
+  link across origins (the files Worker allows `APP_ORIGIN` on `/d/`
+  answers only, and the page's CSP allows the files origin in
+  `connect-src`) and saves the PDF from memory, so a failed download
+  shows `COPY_SIGNER_DOWNLOAD_FAILED` on the page instead of leaving it
+  for the files origin's error (verify-13, V13-6). Locally it is a second
+  `wrangler dev` on 8789 sharing the first one's R2 state and running its
+  own copy of the stateless vault, so its `VAULT` binding never goes
+  through wrangler's dev registry; `run-dev.mjs` starts the sessions in
+  order and Vite last, and Playwright waits on Vite. Its production
+  bindings, `APP_ORIGIN` included, go in plan B's runbook.
+- Unit 3, the copy store is drafts only: `src/copy/copy-drafts.json`, every
+  value a placeholder for Rafael, read through `readCopy`, with
+  `scripts/check-copy.ts` failing on a missing or unused key. OnlyHuman's
+  approval record (`copy_strings` and its review) is a seam for the first
+  deploy; nothing here is approved copy.
+- Unit 3, the signer page calls the API through
+  `src/signer/signer-api-client.ts` with the shared zod schemas (R3-3),
+  not a Hono typed client (rule 29 is pending). It is held to the browser
+  rule in dependency-cruiser. No webfonts are bundled; the token font
+  stacks fall back to Georgia.
+- Unit 3, the route test reaches `completed` with SQL until unit 4's
+  `advance` helper exists; unit 4 should switch it.
+- Unit 3, `pnpm db:seed` writes the synthetic test key to
+  `tmp/local-seed.json` (gitignored) for the Playwright smoke, which
+  creates its own request each run. The 10 MB cap was not re-measured for
+  stamping on a deployed Worker (plan B).
+- Unit 3, decision A4 as built (verify-13, V13-4): test-mode links live
+  24 hours from the request's `created_at`, not from the last issue, so
+  `signer_link` cannot keep a test document served; it answers
+  `links_unavailable` for a test request older than 24 hours. Until
+  verify-13 the window ran from `links_issued_at`, which each rotation
+  reset. Not a deviation from A4, recorded because the code first
+  differed from it.
+- Unit 3, the seed's business names are plainly invented ("Example
+  Holdings Test Co" and the like) after verify-13 V13-5 found one a
+  suffix away from a real brand; they keep an ampersand, a hyphen,
+  diacritics and an apostrophe.
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.
@@ -1822,7 +1955,11 @@ _None yet._
       `disable-egress.ts`, imported first by `pdf-worker.ts`, replaces
       `fetch` with a function that throws before pdf-lib or pdfjs load,
       and dependency-cruiser forbids `src/pdf-worker/` from importing
-      `cloudflare:sockets`, the only source of `connect`.
+      `cloudflare:sockets` or, since verify-12 (V12-3), `node:net`,
+      `node:tls`, `node:http`, `node:https`, `node:http2` and
+      `node:dgram`, which under `nodejs_compat` also open connections
+      without `fetch`; the pdf Worker now runs without `nodejs_compat`,
+      so those modules are not there to import.
       `pdf-worker.test.ts` loads the entry module and checks `fetch`
       throws and a PDF is still inspected.
     - Cost: calls through a service binding carry no request fee (only
@@ -1846,9 +1983,13 @@ _None yet._
       create, with no file, request, charge or blob, and that the next
       upload works; it fails if the mapping answers `ERR_INTERNAL`.
       "pdf Worker answers" checks a rewritten hash and size are not
-      stored, and that each of 14 rewritten field answers, one per
+      stored, and that each of 16 rewritten field answers, one per
       check above, is `pdf_unprocessable` with nothing stored or
-      charged; with the checks removed all 14 are accepted. Since tests run the
+      charged; with the checks removed all 16 are accepted. Since
+      verify-12 two of them are the appended field moved or not a
+      signature (V12-1: `APPENDED_FIELD` moved into the contract and is
+      required exactly, kind `sign`) and a requested anchor left out
+      (V12-2: every requested anchor must be found at least once). Since tests run the
       app in process, the memory checks in "memory caps" still measure
       the analysis.
     - Not verified here: how a real CPU or memory limit kill of a
@@ -2014,6 +2155,7 @@ recorded separately. See `docs/process/planning.md`.
 | 1 | Schema, identity functions, roles, vault, audit, generators, test harness | 400k | not measured | not measured | not measured | subagent, no counter available |
 | 2 | Public API, fetch guard, relay guard | 380k | not measured | not measured | not measured | subagent, no counter available |
 | 2b | Signature fields | 150k | not measured | not measured | not measured | subagent, no counter available |
+| 3 | Stamping, signer page, PDF link, embedding | 190k | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 

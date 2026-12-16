@@ -59,6 +59,7 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
     dataKeyWrapped: generateOpaqueText(rng, 80),
     keyVersion: 1,
     signerTokenHMAC: linked ? generateOpaqueText(rng) : null,
+    signerLinkHMAC: linked ? generateOpaqueText(rng) : null,
     pdfTokenHMAC: linked ? generateOpaqueText(rng) : null,
     linksIssuedAt: linked ? createdAt : null,
     signerNameSealed: `v1.${generateOpaqueText(rng, 60)}`,
@@ -82,7 +83,7 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
 export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
   return generateRequest({
     status: rng.pick(['completed', 'canceled', 'expired'] as const),
-    stampedObjectKey: null, signerTokenHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null,
+    stampedObjectKey: null, signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null,
     signerNameSealed: null, signerAddressSealed: null, nameHMAC: null, addressHMAC: null, metadataSealed: null,
     dataDeletedAt: daysAfterSeed(0),
     ...overrides,

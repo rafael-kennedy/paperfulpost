@@ -53,7 +53,7 @@ begin
       and f.account_id = v_request.account_id and f.mode = v_request.mode and f.deleted_at is null;
     update requests set
       signer_name_sealed = null, signer_address_sealed = null, metadata_sealed = null,
-      name_hmac = null, address_hmac = null, signer_token_hmac = null, pdf_token_hmac = null,
+      name_hmac = null, address_hmac = null, signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null,
       data_deleted_at = app_now(), updated_at = app_now()
     where id = v_request.id;
     update signature_fields s set label = null, anchor_text = null, data_deleted_at = app_now()

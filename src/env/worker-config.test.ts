@@ -15,6 +15,7 @@ const configSchema = z.object({
   route: z.unknown().optional(),
   routes: z.unknown().optional(),
   assets: z.unknown().optional(),
+  observability: z.unknown().optional(),
   services: z.array(z.object({ binding: z.string(), service: z.string() })).optional(),
   ratelimits: z.array(z.object({ name: z.string(), simple: z.object({ limit: z.number(), period: z.number() }) })).optional(),
   vars: z.record(z.string(), z.string()).optional(),
@@ -84,9 +85,21 @@ describe('worker configs', () => {
     expect([production['APP_ORIGIN'], production['FILES_ORIGIN']]).toEqual(['https://app.paperfulpost.com', 'https://files.paperfulpost.com']);
   });
 
-  it('binds each API rate limit with the numbers in RATE_LIMIT_RULES', () => {
-    const api = configs.find(({ folder }) => folder === 'api')?.config;
-    const bound = (api?.ratelimits ?? []).map((binding) => ({ name: binding.name, limit: binding.simple.limit, period: binding.simple.period }));
+  it('binds each rate limit, in the api or files Worker, with the numbers in RATE_LIMIT_RULES', () => {
+    const bound = ['api', 'files'].flatMap((name) => configs.find(({ folder }) => folder === name)?.config.ratelimits ?? [])
+      .map((binding) => ({ name: binding.name, limit: binding.simple.limit, period: binding.simple.period }));
     expect(bound).toEqual(Object.values(RATE_LIMIT_RULES).map((rule) => ({ name: rule.name, limit: rule.limit, period: rule.period })));
+  });
+
+  it('keeps the files Worker to the files origin: no assets, no PDF Worker, and invocation logs off since they record the token', () => {
+    const files = configs.find(({ folder }) => folder === 'files')?.config;
+    expect(files?.main).toBe('../../src/files/files-worker.ts');
+    expect(files?.assets).toBeUndefined();
+    expect(files?.services).toEqual([{ binding: 'VAULT', service: 'pfp-vault' }]);
+    expect(files?.observability).toEqual({ enabled: true, logs: { invocation_logs: false } });
+    expect(files?.env?.['production']?.vars?.['APP_ORIGIN']).toBe('https://app.paperfulpost.com');
+    for (const environment of [files, ...Object.values(files?.env ?? {})]) {
+      expect([environment?.workers_dev, environment?.preview_urls]).toEqual([false, false]);
+    }
   });
 });

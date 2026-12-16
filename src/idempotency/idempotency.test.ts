@@ -125,7 +125,8 @@ describe('Idempotency-Key', () => {
     expect([late.status, errorCode(late)]).toEqual([409, 'idempotency_key_in_use']);
     expect(await app.sql('select id from requests')).toEqual([{ id: retried.body['id'] }]);
     expect(await app.sql('select distinct request_id from request_charges')).toEqual([{ request_id: retried.body['id'] }]);
-    expect(app.blobs.objects.size).toBe(1);
+    // The retry's original and its stamped PDF; the late attempt's are removed.
+    expect(app.blobs.objects.size).toBe(2);
     const replay = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'slow' });
     expect([replay.status, replay.body['id']]).toEqual([201, retried.body['id']]);
   });

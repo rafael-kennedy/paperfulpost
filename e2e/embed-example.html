@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Stand-in embedder</title>
+  </head>
+  <body>
+    <!-- A stand-in for an account's own site (local only, served by Vite on
+         port 5173, a stored test-mode embed origin in the seed). It frames
+         the signer URL given after #signer= and adds its own origin, as the
+         SDK's embed() will, then lists the messages the page posts. -->
+    <h1>Stand-in embedder</h1>
+    <iframe id="signer" title="Signer page" width="900" height="900"></iframe>
+    <ol id="messages"></ol>
+    <script type="module">
+      const signerURL = decodeURIComponent(location.hash.replace(/^#signer=/u, ''));
+      const claimed = new URLSearchParams(location.search).get('claim') ?? location.origin;
+      document.getElementById('signer').src = `${signerURL}&origin=${encodeURIComponent(claimed)}`;
+      window.addEventListener('message', (event) => {
+        const item = document.createElement('li');
+        item.textContent = JSON.stringify({ origin: event.origin, type: event.data?.type ?? null });
+        document.getElementById('messages').append(item);
+      });
+    </script>
+  </body>
+</html>

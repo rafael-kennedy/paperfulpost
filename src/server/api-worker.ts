@@ -1,7 +1,8 @@
-// The API Worker (workers/api/wrangler.jsonc): /v1/* only in unit 2. The
-// signer page and its assets arrive with unit 3. It reaches the database
-// through Hyperdrive as pfp_app, and the vault and the pdf Worker through
-// service bindings.
+// The API Worker (workers/api/wrangler.jsonc): /v1/*, and from unit 3 the
+// signer page, its built assets and its /signer/* calls. It reaches the
+// database through Hyperdrive as pfp_app (the API) and as pfp_public (the
+// signer routes), and the vault and the pdf Worker through service
+// bindings.
 import { systemClock } from '@/clock/clock-contract';
 import { openPostgresDatabase } from '@/database/database-contract';
 import { createR2BlobStore } from '@/blobs/blobs-contract';
@@ -20,18 +21,28 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
   readAppEnvName(env['APP_ENV']);
   const database = openPostgresDatabase(readHyperdriveURL(env, 'DB_APP'));
   onClose(database.close);
+  const publicDatabase = openPostgresDatabase(readHyperdriveURL(env, 'DB_PUBLIC'));
+  onClose(publicDatabase.close);
+  const assets = readBinding<Fetcher>(env, 'ASSETS', hasMethods('fetch'));
   const vault = readBinding<Fetcher>(env, 'VAULT', hasMethods('fetch'));
   const pdf = readBinding<Fetcher>(env, 'PDF', hasMethods('fetch'));
   return {
     database: database.database,
+    publicDatabase: publicDatabase.database,
+    assets: async (request) => assets.fetch(request),
     vault: createVaultClient(async (request) => vault.fetch(request)),
     pdf: createPDFWorkerClient(async (request) => pdf.fetch(request)),
     blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list'))),
     clock: systemClock,
-    rateLimiter: readRateLimitBindings(env, ['RL_API_CONNECTION', 'RL_API_KEY', 'RL_API_POLLING']),
+    rateLimiter: readRateLimitBindings(env, ['RL_API_CONNECTION', 'RL_API_KEY', 'RL_API_POLLING', 'RL_SIGNER_CONNECTION']),
     fetcher: async (request) => fetch(request),
     origins: { app: readRequiredURL(env['APP_ORIGIN']), files: readRequiredURL(env['FILES_ORIGIN']) },
-    secrets: { apiKeyPepper: readRequiredSecret(env['API_KEY_PEPPER']), signerLinkPepper: readRequiredSecret(env['SIGNER_LINK_PEPPER']) },
+    secrets: {
+      apiKeyPepper: readRequiredSecret(env['API_KEY_PEPPER']),
+      signerLinkPepper: readRequiredSecret(env['SIGNER_LINK_PEPPER']),
+      signerSessionKey: readRequiredSecret(env['SIGNER_SESSION_KEY']),
+      filesLinkSigningKey: readRequiredSecret(env['FILES_LINK_SIGNING_KEY']),
+    },
   };
 }
 

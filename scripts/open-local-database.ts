@@ -8,7 +8,7 @@ import type { SQLRunner } from '@/database/sql-runner';
 export const LOCAL_DATABASE_NAME = 'paperfulpost';
 // Plan A's Workers that hold secrets. The api Worker's config arrives in
 // unit 2; its .dev.vars is written now so the seed can hash its test key.
-export const WORKER_NAMES = ['api', 'vault'] as const;
+export const WORKER_NAMES = ['api', 'vault', 'files'] as const;
 export type WorkerName = (typeof WORKER_NAMES)[number];
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

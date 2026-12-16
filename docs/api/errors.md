@@ -196,6 +196,12 @@ Types: `invalid_request_error` (400, 404, 409, 415), `authentication_error` (401
 
 403, `authentication_error`. The request did not come from the signer page. Reload the page and try again.
 
+<a id="file_link_invalid"></a>
+
+## file_link_invalid
+
+403, `authentication_error`. This download link is not valid or has expired. Download the document again from the signer page.
+
 <a id="test_mode_daily_limit"></a>
 
 ## test_mode_daily_limit
