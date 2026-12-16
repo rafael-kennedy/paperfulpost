@@ -1132,11 +1132,22 @@ _None yet._
     are stored plain with a `json.` prefix. A replay of a request whose
     data was deleted, or of a file whose key delete_data dropped, renders
     the current object. Keys are claimed with an insert, so a concurrent
-    duplicate gets `idempotency_key_in_use`. A claim with no saved
-    response is a 60 second lease (V3-10): if the isolate dies between
-    claim and save, a retry after the lease takes the key over and runs
-    the work again, as a call without a key would, instead of getting
-    `idempotency_key_in_use` for 24 hours.
+    duplicate gets `idempotency_key_in_use`. After verify-04 (V4-1,
+    V4-2) a route whose work must not run twice (request, file and
+    endpoint creates, cancel, `signer_link`) binds the claim to its object
+    (`request_id`) inside its commit transaction, and rolls back if the
+    claim is no longer its own. A bound claim is never taken over or
+    deleted: a retry that finds it without a saved response renders the
+    object as it is now, without one-time links or secret, saves that and
+    answers it as a replay. A claim with neither a response nor an object
+    answers `idempotency_key_in_use` and is a 60 second lease (V3-10):
+    after it, a retry takes the key over, and a slow first attempt then
+    fails at its bind (409 `idempotency_key_in_use`) instead of
+    committing a duplicate. `delete_data`, metadata updates and endpoint
+    updates are not bound, since running them again is harmless and
+    `delete_data` must run again to finish a failed object remove
+    (V3-4). A create removes its new PDF only when its write transaction
+    failed.
   - Pagination order. Requests, endpoints and request logs list newest
     first; events list oldest first, so polling with `starting_after`
     reads forward (api.md, Webhooks). Events list the last 30 days and

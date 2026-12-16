@@ -9,14 +9,17 @@ import { requestsTable } from '@/requests/requests-schema';
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import { readRequestSealings } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
-import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
+import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { runAccountTransaction, type APIContext } from '@/server/api-context';
 
 const CANCELABLE = ['awaiting_signer', 'requires_action'];
 
-export async function cancelSignatureRequest(c: APIContext, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
+// bind (V4-1): a retry after a lost response replays the cancel instead of
+// answering request_not_cancelable.
+export async function cancelSignatureRequest(c: APIContext, requestID: string, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const now = c.var.deps.clock.now();
   const sealing = await runAccountTransaction(c, async (tx) => {
+    await bind(tx, requestID);
     const found = await tx.select({ status: requestsTable.status }).from(requestsTable).where(eq(requestsTable.id, requestID)).for('update');
     const status = found[0]?.status;
     if (status === undefined) throw createAppError('ERR_NOT_FOUND');

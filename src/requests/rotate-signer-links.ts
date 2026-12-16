@@ -10,14 +10,17 @@ import { requestsTable } from '@/requests/requests-schema';
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import { readRequestSealings } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
-import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
+import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { runAccountTransaction, type APIContext } from '@/server/api-context';
 
-export async function rotateSignerLinks(c: APIContext, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
+// bind (V4-1): a retry after a lost response replays the request without
+// links instead of rotating them again.
+export async function rotateSignerLinks(c: APIContext, requestID: string, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const deps = c.var.deps;
   const issued = await issueSignerLinks(deps);
   const now = deps.clock.now();
   const sealing = await runAccountTransaction(c, async (tx) => {
+    await bind(tx, requestID);
     const exists = await tx.select({ id: requestsTable.id }).from(requestsTable).where(eq(requestsTable.id, requestID));
     if (exists.length === 0) throw createAppError('ERR_NOT_FOUND');
     const linkable = and(

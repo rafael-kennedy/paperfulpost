@@ -70,17 +70,89 @@ describe('Idempotency-Key', () => {
     expect(await app.sql('select signer_token_hmac, pdf_token_hmac from requests')).toEqual(tokens);
   });
 
-  it('lets a retry take over a claim left without a response once its 60 second lease ends', async () => {
+  // V4-1 (a): the work committed and the response was never saved (here
+  // the save's transaction fails). Past the lease, a retry must replay the
+  // one request, never create and charge a second.
+  it('replays the one request, with one set of charges, when the response was never saved', async () => {
     const { form, first } = await arrange();
-    await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'crashed' });
-    // As if the isolate died after the claim and before the response was saved.
-    await app.sql('update idempotency_keys set response_status = null, response_sealed = null, request_id = null');
-    const early = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'crashed' });
-    expect([early.status, errorCode(early)]).toEqual([409, 'idempotency_key_in_use']);
+    await app.sql(`create function fail_idempotency_save() returns trigger language plpgsql as $$
+      begin raise exception 'simulated save failure'; end $$`);
+    await app.sql(`create trigger fail_idempotency_save before update on idempotency_keys
+      for each row when (new.response_status is not null) execute function fail_idempotency_save()`);
+    const crashed = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'crashed' });
+    await app.sql('drop trigger fail_idempotency_save on idempotency_keys');
+    await app.sql('drop function fail_idempotency_save');
+    expect(crashed.status).toBe(500);
     app.clock.advance(61_000);
     const retried = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'crashed' });
+    expect([retried.status, retried.headers.get('idempotent-replayed'), retried.body['signer_url']]).toEqual([201, 'true', null]);
+    const requests = await app.sql<{ id: string }>('select id from requests');
+    expect(requests).toEqual([{ id: retried.body['id'] }]);
+    expect(await app.sql('select distinct request_id from request_charges')).toEqual([{ request_id: retried.body['id'] }]);
+    const again = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'crashed' });
+    expect(again.body).toEqual(retried.body);
+  });
+
+  // V4-1 (b): the first attempt is still running when its lease ends. The
+  // retry may take the key over, but the first attempt must then fail
+  // instead of committing a second request, and its PDF must go.
+  it('lets a first attempt held past its lease create nothing once a retry took the key over', async () => {
+    const { form, first } = await arrange();
+    let reached = (): void => undefined;
+    let release = (): void => undefined;
+    const reachedHold = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let held = false;
+    app.setVaultInterceptor(async (pathname) => {
+      if (held || pathname !== '/data-keys') return;
+      held = true;
+      reached();
+      await released;
+    });
+    const slow = first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'slow' });
+    await reachedHold;
+    const early = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'slow' });
+    expect([early.status, errorCode(early)]).toEqual([409, 'idempotency_key_in_use']);
+    app.clock.advance(61_000);
+    const retried = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'slow' });
     expect([retried.status, retried.headers.get('idempotent-replayed')]).toEqual([201, null]);
-    const replay = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'crashed' });
+    release();
+    const late = await slow;
+    expect([late.status, errorCode(late)]).toEqual([409, 'idempotency_key_in_use']);
+    expect(await app.sql('select id from requests')).toEqual([{ id: retried.body['id'] }]);
+    expect(await app.sql('select distinct request_id from request_charges')).toEqual([{ request_id: retried.body['id'] }]);
+    expect(app.blobs.objects.size).toBe(1);
+    const replay = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'slow' });
     expect([replay.status, replay.body['id']]).toEqual([201, retried.body['id']]);
+  });
+
+  // V4-2: a failure after the commit (the vault opening the metadata to
+  // answer) must neither remove the stored PDF of a charged request nor
+  // free the key for a second create.
+  it('keeps the PDF and replays the one request when the vault fails once after the commit', async () => {
+    const { form, first } = await arrange();
+    const withMetadata = () => {
+      const body = form('Test Signer');
+      body.set('metadata[caller_ref]', 'ref-42');
+      return body;
+    };
+    let failed = false;
+    app.setVaultInterceptor(async (pathname) => {
+      if (failed || pathname !== '/fields/open') return;
+      failed = true;
+      throw new TypeError('vault unreachable');
+    });
+    const broken = await first.post('/v1/signature_requests', { form: withMetadata(), idempotencyKey: 'vault-once' });
+    expect([broken.status, failed]).toEqual([500, true]);
+    const [stored] = await app.sql<{ id: string; object_key: string }>('select r.id, f.object_key from requests r join files f on f.id = r.file_id');
+    expect(stored === undefined ? false : app.blobs.objects.has(stored.object_key)).toBe(true);
+    const retried = await first.post('/v1/signature_requests', { form: withMetadata(), idempotencyKey: 'vault-once' });
+    expect([retried.status, retried.headers.get('idempotent-replayed'), retried.body['id']]).toEqual([201, 'true', stored?.id]);
+    expect(retried.body['metadata']).toEqual({ caller_ref: 'ref-42' });
+    expect(await app.sql('select id from requests')).toHaveLength(1);
   });
 });

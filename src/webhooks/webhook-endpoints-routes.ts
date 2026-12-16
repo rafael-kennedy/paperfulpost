@@ -18,6 +18,7 @@ import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, mergeMetadat
 import { createRouteApp } from '@/server/create-route-app';
 import { fetchPage } from '@/server/fetch-page';
 import { runIdempotentRoute } from '@/server/run-idempotent-route';
+import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { openMetadataField, sealMetadataField, type SealingContext, type VaultClient } from '@/vault/vault-contract';
 import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';
 
@@ -156,7 +157,18 @@ async function readEndpointSealing(c: APIContext, endpointID: string): Promise<S
 
 const countSchema = z.object({ n: z.number().int() });
 
-async function createEndpoint(c: APIContext, input: z.infer<typeof endpointBodySchema>): Promise<{ endpoint: EndpointObject; sealing: SealingContext | null }> {
+// The endpoint as it is now, without its secret, for a replay whose saved
+// response is missing (V4-1).
+async function renderEndpoint(c: APIContext, endpointID: string): Promise<IdempotentOutcome<EndpointObject>> {
+  const row = (await runAccountTransaction(c, async (tx) => tx.select(endpointColumns).from(webhookEndpointsTable).where(eq(webhookEndpointsTable.id, endpointID))))[0];
+  if (row === undefined) throw createAppError('ERR_INTERNAL');
+  const endpoint = await toEndpointObject(c.var.deps.vault, row, null);
+  return { body: endpoint, savedBody: endpoint, sealing: sealingOf(endpoint, toEndpointSealing(row)) };
+}
+
+// bind ties the Idempotency-Key claim to the endpoint in the insert's
+// transaction (V4-1).
+async function createEndpoint(c: APIContext, input: z.infer<typeof endpointBodySchema>, bind: BindClaim): Promise<{ endpoint: EndpointObject; sealing: SealingContext | null }> {
   const deps = c.var.deps;
   const key = readAPIKey(c);
   const url = checkEndpointURL(c, input.url);
@@ -168,6 +180,7 @@ async function createEndpoint(c: APIContext, input: z.infer<typeof endpointBodyS
   const metadataSealed = sealing === null ? null : await sealMetadataField(deps.vault, sealing, metadata);
   const now = deps.clock.now();
   const created = await runAccountTransaction(c, async (tx) => {
+    await bind(tx, endpointID);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('webhook_endpoints:' || app_current_account_id() || ':' || app_current_mode(), 0))`);
     const count = countSchema.parse((await queryRows(tx, sql`select count(*)::int as n from webhook_endpoints where deleted_at is null`))[0]).n;
     if (count >= MAX_ENDPOINTS_PER_MODE) throw createAppError('ERR_ENDPOINT_LIMIT_REACHED');
@@ -218,8 +231,9 @@ export function createWebhookEndpointsRoutes() {
     const input = c.req.valid('json');
     const created = await runIdempotentRoute(c, {
       body: input, responseSchema: endpointSchema, status: 201, readSealing: async (endpointID) => readEndpointSealing(c, endpointID),
-    }, async () => {
-      const { endpoint, sealing } = await createEndpoint(c, input);
+      renderCurrent: async (endpointID) => renderEndpoint(c, endpointID),
+    }, async (bind) => {
+      const { endpoint, sealing } = await createEndpoint(c, input, bind);
       return { body: endpoint, savedBody: { ...endpoint, secret: null }, sealing: sealingOf(endpoint, sealing) };
     });
     return c.json(created, 201);

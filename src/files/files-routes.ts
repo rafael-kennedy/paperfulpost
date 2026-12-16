@@ -17,6 +17,7 @@ import { ERROR_RESPONSES, idParamsSchema, jsonResponse, metadataSchema, toISO } 
 import { createRouteApp } from '@/server/create-route-app';
 import { readUploadBody } from '@/server/read-upload-body';
 import { runIdempotentRoute } from '@/server/run-idempotent-route';
+import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { openMetadataField, sealMetadataField, type SealingContext } from '@/vault/vault-contract';
 
 const TAG = ['Files'];
@@ -86,13 +87,26 @@ async function retrieveFile(c: APIContext, fileID: string): Promise<FileObject> 
   };
 }
 
+// The file as it is now, for a replay whose saved response is missing
+// (V4-1) or was removed by delete_data. Sealed only when it holds metadata.
+async function renderFile(c: APIContext, fileID: string): Promise<IdempotentOutcome<FileObject>> {
+  const row = await readFileRow(c, fileID);
+  const file = await retrieveFile(c, fileID);
+  return { body: file, savedBody: file, sealing: Object.keys(file.metadata).length === 0 ? null : toFileSealing(row) };
+}
+
 async function readFileSealing(c: APIContext, fileID: string): Promise<SealingContext> {
   const sealing = toFileSealing(await readFileRow(c, fileID));
   if (sealing === null) throw createAppError('ERR_INTERNAL');
   return sealing;
 }
 
-async function createFile(c: APIContext, body: { readonly input: z.infer<typeof fileBodySchema>; readonly upload: Uint8Array | null }): Promise<{ file: FileObject; sealing: SealingContext | null }> {
+type FileBody = { readonly input: z.infer<typeof fileBodySchema>; readonly upload: Uint8Array | null };
+
+// bind ties the Idempotency-Key claim to the file in the insert's
+// transaction (V4-1). The stored object is removed only when that
+// transaction, or the sealing before it, failed (V4-2).
+async function createFile(c: APIContext, body: FileBody, bind: BindClaim): Promise<{ file: FileObject; sealing: SealingContext | null }> {
   const deps = c.var.deps;
   const key = readAPIKey(c);
   const source = readPDFSource(body.input.file, body.upload, 'file');
@@ -101,7 +115,10 @@ async function createFile(c: APIContext, body: { readonly input: z.infer<typeof 
   const sealing: SealingContext = { accountID: key.accountID, mode: key.mode, subjectID: stored.fileID, dataKeyWrapped: stored.dataKeyWrapped, keyVersion: stored.keyVersion };
   try {
     const metadataSealed = await sealMetadataField(deps.vault, sealing, body.input.metadata ?? {});
-    await runAccountTransaction(c, async (tx) => insertStoredFile(tx, { ...stored, metadataSealed }, { accountID: key.accountID, mode: key.mode, now: deps.clock.now() }));
+    await runAccountTransaction(c, async (tx) => {
+      await bind(tx, stored.fileID);
+      await insertStoredFile(tx, { ...stored, metadataSealed }, { accountID: key.accountID, mode: key.mode, now: deps.clock.now() });
+    });
   } catch (error) {
     await removeStoredObjects(deps, [stored.objectKey]);
     throw error;
@@ -115,9 +132,9 @@ export function createFilesRoutes() {
     const body = await readUploadBody(c, { schema: fileBodySchema, maxUploadBytes: MAX_PDF_BYTES });
     const created = await runIdempotentRoute(c, {
       body: body.input, uploadSHA256: body.upload === null ? null : await computeSHA256Hex(body.upload), responseSchema: fileSchema, status: 201,
-      readSealing: async (fileID) => readFileSealing(c, fileID), renderDeleted: async (fileID) => retrieveFile(c, fileID),
-    }, async () => {
-      const { file, sealing } = await createFile(c, body);
+      readSealing: async (fileID) => readFileSealing(c, fileID), renderCurrent: async (fileID) => renderFile(c, fileID),
+    }, async (bind) => {
+      const { file, sealing } = await createFile(c, body, bind);
       return { body: file, savedBody: file, sealing };
     });
     return c.json(created, 201);

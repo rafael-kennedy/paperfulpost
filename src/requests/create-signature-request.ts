@@ -19,12 +19,12 @@ import {
 import { issueSignerLinks, type IssuedLinkColumns } from '@/requests/issue-signer-links';
 import { metadataIndexTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import { checkRequestOptions, sealSignerAndMetadata, type SealedSigner } from '@/requests/seal-signer-and-metadata';
-import { readRequestChildren, selectRequestRecords, serializeSignatureRequest, type IssuedLinks } from '@/requests/serialize-signature-request';
+import { readRequestChildren, selectRequestRecords, serializeSignatureRequest } from '@/requests/serialize-signature-request';
 import type { CreateRequestInput, SignatureRequestObject } from '@/requests/signature-request-schemas';
 import { API_VERSION, readAPIKey, runAccountTransaction, type APIContext, type APIDeps } from '@/server/api-context';
 import { readAccountProfile } from '@/accounts/accounts-contract';
 import { assertEndpointExists } from '@/webhooks/webhooks-contract';
-import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
+import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import type { AccountIndexKey, SealingContext } from '@/vault/vault-contract';
 
 // Decision A4: 50 test requests per account per UTC day.
@@ -131,18 +131,26 @@ async function insertRequestRows(tx: AppTransaction, deps: APIDeps, written: Wri
   await tx.execute(sql`select custody_append(${written.requestID}, 'request.created', ${JSON.stringify({ page_count: written.pageCount, delivery: input.delivery, branding: input.branding })}::jsonb)`);
 }
 
-async function writeRequest(c: APIContext, written: Written, links: IssuedLinks): Promise<SignatureRequestObject> {
+// The one commit. bind ties the Idempotency-Key claim to the request in
+// the same transaction (V4-1), so a retry replays this request and a slow
+// attempt whose claim was taken over rolls back here. A new PDF is removed
+// only when this transaction failed (V4-2): once it commits, a charged
+// request points at the object.
+async function writeRequest(c: APIContext, written: Written, bind: BindClaim) {
   const deps = c.var.deps;
-  const loaded = await runAccountTransaction(c, async (tx) => {
-    await enforceTestDailyLimit(tx, written.sealing.mode, true);
-    if (written.newFile === null) await assertFileUnused(tx, written.fileID);
-    await insertRequestRows(tx, deps, written);
-    const records = await selectRequestRecords(tx, { where: eq(requestsTable.id, written.requestID) });
-    return { records, children: await readRequestChildren(tx, [written.requestID]) };
-  }).catch((error: unknown) => rethrowFileAlreadyUsed(error, 'file'));
-  const record = loaded.records[0];
-  if (record === undefined) throw createAppError('ERR_INTERNAL');
-  return serializeSignatureRequest(deps.vault, record, { children: loaded.children, links });
+  try {
+    return await runAccountTransaction(c, async (tx) => {
+      await bind(tx, written.requestID);
+      await enforceTestDailyLimit(tx, written.sealing.mode, true);
+      if (written.newFile === null) await assertFileUnused(tx, written.fileID);
+      await insertRequestRows(tx, deps, written);
+      const records = await selectRequestRecords(tx, { where: eq(requestsTable.id, written.requestID) });
+      return { records, children: await readRequestChildren(tx, [written.requestID]) };
+    }).catch((error: unknown) => rethrowFileAlreadyUsed(error, 'file'));
+  } catch (error) {
+    if (written.newFile !== null) await removeStoredObjects(deps, [written.newFile.objectKey]);
+    throw error;
+  }
 }
 
 async function resolveDocument(deps: APIDeps, source: PDFSource, preflight: Preflight): Promise<{ readonly pageCount: number; readonly prepared: PreparedPDF | null }> {
@@ -152,7 +160,9 @@ async function resolveDocument(deps: APIDeps, source: PDFSource, preflight: Pref
   return { pageCount: prepared.inspected.pageCount, prepared };
 }
 
-export async function createSignatureRequest(c: APIContext, body: { readonly input: CreateRequestInput; readonly upload: Uint8Array | null }): Promise<IdempotentOutcome<SignatureRequestObject>> {
+export async function createSignatureRequest(
+  c: APIContext, body: { readonly input: CreateRequestInput; readonly upload: Uint8Array | null }, bind: BindClaim,
+): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const deps = c.var.deps;
   const key = readAPIKey(c);
   const { input } = body;
@@ -171,11 +181,9 @@ export async function createSignatureRequest(c: APIContext, body: { readonly inp
   const fileID = newFile?.fileID ?? preflight.attachFile?.fileID;
   if (fileID === undefined) throw createAppError('ERR_INTERNAL');
   const written: Written = { requestID, input, sealing, signer, links: issued.columns, price, pageCount: document.pageCount, fileID, newFile };
-  try {
-    const body201 = await writeRequest(c, written, issued.links);
-    return { body: body201, savedBody: { ...body201, signer_url: null, pdf_url: null }, sealing };
-  } catch (error) {
-    if (newFile !== null) await removeStoredObjects(deps, [newFile.objectKey]);
-    throw error;
-  }
+  const loaded = await writeRequest(c, written, bind);
+  const record = loaded.records[0];
+  if (record === undefined) throw createAppError('ERR_INTERNAL');
+  const body201 = await serializeSignatureRequest(deps.vault, record, { children: loaded.children, links: issued.links });
+  return { body: body201, savedBody: { ...body201, signer_url: null, pdf_url: null }, sealing };
 }

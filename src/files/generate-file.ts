@@ -28,6 +28,11 @@ export function generateFile(overrides: Partial<FileRow> & { readonly accountID:
   };
 }
 
+// A file created with metadata (V3-6): sealed under the file's own key.
+export function generateFileWithMetadata(overrides: Partial<FileRow> & { readonly accountID: string }, rng: Rng): FileRow {
+  return generateFile({ metadataSealed: `v1.${generateOpaqueText(rng, 90)}`, ...overrides }, rng);
+}
+
 // After delete_data (V3-4): the data key and metadata are gone, so the
 // object cannot be opened; its key stays until the object itself is
 // removed, which a failed remove can leave pending.

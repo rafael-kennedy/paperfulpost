@@ -71,7 +71,12 @@ export async function setupApp() {
   const clock = createTestClock(TEST_START);
   const vaultKeys = await importTestVaultKeys({ document: 1, account: 2, webhook: 3 });
   const vaultApp = createVaultApp({ resolveKeys: async () => vaultKeys });
-  const vault = createVaultClient(async (request) => vaultApp.fetch(request));
+  // Runs before each vault call, so a test can fail or hold one (by path).
+  let interceptVault: ((pathname: string) => Promise<void>) | null = null;
+  const vault = createVaultClient(async (request) => {
+    if (interceptVault !== null) await interceptVault(new URL(request.url).pathname);
+    return vaultApp.fetch(request);
+  });
   const tables = await listTables(pg);
   const blobs = createMemoryBlobStore();
   const rateLimiter = createMemoryRateLimiter(() => clock.now());
@@ -91,6 +96,10 @@ export async function setupApp() {
     db,
     clock,
     vault,
+    // Sets or clears the hook run before every vault call; reset clears it.
+    setVaultInterceptor: (intercept: ((pathname: string) => Promise<void>) | null): void => {
+      interceptVault = intercept;
+    },
     // The public API app and what it reaches beyond the database.
     api,
     blobs,
@@ -129,6 +138,7 @@ export async function setupApp() {
       await pg.exec(`truncate ${tables.join(', ')} restart identity cascade`);
       await seedBaseline(pg);
       clock.set(TEST_START);
+      interceptVault = null;
       blobs.objects.clear();
       rateLimiter.reset();
       fetcher.handlers.clear();

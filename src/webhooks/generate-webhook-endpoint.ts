@@ -28,3 +28,11 @@ export function generateWebhookEndpoint(overrides: Partial<WebhookEndpointRow> &
     ...overrides,
   };
 }
+
+// An endpoint with metadata (V3-6): it has its own data key, made the first
+// time it had metadata, and the metadata sealed under it.
+export function generateWebhookEndpointWithMetadata(overrides: Partial<WebhookEndpointRow> & { readonly accountID: string }, rng: Rng): WebhookEndpointRow {
+  return generateWebhookEndpoint({
+    dataKeyWrapped: generateOpaqueText(rng, 80), keyVersion: 1, metadataSealed: `v1.${generateOpaqueText(rng, 90)}`, ...overrides,
+  }, rng);
+}

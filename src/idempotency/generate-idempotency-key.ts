@@ -1,6 +1,6 @@
 import type { idempotencyKeysTable } from '@/idempotency/idempotency-schema';
 import type { Rng } from '@/seed/create-rng';
-import { generateHex, generateOpaqueText } from '@/seed/generate-random-text';
+import { generateHex, generateOpaqueText, generateTypedID } from '@/seed/generate-random-text';
 import { daysAfterSeed, SEED_DAY_MS } from '@/seed/seed-instant';
 
 export type IdempotencyKeyRow = typeof idempotencyKeysTable.$inferInsert;
@@ -20,4 +20,10 @@ export function generateIdempotencyKey(overrides: Partial<IdempotencyKeyRow> & {
     expiresAt: new Date(createdAt.getTime() + SEED_DAY_MS),
     ...overrides,
   };
+}
+
+// A claim whose work committed (bound to its object, V4-1) but whose
+// response was never saved: the isolate died, or the save failed.
+export function generateBoundIdempotencyClaim(overrides: Partial<IdempotencyKeyRow> & { readonly accountID: string }, rng: Rng): IdempotencyKeyRow {
+  return generateIdempotencyKey({ responseStatus: null, responseSealed: null, requestID: generateTypedID(rng, 'sr'), ...overrides }, rng);
 }

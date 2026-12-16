@@ -15,12 +15,13 @@ import {
   createRequestBodySchema, listRequestsQuerySchema, metadataBodySchema, quoteBodySchema, quoteSchema, signatureRequestSchema,
 } from '@/requests/signature-request-schemas';
 import { updateRequestMetadata } from '@/requests/update-request-metadata';
-import { readAPIKey, type APIContext } from '@/server/api-context';
+import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/server/api-schemas';
 import { createRouteApp } from '@/server/create-route-app';
 import { readUploadBody } from '@/server/read-upload-body';
 import { runIdempotentRoute } from '@/server/run-idempotent-route';
-import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
+import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
+import { readRequestSealings } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 
 const TAG = ['Signature requests'];
@@ -84,11 +85,19 @@ const quoteRoute = createRoute({
   responses: { 200: jsonResponse('The quote.', quoteSchema), ...ERROR_RESPONSES },
 });
 
+// The request as it is now, without links, sealed under its own key: what
+// a replay shows when the saved response is missing (V4-1) or deleted.
+async function renderRequest(c: APIContext, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
+  const body = await retrieveSignatureRequest(c, requestID);
+  const sealing = (await runAccountTransaction(c, async (tx) => readRequestSealings(tx, [requestID]))).get(requestID) ?? null;
+  return { body, savedBody: body, sealing };
+}
+
 // Every action on one request shares this: a replay returns the saved
 // response, and a request whose data was deleted is shown as it is now.
-async function runRequestAction(c: APIContext, requestID: string, action: () => Promise<IdempotentOutcome<SignatureRequestObject>>): Promise<SignatureRequestObject> {
+async function runRequestAction(c: APIContext, requestID: string, action: (bind: BindClaim) => Promise<IdempotentOutcome<SignatureRequestObject>>): Promise<SignatureRequestObject> {
   return runIdempotentRoute(c, {
-    body: { requestID }, responseSchema: signatureRequestSchema, status: 200, renderDeleted: async (id) => retrieveSignatureRequest(c, id),
+    body: { requestID }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (id) => renderRequest(c, id),
   }, action);
 }
 
@@ -103,8 +112,8 @@ export function createRequestsRoutes() {
     const body = await readUploadBody(c, { schema: createRequestBodySchema, maxUploadBytes: MAX_PDF_BYTES });
     const created = await runIdempotentRoute(c, {
       body: body.input, uploadSHA256: body.upload === null ? null : await computeSHA256Hex(body.upload),
-      responseSchema: signatureRequestSchema, status: 201, renderDeleted: async (id) => retrieveSignatureRequest(c, id),
-    }, async () => createSignatureRequest(c, body));
+      responseSchema: signatureRequestSchema, status: 201, renderCurrent: async (id) => renderRequest(c, id),
+    }, async (bind) => createSignatureRequest(c, body, bind));
     return c.json(created, 201);
   });
   app.openapi(listRequestsRoute, async (c) => {
@@ -116,12 +125,15 @@ export function createRequestsRoutes() {
   app.openapi(retrieveRequestRoute, async (c) => c.json(await retrieveSignatureRequest(c, c.req.valid('param').id), 200));
   app.openapi(cancelRoute, async (c) => {
     const { id } = c.req.valid('param');
-    return c.json(await runRequestAction(c, id, async () => cancelSignatureRequest(c, id)), 200);
+    return c.json(await runRequestAction(c, id, async (bind) => cancelSignatureRequest(c, id, bind)), 200);
   });
   app.openapi(signerLinkRoute, async (c) => {
     const { id } = c.req.valid('param');
-    return c.json(await runRequestAction(c, id, async () => rotateSignerLinks(c, id)), 200);
+    return c.json(await runRequestAction(c, id, async (bind) => rotateSignerLinks(c, id, bind)), 200);
   });
+  // Not bound: delete_data commits before it removes the stored objects, and
+  // a retry must run it again to finish a failed remove (V3-4). Running it
+  // twice is harmless.
   app.openapi(deleteDataRoute, async (c) => {
     const { id } = c.req.valid('param');
     return c.json(await runRequestAction(c, id, async () => deleteRequestData(c, id)), 200);
@@ -130,7 +142,7 @@ export function createRequestsRoutes() {
     const { id } = c.req.valid('param');
     const { metadata } = c.req.valid('json');
     return c.json(await runIdempotentRoute(c, {
-      body: { requestID: id, metadata }, responseSchema: signatureRequestSchema, status: 200, renderDeleted: async (requestID) => retrieveSignatureRequest(c, requestID),
+      body: { requestID: id, metadata }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (requestID) => renderRequest(c, requestID),
     }, async () => updateRequestMetadata(c, id, metadata)), 200);
   });
   app.openapi(extendOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));
