@@ -31,9 +31,13 @@ export function createPageCopier(source: PDFDocument, target: PDFDocument): Page
 
 // The dict's allowed keys, or its every entry for a name map. null drops
 // the dict: plain values allow none, and a hostile or unaccepted one goes
-// whole.
+// whole. A name map's keys are resource or glyph names (a font named /F, a
+// Type 3 glyph named /S), not dict keys, so the map itself is never judged
+// hostile; each of its values is, through its entries schema (verify-14,
+// V14-1).
 function copyDict(copier: PageCopier, dict: PDFDict, schema: ResourceSchema): PDFDict | null {
-  if (schema === PLAIN_VALUE || isHostileObject(dict) || (schema.accept !== null && !schema.accept(dict))) return null;
+  if (schema === PLAIN_VALUE) return null;
+  if (schema.entries === null && (isHostileObject(dict) || (schema.accept !== null && !schema.accept(dict)))) return null;
   const copied = copier.target.obj({});
   for (const [key, value] of dict.entries()) {
     const child = schema.entries ?? schema.keys.get(key);

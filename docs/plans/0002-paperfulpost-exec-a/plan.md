@@ -1052,7 +1052,10 @@ _None yet._
   key is dropped, including `/Ref`, `/OPI`, `/Alternates`, `/OC`,
   `/Metadata` and a stream's `/F`, `/FFilter` and `/FDecodeParms`, and a
   dict that names an action or a file specification, or an XObject that
-  is neither a form nor an image, is dropped whole. Nothing of the
+  is neither a form nor an image, is dropped whole. A name map (`/Font`,
+  `/XObject`, `/CharProcs` and the like) is not judged that way, since
+  its keys are resource or glyph names such as `/F` or `/S`; each of its
+  values is (verify-14 V14-1). Nothing of the
   catalog or the page dict is copied, so annotations, attachments, forms
   and open actions never reach the signer either.
 - Unit 3, the stamp is a vector QR (`qrcode`'s `create()`, version 2, EC

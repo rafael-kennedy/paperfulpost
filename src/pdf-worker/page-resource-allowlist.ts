@@ -6,7 +6,8 @@
 // (/F, /FFilter, /FDecodeParms), metadata, optional content and anything a
 // later PDF version adds never reach the signer. A dict that names an
 // action or a file, or an XObject that is neither a form nor an image, is
-// dropped whole (isHostileObject).
+// dropped whole (isHostileObject). A name map is not judged that way, since
+// its keys are resource or glyph names; its values are (verify-14, V14-1).
 import { PDFDict, PDFName } from 'pdf-lib';
 
 // keys: each allowed key and the schema its value is copied with (an array

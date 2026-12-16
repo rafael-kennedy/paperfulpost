@@ -7,7 +7,7 @@ import { createPageCode } from '@/crypto/crypto-contract';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
 import { formatReference } from '@/pdf-worker/stamp-sheets';
-import { HOSTILE_STRINGS, makeCornerPDF, makeHostilePDF, makePDF, makePlainPDF } from '@/test-utils/make-documents';
+import { COLLIDING_NAMES, HOSTILE_STRINGS, makeCollidingNamesPDF, makeCornerPDF, makeHostilePDF, makePDF, makePlainPDF } from '@/test-utils/make-documents';
 import { decodePageQRCodes, hasWatermark, readPageContents, readPageForms } from '@/test-utils/read-stamped-pdf';
 
 const pdfApp = createPDFApp();
@@ -34,7 +34,7 @@ describe('the stamped PDF', () => {
     // pdf-lib gives every new page an empty /Annots array; no annotation
     // object is carried.
     const parts = ['/JavaScript', '/JS', '/OpenAction', '/Annot\n', '/Link', '/Widget', '/AA', '/EmbeddedFiles', '/AcroForm', '/URI', 'attachment.txt', 'synthetic.field',
-      '/Launch', '/GoToR', '/Ref', '/FS', '/URL', '/OPI', '/Alternates', '/FFilter', '/FDecodeParms', '/Usage', '/Extra', '/Launcher', '/Remote', '/Next', '/Metadata',
+      '/Launch', '/GoToR', '/Ref', '/FS', '/URL', '/OPI', '/Alternates', '/FFilter', '/FDecodeParms', '/Usage', '/Extra', '/Launcher', '/Remote', '/Next', '/Metadata', '/Filespec',
       ...HOSTILE_STRINGS];
     for (const part of parts) expect(text, part).not.toContain(part);
     // No external data key (/F followed by a string or a dict) anywhere.
@@ -52,6 +52,21 @@ describe('the stamped PDF', () => {
       const { texts } = await decodePageQRCodes(readPageContents(stamped, page));
       expect(texts).toEqual([`PL${pageCodes[index] ?? ''}`]);
     }
+  });
+
+  it('keeps fonts, XObjects and Type 3 glyphs whose names are the keys of an action or a file specification', async () => {
+    const stamped = await stamp(await makeCollidingNamesPDF(), { codes: codes(2) });
+    const [form] = readPageForms(stamped, stamped.getPage(1));
+    const resources = form?.dict.lookup(PDFName.of('Resources'), PDFDict);
+    const fonts = resources?.lookup(PDFName.of('Font'), PDFDict);
+    expect(fonts?.keys().map(String)).toEqual(expect.arrayContaining([...COLLIDING_NAMES, 'T3'].map((name) => `/${name}`)));
+    for (const name of COLLIDING_NAMES) expect(fonts?.lookup(PDFName.of(name), PDFDict).get(PDFName.of('BaseFont')), name).toBe(PDFName.of('Helvetica'));
+    const glyphs = fonts?.lookup(PDFName.of('T3'), PDFDict).lookup(PDFName.of('CharProcs'), PDFDict);
+    expect(glyphs?.keys().map(String).sort()).toEqual(['/F', '/S']);
+    for (const name of ['F', 'S']) expect(glyphs?.lookup(PDFName.of(name))).toBeInstanceOf(PDFRawStream);
+    const xobjects = resources?.lookup(PDFName.of('XObject'), PDFDict);
+    expect(xobjects?.keys().map(String).sort()).toEqual(['/F', '/S']);
+    for (const name of ['F', 'S']) expect(xobjects?.lookup(PDFName.of(name))).toBeInstanceOf(PDFRawStream);
   });
 
   it('puts the stamp in the first free corner, and shrinks a page whose four corners are all taken to 96%', async () => {

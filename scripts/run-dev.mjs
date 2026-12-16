@@ -62,11 +62,14 @@ async function waitFor(origin) {
   }
 }
 
-start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['api', 'vault', 'pdf']), ...sharedState, ...quiet, '--inspector-port', '9229'], { stdio: 'inherit', env }));
-await waitFor('http://localhost:8787/');
-start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['files', 'vault']), ...sharedState, ...quiet, '--inspector-port', '9231'], { stdio: 'inherit', env }));
-await waitFor('http://localhost:8789/');
-if (hasIntakeDev) {
+// Every session start is guarded: once stopping is set (a session exited,
+// Ctrl-C, or a wait timed out), nothing new is spawned, so stopAll has
+// already signalled every child that will ever run (verify-14, V14-2).
+if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['api', 'vault', 'pdf']), ...sharedState, ...quiet, '--inspector-port', '9229'], { stdio: 'inherit', env }));
+if (!stopping) await waitFor('http://localhost:8787/');
+if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['files', 'vault']), ...sharedState, ...quiet, '--inspector-port', '9231'], { stdio: 'inherit', env }));
+if (!stopping) await waitFor('http://localhost:8789/');
+if (hasIntakeDev && !stopping) {
   start(spawn('pnpm', ['exec', 'wrangler', 'dev', '-c', 'workers/intake-dev/wrangler.jsonc', ...quiet, '--inspector-port', '9230'], { stdio: 'inherit', env }));
   await waitFor('http://localhost:8788/');
 }
