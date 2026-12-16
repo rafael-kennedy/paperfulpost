@@ -667,7 +667,7 @@ at step 6.
 | `qrcode` | api | QR PNG | None |
 | `zxing-wasm` | intake-dev Worker (crop decode), tests, plan B | QR decode | None |
 | `pdfjs-dist` (>= 4.2.67) | intake page (sandboxed iframe), scan simulator | Render scans and stamped pages in the browser, `isEvalSupported: false` | None |
-| `unpdf` (bundled pdfjs >= 4.2.67), `pdfjs-dist` only as fallback | api | Tags, anchors, content bounds; `unpdf` already runs on Workers in OnlyHuman | None |
+| `unpdf` (bundled pdfjs >= 4.2.67), `pdfjs-dist` only as fallback | api | Tags, anchors, content bounds; `unpdf` already runs on Workers in OnlyHuman; added in unit 2b, pinned to 3.1.0 (bundled pdfjs 6.5.438, the spike's version) | None |
 | `@hono/zod-openapi` | api | Spec from routes; added in unit 2 | None |
 | `openapi-typescript` | dev | TS types | None |
 | `@modelcontextprotocol/sdk` | mcp | MCP server | None |
@@ -1236,6 +1236,55 @@ _None yet._
     100:0:0:1::/64 and local-use NAT64 64:ff9b:1::/48 added) and checks
     IPv4-translated `::ffff:0:0:0/96` by its IPv4 address (verify-03,
     V3-9).
+- Unit 2b choices, each the smallest sound reading of the plan. Unit 2's
+  seams are closed: anchors no longer return `not_available_yet`,
+  rectangles are checked against the page, and tags in the PDF are read.
+  - Coordinate space. Every field, given or resolved, is a rectangle in
+    the page's displayed space: PDF points from the lower left corner of
+    the CropBox (clipped to the MediaBox, as pdfjs's `view`), after the
+    page's `/Rotate` turned clockwise. That is what a caller reads off a
+    viewer and what a scan of the printed page shows, so plan 0001's
+    "coordinates honor `/Rotate` and CropBox" holds for callers, staff
+    and the intake alike. A given rectangle must lie on its displayed
+    page (`parameter_invalid` on `signature_fields.N.width` or
+    `.height`). The OpenAPI descriptions say so. No column changed, so
+    there is no migration or generator change.
+  - Text tags are found in every PDF, also one attached by `file_` ID,
+    whose stored original is opened through the vault for this (it
+    passed the inflate guard at upload). A tag is exactly `{{sign}}`,
+    `{{sign:Label}}` (label 1 to 100 characters) or `{{date}}`.
+  - "A missing tag". No request parameter names a tag, so a tag the
+    caller expected but did not write cannot be told from a document
+    without tags, which gets the appended page. What 2b refuses with
+    `signature_field_not_found` (param `file`) is text that starts like a
+    tag but is not one (`{{ sign }}`, `{{Sign}}`, `{{signature}}`,
+    `{{date:x}}`), and a tag pdfjs gives no position for, so a
+    misspelled tag never silently becomes an appended page. A missing
+    anchor fails with param `signature_fields.N.anchor`. Both are
+    raised before the PDF is sealed or stored and before any row or
+    charge is written.
+  - Placement. A tag's field starts at the lower left of the tag's own
+    box and is at least 180 by 36 points (`sign`) or 108 by 24 (`date`),
+    moved inside the page if it would cross an edge. An anchor's field
+    (same sizes) starts where the anchor text ends, on its box's lower
+    edge, moved by `offset_x` and `offset_y` and then kept on the page,
+    as DocuSign places tabs; every occurrence gets one. pdfjs gives a
+    position per text run, not per character, so a tag or anchor inside
+    a longer run is located by sharing the run's width by character
+    count: exact for a run that is the tag alone, an estimate in a
+    proportional font otherwise. Runs on one baseline are joined, so an
+    anchor split across runs is still found; runs on different lines
+    are not. Order: tags in document order, then `signature_fields` in
+    the order given. At most 100 resolved fields (`parameter_invalid` on
+    `signature_fields`) bound the rows one create writes.
+  - pdfjs runs only after `inspectPDF` (inflate guard first), on its own
+    copy of the bytes, with `stopAtErrors`, so a content stream pdfjs
+    cannot read fails with `pdf_unprocessable` rather than hiding a tag.
+    pdf-lib's page count (which is priced) and pdfjs's must agree.
+  - `src/test-utils/test-pdf.ts` (unit 2's pdf-lib builder) is folded
+    into the rewritten `src/test-utils/make-documents.ts`, which writes
+    PDFs byte by byte with MediaBox, CropBox, `/Rotate` and turned text,
+    so tests control every box; its callers use `makePlainPDF`.
 - From plan 0006: test-mode document access (A4); webhook retries 3 days
   (api.md) instead of the parent's 24 hours; two routes added to api.md
   (`POST /v1/events/{id}/resend`, `GET /v1/request_logs`);
@@ -1374,6 +1423,7 @@ recorded separately. See `docs/process/planning.md`.
 |---|---|---|---|---|---|---|
 | 1 | Schema, identity functions, roles, vault, audit, generators, test harness | 400k | not measured | not measured | not measured | subagent, no counter available |
 | 2 | Public API, fetch guard, relay guard | 380k | not measured | not measured | not measured | subagent, no counter available |
+| 2b | Signature fields | 150k | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 
