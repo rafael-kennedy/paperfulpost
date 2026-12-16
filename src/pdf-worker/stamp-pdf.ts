@@ -118,18 +118,18 @@ export function checkInstructions(instructions: StampInstructions, total: number
 
 // The states each page of a rewrite pushes before the caller's form, from
 // pdf.js's own operator list (check-stamp-order.ts). A page no number of
-// pushes within the limit makes safe is refused: the routes that admit a
-// rewrite file at upload (/inspect, /fields) run this too, so a file that
-// was accepted is not refused here.
+// pushes within the limit makes safe is refused, at upload (/inspect) and
+// at create (/fields), whose answer the API passes to /stamp.
 export async function readRewritePushes(checked: CheckedPDF): Promise<readonly number[]> {
   const stampOrder = await checkStampOrder(checked.document, false);
   if ('reason' in stampOrder) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   return stampOrder.pushes;
 }
 
-export async function stampPDF(source: StampSource): Promise<Uint8Array> {
+// surplus: /fields's pushes for this document, one per page.
+export async function stampPDF(source: StampSource, surplus: readonly number[]): Promise<Uint8Array> {
   const original = source.checked.document;
-  const surplus = await readRewritePushes(source.checked);
+  if (surplus.length !== original.getPageCount()) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   const appended = source.fields[0]?.source === 'appended';
   const total = original.getPageCount() + (appended ? 1 : 0);
   checkInstructions(source.instructions, total);

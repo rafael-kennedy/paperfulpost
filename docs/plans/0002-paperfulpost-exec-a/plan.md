@@ -2532,8 +2532,9 @@ Rewrite reasons, each logged by the pdf Worker with its code:
   kept stream data, 8 MiB for one kept stream, 4 MiB for one decoded
   object stream, 16 MB of decoded cross-reference data, 15 MB of
   skeleton, 12 MiB of page content and inlined page resources for the
-  tail's wrapper forms, 1 MiB of content a page, forms drawn included,
-  for pdf.js's operator list), or a
+  tail's wrapper forms, 1 MiB of content a page, forms and tiling cells
+  drawn included, for pdf.js's operator list, and 1.5 million operators
+  in the probe, 500,000 held at once), or a
   stream the skeleton needs that was not kept.
 
 A URI link annotation, an AcroForm without scripts, comments and other
@@ -2692,15 +2693,24 @@ What changes, and why it is acceptable:
      the caller's content in a `/PfpPage` form (decoded, as the tail and
      the rewrite carry it), 25 `Q`, then where the stamp goes a marker
      (a transform and a line width of random value). The resources are
-     the document's own objects, copied whole except font programs,
-     CMaps and `/CIDToGIDMap` (dropped: glyph shapes and codes move no
-     graphics state) and image data (stubbed, and pdf.js is told
-     `maxImageSize` 0, so it decodes none). Every stream pdf.js runs in
+     the document's own objects, copied under the skeleton's role schema
+     (`assign-skeleton-roles.ts`), so a key is dropped only by the role
+     it has, never by its name: a resource map keeps every entry, a font
+     loses `/FontDescriptor`, `/ToUnicode` and `/CIDToGIDMap` and a
+     stream `/Encoding` becomes `/Identity-H` (glyph shapes and codes
+     move no graphics state; without a descriptor pdf.js does not alias
+     two fonts by a hash that `/ToUnicode` was part of, V26-1). Every
+     data stream (images, font programs, CMaps, colour profiles,
+     functions, shading data) keeps its dictionary and gets no bytes,
+     and pdf.js is told `maxImageSize` 0. Every stream pdf.js runs in
      the page's stack (the page content, forms, soft mask groups, Type 3
      glyph procedures, tiling pattern cells) gets a sentinel line width
      of another random value appended.
-   - **The walk.** pdf.js's `getOperatorList` for each page, and each
-     Type 3 font's glyph lists and each tiling pattern's list, walked as
+   - **The walk.** pdf.js's `getOperatorList` for each page (with
+     `page.cleanup()` after it), and the glyph lists of each Type 3 font
+     the page sets (by `setFont` or by a graphics state's `/Font`, V26-2;
+     a Type 0 font with a Type 3 descendant included) and each tiling
+     pattern's list, walked as
      pdf.js 6.5.438's canvas (`CanvasGraphics`) executes them: `save`
      pushes the transform, `restore` pops it and does nothing on an empty
      stack, `transform` multiplies, `paintFormXObjectBegin` saves and
@@ -2724,9 +2734,10 @@ What changes, and why it is acceptable:
      or an inline image, which takes the sentinel in); and a marker that
      is not seen exactly once, at depth one, under exactly our
      transform. Failing sends an incremental file to the rewrite and
-     refuses a rewrite file at upload (`/inspect`, `/fields`); the
-     rewrite's `/stamp` runs the same check, so a file accepted at
-     upload is not refused at create.
+     refuses a rewrite file at upload (`/inspect`, `/fields`).
+     `/fields` returns the pushes, the API validates them (0 to 24, one
+     a page) and hands them to `/stamp`, so the check runs once at
+     upload and once at create.
    - **Fidelity.** pdf.js's evaluator builds the caller's operators with
      a state stack of its own per form, so the list does not depend on
      the pushes around it: S read from the probe (24 pushes) is the S
@@ -2740,11 +2751,18 @@ What changes, and why it is acceptable:
      analysis copy. Its work is bounded before it runs: the probe's
      content is charged by `measure-content-streams.ts` (every `Do` from
      the first inline image on counts, as on the copy), with the page cap
-     lowered to 1 MiB, because pdf.js keeps about 540 bytes of heap per
-     operator: a page of 3.9 MiB of short path operators held 157 MB,
-     past the Worker's 128 MB. Such a page goes to the rewrite (and is
-     refused there) as `too_complex`. Real pages measured 2 to 520 KB.
-     The walk is linear and capped at 8 million operators.
+     lowered to 1 MiB a page, tiling cells drawn included, because pdf.js
+     keeps about 540 bytes of heap per operator: a page of 3.9 MiB of
+     short path operators held 157 MB, past the Worker's 128 MB. Its
+     operators are counted as pdf.js would read them (numbers free, each
+     known operator 1, other runs and everything after an inline image
+     by bytes), and the probe is refused past 1.5 million in all (about
+     2.5 s of pdf.js a million) or 500,000 held at once (the largest
+     page plus twice the glyph procedures, which pdf.js keeps for the
+     document). Such a file goes to the rewrite (and is refused there) as
+     `too_complex`. Real pages measured 2 to 520 KB; the dense 30-page
+     file counts 839,000 operators. Emptied shading data leaves pdf.js
+     nothing to parse at `sh`.
    A pushed state too many costs only a `q`/`Q` pair; one too few would
    misplace the stamp in pdf.js, a correctness risk (a misplaced QR goes
    to `requires_action` at intake), not a disclosure.
@@ -2846,7 +2864,8 @@ No waiver expected. The survey reader uses plain functions and closures
   refused with `pdf_too_many_pages`.
 - **IV.** (verify-25) pdf.js's operator list, which now decides where
   the stamp lands, holds about 540 bytes per operator, so a page whose
-  content (forms drawn included) passes 1 MiB is refused at upload on
+  content (forms and tiling cells drawn included) passes 1 MiB, or a
+  file past 1.5 million operators in all (verify-26), is refused at upload on
   both paths (`ERR_PDF_UNPROCESSABLE`); before, such pages up to 4 MiB
   were accepted. So are pages whose content ends inside a string or an
   inline image, and pages pdf.js would not draw the stamp after (more
@@ -3068,6 +3087,29 @@ spike's two stamped files with an unbalanced page inside a form
 form popping past itself, which the skeleton cannot show is not a
 group), where pdf.js's check on the original passes and the stamp is
 drawn.
+
+**Verify-26 fixes (2026-12-16).** Verification 26 failed the branch on
+three majors (V26-1: the probe dropped keys by name, so a resource named
+`/ToUnicode` or `/FontFile*` vanished there only; V26-2: Type 3 fonts set
+by a graphics state were not walked; V26-3: pdf.js's work on the probe
+unbounded, past a gigabyte from kilobyte uploads) and one minor (V26-4:
+seven rules untested); the fixes are listed in `verify-26.md`,
+"Response". The probe is copied by role with data streams emptied, fonts
+lose their descriptor (closing a font-aliasing hole found on the way),
+`setGState` fonts are walked, each page is cleaned up after its walk,
+cells and glyphs are charged, and an operator budget sits in front of
+pdf.js. The rewrite runs the check at `/inspect` and `/fields` only,
+`/stamp` taking the pushes from `/fields` through the API.
+
+**Measured** (child Node process, 128 MB of heap, CPU a survey): a 3.9
+MiB tiling cell 0.58 s `too_complex`; 6 pages of 1000 KiB of path
+operators 4.6 s incremental; 16 such pages 3.1 s `too_complex`; a 32 MiB
+mesh shading 0.17 s incremental; peak resident 333 MB for all six alarm
+probes (before: out of heap at the first; in process the mesh took +2909
+MB, the 16 pages 634 MB of heap). Real-shaped files: 13 of 15 stay
+incremental, the dense 30-page file 3.4 s. `pnpm measure:pdf` at 100 MB:
+upload +8 and +35 MB, 3.79 and 3.77 s CPU; create +7 and +1 MB, 0.24 and
+0.23 s; download +93, +17 and +20 MB, 3.8 to 4.4 s.
 
 ## Token actuals
 

@@ -197,7 +197,9 @@ async function reloadRequest(c: APIContext, requestID: string) {
 }
 
 type StampBasis = { readonly kind: 'whole'; readonly bytes: Uint8Array } | { readonly kind: 'incremental'; readonly bundle: Uint8Array };
-type ResolvedDocument = { readonly pageCount: number; readonly newFile: StoredFile | null; readonly fields: ResolvedField[]; readonly basis: StampBasis };
+// pushes: the full rewrite's, from the pdf Worker's fields answer, passed
+// back to its stamp (plan 0002, verify-26, V26-3).
+type ResolvedDocument = { readonly pageCount: number; readonly newFile: StoredFile | null; readonly fields: ResolvedField[]; readonly pushes: readonly number[]; readonly basis: StampBasis };
 
 function joinBytes(first: Uint8Array, second: Uint8Array): Uint8Array {
   const joined = new Uint8Array(first.length + second.length);
@@ -238,7 +240,7 @@ async function resolveAttachedFile(deps: APIDeps, owner: { readonly accountID: s
     : { kind: 'incremental', bundle: await loadSkeletonBundle(deps, owner, { ...file, skeletonObjectKey: file.skeletonObjectKey }) };
   const answer = await resolveFields(deps, basis, { requested: input.requested, param: 'file' });
   if (answer.inspected.pageCount !== file.pageCount) throw createParamError('ERR_PDF_UNPROCESSABLE', 'file');
-  return { pageCount: file.pageCount, newFile: null, fields: answer.fields, basis };
+  return { pageCount: file.pageCount, newFile: null, fields: answer.fields, pushes: answer.pushes, basis };
 }
 
 async function resolveReceived(deps: APIDeps, received: ReceivedPDF, requested: readonly RequestedField[]): Promise<ResolvedDocument> {
@@ -246,7 +248,8 @@ async function resolveReceived(deps: APIDeps, received: ReceivedPDF, requested: 
   const answer = await resolveFields(deps, basis, { requested, param: 'file' });
   const { pageCount } = answer.inspected;
   if (received.stored === null || (received.document.kind === 'incremental' && received.document.pageCount !== pageCount)) throw createParamError('ERR_PDF_UNPROCESSABLE', 'file');
-  return { pageCount, newFile: { ...received.stored, inspected: { pageCount, sha256: received.sha256, byteSize: received.byteSize } }, fields: answer.fields, basis };
+  const newFile = { ...received.stored, inspected: { pageCount, sha256: received.sha256, byteSize: received.byteSize } };
+  return { pageCount, newFile, fields: answer.fields, pushes: answer.pushes, basis };
 }
 
 // The stamped PDF, from the pdf Worker: the whole stamped PDF, or the tail
@@ -262,7 +265,7 @@ async function stampDocument(c: APIContext, request: { readonly requestID: strin
   const { basis } = document;
   const stamped = basis.kind === 'incremental'
     ? await deps.pdf.stampSkeleton(basis.bundle, { instructions, param: 'file' })
-    : await deps.pdf.stampPDF(basis.bytes, { instructions, param: 'file' });
+    : await deps.pdf.stampPDF(basis.bytes, { instructions, pushes: document.pushes, param: 'file' });
   return { pageCodes, stamped };
 }
 

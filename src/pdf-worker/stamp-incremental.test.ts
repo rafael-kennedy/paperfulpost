@@ -100,6 +100,13 @@ const TYPE3_FONT = '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatr
   + '/Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] >>';
 const SOFT_MASK_STATES = '/ExtGState << /GS1 << /SMask << /S /Luminosity /G 5 0 R >> >> /GS0 << /SMask /None >> >>';
 const MASK_GROUP = { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceGray >>', data: encodeLatin1('Q 1 g 0 0 612 792 re f') };
+// verify-26: a form or Type 3 glyph that pops past itself and clips what
+// is left to 1 pt, which hid the stamp in pdf.js.
+const POPPING_FORM = { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1('Q Q Q Q 0 0 1 1 re W n') };
+const POPPING_GLYPH = { dictionary: '', data: encodeLatin1('0 0 d0 Q Q Q Q 0 0 1 1 re W n') };
+// Keys of a font's data, which the probe leaves out of fonts alone.
+const FONT_DATA_NAMES = ['ToUnicode', 'FontFile', 'FontFile2', 'FontFile3', 'CIDToGIDMap', 'Encoding'] as const;
+const TILING_CELL = (cell: string) => ({ dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>', data: encodeLatin1(cell) });
 // Content pdf.js reads to its end and after which it draws the stamp.
 const DRAWN_PROBES: Readonly<Record<string, Uint8Array>> = {
   control: probePDF(latin1Bytes('')),
@@ -140,6 +147,29 @@ const ROUTED_PROBES: Readonly<Record<string, Uint8Array>> = {
   bareImageData: probePDF(latin1Bytes(`ID % EI (\nQ Q Q \\(x)\n${SHRINK}`)),
   // One more than the tail may push.
   surplusPastLimit: probePDF(latin1Bytes(`${'Q '.repeat(25)}${SHRINK}`)),
+  // verify-26, V26-1: resources named like a font's data are what they
+  // are, a form or a Type 3 font, in the probe as in the signer's file.
+  ...Object.fromEntries(FONT_DATA_NAMES.map((name) => [`formNamed${name}`, rawProbePDF(`/${name} Do`, `/XObject << /${name} 5 0 R >>`, [POPPING_FORM])])),
+  type3NamedFontFile: rawProbePDF('BT /FontFile 12 Tf 10 10 Td (a) Tj ET', '/Font << /FontFile 5 0 R >>', [TYPE3_FONT, POPPING_GLYPH]),
+  // verify-26, V26-2: a Type 3 font set by a graphics state's /Font.
+  type3ByGraphicsState: rawProbePDF('BT /G1 gs 10 10 Td (a) Tj ET', '/ExtGState << /G1 << /Font [5 0 R 12] >> >>', [TYPE3_FONT, POPPING_GLYPH]),
+  // verify-26, V26-4: a glyph pdf.js does not read to its end (an open
+  // string takes the rest in), and a tiling pattern cell popping past
+  // itself.
+  type3GlyphUnended: rawProbePDF(`BT /T3 12 Tf 10 10 Td (a) Tj ET${SHRINK}`, '/Font << /T3 5 0 R >>', [TYPE3_FONT, { dictionary: '', data: encodeLatin1('0 0 d0 (a') }]),
+  // Two Type 3 fonts alike but for their Unicode maps and resources:
+  // pdf.js loads each on its own, so the probe must not let one stand in
+  // for the other.
+  type3NotAliased: rawProbePDF('BT /A 12 Tf 10 10 Td (a) Tj /B 12 Tf (a) Tj ET', '/Font << /A 5 0 R /B 6 0 R >>', [
+    TYPE3_FONT.replace('/Resources << >> /CharProcs << /a 6 0 R >>', '/Resources << /XObject << /X 9 0 R >> >> /CharProcs << /a 7 0 R >> /ToUnicode 11 0 R /FontDescriptor 8 0 R'),
+    TYPE3_FONT.replace('/Resources << >> /CharProcs << /a 6 0 R >>', '/Resources << /XObject << /X 10 0 R >> >> /CharProcs << /a 7 0 R >> /ToUnicode 12 0 R /FontDescriptor 8 0 R'),
+    { dictionary: '', data: encodeLatin1('0 0 d0 /X Do') },
+    '<< /Type /FontDescriptor /FontName /Synthetic /Flags 32 /FontBBox [0 0 1 1] /ItalicAngle 0 /Ascent 1 /Descent 0 /CapHeight 1 /StemV 1 >>',
+    { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1('0 0 m') }, POPPING_FORM,
+    { dictionary: '', data: encodeLatin1('/CIDInit /ProcSet findresource begin 12 dict begin begincmap endcmap end end % A') },
+    { dictionary: '', data: encodeLatin1('/CIDInit /ProcSet findresource begin 12 dict begin begincmap endcmap end end % B') },
+  ]),
+  tilingCellPopping: rawProbePDF('/Pattern cs /P1 scn 0 0 612 792 re f', '/Pattern << /P1 5 0 R >>', [TILING_CELL('Q Q Q Q 0 0 1 1 re W n')]),
 };
 // Where the stamp is drawn on a letter page with a free bottom right.
 const STAMP_BOX = { x: 462, y: 0, width: 150, height: 80 };

@@ -20,12 +20,19 @@ function codes(count: number): string[] {
   return Array.from({ length: count }, () => createPageCode());
 }
 
+// As the API stamps: /fields first, whose pushes go to /stamp.
+async function stampBytes(bytes: Uint8Array, instructions: Partial<StampInstructions> & { readonly codes: string[] }): Promise<Uint8Array> {
+  const full: StampInstructions = { mode: 'test', branding: 'standard', requested: [], reference: null, ...instructions };
+  const { pushes } = await client.resolvePDFFields(bytes, { requested: full.requested, param: 'file' });
+  return client.stampPDF(bytes, { instructions: full, pushes, param: 'file' });
+}
+
 async function stamp(bytes: Uint8Array, instructions: Partial<StampInstructions> & { readonly codes: string[] }): Promise<PDFDocument> {
-  const stamped = await client.stampPDF(bytes, { instructions: { mode: 'test', branding: 'standard', requested: [], reference: null, ...instructions }, param: 'file' });
-  return PDFDocument.load(stamped);
+  return PDFDocument.load(await stampBytes(bytes, instructions));
 }
 
 const latin1 = new TextDecoder('latin1');
+const codeOf = async (answer: Promise<unknown>) => answer.then(() => 'accepted', (error: unknown) => (error as { code?: string }).code);
 const encodeLatin1 = (text: string): Uint8Array => Uint8Array.from(text, (character) => character.charCodeAt(0) & 0xff);
 
 describe('the stamped PDF', () => {
@@ -108,7 +115,7 @@ describe('the stamped PDF', () => {
       { texts: text('unclosed'), rawOperators: `q q ${skew}` },
       { texts: text('surplus'), rawOperators: `Q Q Q ${skew}` },
     ]);
-    const stamped = await client.stampPDF(bytes, { instructions: { mode: 'test', branding: 'standard', requested: [], reference: null, codes: codes(4) }, param: 'file' });
+    const stamped = await stampBytes(bytes, { codes: codes(4) });
     const viewer = await getDocumentProxy(stamped.slice(), { verbosity: 0 });
     // The hint's page counter, such as "2/4", where pdfjs draws it.
     const counters: string[] = [];
@@ -137,11 +144,34 @@ describe('the stamped PDF', () => {
       { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1(form) }]);
     const shrink = ' 0.25 0 0 0.25 0 0 cm';
     const formRepeated = page(`/Fm1 Do /Fm1 Do /Fm1 Do /Fm1 Do${shrink}`, 'Q');
-    const stamped = await client.stampPDF(formRepeated, { instructions: { mode: 'test', branding: 'standard', requested: [], reference: null, codes: codes(2) }, param: 'file' });
+    const stamped = await stampBytes(formRepeated, { codes: codes(2) });
     expect(await countDarkPixels(stamped, 2, { x: 462, y: 0, width: 150, height: 80 })).toBeGreaterThan(300);
     const refused = [page(`${'Q '.repeat(30)}${shrink}`), page(`ID % EI (\nQ Q Q \\(x)\n${shrink}`), page(`q /Fm1 Do Q${shrink}`, '1 0 0 1 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID x')];
-    const codesOf = await Promise.all(refused.map(async (bytes) => client.inspectPDF(bytes, 'file').then(() => 'accepted', (error: unknown) => (error as { code?: string }).code)));
+    const codesOf = await Promise.all(refused.map(async (bytes) => codeOf(client.inspectPDF(bytes, 'file'))));
     expect(codesOf).toEqual(['ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE']);
+    // verify-26, V26-4: /fields, whose pushes /stamp draws with, refuses
+    // what /inspect refuses.
+    expect(await codeOf(client.resolvePDFFields(refused[0] ?? new Uint8Array(0), { requested: [], param: 'file' }))).toBe('ERR_PDF_UNPROCESSABLE');
+  });
+
+  // verify-26, V26-1 and V26-2: a form named like a font's data is a form
+  // in the probe too, so its pops are pushed for; a Type 3 font so named,
+  // or set by a graphics state, has its glyphs checked.
+  it('paints the stamp after forms named like font data, and refuses at upload Type 3 glyphs popping past themselves however the font is named or set', async () => {
+    const raw = (content: string, resources: string, extra: readonly (string | { readonly dictionary: string; readonly data: Uint8Array })[]) => makeRawPDF([
+      '<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << ${resources} >> /Contents 4 0 R >>`,
+      { dictionary: '', data: encodeLatin1(`0 g 100 400 100 100 re f\n${content}`) }, ...extra]);
+    const popping = encodeLatin1('Q Q Q Q 0 0 1 1 re W n');
+    const forms = ['ToUnicode', 'FontFile', 'FontFile2', 'FontFile3', 'CIDToGIDMap', 'Encoding'].map((name) => raw(`/${name} Do`, `/XObject << /${name} 5 0 R >>`, [
+      { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: popping }]));
+    const painted = await Promise.all(forms.map(async (bytes) => countDarkPixels(await stampBytes(bytes, { codes: codes(2), mode: 'live' }), 2, { x: 462, y: 0, width: 150, height: 80 })));
+    expect(painted.map((count) => count > 300)).toEqual(forms.map(() => true));
+    const type3 = '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [0.001 0 0 0.001 0 0] /Resources << >> /CharProcs << /a 6 0 R >> '
+      + '/Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] >>';
+    const glyph = { dictionary: '', data: encodeLatin1('0 0 d0 Q Q Q Q 0 0 1 1 re W n') };
+    const fonts = [raw('BT /FontFile 12 Tf 10 10 Td (a) Tj ET', '/Font << /FontFile 5 0 R >>', [type3, glyph]), raw('BT /G1 gs 10 10 Td (a) Tj ET', '/ExtGState << /G1 << /Font [5 0 R 12] >> >>', [type3, glyph])];
+    expect(await Promise.all(fonts.map(async (bytes) => codeOf(client.inspectPDF(bytes, 'file'))))).toEqual(['ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE']);
   });
 
   it('carries the test watermark on every page in test mode, and none in live mode', async () => {

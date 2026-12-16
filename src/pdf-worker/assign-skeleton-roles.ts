@@ -49,13 +49,24 @@ const DRAWN_KEYS: Readonly<Partial<Record<SkeletonRole, Readonly<Record<string, 
 // soft mask.
 const CLOSED_ROLES: ReadonlySet<SkeletonRole> = new Set(['resources', 'graphics_state', 'soft_mask']);
 
+// The role a viewer draws the value under key in, in a dict of this
+// role: any entry of a name map, or a drawn key. Null for the rest, which
+// is never drawn as content (the stamp probe, build-stamp-probe.ts, walks
+// the same schema).
+export function assignDrawnRole(role: SkeletonRole, key: string): SkeletonRole | null {
+  return MAP_ENTRIES[role] ?? DRAWN_KEYS[role]?.[key] ?? null;
+}
+
+// Whether a dict of this role keeps only its drawn keys.
+export function isClosedRole(role: SkeletonRole): boolean {
+  return CLOSED_ROLES.has(role);
+}
+
 // The role of the value under key in a dict of this role, or null when
 // the skeleton drops it unwalked.
 export function assignChildRole(role: SkeletonRole, key: string): SkeletonRole | null {
-  const entry = MAP_ENTRIES[role];
-  if (entry !== undefined) return entry;
-  const drawn = DRAWN_KEYS[role]?.[key];
-  if (drawn !== undefined) return drawn;
+  const drawn = assignDrawnRole(role, key);
+  if (drawn !== null) return drawn;
   if (DROPPED_KEYS.has(key) || CLOSED_ROLES.has(role)) return null;
   return 'value';
 }

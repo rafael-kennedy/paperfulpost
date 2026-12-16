@@ -286,3 +286,126 @@ graphics state is never walked (V26-2); either hides the stamp in pdf.js
 on both paths. And pdf.js's reading of the probe, at upload, keeps every
 page's operator list and reads pattern cells and shading data no cap
 charges, so a 36 KB upload takes the survey past 1 GB of heap (V26-3).
+
+## Response
+
+Plan updated: Caps ("Too large to survey"), Security analysis item 4
+(the probe, what fails a page, fidelity, cost), Open question IV,
+Execution ("Verify-26 fixes").
+
+### V26-1: the probe is copied by role, not by key
+
+- `build-stamp-probe.ts` now walks the copy with the skeleton's role
+  schema (`assign-skeleton-roles.ts`, which gains `assignDrawnRole` and
+  `isClosedRole`): every object is copied under the role it is reached
+  in, and a key is dropped only by role. A resource map's entries are
+  always kept, whatever their names; in a font, `/FontDescriptor`,
+  `/ToUnicode` and `/CIDToGIDMap` are dropped and a stream `/Encoding`
+  becomes `/Identity-H`; keys of closed roles the skeleton does not walk
+  are dropped as there.
+- Data streams are emptied, not dropped: every stream that is not run as
+  content (images, font programs, CMaps, colour profiles, functions,
+  mesh shading data) keeps its dictionary and gets zero bytes. Content
+  streams (page, forms, soft mask groups, glyph procedures, tiling
+  cells) are decoded and get the sentinel.
+- Found on the way, same class: in pdf.js a font with a descriptor is
+  aliased to an earlier one whose hash matches, and the hash includes
+  the `/ToUnicode` bytes. Dropping `/ToUnicode` alone made two Type 3
+  fonts that differ only there (and in their `/Resources`) one font in
+  the probe, so the second font's popping glyph was never run there.
+  On `ba96942` such a file was incremental and drew 0 in pdf.js, 446 in
+  poppler. The probe now drops the descriptor, which turns aliasing off.
+- Tests: six forms named `/ToUnicode`, `/FontFile`, `/FontFile2`,
+  `/FontFile3`, `/CIDToGIDMap` and `/Encoding` routed on the incremental
+  path, and stamped (over 300 dark pixels each) by the rewrite; a Type 3
+  font named `/FontFile` refused at upload; the aliased pair
+  (`type3NotAliased`) routed. All red on `ba96942`'s probe builder (the
+  pair red with the descriptor kept).
+
+### V26-2: fonts set by a graphics state are walked
+
+- `check-stamp-order.ts` adds the loaded name of every `setGState`
+  entry with key `Font` to the fonts whose glyph lists are walked. In
+  pdf.js 6.5.438 the canvas sets its font only in `setFont`, reached
+  from the `setFont` operator and from that `setGState` entry; a Type 0
+  font with a Type 3 descendant is a Type 3 font there (its glyphs come
+  from the Type 0 dictionary's `/CharProcs`), and is charged and walked
+  as one (`measure-content-streams.ts` charges any font with a
+  `/CharProcs` dictionary). Tiling cells were already walked.
+- Tests: `type3ByGraphicsState` routed and refused at upload, and a
+  glyph that ends inside a string (`type3GlyphUnended`) routed. Red with
+  the `setGState` case removed.
+
+### V26-3: pdf.js's work is bounded before and while it runs
+
+- `page.cleanup()` after each page's walk, so pdf.js holds one page's
+  list at a time.
+- An operator budget in front of pdf.js: `measure-content-streams.ts`
+  counts the operators of each probed stream as pdf.js would read them
+  (numbers and literals free, each known operator 1, any other run
+  charged by length, everything after the first inline image by bytes).
+  The probe is refused as `too_complex` past 1.5 million operators in
+  all (about 2.5 s of pdf.js a million) or past 500,000 held at once
+  (the largest page plus twice the document's glyph procedures, which
+  pdf.js keeps for the document). The page cap of 1 MiB now applies
+  per page with its tiling cells; cells are charged once per page that
+  draws them, glyph procedures once per font with each resource context.
+  The walk's own cap (`MAX_WALKED_OPERATIONS`) is gone.
+- Shadings: emptying data streams leaves pdf.js nothing to parse (the
+  mesh probe went from +963 MB to +34 MB); a stub of a valid shading was
+  tried and dropped, as mutation showed it caught nothing the emptying
+  did not.
+- The rewrite path runs the check twice, at `/inspect` (upload) and
+  `/fields` (create), not three times: `/fields` returns the pushes,
+  the API validates them (integers 0 to 24, one a page, as for every
+  pdf Worker answer) and passes them to `/stamp` in a header, and
+  `stampPDF` refuses pushes that do not match the page count.
+- Measured in a child Node process held to 128 MB of heap, the alarm
+  test's probes (CPU per survey): 3.9 MiB tiling cell `too_complex` 0.58
+  s; 6 pages of 1000 KiB of path operators `incremental` 4.6 s; 16 such
+  pages `too_complex` 3.1 s; 32 MiB Type 4 mesh `incremental` 0.17 s;
+  Type 3 glyphs of 900 KiB beside a 280 KiB page `incremental` 1.3 s,
+  of 1500 KiB `too_complex` 0.7 s; peak resident size 333 MB for the
+  process. On `ba96942` the same child ran out of heap at the first
+  probe; in process the mesh took 9.1 s and +2909 MB, the 16 pages 8.7 s
+  and 634 MB of heap.
+- The 6-page survey's 4.6 s is mostly the survey's text read, which
+  predates the probe; the target of a few seconds is met per page, not
+  for six pages of 1000 KiB each, which no real file approaches (the
+  dense 30-page file surveys in 3.4 s, 839,000 operators charged).
+
+### V26-4: the seven rules have tests
+
+New `check-stamp-order.test.ts`, plus cases in `stamp-incremental.test.ts`
+and `stamp-pdf.test.ts`. Each mutation below was applied alone and turns
+at least one test red:
+
+| Mutation | Red test |
+|---|---|
+| Glyph and cell sentinel not checked | `type3GlyphUnended`, `tilingCellPopping` |
+| Cells not queued | `tilingCellPopping` |
+| Marker transform and count not checked (together) | the marker test, with a known nonce injected |
+| `/fields` without the check | three `/fields` and stamp tests (30-pop page) |
+| Probe total cap x1000 | nine undrawn 4 MiB forms |
+| Data streams copied (the old image stub) | the probe carries none of the caller's data (under 16 KiB) |
+| Operator budget, held cap, page cleanup, cell charge off | the heap alarm (and the budget test) |
+
+The transform check and the count check alone each stay green: each
+catches the other's case (a marker under another transform is never at
+our transform, and the count fails a repeat under ours). They are kept
+as a pair and noted so in the code.
+
+### Runs
+
+`pnpm typecheck`, `pnpm lint` pass; `pnpm test` 357 of 357 twice (one
+earlier full run failed `regroup-stream.test.ts` on its 1 s timing,
+1.12 s, under the load of the new child-process alarm; it passes alone
+and in both reruns); `pnpm test:concurrency` 5 of 5; `pnpm test:e2e` 6
+of 6. The 15 real-shaped files: 13 incremental, the two spike files
+`content_unbalanced`, as before. The verifier's verify-26 probes: every
+one that lost the stamp is now routed and either stamped (rewrite,
+480 to 520 dark pixels in pdf.js) or refused at upload; the incremental
+controls draw 496 to 536. `pnpm measure:pdf` at 100 MB: upload +8 and
++35 MB, 3.79 and 3.77 s CPU; create +7 and +1 MB, 0.24 and 0.23 s;
+download +93, +17 and +20 MB, 3.8 to 4.4 s. At 20 MB: upload +122 and +10
+MB, 0.88 and 0.84 s; create +3 and +1 MB, 0.25 and 0.23 s.

@@ -18,13 +18,26 @@
 // stream, and the restores after that point would then go unseen.
 //
 // What pdf.js could spend unbounded work on is kept out, since it now
-// reads the caller's content as sent, not the analysis copy: font
-// programs, CMaps and CIDToGIDMap are dropped (glyph shapes and codes
-// move no graphics state), images become stubs (the probe is read with
-// maxImageSize 0, so none is decoded), and content is decoded under the
-// page content caps and charged (measure-content-streams.ts) before
-// pdf.js runs.
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, type PDFContext, type PDFObject } from 'pdf-lib';
+// reads the caller's content as sent, not the analysis copy. The copy
+// follows the skeleton's role schema (assign-skeleton-roles.ts): a value
+// is copied in the role a viewer uses it in, never by its key's name
+// alone (verify-26, V26-1: a form named /ToUnicode is a form). Only
+// streams pdf.js runs as content (forms, soft mask groups, Type 3
+// glyphs, tiling pattern cells) carry the caller's bytes, decoded under
+// the page content caps and charged (measure-content-streams.ts) before
+// pdf.js runs. Every other stream is a data stream (images, font
+// programs, functions, ICC profiles, a mesh shading's data) and is
+// written empty: none moves a graphics state, and pdf.js parsed a 32 MiB
+// mesh into gigabytes (V26-3). A font loses its descriptor (which
+// holds the font programs), /ToUnicode and /CIDToGIDMap, and a CMap
+// becomes /Identity-H: glyph shapes and codes move no graphics state, and
+// with no descriptor pdf.js never makes one font an alias of another, so
+// every Type 3 font the probe sets is loaded with its own glyphs and
+// resources. As the skeleton, resources keep only what is drawn (no
+// colour spaces, which pdf.js reads as gray when missing), and graphics
+// states and soft masks only their font and soft mask.
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, type PDFContext, type PDFObject } from 'pdf-lib';
+import { assignDrawnRole, assignElementRole, isClosedRole, type SkeletonRole } from '@/pdf-worker/assign-skeleton-roles';
 import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
 import { MAX_PAGE_CONTENT_BYTES } from '@/pdf-worker/measure-content-streams';
 import { readPageFrame, type Matrix } from '@/pdf-worker/page-frame';
@@ -38,8 +51,10 @@ export const PROBE_PUSHES = MAX_SURPLUS_RESTORES;
 // every state the caller popped into leaves exact.
 export const PROBE_MARKER_MATRIX: Matrix = [2, 0, 0, 3, 5, 7];
 export const PROBE_FORM_NAME = 'PfpPage';
-// Content decoded for the probe in all: page content and side content
-// caps together (build-skeleton.ts, measure-content-streams.ts).
+// Content decoded for the probe in all, drawn or not: page content and
+// side content caps together (build-skeleton.ts,
+// measure-content-streams.ts). What pdf.js will run of it is charged
+// separately, and less, in check-stamp-order.ts.
 const MAX_PROBE_CONTENT_BYTES = 8 * MAX_PAGE_CONTENT_BYTES;
 
 export type StampProbe = { readonly document: PDFDocument; readonly sentinel: number; readonly marker: number };
@@ -51,23 +66,22 @@ function refuseProbe(): never {
   throw PROBE_REFUSED;
 }
 
-// How a value is reached: glyph maps hold content streams by glyph name.
-type Reach = 'plain' | 'glyph_map' | 'content';
-
 type Copy = {
   readonly source: PDFContext;
   readonly target: PDFContext;
   readonly refs: Map<string, PDFRef>;
-  readonly queue: { readonly from: PDFRef; readonly to: PDFRef; readonly reach: Reach }[];
+  readonly queue: { readonly from: PDFRef; readonly to: PDFRef; readonly role: SkeletonRole }[];
   readonly ending: Uint8Array;
   decoded: number;
 };
 
-const NAMES = {
-  Subtype: PDFName.of('Subtype'), Form: PDFName.of('Form'), Image: PDFName.of('Image'), PatternType: PDFName.of('PatternType'),
-  Encoding: PDFName.of('Encoding'), CharProcs: PDFName.of('CharProcs'), Resources: PDFName.of('Resources'),
-} as const;
-const DROPPED_KEYS: ReadonlySet<PDFName> = new Set(['FontFile', 'FontFile2', 'FontFile3', 'CIDToGIDMap', 'ToUnicode'].map((key) => PDFName.of(key)));
+const NAMES = { Subtype: PDFName.of('Subtype'), Form: PDFName.of('Form'), Encoding: PDFName.of('Encoding'), Resources: PDFName.of('Resources') } as const;
+// Streams whose bytes pdf.js runs as content in the page's graphics state
+// stack. A form XObject only when it says it is one, as pdf.js decides.
+const CONTENT_ROLES: ReadonlySet<SkeletonRole> = new Set(['glyph', 'mask_group', 'pattern']);
+// A font's data that moves no graphics state: the descriptor (and with it
+// the font programs), the Unicode map and the glyph index map.
+const FONT_DATA_KEYS: ReadonlySet<string> = new Set(['FontDescriptor', 'ToUnicode', 'CIDToGIDMap']);
 const STREAM_KEYS: ReadonlySet<PDFName> = new Set(['Length', 'Filter', 'DecodeParms', 'DL', 'F', 'FFilter', 'FDecodeParms'].map((key) => PDFName.of(key)));
 
 // A random integer of nine digits, written and read back exactly.
@@ -80,34 +94,39 @@ function encodeText(text: string): Uint8Array {
   return Uint8Array.from(text, (character) => character.charCodeAt(0) & 0xff);
 }
 
-function childReach(reach: Reach, key: PDFName): Reach {
-  if (reach === 'glyph_map') return 'content';
-  return key === NAMES.CharProcs ? 'glyph_map' : 'plain';
+// The role of the value under key in a dict of this role, or null when
+// the probe leaves it out.
+function assignProbeRole(role: SkeletonRole, key: string): SkeletonRole | null {
+  const drawn = assignDrawnRole(role, key);
+  if (drawn !== null) return drawn;
+  if (isClosedRole(role) || (role === 'font' && FONT_DATA_KEYS.has(key))) return null;
+  return 'value';
 }
 
-function copyRef(copy: Copy, ref: PDFRef, reach: Reach): PDFRef {
-  const key = `${ref.tag}:${reach}`;
+function copyRef(copy: Copy, ref: PDFRef, role: SkeletonRole): PDFRef {
+  const key = `${ref.tag}:${role}`;
   const known = copy.refs.get(key);
   if (known !== undefined) return known;
   const to = copy.target.nextRef();
   copy.refs.set(key, to);
-  copy.queue.push({ from: ref, to, reach });
+  copy.queue.push({ from: ref, to, role });
   return to;
 }
 
-function copyDict(copy: Copy, dict: PDFDict, reach: Reach): PDFDict {
+function copyDict(copy: Copy, dict: PDFDict, role: SkeletonRole): PDFDict {
   const copied = copy.target.obj({});
   for (const [key, value] of dict.entries()) {
-    if (DROPPED_KEYS.has(key)) continue;
+    const childRole = assignProbeRole(role, key.decodeText());
+    if (childRole === null) continue;
     // A CMap names composite font codes; any codes will do here.
-    if (key === NAMES.Encoding && copy.source.lookup(value) instanceof PDFRawStream) copied.set(key, PDFName.of('Identity-H'));
-    else copied.set(key, copyValue(copy, value, childReach(reach, key)));
+    if (role === 'font' && key === NAMES.Encoding && copy.source.lookup(value) instanceof PDFRawStream) copied.set(key, PDFName.of('Identity-H'));
+    else copied.set(key, copyValue(copy, value, childRole));
   }
   return copied;
 }
 
-function streamDict(copy: Copy, dict: PDFDict, reach: Reach): PDFDict {
-  const copied = copyDict(copy, dict, reach);
+function streamDict(copy: Copy, dict: PDFDict, role: SkeletonRole): PDFDict {
+  const copied = copyDict(copy, dict, role);
   for (const key of STREAM_KEYS) copied.delete(key);
   return copied;
 }
@@ -131,31 +150,27 @@ function endContent(copy: Copy, content: Uint8Array): Uint8Array {
   return ended;
 }
 
-function isContentStream(stream: PDFRawStream, reach: Reach): boolean {
-  return reach === 'content' || stream.dict.get(NAMES.Subtype) === NAMES.Form || stream.dict.get(NAMES.PatternType) instanceof PDFNumber;
+function isContentStream(stream: PDFRawStream, role: SkeletonRole): boolean {
+  return CONTENT_ROLES.has(role) || (role === 'xobject' && stream.dict.get(NAMES.Subtype) === NAMES.Form);
 }
 
-function copyStream(copy: Copy, stream: PDFRawStream, reach: Reach): PDFRawStream {
-  if (stream.dict.get(NAMES.Subtype) === NAMES.Image) {
-    return PDFRawStream.of(copy.target.obj({ Type: 'XObject', Subtype: 'Image', Width: 1, Height: 1, ColorSpace: 'DeviceGray', BitsPerComponent: 8 }), new Uint8Array(1));
-  }
-  if (isContentStream(stream, reach)) return PDFRawStream.of(streamDict(copy, stream.dict, reach), endContent(copy, decodeContent(copy, stream)));
-  const dict = copyDict(copy, stream.dict, reach);
-  return PDFRawStream.of(dict, stream.getContents());
+function copyStream(copy: Copy, stream: PDFRawStream, role: SkeletonRole): PDFRawStream {
+  const bytes = isContentStream(stream, role) ? endContent(copy, decodeContent(copy, stream)) : new Uint8Array(0);
+  return PDFRawStream.of(streamDict(copy, stream.dict, role), bytes);
 }
 
-function copyValue(copy: Copy, value: PDFObject, reach: Reach): PDFObject {
-  if (value instanceof PDFRef) return copyRef(copy, value, reach);
-  if (value instanceof PDFRawStream) return copyStream(copy, value, reach);
-  if (value instanceof PDFDict) return copyDict(copy, value, reach);
-  if (value instanceof PDFArray) return copy.target.obj(value.asArray().map((element) => copyValue(copy, element, 'plain')));
+function copyValue(copy: Copy, value: PDFObject, role: SkeletonRole): PDFObject {
+  if (value instanceof PDFRef) return copyRef(copy, value, role);
+  if (value instanceof PDFRawStream) return copyStream(copy, value, role);
+  if (value instanceof PDFDict) return copyDict(copy, value, role);
+  if (value instanceof PDFArray) return copy.target.obj(value.asArray().map((element, index) => copyValue(copy, element, assignElementRole(role, index) ?? 'value')));
   return value;
 }
 
 function drainQueue(copy: Copy): void {
   for (let next = copy.queue.pop(); next !== undefined; next = copy.queue.pop()) {
     const found = copy.source.lookup(next.from);
-    copy.target.assign(next.to, found === undefined ? copy.target.obj(null) : copyValue(copy, found, next.reach));
+    copy.target.assign(next.to, found === undefined ? copy.target.obj(null) : copyValue(copy, found, next.role));
   }
 }
 
@@ -174,7 +189,7 @@ export async function buildStampProbe(document: PDFDocument): Promise<StampProbe
     const { view } = readPageFrame(page);
     const resources = page.node.getInheritableAttribute(NAMES.Resources);
     const formDict = probe.context.obj({ Type: 'XObject', Subtype: 'Form', BBox: [view.x, view.y, view.x + view.width, view.y + view.height], Matrix: [1, 0, 0, 1, 0, 0] });
-    formDict.set(NAMES.Resources, resources === undefined ? probe.context.obj({}) : copyValue(copy, resources, 'plain'));
+    formDict.set(NAMES.Resources, resources === undefined ? probe.context.obj({}) : copyValue(copy, resources, 'resources'));
     const content = readDecodedContent(document.context, page);
     copy.decoded += content.length;
     const form = probe.context.register(PDFRawStream.of(formDict, endContent(copy, content)));

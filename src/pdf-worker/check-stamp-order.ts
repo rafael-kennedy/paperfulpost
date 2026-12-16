@@ -42,9 +42,6 @@ type PDFDocumentProxy = Awaited<ReturnType<typeof getDocumentProxy>>;
 type Operators = Awaited<ReturnType<typeof getResolvedPDFJS>>['OPS'];
 type OperatorList = { readonly fnArray: readonly number[]; readonly argsArray: readonly unknown[] };
 
-// Operators walked in one check, all lists together: the page content
-// caps allow a few million.
-const MAX_WALKED_OPERATIONS = 8_000_000;
 // The probe's scaffold: q, the pushes, and the form's own save.
 const WRAPPER_FLOOR = PROBE_PUSHES + 2;
 
@@ -60,7 +57,6 @@ type Walk = {
   // The skeleton drops a form's /Group, so on the incremental path any
   // nested form may be a transparency group in the signer's file.
   readonly formsMayBeGroups: boolean;
-  operations: number;
 };
 
 type Machine = { readonly frames: Frame[]; readonly saved: Matrix[]; ctm: Matrix; lowest: number; markers: number };
@@ -135,6 +131,8 @@ function setLineWidth(walk: Walk, machine: Machine, args: readonly unknown[]): v
   const frame = machine.frames.at(-1);
   if (frame !== undefined) frame.lastWidth = typeof width === 'number' ? width : null;
   if (width !== walk.probe.marker) return;
+  // A pair: the place check here and the count of one at the end each
+  // catch a marker drawn by the caller, so either alone passes the tests.
   const exact = machine.ctm.every((value, index) => Math.abs(value - (PROBE_MARKER_MATRIX[index] ?? 0)) < 1e-6);
   if (machine.frames.length !== 0 || machine.saved.length !== 1 || !exact) failStamp();
   machine.markers += 1;
@@ -142,6 +140,19 @@ function setLineWidth(walk: Walk, machine: Machine, args: readonly unknown[]): v
 
 function isOperatorList(value: unknown): value is OperatorList {
   return typeof value === 'object' && value !== null && 'fnArray' in value && 'argsArray' in value && Array.isArray(value.fnArray) && Array.isArray(value.argsArray);
+}
+
+// pdf.js's canvas sets the current font from setFont and from a
+// graphics state's /Font entry (setGState, ["Font", [loadedName, size]]);
+// nothing else sets it, so these are every font whose Type 3 glyphs the
+// canvas can run (verify-26, V26-2).
+function addStateFonts(walk: Walk, entries: unknown): void {
+  if (!Array.isArray(entries)) return;
+  entries.forEach((entry: unknown) => {
+    if (!Array.isArray(entry) || entry[0] !== 'Font') return;
+    const font: unknown = entry[1];
+    if (Array.isArray(font) && typeof font[0] === 'string') walk.fonts.add(font[0]);
+  });
 }
 
 // A tiling pattern cell runs on its own canvas: checked on its own.
@@ -198,6 +209,7 @@ function stepOther(walk: Walk, machine: Machine, at: { readonly fn: number; read
   switch (at.fn) {
     case ops.setLineWidth: setLineWidth(walk, machine, at.args); return;
     case ops.setFont: if (typeof at.args[0] === 'string') walk.fonts.add(at.args[0]); return;
+    case ops.setGState: addStateFonts(walk, at.args[0]); return;
     case ops.setFillColorN:
     case ops.setStrokeColorN: queuePattern(walk, at.args); return;
     default: if (THROWING_OPERATORS.some((name) => ops[name] === at.fn)) failStamp();
@@ -205,8 +217,7 @@ function stepOther(walk: Walk, machine: Machine, at: { readonly fn: number; read
 }
 
 function runList(walk: Walk, machine: Machine, list: OperatorList): void {
-  walk.operations += list.fnArray.length;
-  if (walk.operations > MAX_WALKED_OPERATIONS || list.fnArray.length !== list.argsArray.length) failStamp();
+  if (list.fnArray.length !== list.argsArray.length) failStamp();
   list.fnArray.forEach((fn, index) => {
     step(walk, machine, { fn, args: readArgs(list.argsArray[index]) });
   });
@@ -244,37 +255,61 @@ function readGlyphLists(page: Awaited<ReturnType<PDFDocumentProxy['getPage']>>, 
   return [...glyphs.values()].filter((glyph: unknown) => isOperatorList(glyph));
 }
 
+async function readOperatorList(page: Awaited<ReturnType<PDFDocumentProxy['getPage']>>): Promise<OperatorList> {
+  const list: unknown = await page.getOperatorList();
+  return isOperatorList(list) ? list : failStamp();
+}
+
 async function walkProbe(walk: Walk, viewer: PDFDocumentProxy): Promise<number[]> {
   const deficits: number[] = [];
   const checkedFonts = new Set<string>();
   for (let number = 1; number <= viewer.numPages; number += 1) {
     const page = await viewer.getPage(number);
-    const list: unknown = await page.getOperatorList();
-    if (!isOperatorList(list)) failStamp();
-    deficits.push(checkPage(walk, list));
+    deficits.push(checkPage(walk, await readOperatorList(page)));
     for (let more = walk.lists.pop(); more !== undefined; more = walk.lists.pop()) checkIsolated(walk, more);
     for (let font = [...walk.fonts].find((id) => !checkedFonts.has(id)); font !== undefined; font = [...walk.fonts].find((id) => !checkedFonts.has(id))) {
       checkedFonts.add(font);
       walk.lists.push(...readGlyphLists(page, font));
       for (let more = walk.lists.pop(); more !== undefined; more = walk.lists.pop()) checkIsolated(walk, more);
     }
+    // pdf.js keeps a page's operator list until the page is cleaned up,
+    // so without this every page's list stayed in memory (verify-26,
+    // V26-3). Type 3 glyph lists stay with the document's fonts.
+    page.cleanup();
   }
   return deficits;
 }
 
-// Content of one page, with every form it draws, that pdf.js may turn
-// into an operator list here: pdf.js keeps about 540 bytes of heap per
-// operator, and a page of short path operators is one operator per 14
-// bytes, so 4 MiB of it held 157 MB, past the Worker's 128 MB. 1 MiB
-// holds at most about 40 MB; real pages measured 2 to 520 KB.
+// What pdf.js may turn into operator lists here, charged before it runs
+// (measure-content-streams.ts). A page's content, with every form it
+// draws and every tiling pattern cell it reaches: pdf.js keeps about 540
+// bytes of heap per operator, and a page of short path operators is one
+// operator per 14 bytes, so 4 MiB of it held 157 MB, past the Worker's
+// 128 MB. 1 MiB holds at most about 40 MB per page, and each page's list
+// is let go before the next (walkProbe). Real pages measured 2 to 520 KB.
 const MAX_PROBED_PAGE_BYTES = 1024 * 1024;
+// Type 3 glyph lists pdf.js keeps for the whole document, and in the
+// in-process worker twice, so their operators count twice, with those of
+// the largest page. In 128 MB of heap, glyph procedures and a page of
+// path operators passed at 219,000 and 110,000 operators, or 110,000 and
+// 219,000, and failed at 219,000 and 219,000, or 329,000 of glyphs alone
+// (verify-26). The densest real page found has 28,000 operators;
+// matplotlib's Type 3 fonts for 30 pages about 1,000.
+const MAX_PROBED_HELD_OPERATORS = 500_000;
+// Operators in the whole probe, every page, form, cell and glyph
+// together, counted from the content before pdf.js reads it. CPU follows
+// the operators, about 2.5 seconds a million whether text or paths
+// (verify-26, V26-3: 16 pages of 1000 KiB of path operators, 3.5 million,
+// took 8.7 s). The densest real file found, 30 pages of contract text,
+// has about 0.9 million.
+const MAX_PROBED_OPERATORS = 1_500_000;
 
 export type StampOrder = { readonly pushes: readonly number[] } | { readonly reason: 'too_complex' | 'content_unbalanced' };
 
 async function readProbe(document: PDFDocument): Promise<StampProbe | null> {
   try {
     const probe = await buildStampProbe(document);
-    chargeDocument(probe.document, MAX_PROBED_PAGE_BYTES);
+    chargeDocument(probe.document, { pageBytes: MAX_PROBED_PAGE_BYTES, operators: MAX_PROBED_OPERATORS, heldOperators: MAX_PROBED_HELD_OPERATORS });
     return probe;
   } catch {
     // A stream past a cap or that cannot be decoded: buildStampProbe and
@@ -303,7 +338,7 @@ export async function checkStampOrder(document: PDFDocument, formsMayBeGroups: b
   if (viewer === null) return { reason: 'content_unbalanced' };
   const { OPS } = await getResolvedPDFJS();
   try {
-    const pushes = await walkProbe({ ops: OPS, probe, lists: [], fonts: new Set(), formsMayBeGroups, operations: 0 }, viewer);
+    const pushes = await walkProbe({ ops: OPS, probe, lists: [], fonts: new Set(), formsMayBeGroups }, viewer);
     return pushes.length === document.getPageCount() ? { pushes } : { reason: 'content_unbalanced' };
   } catch (error) {
     if (error === STAMP_FAILED) return { reason: 'content_unbalanced' };

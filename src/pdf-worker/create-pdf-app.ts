@@ -10,7 +10,8 @@ import { Hono, type Context } from 'hono';
 import { AppError, createAppError, createParamError } from '@/errors/app-error';
 import { inspectPDF } from '@/pdf-worker/inspect-pdf';
 import {
-  decodeSkeletonBundle, PDF_FIELDS_HEADER, PDF_PARAM, PDF_SCAN_HEADER, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readRequestedFieldsHeader, readScanHeader, readStampHeader,
+  decodeSkeletonBundle, PDF_FIELDS_HEADER, PDF_PARAM, PDF_PUSHES_HEADER, PDF_SCAN_HEADER, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readPushesHeader, readRequestedFieldsHeader,
+  readScanHeader, readStampHeader,
   SURVEY_ANSWER_TYPE, TAIL_TYPE,
 } from '@/pdf-worker/pdf-worker-contract';
 import { readPDFLayout } from '@/pdf-worker/read-pdf-layout';
@@ -87,9 +88,11 @@ export function createPDFApp() {
   app.onError((error, c) => respondToPDFError(error, c));
   app.notFound((c) => c.json({ error: 'ERR_NOT_FOUND' }, 404));
 
-  // A file admitted here is stamped by the full rewrite, which refuses a
-  // page pdf.js would not draw its stamp after (stamp-pdf.ts): refused
-  // here first, at upload (verify-25, V25-2, V25-4).
+  // A file admitted here is stamped by the full rewrite, which needs the
+  // states pdf.js pops past each page's form (stamp-pdf.ts), and none is
+  // stamped that pdf.js would not draw its stamp on: refused here first,
+  // at upload (verify-25, V25-2, V25-4), and again at /fields, whose
+  // answer carries the pushes /stamp draws with (verify-26, V26-3).
   app.post(PDF_WORKER_PATHS.inspect, async (c) => {
     const checked = await inspectPDF(await readPDFBody(c), PDF_PARAM);
     await readRewritePushes(checked);
@@ -99,15 +102,16 @@ export function createPDFApp() {
   app.post(PDF_WORKER_PATHS.fields, async (c) => {
     const requested = readRequestedFieldsHeader(c.req.header(PDF_FIELDS_HEADER));
     const { checked, layout } = await readCheckedLayout(await readPDFBody(c));
-    await readRewritePushes(checked);
-    return c.json({ inspected: checked.inspected, fields: resolveSignatureFields(layout, requested) });
+    const pushes = await readRewritePushes(checked);
+    return c.json({ inspected: checked.inspected, fields: resolveSignatureFields(layout, requested), pushes });
   });
 
   app.post(PDF_WORKER_PATHS.stamp, async (c) => {
     const instructions = readStampHeader(c.req.header(PDF_STAMP_HEADER));
+    const pushes = readPushesHeader(c.req.header(PDF_PUSHES_HEADER));
     const { checked, layout } = await readCheckedLayout(await readPDFBody(c));
     const fields = resolveSignatureFields(layout, instructions.requested);
-    return respondBinary(await drawOrRefuse(async () => stampPDF({ checked, layout, fields, instructions })), 'application/pdf');
+    return respondBinary(await drawOrRefuse(async () => stampPDF({ checked, layout, fields, instructions }, pushes)), 'application/pdf');
   });
 
   // Plan 0002, Revision: streaming upload and incremental stamping. The
@@ -120,9 +124,10 @@ export function createPDFApp() {
 
   app.post(PDF_WORKER_PATHS.skeletonFields, async (c) => {
     const requested = readRequestedFieldsHeader(c.req.header(PDF_FIELDS_HEADER));
-    const { skeleton } = decodeSkeletonBundle(await readPDFBody(c));
+    const { pageMap, skeleton } = decodeSkeletonBundle(await readPDFBody(c));
     const { checked, layout } = await readCheckedLayout(skeleton);
-    return c.json({ inspected: checked.inspected, fields: resolveSignatureFields(layout, requested) });
+    // The tail pushes what the bundle holds; answered as /fields does.
+    return c.json({ inspected: checked.inspected, fields: resolveSignatureFields(layout, requested), pushes: pageMap.pages.map((page) => page.surplus) });
   });
 
   app.post(PDF_WORKER_PATHS.skeletonStamp, async (c) => {
