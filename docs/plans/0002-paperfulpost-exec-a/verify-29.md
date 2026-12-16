@@ -316,3 +316,166 @@ building it is charged once and built at every `scn` (V29-1, 175 s for
 (V29-2, a 1.1 MB upload past 128 MB, which `main` reads in 0.64 s); and
 the counted `Do` edges turn LibreOffice's shared resources into false
 cycles that refuse an ordinary offer letter with a faded logo (V29-3).
+
+## Response
+
+Plan updated: Security analysis item 4 ("The execution graph", "Cost",
+"Accepted residual risk") and Execution ("Verify-29 fixes"). One commit
+for the code, tests and plan, and this Response in a second. Probes, harnesses and logs are in
+`/tmp/v31/fix` (`real.mjs` stamps on both paths and counts the stamp's
+dark pixels in pdf.js on `@napi-rs/canvas`; `mut.py` and `runmut.sh`
+are the mutations below); verdicts and timings of single surveys use the
+verifier's `/tmp/v31/scripts/survey.mjs` in a child Node process held to
+`--max-old-space-size=128`.
+
+### V29-1: cells pdf.js rejects after building them
+
+`handleTilingType` builds the cell, then `getTilingPatternIR` throws
+unless `/BBox` is four numbers enclosing an area (`lookupNormalRect`,
+then a zero width or height), `/XStep` and `/YStep` are numbers, and
+`/PaintType` and `/TilingType` are integers; `/Matrix` falls back to the
+identity and never throws. Only a cell that passes is put in
+`localTilingPatternCache`, and the cache is keyed by the reference the
+pattern map names (`getByRef(rawPattern)`), so a cell named directly is
+never cached either. `is-kept-tiling-cell.ts` reads a cell's dictionary
+with exactly those conditions, plus "named by reference", and the graph
+refuses (`too_complex`) any cell that fails them in a map read by a
+stream that may select a pattern. The graph is the probe's on both
+paths, so the incremental path routes such a file to the rewrite and the
+rewrite refuses it at `/inspect` and `/fields`; the analysis copy keeps
+no patterns, so it is unaffected. pdf.js draws nothing for such a cell,
+so no stamp could depend on it.
+
+| Upload | Before | After |
+|---|---|---|
+| 900 KiB cell, no `/XStep`, 1,000 `scn` (verifier's 2.6 KB file) | incremental, 174.7 s CPU | `too_complex`, 0.19 s CPU, 135 MB peak |
+| same, 200 `scn` | incremental, 33.7 s | `too_complex`, 0.15 s |
+| 600 KiB cell, valid, 20 `scn` (control) | incremental | incremental |
+
+### V29-2: fonts pdf.js keeps
+
+The graph now records every font dictionary a node's resources name,
+of any type, directly or as a graphics state's `/Font` (pdf.js caches
+by reference, or by the dictionary for a direct one, so distinct
+dictionaries are what it translates). It refuses past 1,000 distinct
+fonts in the document (`MAX_GRAPH_FONTS`), and past 200 that one page
+may set through everything it may run, glyph procedures of its Type 3
+fonts included (`MAX_PAGE_FONTS`, a walk from each page bounded by the
+entry cap). The real-shaped files reach at most 4 a page and 4 in all
+(15 files of `/tmp/v26/corpus15` and the three LibreOffice files; the
+dense 30-page files 1). The analysis copy's graph applies the same caps,
+so such a file is refused at upload on both paths.
+
+| Upload | Before (128 MB heap) | After |
+|---|---|---|
+| 10,000 Type 1 fonts, 1.1 MB | out of heap | `ERR_PDF_UNPROCESSABLE`, 0.94 s CPU, 169 MB peak |
+| the same with object streams, 190 KB | out of heap | `ERR_PDF_UNPROCESSABLE`, 1.09 s, 185 MB |
+| 20,000 fonts, 2.2 MB | out of heap | `ERR_PDF_UNPROCESSABLE`, 1.72 s, 205 MB |
+| 5,000 fonts | incremental, 3.8 s, 259 MB | `ERR_PDF_UNPROCESSABLE`, 0.68 s, 158 MB |
+
+### V29-3: `Do` and `gs` matched by name
+
+`scan-content.ts` now matches a `Do` or `gs` to its operand when the
+operator is a token of its own right after a name token, with only
+whitespace between: pdf.js's preprocessor then uses that name (with
+more operands it drops those in front; with none it takes one left over
+from an earlier operator, which is why every other case stays
+unmatched). The name is decoded by `decodeNameBytes`
+(`read-content-token.ts`), which follows pdf.js's `Lexer.getName` byte
+for byte (`#xx`, a `#` before a non-hex byte, a `#x` before one, a `#`
+at the end of the token). Resource map keys are decoded the same way
+from the form pdf-lib writes (`PDFName.asString()`, where pdf-lib
+escapes `#` itself), which is what pdf.js reads in the probe. A matched
+`Do` is an edge to the form of that name (none for an image or a
+missing name), a matched `gs` to the soft mask group of that state, run
+with its own resources or the caller's, as many times as the name is
+used. Every other `Do` or `gs` (glued to other bytes, after a comment,
+number or bracket, or from an inline image on) keeps "any form or group
+in reach". True cycles stay refused.
+
+| File | Survey before | Survey after | Rewrite before | Rewrite after (pushes, stamp px in pdf.js) |
+|---|---|---|---|---|
+| `header.pdf` (4 pages, 30% logo) | `active_content` | `active_content` | refused | accepted, `[0,0,0,0]`, 491 / 484 / 529 / 528 |
+| `offer.pdf` (two 51% images) | `active_content` | `active_content` | refused | accepted, `[0]`, 500 |
+| `trans.pdf` (Draw) | `active_content` | `active_content` | accepted | accepted, `[0,0]`, 510 / 481 |
+
+Both exports carry `/OpenAction`, so they go to the rewrite; the test
+below builds the same shape without it, and it is incremental and
+stamped. pdf.js's evaluator was read for both lookups: `paintXObject`
+takes `xobjs.getRaw(name.name)`, `setGState` takes
+`extGState.get(name)`, both on the running stream's resources.
+
+### V29-4: tests
+
+Added, each red on the old code or under the mutation named:
+
+| Test | File | Red at `c8e8c5e` | Mutation (red) |
+|---|---|---|---|
+| a rejected cell 1,000 times, 10,000 fonts (both forms) and a form drawn 300 times as `/#46`, in 128 MB and under 2 s each | `check-stamp-order.test.ts` | yes (the child failed after 67 s) | cell check off; name decoding off |
+| six rejected-cell dictionaries refused on both paths, a valid one accepted | `check-stamp-order.test.ts` | yes | cell check off |
+| 200 / 201 fonts on a page, 5 / 6 pages of 199 | `check-stamp-order.test.ts` | yes | page cap off; document cap off |
+| LibreOffice shape: shared resources, two groups drawing an image (one as `/Im#31`), and two soft masks setting a plain state; incremental, stamped (> 300 px on both pages), `/fields` pushes `[0, 0]` | `stamp-incremental.test.ts` | yes | `Do` matching off; `gs` matching off |
+| `type3SharedByStateFont` in `ROUTED_PROBES`: the V27-2 font set by `/GS1 gs` on two pages | `stamp-incremental.test.ts` | no (the rule held) | graphics state fonts left out of the graph (V29-4 a) |
+| 30 pages, each its own 40 KiB cell, beside the shared-cell case | `stamp-incremental.test.ts` | no | cell pages not packed (V29-4 b) |
+
+Each mutation but the `gs` one (`/tmp/v31/fix/mut.txt`) failed exactly
+the tests named and no other of the 34 in the three stamp test files;
+the `gs` one was run against the LibreOffice test alone. Every file was
+restored after.
+
+### V29-5: text
+
+(a) `listEntries` now reads each map once (`readListing`, which also
+builds the by-name index), but still counts its entries against the
+262,144 cap on each context that reads it, because that count is what
+bounds the edges every node holds, and so the new per-page font walk;
+the plan now says so instead of "listed once each". (b) The
+`chargeDocument` comment says what it refuses: caps, undecodable
+streams, a graph past its caps, and cycles of two or more; a stream
+naming itself is charged without that edge. (c) "Accepted residual
+risk" now names the Type 3 glyph cache built with the first loader's
+`seenRefs` (fonts with resources too), that a cut empties the whole
+glyph (`ignoreErrors: false`), so a viewer draws less and the probe
+refuses, and that a self-drawing form is refused by the walk.
+
+### Real-shaped files and timings
+
+`/tmp/v26/corpus15`, survey in a 128 MB child, then stamped on both
+paths (`/tmp/v31/fix/real-final.txt`, `real-dense.txt`):
+
+| File | Survey | Incremental stamp px | Rewrite pushes, stamp px |
+|---|---|---|---|
+| chrome-agreement | incremental | 488 / 510 | `[0,0]`, 489 / 508 |
+| chrome-offer | incremental | 507 to 540 | `[0 x5]`, 469 to 518 |
+| dense-30, dense-30-objstm | incremental | 526 to 610 (30 pages each) | `[0 x30]`, 546 to 617 |
+| libreoffice-draw, -offer, -writer (no action) | incremental | 509; 484 to 498; 532 | `[0]`; `[0 x5]`; `[0]` |
+| matplotlib-multipage, -type3, -type42 | incremental | 1,300 to 2,344 (QR over plot) | `[0 ...]`, 1,305 to 2,337 |
+| reportlab-contract, -shading | incremental | 501 to 528; 3,939 / 514 | `[0,0,0]`; `[0,0]` |
+| unbalanced | incremental | 535 | `[3]`, 485 |
+| spike-out-unbalanced.current, .form | `content_unbalanced` | | `[0,3,0]`, `[0,3]`, all stamped |
+
+13 of 15 incremental, the other two stamped through the rewrite, and
+the two LibreOffice files of `/tmp/v31/lo` stamped through the rewrite.
+Dense 30-page survey, three runs each: `dense-30` 2.66 to 2.69 s wall,
+3.48 to 3.50 s CPU; `dense-30-objstm` 2.39 to 2.54 s wall, 2.87 to 3.01
+s CPU (verify-29: 2.8 to 3.4 s wall, 3.0 to 4.4 s CPU); every other
+real-shaped file under 0.4 s CPU.
+
+Checked and not a finding: pdf-lib decodes only upper-case `#XX` in
+names, so a key spelled `/X#6f` is `X#6f` in the probe and `Xo` to
+pdf.js in the original. Probed with a form that pops four states drawn
+as `/Xo Do`: the probe's missing name fails the page, so the file goes
+to the rewrite and is refused there (`/tmp/v31/fix/hex`); spelled
+`/X#6F`, it is stamped through the rewrite with pushes `[4]`.
+
+### Runs
+
+| Command | Result |
+|---|---|
+| `pnpm typecheck` | exit 0 |
+| `pnpm lint` | exit 0 |
+| `pnpm test` | exit 0, 48 files, 366 tests (362 before) |
+| `pnpm test:concurrency` | exit 0, 5 files, 5 tests |
+| `pnpm test:e2e --trace off` (headless shell 1243) | exit 0, 6 of 6 `@critical` |
+
+No wrangler, workerd, webhook-receiver or vite process left running.
