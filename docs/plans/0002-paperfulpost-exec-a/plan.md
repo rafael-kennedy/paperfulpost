@@ -1314,6 +1314,9 @@ _None yet._
   This keeps a document's crypto memory to one chunk.
 - PDF upload cap 10 MB pending Rafael's decision on the size card;
   unit 3 measures on a deployed Worker before any raise.
+  Superseded on 2026-12-16 by Rafael's decision "Stream and stamp
+  incrementally": 100 MB for clean files, 15 MB for the full rewrite;
+  see "Revision: streaming upload and incremental stamping" below.
 - Unit 1 choices, each the smallest sound reading of the plan.
   Queue functions: `outbox_pending`, `outbox_targets`, `delivery_record`
   and `outbox_mark_dispatched` are complete, not stubs, because the plan
@@ -2280,6 +2283,307 @@ _None yet._
   independently sealed segments.
 - Not run: nothing in the spike was skipped. The limits above (CPU limit and the
   128 MB isolate limit) could not be exercised locally.
+
+## Revision: streaming upload and incremental stamping (Rafael's decision 2026-12-16)
+
+**Decision.** On a decision card on 2026-12-16 Rafael chose "Stream and
+stamp incrementally": uploads stream into R2, and stamps are appended to
+the caller's original as a PDF incremental update. Clean files up to 100
+MB; files with scripts or broken cross-reference indexes get today's full
+rewrite up to 15 MB or are refused. His goal is less Worker CPU and
+memory per PDF request; he rejected a 10 MB cap. Budget about 600k
+tokens. This revision replaces "PDF upload cap 10 MB pending Rafael's
+decision" (Deviations) and the unit 3 entry "the stamped PDF the pdf
+Worker returns is capped at 20 MB" for the incremental path.
+
+**Spike** (2026-12-16, `/tmp/stream-spike`, local workerd, summed RSS of
+the workerd processes and their CPU ticks, as unit 0 measured). Today's
+stamping of a 100 MB, 200-page synthetic image file: 1,510 MB above
+baseline and 6.5 s CPU; today's buffered upload of it: 727 MB. An
+incremental stamp that stores only the appended part: 83 MB and 1.5 s.
+A streamed upload: about 160 MB at 50 and 100 MB, flat. AES-GCM costs
+about 100 ms per 20 MB.
+
+### Data flow
+
+1. **Upload** (`POST /v1/files` multipart or URL; a create with an inline
+   file or URL; a quote). The API Worker never holds the PDF whole. A
+   streaming multipart reader (`src/server/read-upload-stream.ts`) hands
+   the `file` part to the upload pipeline as a stream and buffers only the
+   other fields (256 KB, as today); a URL is fetched through the same
+   fetch guard as a stream (`safeFetchStream`). The pipeline
+   (`src/files/store-upload-stream.ts`) counts bytes (past 100 MB:
+   `file_too_large`), hashes them (SHA-256 with `node:crypto`, which the
+   API Worker has through `nodejs_compat`), keeps a copy only while it is
+   at most 15 MB, and feeds two consumers in lockstep, so neither branch
+   can buffer ahead of the other: the vault's `/documents/seal` (64 KB
+   AES-GCM chunks, the same associated data) into R2, and the pdf
+   Worker's new `/survey` route. R2 takes the sealed stream through
+   `putStream`: one plain put if it ends within 8 MiB, else a multipart
+   upload in 8 MiB parts. A quote runs the same pipeline without the
+   vault and R2 branch.
+2. **Survey** (pdf Worker, `src/pdf-worker/survey-pdf-stream.ts`). One
+   pass over the stream: every top-level object, `xref` section,
+   `trailer` and `startxref` is read where it starts. Dictionaries and
+   object streams are kept (bounded); stream data is kept only for
+   streams analysis can need (not images, font programs, metadata or
+   attachments), up to 8 MiB a stream and 32 MiB in all, and the rest is
+   skipped as it passes. At the end it builds the cross-reference view a
+   viewer builds (the chain from the last `startxref`), checks that every
+   entry points at the object it names, and walks the page tree in that
+   view. From it, it writes the **skeleton**: a small, clean PDF of each
+   page (boxes, `/Rotate`, its resources with images stubbed and font
+   programs dropped, its content), which goes through today's
+   `inspectPDF`, analysis copy and caps unchanged, so every hostile-PDF
+   cap still applies to everything pdfjs and our interpreter read. The
+   answer is either `incremental` (page count, any requested fields, and
+   the skeleton bundle: a framed body of a JSON page map and the skeleton
+   bytes), or `rewrite` with a reason, or a refusal (not a PDF, encrypted,
+   too many pages, unprocessable).
+3. **Stored layout.** For an `incremental` file the API stores the sealed
+   original (kind `original`, under the file key, as today) and the
+   sealed skeleton bundle (new kind `skeleton`, under the file key,
+   object ID the file ID) at `files.skeleton_object_key` (migration
+   `0006_streaming_pdf`). A `rewrite` file stores only the original, as
+   today, and has no skeleton.
+4. **Create on an incremental file.** The API opens only the skeleton
+   bundle (small) and sends it to the pdf Worker's `/skeleton/fields` and
+   `/skeleton/stamp`. The caller's 100 MB original is never read at
+   create. The stamp route rebuilds the analysis from the skeleton,
+   chooses corners, and returns the **tail**: the bytes to append to the
+   original (new objects, page overrides, a new page tree and catalog,
+   and one cross-reference section with `/Prev`). The tail is capped at 4
+   MiB. The API seals the tail (kind `stamped`, under the request key, at
+   `requests.stamped_object_key`, as today) and sets
+   `requests.stamped_layout = 'incremental'`.
+5. **Download** (`pdf_url` and the 5-minute link, files Worker).
+   `pdf_resolve` and `files_resolve_download` now also return the
+   request's `stamped_layout` and its file's object key, ID and wrapped
+   key. For `incremental` the files Worker streams the original opened
+   through the vault, then the tail opened through the vault; R2 objects
+   are read as streams (`getStream`), so a 100 MB download holds no more
+   than a chunk. The signed link still names the tail's object key, and
+   every revocation check is unchanged. The signer receives the original
+   bytes followed by the tail, which is a valid PDF.
+6. **Fallback.** A `rewrite` verdict at most 15 MB goes through today's
+   path on the kept copy: `/inspect` or `/fields`, and at create
+   `/stamp` (full rewrite, `stamped_layout = 'whole'`). Over 15 MB it is
+   refused. Files stored before this revision have no skeleton and take
+   the same path (all are at most 10 MB).
+
+**What the API returns.** `sha256` and `size` of a file are those of the
+caller's original, computed by the API while streaming, as before. No API
+response carries a hash of the stamped document, so nothing there
+changes. The page count is the pdf Worker's, bounded to 1 to 30 as now.
+
+### Caps, fallback and refusal
+
+| Case | At most 15 MB | Over 15 MB, at most 100 MB | Over 100 MB |
+|---|---|---|---|
+| Clean (survey says incremental) | incremental | incremental | `file_too_large` |
+| Survey says rewrite (reasons below) | full rewrite (today) | `pdf_rewrite_too_large` (new) | `file_too_large` |
+| Encrypted (`/Encrypt` in any trailer) | `pdf_encrypted` | `pdf_encrypted` | `file_too_large` |
+| Not a PDF, more than 30 pages, refused by a cap | as today | as today | `file_too_large` |
+
+The page cap stays 30 (it is priced); it is not part of the decision.
+Rewrite reasons, each logged by the pdf Worker with its code:
+
+- **Active content**, anywhere in the file, any revision, reachable or
+  not, in any dictionary or object stream: a name `/JavaScript`, `/JS`,
+  `/OpenAction`, `/AA`, `/Launch`, `/SubmitForm`, `/ImportData`, `/GoToR`,
+  `/GoToE`, `/Rendition`, `/Movie`, `/Sound`, `/RichMedia`,
+  `/EmbeddedFile`, `/EmbeddedFiles`, `/FileAttachment`, `/XFA`,
+  `/Collection`, `/PS` (PostScript XObject), `/Ref` (reference XObject),
+  `/OPI`; a stream dictionary with `/F`, `/FFilter` or `/FDecodeParms`
+  (external data). Names are compared after `#xx` decoding.
+- **Signatures**: `/ByteRange`, `/Perms`, `/Sig`. The signed revision would
+  stay in the file under an unsigned one.
+- **Broken or unusual structure**: the header not at byte 0; any
+  `xref` entry whose offset does not hold the object it names, a stream
+  whose data is not followed by `endstream`, or an indirect `/Length`
+  that disagrees with it; text between objects that is not a comment;
+  `startxref` not in the last 1,024 bytes, or not at a section we read;
+  a loop or more than 32 sections in the `/Prev` chain; a hybrid file
+  (`/XRefStm`); an object or cross-reference stream with a filter other
+  than Flate (with PNG predictors); an object stream entry whose number
+  does not match; a page tree loop or more than 32 levels; a page that
+  is also a catalog; `/UserUnit` other than 1.
+- **Content the stamp cannot safely follow**: a page whose content leaves
+  a text object open (`BT` without `ET`), or pops more than 24 graphics
+  states it did not push (Acrobat's nesting limit is 28).
+- **Too large to survey**: past any survey cap (500,000 objects, 1 MiB
+  for one object, 16 MiB of dictionaries and object streams, 32 MiB of
+  kept stream data, 8 MiB for one kept stream, 4 MiB for one decoded
+  object stream, 16 MB of decoded cross-reference data, 15 MB of
+  skeleton), or a stream the skeleton needs that was not kept.
+
+A URI link annotation, an AcroForm without scripts, comments and other
+annotations are not rewrite reasons: as in the full rewrite, the signer's
+page has no annotations or form, since the page and catalog are replaced.
+
+### Incremental stamp (the tail)
+
+- New objects are drawn with pdf-lib in a scratch document whose object
+  numbers start at the original's next free number, with the same
+  drawing code as the full rewrite (`stamp-sheets.ts`,
+  `stamp-corner.ts`): the cover sheet, the appended signature page, the
+  return sheet, and per caller page one form XObject (`PfpStamp`) holding
+  the tag white-out, the test watermark and the stamp, drawn in
+  displayed space and placed with the inverse of the page's frame
+  matrix.
+- Each caller page is overridden in the tail under its own object number
+  and generation: `/Type /Page`, `/Parent` our page tree, its resolved
+  `/MediaBox`, `/CropBox` and `/Rotate`, `/Group` if present, its own
+  resources (by reference, values unchanged) with one name added to
+  `/XObject`, and `/Contents` an array: a new stream with `q` repeated
+  S + 1 times (and the 96% shrink `cm` when no corner is free), the
+  caller's own content streams by reference, a new stream with `Q`
+  repeated S + 1 + U times, and the stamp's `q ... /PfpStamp Do Q`. S is
+  the most graphics states the page's content pops beyond its own pushes
+  at any point and U the states it leaves open, counted on the decoded
+  content with the same tokenizer as the analysis copy. Every other page
+  key (`/Annots`, `/AA`, `/Thumb`, `/B`, `/AF`, `/Metadata`,
+  `/PieceInfo` and the rest) is gone.
+- The catalog is `<< /Type /Catalog /Pages ... >>` and nothing else, and
+  it is written under the object number of every `/Root` named in any
+  trailer of the original, so a viewer that falls back to scanning the
+  file still finds only it. The trailer names that catalog, `/Prev` the
+  original's last section, `/Size`, and the original `/ID`; there is no
+  `/Info`. The section is an xref table if the original's last one is,
+  else an xref stream.
+- The unbranded page is the caller's content untouched, by reference.
+
+### Security analysis
+
+Preserved as they are: all analysis of caller bytes runs in `pfp-pdf`
+(no route, no bindings, `fetch` disabled, no `nodejs_compat`); the API
+parses no PDF (the survey, skeleton and tail writer are pdf Worker
+modules, and dependency-cruiser keeps them out of API code); the API
+computes `sha256` and `size` itself and runs `checkFieldsAnswer` on every
+fields answer, from `/fields`, `/survey` and `/skeleton/fields` alike; the
+vault's chunking and associated data are unchanged; every inspectPDF cap
+(content, strings, font codes, Type3, object streams, memory) applies to
+the skeleton, which is all pdfjs and our corner interpreter read.
+
+What changes, and why it is acceptable:
+
+1. **The caller's bytes are delivered as they were uploaded**, with our
+   tail after them. Objects we unlink (annotations, form fields,
+   bookmarks, the old catalog and page tree, prior revisions, the
+   document information dictionary and XMP metadata) stay in the file,
+   and conforming viewers ignore them (the spike checked Chrome, pdf.js
+   and poppler). Anything that executes (the active-content list) sends
+   the file to the full rewrite, which drops it, or is refused, so the
+   file a signer gets never carries scripts, actions, attachments, XFA or
+   external data, reachable or not. What remains are inert leftovers of
+   the caller's own document: comments, unfilled or filled form values,
+   text removed in a later revision. Today's rewrite strips them;
+   incremental delivery does not. Open question I below.
+2. **A second parser reads caller bytes**: the survey. It runs in the pdf
+   Worker under the same isolation, with its own caps (above) and no
+   recursion past 64 levels. It decides only structure; the page text
+   and drawing still go through the hardened path, on the skeleton.
+3. **Parser differential.** Viewers render the caller's objects as they
+   parse them from the original bytes, not from our skeleton. The survey
+   follows the same cross-reference view a viewer does and refuses any
+   file where that view is ambiguous (every entry checked against the
+   object at its offset, lengths checked against `endstream`, hybrid
+   files and junk between objects refused), so what we analyzed is what
+   the viewer draws. Where a viewer would still repair the file, it finds
+   our catalog under every old root number.
+4. **The stamp's placement depends on our q/Q count.** If our tokenizer
+   undercounted, the stamp could be drawn under the caller's transform:
+   a correctness risk (a misplaced QR goes to `requires_action` at
+   intake), not a disclosure. The guard test with unbalanced pages runs
+   against the new stamper, in pdf.js. Content with an open text object
+   or more than 24 surplus pops goes to the rewrite.
+5. **Fonts and images** reach the viewer as the caller sent them, as
+   they do today (the full rewrite also copies them by allowlist without
+   re-encoding). No change in exposure.
+6. **Signatures**: a signed file goes to the rewrite, so no signed
+   revision sits under an unsigned one in what we deliver.
+
+### CPU and memory targets, and how they are tested
+
+`scripts/measure-pdf-memory.mjs` runs a measurement Worker
+(`scripts/measure-pdf/`) in `wrangler dev` with the real vault and pdf
+Workers and local R2, sends a generated 100 MB, 30-page synthetic image
+PDF (and 20 MB for the slope), and samples the summed RSS and CPU ticks
+of the workerd processes, as the spike did. It calls the API's own
+streaming upload pipeline, create-time skeleton calls and the files
+Worker's concatenating download. Not part of `pnpm test` (it takes about
+a minute and needs wrangler); run it with `pnpm measure:pdf`.
+Targets (summed over all Workers, above a warmed baseline):
+
+| Step at 100 MB | Today (spike) | Target |
+|---|---|---|
+| Upload: stream, hash, seal, store, survey | 727 MB (upload alone, no inspect) | at most 160 MB, and within 25% of the 20 MB run |
+| Create: fields, stamp, seal and store the tail | 1,510 MB, 6.5 s CPU | at most 64 MB and 1 s CPU |
+| Download: original then tail | not measured | at most 160 MB, and within 25% of the 20 MB run |
+
+In `pnpm test`, a breakage alarm (`store-upload-stream.test.ts`) streams
+a 40 MB generated PDF through the upload pipeline in process and fails
+if the heap grows by more than 40 MB, so a change that buffers the whole
+upload again goes red.
+
+### Tests
+
+- `survey-pdf-stream.test.ts`: a clean file surveys `incremental` with
+  the right page count; each active-content name (also `#xx`-escaped and
+  inside an object stream), external stream data, a signature, a broken
+  xref offset, a wrong indirect `/Length`, junk between objects, a hybrid
+  file and an open text object each survey `rewrite`; an encrypted file
+  is `pdf_encrypted`. Alarms on a file with scripts reaching the
+  incremental path, and on a broken file whose objects we would misread.
+- `stamp-pdf.test.ts` (existing, run against the new stamper too): the
+  unbalanced q/Q pages, first-free-corner and 96% shrink, watermark,
+  unbranded content kept, QR codes decode; and the stamped file of a
+  hostile-free original opens in pdf.js with our page count, while the
+  original's annotations and catalog entries are not reachable.
+- `files-routes.test.ts`: a 16 MB file with a script is refused with
+  `pdf_rewrite_too_large` and nothing is stored; a 2 MB one with a script
+  is accepted through the rewrite; an upload streams and stores the same
+  `sha256` and `size` as the bytes; a multipart body with fields after
+  the file still validates them.
+- `files-worker` route test: an incremental request's `pdf_url` serves the
+  original followed by the tail, which pdf.js opens; every old-door case
+  still holds.
+- `delete_data` removes the skeleton object too.
+- The upload memory alarm above.
+
+### Migration and generators
+
+Migration `0006_streaming_pdf` with its down file: `files.skeleton_object_key`
+(text, null, internal), `requests.stamped_layout` (text, not null, default
+`whole`, check `whole` or `incremental`). `generateFile` and
+`generateRequest` set both (a skeleton key on generated documents half
+the time; `whole` by default, with `generateRequestIncremental`), in the
+same commit. `pdf_resolve`, `files_resolve_download`,
+`request_delete_data` and `request_object_removed` change in
+`signer-functions.sql` and `requests-functions.sql`. Vault document kind
+`skeleton` added. No backfill: existing rows are `whole` with no skeleton.
+
+### Conventions
+
+No waiver expected. The survey reader uses plain functions and closures
+(no class); errors use `createParamError`.
+
+### Open questions for Rafael
+
+- **I.** Inert leftovers (comments, form values, removed revisions) are
+  delivered to the signer on the incremental path, where today they are
+  stripped. Default: deliver, since it is the caller's own file sent to
+  the caller's signer. Alternative: send any file with more than one
+  revision, or with annotations, to the rewrite, which refuses such files
+  over 15 MB.
+- **II.** The 30-page cap stays. A 100 MB scan of 200 pages is still
+  refused with `pdf_too_many_pages`.
+
+### Token estimate
+
+600k: plan 40k, survey and skeleton 170k, tail writer 90k, API streaming
+(multipart, fan-out, blobs, URL) 90k, files Worker, migration and SQL
+50k, tests 90k, measurement 50k, verification fixes 20k.
 
 ## Token actuals
 
