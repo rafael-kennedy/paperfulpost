@@ -107,6 +107,24 @@ const POPPING_GLYPH = { dictionary: '', data: encodeLatin1('0 0 d0 Q Q Q Q 0 0 1
 // Keys of a font's data, which the probe leaves out of fonts alone.
 const FONT_DATA_NAMES = ['ToUnicode', 'FontFile', 'FontFile2', 'FontFile3', 'CIDToGIDMap', 'Encoding'] as const;
 const TILING_CELL = (cell: string) => ({ dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>', data: encodeLatin1(cell) });
+// verify-27, V27-2: two caller pages sharing a Type 3 font without
+// resources, whose glyph draws /X0; page 1's /X0 is harmless, page 2's
+// pops past it. pdf.js builds the glyph with the page it loads first.
+const TYPE3_WITHOUT_RESOURCES = TYPE3_FONT.replace('/Resources << >> ', '');
+// cell: a tiling cell (object 11) both pages draw, with resources of its
+// own, so pdf.js builds it with a merged set.
+function sharedType3PDF(glyph: string, forms: readonly string[], cell?: string): Uint8Array {
+  const hatch = cell === undefined ? '' : '/Pattern cs /P1 scn 0 0 10 10 re f ';
+  const text = { dictionary: '', data: latin1Bytes(SQUARE, `${hatch}BT /F1 12 Tf 10 10 Td (a) Tj ET`) };
+  const patterns = cell === undefined ? '' : ' /Pattern << /P1 11 0 R >>';
+  const page = (form: number, contents: number) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /X0 ${String(form)} 0 R >>${patterns} >> /Contents ${String(contents)} 0 R >>`;
+  const cells = cell === undefined ? [] : [{ dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << /ProcSet [/PDF] >>', data: encodeLatin1(cell) }];
+  return makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>', page(7, 4), text, TYPE3_WITHOUT_RESOURCES,
+    { dictionary: '', data: encodeLatin1(glyph) }, ...forms.map((form) => ({ dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1(form) })), page(8, 10), text, ...cells]);
+}
+// verify-27, V27-1: a tiling cell selected through a named colour space,
+// which the skeleton does not keep: pdf.js's canvas throws on its bare ID.
+const NAMED_PATTERN_SPACE = '/ColorSpace << /CSP /Pattern >> /Pattern << /P1 5 0 R >>';
 // Content pdf.js reads to its end and after which it draws the stamp.
 const DRAWN_PROBES: Readonly<Record<string, Uint8Array>> = {
   control: probePDF(latin1Bytes('')),
@@ -170,6 +188,12 @@ const ROUTED_PROBES: Readonly<Record<string, Uint8Array>> = {
     { dictionary: '', data: encodeLatin1('/CIDInit /ProcSet findresource begin 12 dict begin begincmap endcmap end end % B') },
   ]),
   tilingCellPopping: rawProbePDF('/Pattern cs /P1 scn 0 0 612 792 re f', '/Pattern << /P1 5 0 R >>', [TILING_CELL('Q Q Q Q 0 0 1 1 re W n')]),
+  tilingCellByNamedSpace: rawProbePDF('/CSP cs /P1 scn 0 0 612 792 re f', NAMED_PATTERN_SPACE, [TILING_CELL('0 0 1 1 re f ID')]),
+  tilingCellPoppingByNamedSpace: rawProbePDF(`/CSP cs /P1 scn 0 0 612 792 re f${SHRINK}`, NAMED_PATTERN_SPACE, [TILING_CELL('Q Q Q Q 0 0 1 1 re W n')]),
+  type3SharedByPages: sharedType3PDF('1000 0 d0 /X0 Do', ['0 0 1 1 re f', 'Q Q Q Q 0 0 1 1 re W n']),
+  // The same font, on one page and in a cell drawn there: the cell's
+  // merged resources are a second set.
+  type3InPageAndCell: sharedType3PDF('1000 0 d0 /X0 Do', ['0 0 1 1 re f', '0 0 1 1 re f'], 'BT /F1 12 Tf (a) Tj ET'),
 };
 // Where the stamp is drawn on a letter page with a free bottom right.
 const STAMP_BOX = { x: 462, y: 0, width: 150, height: 80 };
@@ -253,6 +277,14 @@ describe('the incremental stamp', () => {
       return [name, answer.verdict === 'rewrite' ? answer.reason : answer.verdict] as const;
     })));
     expect(verdicts).toEqual(Object.fromEntries(Object.keys(ROUTED_PROBES).map((name) => [name, 'content_unbalanced'])));
+  });
+
+  // verify-27, V27-2: what the font rule leaves incremental, as
+  // matplotlib writes it: a Type 3 font without resources whose glyphs
+  // name nothing, on two pages, beside a hatch cell.
+  it('keeps incremental a Type 3 font without resources whose glyphs name nothing, shared by pages that draw a tiling cell', async () => {
+    const answers = await Promise.all([undefined, '0 0 5 5 re f BT /F1 12 Tf (a) Tj ET'].map(async (cell) => survey(sharedType3PDF('1000 0 d0 0 0 1 1 re f', ['0 0 1 1 re f', '0 0 1 1 re f'], cell))));
+    expect(answers.map((answer) => answer.verdict)).toEqual(['incremental', 'incremental']);
   });
 
   // verify-25, V25-7: the tail restores every state it pushed, so the

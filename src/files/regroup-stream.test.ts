@@ -45,6 +45,9 @@ describe('an upload on its way to the survey', () => {
     const surveyed = performance.now() - started;
     expect(answer).toContain('"verdict":"incremental"');
     expect([sizes.slice(0, -1).every((size) => size === MIN_UPLOAD_CHUNK_BYTES), sizes.reduce((sum, size) => sum + size, 0)]).toEqual([true, pdf.length]);
-    expect(surveyed - source).toBeLessThan(1000);
+    // The chunk sizes above are the alarm; the time only catches the
+    // regression's 13 s (V23-4), with room for a loaded runner (verify-27,
+    // V27-4: 1.12 s once against a 1 s bound).
+    expect(surveyed - source).toBeLessThan(5000);
   }, 30_000);
 });

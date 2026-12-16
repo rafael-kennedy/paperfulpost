@@ -280,3 +280,144 @@ and a Type 3 font without resources is checked in one context while a
 viewer may build it in another (V27-2); either hides the stamp in pdf.js
 on both paths. And two shapes of a few kilobytes take the survey past
 the Worker's CPU or memory limit (V27-3).
+
+## Response
+
+Plan updated: Security analysis item 4 (the probe, the walk, what fails a
+page, fidelity, cost, and a new "Accepted residual risk" paragraph) and
+Execution ("Verify-27 fixes"). As briefed, rare constructs are refused
+rather than simulated more closely, and every rule runs in
+`checkStampOrder`, so it applies on both paths: an incremental file goes
+to the rewrite, and the rewrite refuses it at `/inspect` and `/fields`
+(`ERR_PDF_UNPROCESSABLE`).
+
+### V27-1: every tiling cell is built and walked, however it is selected
+
+- Colour spaces are not copied into the probe. On the incremental path
+  the probe is built from the skeleton, whose resources keep none, so a
+  copy would exist on the rewrite path only; and even copied, an emptied
+  Type 4 tint function makes a `[/Pattern [/Separation ...]]` space fail
+  to parse in the probe while it parses in the signer's file. Instead
+  the probe selects every cell itself: after the caller's pages it has
+  one more page (`addCellPage`, `build-stamp-probe.ts`) of forms that
+  select each tiling cell in reach (`list-tiling-cells.ts`) by `/Pattern
+  cs /Name scn`, each form under the resources the cell would be
+  selected with: a page's, a form's, a soft mask group's, a Type 3
+  font's own, and a cell's own merged over its selector's as pdf.js's
+  `Dict.merge` does (`merge-pattern-resources.ts`: per top-level key, the
+  cell's entry wins). `check-stamp-order.ts` walks that page as an
+  isolated list, so each cell's operators (inline images, bare `ID`,
+  surplus restores, Type 3 text and its glyphs) are checked whether or
+  not the page's flow builds it. This is the "simpler acceptable"
+  rule, applied by pdf.js itself.
+- Tests: `tilingCellByNamedSpace` (bare `ID` in a cell selected by `/CSP
+  cs`) and `tilingCellPoppingByNamedSpace` routed in
+  `stamp-incremental.test.ts`; both refused at `/inspect` in
+  `stamp-pdf.test.ts`. Red on `bc53360` (incremental, accepted) and red
+  with the cell page turned off.
+
+### V27-2: Type 3 fonts whose glyphs depend on the first context are refused
+
+- `measure-content-streams.ts` already records, for each Type 3 font,
+  every resources dictionary it is named in; tiling cells are now charged
+  with their merged resources, so a font reached inside a cell records
+  that merged set as a context of its own. `chargeStampProbe` reports a
+  font without `/Resources` whose glyph procedures contain a `/` (every
+  operator that reads a resource takes a name) and that has two or more
+  contexts; `checkStampOrder` answers `content_unbalanced`. A glyph
+  without a name cannot read resources, so its lists are the same in
+  every context: matplotlib's fonts (no `/Resources`, no names, shared by
+  pages that draw a hatch cell) stay incremental.
+- Other per-document caches, read in pdf.js 6.5.438's evaluator:
+  `fontCache` (Type 3 glyph lists: this rule), `globalColorSpaceCache`
+  (a colour space cached by reference: colours only; whether `scn`
+  builds a pattern is decided from the `cs` operand, a name parsed per
+  operator list), `globalImageCache` and the function cache (no
+  operators). Forms, tiling cells (`LocalTilingPatternCache`), graphics
+  states and shadings are cached per operator list only. None other
+  builds operators whose result depends on the first context.
+- Tests: `type3SharedByPages` (the verifier's two-page file) and
+  `type3InPageAndCell` routed; the two-page file refused at `/inspect`;
+  the same shape with a glyph that names nothing stays incremental and
+  is stamped by the rewrite (over 300 dark pixels), and with a hatch
+  cell whose text uses the font stays incremental. Red on `bc53360`,
+  red with the rule off, and the plain cases red with the name
+  exemption off.
+
+### V27-3: each list walked once, cells charged per selecting stream, depth capped
+
+- `queuePattern` keeps a `WeakSet` of lists already queued: pdf.js names
+  one cached cell list wherever a cell is selected again, and the check
+  of a list does not depend on where it is named. Our walk of pdf.js's
+  lists is also capped at 3 million operators in all (`too_complex`), a
+  backstop to the charge.
+- A tiling cell is charged inside the charge of each stream whose
+  content may select it (`scn` or `SCN` anywhere in its bytes), with the
+  cell's resources merged over that stream's. Since a form's charge is
+  counted once per draw, its cells are too, as pdf.js builds them once
+  per operator list; nested cells are charged inside their parent's
+  build, so fan-out multiplies. Merged dictionaries are made once per
+  distinct set of entries, so charges are memoized and the computation
+  stays bounded. A cell selected inside its own build is skipped, as
+  pdf.js skips the circular reference.
+- Tiling cells nested more than 4 deep are refused (`too_complex`) by
+  both the cell search and the charge. Forms are not depth-capped: their
+  charge was already multiplicative (largest form per `Do`, times the
+  draws) and pdf.js inlines their lists, so our walk is linear in what
+  pdf.js produced.
+- Measured in process (survey CPU): nested cells, fan-out 10, depth 3
+  and 4 `incremental` 0.08 and 0.11 s; depth 5, 9 and 10 `too_complex`
+  0.07 to 0.08 s (before: 24.2 s and 233 s at 9 and 10); depth 5 fan-out
+  40 0.08 s. The 70 KiB cell in a form drawn 10 times `incremental` 0.67
+  s, 100 and 300 times `too_complex` 0.14 and 0.13 s (before: 4.8 s and
+  9.8 s, 3,067 MB).
+- Tests: the heap alarm in `check-stamp-order.test.ts` (child process,
+  128 MB of heap) now also surveys a four-deep nest whose innermost cell
+  holds 2,000 lines of path operators (`incremental`), the depth-9 and
+  depth-10 nests and the cell in a form drawn 300 times (`too_complex`),
+  each under 2 s of CPU. Red on `bc53360` (the child timed out at 120 s),
+  and red with each of: the `WeakSet` off (the four-deep nest turns
+  `too_complex` on the walk cap), the depth cap at 1000, cells not
+  charged per stream.
+
+### V27-4: the regrouping timing
+
+- `regroup-stream.test.ts` now allows 5 s, which still catches the
+  13 s regression; the chunk-size assertion above it stays the alarm.
+
+### V27-5: the marker transform check removed, the count pinned
+
+- The transform check is gone, with the reason in the header of
+  `check-stamp-order.ts`: the page's 25 restores bring the transform back
+  to the identity our first `q` saved unless the caller pops past it,
+  and that is 26 pops, past `MAX_SURPLUS_RESTORES`, which the deficit
+  check fails first. The marker must still be seen outside the caller's
+  form (the existing marker test) and exactly once.
+- `checkPageList` exposes the page check on a given list for its test:
+  a hand-built list of our scaffold passes with the marker once and
+  fails with it absent or twice. Red with the count check removed.
+
+### Real-shaped files
+
+`/tmp/v26/corpus15`, survey then stamp: unchanged. 13 of 15
+`incremental` (both matplotlib files, which use Type 3 fonts without
+resources and a hatch cell, included: their probes now have the cell
+page, 2 and 6 pages, and pass); the two spike files `content_unbalanced`
+and stamped by the rewrite. Survey CPU: dense 30-page files 3.38 and
+3.50 s, the rest at most 0.37 s.
+
+### The verifier's probes
+
+Rerun from `/tmp/v28/zz/zz-v28.test.ts`: all five cell and font probes
+of the table above are now `content_unbalanced` and refused at
+`/inspect`; the control and the probes listed as not a finding
+(shadings with emptied functions, Type 0 with predefined CMaps) stay
+incremental and draw the stamp on both paths (484 to 543 dark pixels),
+and the two Type 0 probes with `/CharProcs` and an embedded or Identity
+CMap stay routed.
+
+### Runs
+
+`pnpm typecheck` and `pnpm lint` pass; `pnpm test` 360 of 360;
+`pnpm test:concurrency` 5 of 5; `pnpm test:e2e --trace off` 6 of 6. No
+wrangler, workerd, webhook-receiver or vite process left running.

@@ -9,8 +9,9 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { deflate } from 'pako';
 import { PDFDocument } from 'pdf-lib';
-import { buildStampProbe } from '@/pdf-worker/build-stamp-probe';
-import { checkStampOrder } from '@/pdf-worker/check-stamp-order';
+import { getResolvedPDFJS } from 'unpdf';
+import { buildStampProbe, PROBE_MARKER_MATRIX, PROBE_PUSHES } from '@/pdf-worker/build-stamp-probe';
+import { checkPageList, checkStampOrder } from '@/pdf-worker/check-stamp-order';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { makeRawPDF } from '@/test-utils/make-font-pdf';
@@ -51,6 +52,30 @@ function meshData(bytes: number): Uint8Array {
   return deflate(raw);
 }
 
+const TILING = '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10';
+
+// verify-27, V27-3 (a): tiling cells nested depth deep, each selecting
+// the next ten times: pdf.js names one cached list ten times. innermost:
+// the last cell's content.
+function nestedCells(depth: number, innermost = '0 0 1 1 re f'): Uint8Array {
+  const cells = Array.from({ length: depth }, (_, index) => {
+    const last = index === depth - 1;
+    const next = `/P${String(index + 2)}`;
+    const content = last ? innermost : `/Pattern cs ${Array.from({ length: 10 }, (_, at) => `${next} scn ${String(at)} 0 1 1 re f`).join(' ')}`;
+    return { dictionary: `${TILING} /Resources << ${last ? '' : `/Pattern << ${next} ${String(7 + index)} 0 R >>`} >>`, data: encodeLatin1(content) };
+  });
+  return pagesPDF([{ dictionary: '', data: encodeLatin1('/Pattern cs /P1 scn 0 0 100 100 re f') }], '<< /Pattern << /P1 6 0 R >> >>', cells);
+}
+
+// verify-27, V27-3 (b): a 70 KiB cell named by a small form drawn draws
+// times: pdf.js builds the cell in each draw.
+function cellInForm(draws: number): Uint8Array {
+  return pagesPDF([{ dictionary: '', data: encodeLatin1('/F Do\n'.repeat(draws)) }], '<< /XObject << /F 6 0 R >> >>', [
+    { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /Pattern << /C 7 0 R >> >>', data: encodeLatin1('/Pattern cs /C scn 0 0 1 1 re f') },
+    { dictionary: `${TILING} /Resources << >> /Filter /FlateDecode`, data: paths(70 * 1024) },
+  ]);
+}
+
 const REPOSITORY = path.resolve(import.meta.dirname, '../..');
 // Surveys each file named, through the pdf Worker's app, and prints its
 // verdict and CPU time, then the process's peak resident size.
@@ -88,7 +113,7 @@ describe('the stamp probe', () => {
   // 128 MB of heap, as workerd holds it (old space: operator lists), and
   // its peak resident size bounds what it holds outside the heap (mesh
   // data).
-  it('surveys 6 and 16 pages of path operators, a 3.9 MiB pattern cell, a 32 MiB mesh shading and Type 3 glyphs within 128 MB of heap and in bounded time', () => {
+  it('surveys 6 and 16 pages of path operators, a 3.9 MiB pattern cell, a 32 MiB mesh shading, Type 3 glyphs, nested cells and a cell in a repeated form within 128 MB of heap and in bounded time', () => {
     const pathPages = (count: number) => pagesPDF(Array.from({ length: count }, () => ({ dictionary: '/Filter /FlateDecode', data: paths(1000 * 1024) })));
     const cell = pagesPDF([{ dictionary: '', data: encodeLatin1('/Pattern cs /P1 scn 0 0 612 792 re f') }], '<< /Pattern << /P1 6 0 R >> >>', [
       { dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >> /Filter /FlateDecode', data: paths(3.9 * 1024 * 1024) }]);
@@ -105,7 +130,7 @@ describe('the stamp probe', () => {
         ...Array.from({ length: 4 }, () => ({ dictionary: '/Filter /FlateDecode', data: deflate(`0 0 d0 ${PATH_LINE.repeat(Math.floor(glyphKiB * 256 / PATH_LINE.length))}`) })),
       ]);
     // Six pages are within the operator budget, so pdf.js reads each.
-    const probes = [cell, pathPages(6), pathPages(16), mesh, glyphs(900, 280), glyphs(1500, 10)];
+    const probes = [cell, pathPages(6), pathPages(16), mesh, glyphs(900, 280), glyphs(1500, 10), nestedCells(4, PATH_LINE.repeat(2000)), nestedCells(9), nestedCells(10), cellInForm(300)];
     expect(Math.max(...probes.map((bytes) => bytes.length))).toBeLessThan(160 * 1024);
     const folder = mkdtempSync(path.join(tmpdir(), 'pfp-probe-cost-'));
     try {
@@ -120,9 +145,13 @@ describe('the stamp probe', () => {
       // Before: out of memory at the first probe.
       expect(run.status, run.stderr.slice(-400)).toBe(0);
       const lines = run.stdout.trim().split('\n').map((line) => readChildLine(line));
-      expect(lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'incremental', 'too_complex', 'incremental', 'incremental', 'too_complex']);
+      expect(lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'incremental', 'too_complex', 'incremental', 'incremental', 'too_complex', 'incremental', 'too_complex', 'too_complex', 'too_complex']);
       // Before: 2.3, 3.4, 9.0 and 2.9 s.
       expect(lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 8)).toEqual(probes.map(() => true));
+      // The four cells deep, each list walked once (with a walk per
+      // naming, 6 million operators); before: 24 s and 233 s for the
+      // deeper nests, 9.8 s and 3 GB for the form.
+      expect(lines.slice(-5, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual([true, true, true, true]);
       // Before: past 3 GB with the mesh.
       expect(lines.at(-1)?.peakMB).toBeLessThan(512);
     } finally {
@@ -163,6 +192,23 @@ describe('the stamp probe', () => {
     }
     // With the marker drawn at random, the same content passes.
     expect(await checkStampOrder(moved, false)).toEqual({ pushes: [0] });
+  });
+
+  // verify-27, V27-5: the marker is counted, so a page whose list never
+  // reaches it (pdf.js stopped before our own content's end) fails.
+  it('fails a page whose operator list has the marker other than once', async () => {
+    const { OPS } = await getResolvedPDFJS();
+    const probe = { sentinel: 100_000_001, marker: 100_000_002 };
+    const page = (markers: number) => {
+      const steps: [number, unknown][] = [
+        ...Array.from({ length: PROBE_PUSHES + 1 }, (): [number, unknown] => [OPS.save, null]),
+        [OPS.paintFormXObjectBegin, [[1, 0, 0, 1, 0, 0], [0, 0, 612, 792]]], [OPS.setLineWidth, [probe.sentinel]], [OPS.paintFormXObjectEnd, []],
+        ...Array.from({ length: PROBE_PUSHES + 1 }, (): [number, unknown] => [OPS.restore, null]),
+        ...Array.from({ length: markers }, (): [number, unknown][] => [[OPS.save, null], [OPS.transform, [...PROBE_MARKER_MATRIX]], [OPS.setLineWidth, [probe.marker]], [OPS.restore, null]]).flat(),
+      ];
+      return { fnArray: steps.map(([fn]) => fn), argsArray: steps.map(([, args]) => args) };
+    };
+    expect([1, 0, 2].map((markers) => checkPageList(page(markers), { ops: OPS, probe }))).toEqual([{ pushes: [0] }, { reason: 'content_unbalanced' }, { reason: 'content_unbalanced' }]);
   });
 
   // What pdf.js never runs is still decoded into the probe, so the probe

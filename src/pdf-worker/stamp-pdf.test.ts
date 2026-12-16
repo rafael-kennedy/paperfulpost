@@ -174,6 +174,32 @@ describe('the stamped PDF', () => {
     expect(await Promise.all(fonts.map(async (bytes) => codeOf(client.inspectPDF(bytes, 'file'))))).toEqual(['ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE']);
   });
 
+  // verify-27, V27-1 and V27-2: a tiling cell selected through a named
+  // colour space is checked however pdf.js selects it, and a Type 3 font
+  // without resources whose glyph names a resource, shared by two
+  // contexts, is refused: pdf.js builds its glyphs with whichever page a
+  // reader opens first. One whose glyphs name nothing is stamped.
+  it('refuses at upload a cell selected through a named colour space and a Type 3 font whose glyphs depend on the page loaded first', async () => {
+    const square = '0 g 100 400 100 100 re f\n';
+    const cell = (content: string) => ({ dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>', data: encodeLatin1(content) });
+    const named = (content: string) => makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /ColorSpace << /CSP /Pattern >> /Pattern << /P1 5 0 R >> >> /Contents 4 0 R >>',
+      { dictionary: '', data: encodeLatin1(`${square}/CSP cs /P1 scn 0 0 612 792 re f`) }, cell(content)]);
+    const font = '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 6 0 R >> '
+      + '/Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] >>';
+    const shared = (glyph: string, second: string) => {
+      const text = { dictionary: '', data: encodeLatin1(`${square}BT /F1 12 Tf 10 10 Td (a) Tj ET`) };
+      const page = (form: number, contents: number) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /X0 ${String(form)} 0 R >> >> /Contents ${String(contents)} 0 R >>`;
+      const form = (content: string) => ({ dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1(content) });
+      return makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>', page(7, 4), text, font,
+        { dictionary: '', data: encodeLatin1(glyph) }, form('0 0 1 1 re f'), form(second), page(8, 10), text]);
+    };
+    const refused = [named('0 0 1 1 re f ID'), named('Q Q Q Q 0 0 1 1 re W n'), shared('1000 0 d0 /X0 Do', 'Q Q Q Q 0 0 1 1 re W n')];
+    expect(await Promise.all(refused.map(async (bytes) => codeOf(client.inspectPDF(bytes, 'file'))))).toEqual(refused.map(() => 'ERR_PDF_UNPROCESSABLE'));
+    const plain = await stampBytes(shared('1000 0 d0 0 0 1 1 re f', '0 0 1 1 re f'), { codes: codes(3) });
+    expect(await countDarkPixels(plain, 3, { x: 462, y: 0, width: 150, height: 80 })).toBeGreaterThan(300);
+  });
+
   it('carries the test watermark on every page in test mode, and none in live mode', async () => {
     const test = await stamp(makePlainPDF(2), { codes: codes(3) });
     expect(test.getPages().map((page) => hasWatermark(readPageContents(test, page)))).toEqual([true, true, true, true]);

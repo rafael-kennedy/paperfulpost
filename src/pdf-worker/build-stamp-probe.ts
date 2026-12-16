@@ -36,6 +36,12 @@
 // resources. As the skeleton, resources keep only what is drawn (no
 // colour spaces, which pdf.js reads as gray when missing), and graphics
 // states and soft masks only their font and soft mask.
+//
+// Missing colour spaces change which tiling cells pdf.js builds in the
+// flow of a page (verify-27, V27-1), so after the caller's pages the
+// probe has one more page that selects every cell in reach, under the
+// resources it would be selected with (addCellPage), and the check walks
+// each cell from there.
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, type PDFContext, type PDFObject } from 'pdf-lib';
 import { assignDrawnRole, assignElementRole, isClosedRole, type SkeletonRole } from '@/pdf-worker/assign-skeleton-roles';
 import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
@@ -43,6 +49,7 @@ import { MAX_PAGE_CONTENT_BYTES } from '@/pdf-worker/measure-content-streams';
 import { readPageFrame, type Matrix } from '@/pdf-worker/page-frame';
 import { MAX_SURPLUS_RESTORES } from '@/pdf-worker/pdf-worker-contract';
 import { readDecodedContent } from '@/pdf-worker/read-form-content';
+import { listTilingCells } from '@/pdf-worker/list-tiling-cells';
 
 // As many as the tail may push, so pdf.js's canvas never runs out of
 // states to pop within the limit.
@@ -57,7 +64,9 @@ export const PROBE_FORM_NAME = 'PfpPage';
 // separately, and less, in check-stamp-order.ts.
 const MAX_PROBE_CONTENT_BYTES = 8 * MAX_PAGE_CONTENT_BYTES;
 
-export type StampProbe = { readonly document: PDFDocument; readonly sentinel: number; readonly marker: number };
+// pageCount: the caller's pages, each a probe page; a page after them, if
+// any, selects every tiling cell (addCellPage).
+export type StampProbe = { readonly document: PDFDocument; readonly sentinel: number; readonly marker: number; readonly pageCount: number };
 
 const PROBE_REFUSED = Symbol('probe-refused');
 
@@ -174,6 +183,27 @@ function drainQueue(copy: Copy): void {
   }
 }
 
+// A last page whose forms select every tiling cell in reach, each under
+// the resources it would be selected with (list-tiling-cells.ts;
+// verify-27, V27-1), so pdf.js builds every cell a viewer could build
+// and check-stamp-order.ts walks each, whatever colour space selects it.
+function addCellPage(probe: PDFDocument, copy: Copy, roots: readonly PDFDict[]): void {
+  const uses = listTilingCells(probe.context, roots) ?? refuseProbe();
+  if (uses.length === 0) return;
+  const forms = probe.context.obj({});
+  const draws = uses.map((use, index) => {
+    const selects = use.names.map((name) => `/Pattern cs ${name.toString()} scn 0 0 1 1 re f`).join('\n');
+    const formDict = probe.context.obj({ Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 1, 1] });
+    formDict.set(NAMES.Resources, use.resources);
+    const name = `PfpCells${String(index)}`;
+    forms.set(PDFName.of(name), probe.context.register(PDFRawStream.of(formDict, endContent(copy, encodeText(selects)))));
+    return `q /${name} Do Q`;
+  });
+  const page = probe.addPage([1, 1]);
+  page.node.set(NAMES.Resources, probe.context.obj({ XObject: forms }));
+  page.node.set(PDFName.of('Contents'), probe.context.register(PDFRawStream.of(probe.context.obj({}), endContent(copy, encodeText(draws.join('\n'))))));
+}
+
 function formatPushes(): string {
   return `q ${'q '.repeat(PROBE_PUSHES)}/${PROBE_FORM_NAME} Do ${'Q '.repeat(PROBE_PUSHES + 1)}`;
 }
@@ -185,6 +215,7 @@ export async function buildStampProbe(document: PDFDocument): Promise<StampProbe
   const sentinel = createNonce();
   const marker = createNonce();
   const copy: Copy = { source: document.context, target: probe.context, refs: new Map(), queue: [], ending: encodeText(`\n${String(sentinel)} w\n`), decoded: 0 };
+  const forms: PDFDict[] = [];
   for (const page of document.getPages()) {
     const { view } = readPageFrame(page);
     const resources = page.node.getInheritableAttribute(NAMES.Resources);
@@ -192,6 +223,7 @@ export async function buildStampProbe(document: PDFDocument): Promise<StampProbe
     formDict.set(NAMES.Resources, resources === undefined ? probe.context.obj({}) : copyValue(copy, resources, 'resources'));
     const content = readDecodedContent(document.context, page);
     copy.decoded += content.length;
+    forms.push(formDict);
     const form = probe.context.register(PDFRawStream.of(formDict, endContent(copy, content)));
     const probePage = probe.addPage([view.width, view.height]);
     probePage.node.set(NAMES.Resources, probe.context.obj({ XObject: { [PROBE_FORM_NAME]: form } }));
@@ -201,5 +233,10 @@ export async function buildStampProbe(document: PDFDocument): Promise<StampProbe
   }
   drainQueue(copy);
   if (copy.decoded > MAX_PROBE_CONTENT_BYTES) refuseProbe();
-  return { document: probe, sentinel, marker };
+  const pageCount = probe.getPageCount();
+  addCellPage(probe, copy, forms.flatMap((formDict) => {
+    const resources = probe.context.lookup(formDict.get(NAMES.Resources));
+    return resources instanceof PDFDict ? [resources] : [];
+  }));
+  return { document: probe, sentinel, marker, pageCount };
 }

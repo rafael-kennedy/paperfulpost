@@ -27,16 +27,23 @@
 //   stamp; any of them anywhere fails. So do annotations, which the probe
 //   has none of.
 // - Every form, glyph and pattern cell must end with the probe's sentinel
-//   (pdf.js read it to its end), and the marker must come once, at depth
-//   one, under exactly our transform.
+//   (pdf.js read it to its end), and the marker must come once, outside
+//   the caller's form. Under exactly our transform need not be checked:
+//   the page's restores bring the transform back to the one our first q
+//   saved unless the caller pops past it, which is past
+//   MAX_SURPLUS_RESTORES (verify-27, V27-5).
+// - Every tiling cell is walked once, from the probe's last page, which
+//   selects each (build-stamp-probe.ts, list-tiling-cells.ts; verify-27,
+//   V27-1), and every operator list once however often it is named
+//   (V27-3).
 // pdf.js's evaluator closes the marked content and saves a stream leaves
 // open, after the sentinel, so those closing operators are allowed there.
 import { getDocumentProxy, getResolvedPDFJS } from 'unpdf';
-import { chargeDocument } from '@/pdf-worker/measure-content-streams';
+import { chargeStampProbe } from '@/pdf-worker/measure-content-streams';
 import { multiplyMatrices, IDENTITY, type Matrix } from '@/pdf-worker/page-frame';
 import { MAX_SURPLUS_RESTORES } from '@/pdf-worker/pdf-worker-contract';
 import type { PDFDocument } from 'pdf-lib';
-import { buildStampProbe, PROBE_MARKER_MATRIX, PROBE_PUSHES, type StampProbe } from '@/pdf-worker/build-stamp-probe';
+import { buildStampProbe, PROBE_PUSHES, type StampProbe } from '@/pdf-worker/build-stamp-probe';
 
 type PDFDocumentProxy = Awaited<ReturnType<typeof getDocumentProxy>>;
 type Operators = Awaited<ReturnType<typeof getResolvedPDFJS>>['OPS'];
@@ -51,8 +58,12 @@ type Frame = { readonly kind: 'form' | 'group'; readonly floor: number; readonly
 
 type Walk = {
   readonly ops: Operators;
-  readonly probe: StampProbe;
+  readonly probe: Pick<StampProbe, 'sentinel' | 'marker'>;
   readonly lists: OperatorList[];
+  // pdf.js names one cached cell list wherever it is selected again:
+  // each is walked once.
+  readonly queued: WeakSet<OperatorList>;
+  walked: number;
   readonly fonts: Set<string>;
   // The skeleton drops a form's /Group, so on the incremental path any
   // nested form may be a transparency group in the signer's file.
@@ -66,6 +77,7 @@ type Machine = { readonly frames: Frame[]; readonly saved: Matrix[]; ctm: Matrix
 const THROWING_OPERATORS = ['beginInlineImage', 'beginImageData', 'beginAnnotation', 'endAnnotation'] as const;
 
 const STAMP_FAILED = Symbol('stamp-failed');
+const STAMP_TOO_COMPLEX = Symbol('stamp-too-complex');
 
 function failStamp(): never {
   // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by checkStampOrder
@@ -131,10 +143,7 @@ function setLineWidth(walk: Walk, machine: Machine, args: readonly unknown[]): v
   const frame = machine.frames.at(-1);
   if (frame !== undefined) frame.lastWidth = typeof width === 'number' ? width : null;
   if (width !== walk.probe.marker) return;
-  // A pair: the place check here and the count of one at the end each
-  // catch a marker drawn by the caller, so either alone passes the tests.
-  const exact = machine.ctm.every((value, index) => Math.abs(value - (PROBE_MARKER_MATRIX[index] ?? 0)) < 1e-6);
-  if (machine.frames.length !== 0 || machine.saved.length !== 1 || !exact) failStamp();
+  if (machine.frames.length !== 0) failStamp();
   machine.markers += 1;
 }
 
@@ -157,7 +166,10 @@ function addStateFonts(walk: Walk, entries: unknown): void {
 
 // A tiling pattern cell runs on its own canvas: checked on its own.
 function queuePattern(walk: Walk, args: readonly unknown[]): void {
-  if (args[0] === 'TilingPattern' && isOperatorList(args[2])) walk.lists.push(args[2]);
+  const list = args[2];
+  if (args[0] !== 'TilingPattern' || !isOperatorList(list) || walk.queued.has(list)) return;
+  walk.queued.add(list);
+  walk.lists.push(list);
 }
 
 // Operators that are no stack change and no mark of ours leave the last
@@ -216,8 +228,18 @@ function stepOther(walk: Walk, machine: Machine, at: { readonly fn: number; read
   }
 }
 
+// What pdf.js produced is bounded by the charge in front of it; this
+// bounds our walk of it too, if a list were named more than its charge
+// counts.
+const MAX_WALKED_OPERATORS = 2 * 1_500_000;
+
 function runList(walk: Walk, machine: Machine, list: OperatorList): void {
   if (list.fnArray.length !== list.argsArray.length) failStamp();
+  walk.walked += list.fnArray.length;
+  if (walk.walked > MAX_WALKED_OPERATORS) {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by checkStampOrder
+    throw STAMP_TOO_COMPLEX;
+  }
   list.fnArray.forEach((fn, index) => {
     step(walk, machine, { fn, args: readArgs(list.argsArray[index]) });
   });
@@ -260,12 +282,26 @@ async function readOperatorList(page: Awaited<ReturnType<PDFDocumentProxy['getPa
   return isOperatorList(list) ? list : failStamp();
 }
 
-async function walkProbe(walk: Walk, viewer: PDFDocumentProxy): Promise<number[]> {
+// The page check alone, on a list given: for its test (the marker count).
+export function checkPageList(list: OperatorList, at: { readonly ops: Operators; readonly probe: Pick<StampProbe, 'sentinel' | 'marker'> }): StampOrder {
+  try {
+    return { pushes: [checkPage({ ...at, lists: [], queued: new WeakSet(), walked: 0, fonts: new Set(), formsMayBeGroups: false }, list)] };
+  } catch (error) {
+    if (error === STAMP_FAILED) return { reason: 'content_unbalanced' };
+    throw error;
+  }
+}
+
+async function walkProbe(walk: Walk, viewer: PDFDocumentProxy, pageCount: number): Promise<number[]> {
   const deficits: number[] = [];
   const checkedFonts = new Set<string>();
   for (let number = 1; number <= viewer.numPages; number += 1) {
     const page = await viewer.getPage(number);
-    deficits.push(checkPage(walk, await readOperatorList(page)));
+    const list = await readOperatorList(page);
+    // The page after the caller's selects every tiling cell, in forms of
+    // ours that pop nothing, and ends with the sentinel.
+    if (number <= pageCount) deficits.push(checkPage(walk, list));
+    else checkIsolated(walk, list);
     for (let more = walk.lists.pop(); more !== undefined; more = walk.lists.pop()) checkIsolated(walk, more);
     for (let font = [...walk.fonts].find((id) => !checkedFonts.has(id)); font !== undefined; font = [...walk.fonts].find((id) => !checkedFonts.has(id))) {
       checkedFonts.add(font);
@@ -306,15 +342,17 @@ const MAX_PROBED_OPERATORS = 1_500_000;
 
 export type StampOrder = { readonly pushes: readonly number[] } | { readonly reason: 'too_complex' | 'content_unbalanced' };
 
-async function readProbe(document: PDFDocument): Promise<StampProbe | null> {
+async function readProbe(document: PDFDocument): Promise<StampProbe | { readonly reason: 'too_complex' | 'content_unbalanced' }> {
   try {
     const probe = await buildStampProbe(document);
-    chargeDocument(probe.document, { pageBytes: MAX_PROBED_PAGE_BYTES, operators: MAX_PROBED_OPERATORS, heldOperators: MAX_PROBED_HELD_OPERATORS });
-    return probe;
+    const { contextBound } = chargeStampProbe(probe.document, { pageBytes: MAX_PROBED_PAGE_BYTES, operators: MAX_PROBED_OPERATORS, heldOperators: MAX_PROBED_HELD_OPERATORS });
+    // No order of pages checks every glyph list a viewer could build
+    // (verify-27, V27-2).
+    return contextBound ? { reason: 'content_unbalanced' } : probe;
   } catch {
     // A stream past a cap or that cannot be decoded: buildStampProbe and
-    // chargeDocument refuse with private sentinels only.
-    return null;
+    // chargeStampProbe refuse with private sentinels only.
+    return { reason: 'too_complex' };
   }
 }
 
@@ -333,15 +371,16 @@ async function openProbe(probe: StampProbe): Promise<PDFDocumentProxy | null> {
 // (formsMayBeGroups) or a rewrite's original.
 export async function checkStampOrder(document: PDFDocument, formsMayBeGroups: boolean): Promise<StampOrder> {
   const probe = await readProbe(document);
-  if (probe === null) return { reason: 'too_complex' };
+  if ('reason' in probe) return probe;
   const viewer = await openProbe(probe);
   if (viewer === null) return { reason: 'content_unbalanced' };
   const { OPS } = await getResolvedPDFJS();
   try {
-    const pushes = await walkProbe({ ops: OPS, probe, lists: [], fonts: new Set(), formsMayBeGroups }, viewer);
+    const pushes = await walkProbe({ ops: OPS, probe, lists: [], queued: new WeakSet(), walked: 0, fonts: new Set(), formsMayBeGroups }, viewer, probe.pageCount);
     return pushes.length === document.getPageCount() ? { pushes } : { reason: 'content_unbalanced' };
   } catch (error) {
     if (error === STAMP_FAILED) return { reason: 'content_unbalanced' };
+    if (error === STAMP_TOO_COMPLEX) return { reason: 'too_complex' };
     throw error;
   } finally {
     await viewer.loadingTask.destroy();

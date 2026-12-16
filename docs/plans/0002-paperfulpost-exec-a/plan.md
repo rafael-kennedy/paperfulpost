@@ -2705,12 +2705,23 @@ What changes, and why it is acceptable:
      and pdf.js is told `maxImageSize` 0. Every stream pdf.js runs in
      the page's stack (the page content, forms, soft mask groups, Type 3
      glyph procedures, tiling pattern cells) gets a sentinel line width
-     of another random value appended.
+     of another random value appended. After the caller's pages the
+     probe has one more page whose forms select every tiling cell in
+     reach (`list-tiling-cells.ts`), each under the resources it would be
+     selected with: a page's, a form's, a soft mask group's or a Type 3
+     font's own, and a cell's own merged over its selector's as pdf.js
+     merges them (`merge-pattern-resources.ts`). Which cells pdf.js builds
+     in a page's flow depends on the colour space selected before `scn`,
+     which the probe cannot always reproduce (the skeleton keeps no
+     colour spaces, and an emptied function or profile changes how one
+     parses; V27-1), so every cell is built and walked from that page
+     whether or not the flow selects it.
    - **The walk.** pdf.js's `getOperatorList` for each page (with
      `page.cleanup()` after it), and the glyph lists of each Type 3 font
      the page sets (by `setFont` or by a graphics state's `/Font`, V26-2;
      a Type 0 font with a Type 3 descendant included) and each tiling
-     pattern's list, walked as
+     pattern's list (each distinct list once, however often pdf.js names
+     its cached copy, V27-3), walked as
      pdf.js 6.5.438's canvas (`CanvasGraphics`) executes them: `save`
      pushes the transform, `restore` pops it and does nothing on an empty
      stack, `transform` multiplies, `paintFormXObjectBegin` saves and
@@ -2731,9 +2742,18 @@ What changes, and why it is acceptable:
      glyph or cell that does not end with the sentinel (pdf.js stopped
      reading it, for example at a resource the skeleton dropped, so its
      later restores went unseen; also content that ends inside a string
-     or an inline image, which takes the sentinel in); and a marker that
-     is not seen exactly once, at depth one, under exactly our
-     transform. Failing sends an incremental file to the rewrite and
+     or an inline image, which takes the sentinel in); a marker that is
+     not seen exactly once, outside the caller's form (the transform need
+     not be checked: our restores bring back the one our first `q` saved
+     unless the caller pops past it, which is past 24; V27-5); tiling
+     cells nested more than 4 deep (`too_complex`); and a Type 3 font
+     without `/Resources` whose glyph procedures name any resource (a `/`
+     anywhere in them) and that is found with two sets of resources, a
+     cell's merged set counting as its own (V27-2): pdf.js builds such a
+     font's glyph lists once per document with the resources of whichever
+     page loads it first, and a viewer loads pages in the order a reader
+     shows them, so no probe order checks every list a viewer could
+     build. Failing sends an incremental file to the rewrite and
      refuses a rewrite file at upload (`/inspect`, `/fields`).
      `/fields` returns the pushes, the API validates them (0 to 24, one
      a page) and hands them to `/stamp`, so the check runs once at
@@ -2747,11 +2767,20 @@ What changes, and why it is acceptable:
      programs, image data, the skeleton's unwalked colour spaces and
      functions) moves no graphics state; where it makes pdf.js stop
      reading a stream early, the sentinel is missing and the page fails.
+     What it changes about which cells pdf.js builds is covered by the
+     cell page. Of the caches pdf.js 6.5.438 keeps for a whole document
+     (read in its evaluator: `fontCache`, `globalColorSpaceCache`,
+     `globalImageCache`, the function cache), only a Type 3 font's glyph
+     lists hold operators whose build depends on the context that first
+     loads them; colour spaces cached by reference change colours only
+     (pattern selection is parsed from a name, per operator list), and
+     forms, cells and shadings are built again in each operator list.
+     The font rule above covers the one that matters.
    - **Cost.** pdf.js now reads the caller's content as sent, not the
      analysis copy. Its work is bounded before it runs: the probe's
      content is charged by `measure-content-streams.ts` (every `Do` from
      the first inline image on counts, as on the copy), with the page cap
-     lowered to 1 MiB a page, tiling cells drawn included, because pdf.js
+     lowered to 1 MiB a page, tiling cells included, because pdf.js
      keeps about 540 bytes of heap per operator: a page of 3.9 MiB of
      short path operators held 157 MB, past the Worker's 128 MB. Its
      operators are counted as pdf.js would read them (numbers free, each
@@ -2762,7 +2791,31 @@ What changes, and why it is acceptable:
      document). Such a file goes to the rewrite (and is refused there) as
      `too_complex`. Real pages measured 2 to 520 KB; the dense 30-page
      file counts 839,000 operators. Emptied shading data leaves pdf.js
-     nothing to parse at `sh`.
+     nothing to parse at `sh`. A tiling cell is charged inside the charge
+     of each stream whose content may select it (`scn` or `SCN` anywhere
+     in it), with its resources merged as pdf.js merges them, so a form's
+     draws multiply its cells as pdf.js builds them once per operator
+     list (V27-3); a cell selected inside its own build is skipped, as
+     pdf.js skips it. Our walk of pdf.js's lists is capped at 3 million
+     operators besides.
+   - **Accepted residual risk.** The probe is pdf.js reading a copy of
+     the caller's content, not the signer's file. What stays unsimulated
+     is pdf.js behaviour that depends on context the probe does not
+     carry: the bytes of data streams (fonts, images, functions, colour
+     profiles, CMaps), the colour spaces the skeleton drops, the order in
+     which a viewer loads pages, and state pdf.js caches per document
+     keyed by object. Six rounds of verification each found one more
+     such dependency (colour-space-selected patterns, glyph lists built
+     with the first page's resources, cached pattern lists). The rules
+     above close those by refusing the constructs (unselected cells are
+     built anyway, context-bound glyphs and deep nests are refused) rather
+     than by simulating pdf.js more closely, and the cases left are those
+     where a data stream's bytes or another per-document cache would
+     change which operators pdf.js emits for content it has already
+     read. We know of none in 6.5.438; one found later is a correctness
+     risk (a stamp pdf.js does not draw goes to `requires_action` at
+     intake), not a disclosure. A pdf.js upgrade must rerun the
+     verify-25 to verify-27 probes.
    A pushed state too many costs only a `q`/`Q` pair; one too few would
    misplace the stamp in pdf.js, a correctness risk (a misplaced QR goes
    to `requires_action` at intake), not a disclosure.
@@ -3110,6 +3163,18 @@ MB, the 16 pages 634 MB of heap). Real-shaped files: 13 of 15 stay
 incremental, the dense 30-page file 3.4 s. `pnpm measure:pdf` at 100 MB:
 upload +8 and +35 MB, 3.79 and 3.77 s CPU; create +7 and +1 MB, 0.24 and
 0.23 s; download +93, +17 and +20 MB, 3.8 to 4.4 s.
+
+**Verify-27 fixes (2026-12-16).** Verification 27 failed the branch on
+three majors (V27-1: a tiling cell selected through a named colour space,
+which the probe does not keep, never ran there; V27-2: a Type 3 font
+without resources was checked with only the first page's resources;
+V27-3: nested cells and a cell inside a repeated form passed the budget)
+and two minors (V27-4: a 1 s timing; V27-5: the marker transform and
+count unpinned); the fixes are in `verify-27.md`, "Response". The probe
+selects every tiling cell on a page of its own, context-bound Type 3
+fonts and cells nested past 4 are refused on both paths, cells are
+charged per selecting stream and each operator list is walked once.
+Real-shaped files: 13 of 15 stay incremental, as before.
 
 ## Token actuals
 
