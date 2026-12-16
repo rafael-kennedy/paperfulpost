@@ -981,6 +981,21 @@ _None yet._
 
 ## Deviations
 
+- Unit 0 verification minors (verify-01.md), left as recorded here.
+  V1-1: OnlyHuman's README saying the live copies moved was added on its
+  plan branch after unit 0; this copy's Request links and copy path were
+  edited after approval only to point at the new paths. V1-2: the
+  one-line replacement for AGENTS.md's description is proposed to Rafael
+  in the thread, and lands only with his `Approved-by:`. V1-3: the size
+  cap and vault buffering were put to Rafael directly before unit 1.
+- Vault document sealing (from the unit 0 spike). WebCrypto AES-GCM does
+  not stream, so the vault seals documents in 64 KB chunks, each
+  encrypted with the request key and with the chunk index and a final
+  flag as associated data, so chunks cannot be reordered or truncated.
+  This keeps a document's crypto memory to one chunk.
+- PDF upload cap 10 MB pending Rafael's decision on the size card;
+  unit 3 measures on a deployed Worker before any raise.
+
 - From plan 0006: test-mode document access (A4); webhook retries 3 days
   (api.md) instead of the parent's 24 hours; two routes added to api.md
   (`POST /v1/events/{id}/resend`, `GET /v1/request_logs`);
