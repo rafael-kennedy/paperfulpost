@@ -117,6 +117,21 @@ function manyFonts(count: number): Uint8Array {
     Array.from({ length: count }, (_, index) => `<< /Type /Font /Subtype /Type1 /BaseFont /Synthetic${String(index)} >>`));
 }
 
+// verify-30, V30-1: fonts fonts on one page, each naming one shared
+// array of entries entries: an encoding's /Differences or /Widths. pdf.js
+// reads the array again for each font that names it.
+function sharedFontArrays(at: { readonly array: 'differences' | 'widths'; readonly entries: number; readonly fonts: number; readonly type3?: boolean }): Uint8Array {
+  const shared = at.array === 'differences' ? `<< /Type /Encoding /Differences [0 ${'/a '.repeat(at.entries)}] >>` : `[${'500 '.repeat(at.entries)}]`;
+  const named = at.array === 'differences' ? '/Encoding 6 0 R' : '/FirstChar 0 /LastChar 255 /Widths 6 0 R';
+  const font = at.type3 === true
+    ? `<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /Resources << >> /CharProcs << /a 7 0 R >> ${named} >>`
+    : `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica ${named} >>`;
+  const names = Array.from({ length: at.fonts }, (_, index) => `/F${String(index)} ${String(8 + index)} 0 R`).join(' ');
+  const shows = Array.from({ length: at.fonts }, (_, index) => `/F${String(index)} 12 Tf (a) Tj`).join(' ');
+  return pagesPDF([{ dictionary: '', data: encodeLatin1(`BT 100 100 Td ${shows} ET`) }], `<< /Font << ${names} >> >>`,
+    [shared, { dictionary: '', data: encodeLatin1('1000 0 d0 0 0 1 1 re f') }, ...Array.from({ length: at.fonts }, () => font)]);
+}
+
 const REPOSITORY = path.resolve(import.meta.dirname, '../..');
 // Surveys each file named, through the pdf Worker's app, and prints its
 // verdict and CPU time, then the process's peak resident size.
@@ -230,6 +245,39 @@ describe('the stamp probe', () => {
     expect(run.status, run.stderr.slice(-400)).toBe(0);
     expect(run.lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE', 'too_complex']);
     expect(run.lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.map(() => true));
+  });
+
+  // verify-30, V30-1: 199 fonts naming one /Differences of 20,000 names
+  // (88 KB) or one /Widths of 100,000 (433 KB), which pdf.js read again
+  // for each font, Type 1 or Type 3 (before: out of heap on both paths,
+  // and 2.6 to 3.0 s with more heap). The execution graph charges each
+  // font's entries on the analysis copy before pdf.js reads it, and the
+  // same arrays a little under its entry cap pass.
+  it('surveys fonts sharing one large /Differences or /Widths within 128 MB of heap and 2 s', () => {
+    const probes = [
+      sharedFontArrays({ array: 'differences', entries: 20_000, fonts: 199 }), sharedFontArrays({ array: 'widths', entries: 100_000, fonts: 199 }),
+      sharedFontArrays({ array: 'differences', entries: 20_000, fonts: 199, type3: true }), sharedFontArrays({ array: 'widths', entries: 100_000, fonts: 199, type3: true }),
+      sharedFontArrays({ array: 'differences', entries: 1300, fonts: 199 }), sharedFontArrays({ array: 'widths', entries: 1300, fonts: 199 }),
+    ];
+    expect(probes.map((bytes) => Math.round(bytes.length / 1024))).toEqual([86, 423, 102, 439, 31, 38]);
+    const run = surveyInChild(probes);
+    expect(run.status, run.stderr.slice(-400)).toBe(0);
+    const refused = 'ERR_PDF_UNPROCESSABLE';
+    expect(run.lines.slice(0, -1).map((line) => line.verdict)).toEqual([refused, refused, refused, refused, 'incremental', 'incremental']);
+    expect(run.lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.map(() => true));
+  });
+
+  // verify-30, V30-1: the probe keeps an encoding and /Widths only in a
+  // Type 3 font, whose encoding chooses the glyph each code runs, and the
+  // graph charges them per font, so shared arrays that the analysis copy
+  // never saw are refused before pdf.js reads them; in a Type 1 font they
+  // are left out and choose nothing.
+  it('refuses in the probe Type 3 fonts sharing one large /Differences or /Widths, and leaves them out of other fonts', async () => {
+    const results = await Promise.all([true, false].flatMap((type3) => (['differences', 'widths'] as const).map(async (array) => {
+      const checked = await checkStampOrder(await PDFDocument.load(sharedFontArrays({ array, entries: 20_000, fonts: 199, type3 })), false);
+      return 'reason' in checked ? checked.reason : checked.pushes;
+    })));
+    expect(results).toEqual(['too_complex', 'too_complex', [0], [0]]);
   });
 
   // verify-29, V29-1: pdf.js 6.5.438 builds a cell's list, then rejects

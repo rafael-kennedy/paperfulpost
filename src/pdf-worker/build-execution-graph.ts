@@ -30,7 +30,8 @@
 //   graphics state's /Font, whatever its type: pdf.js translates and keeps
 //   each one it sets for the whole document (loadFont), about 20 KB of
 //   heap each with its program emptied, so their number is capped a page
-//   and in all (verify-29, V29-2).
+//   and in all (verify-29, V29-2), and the arrays it reads again for each
+//   font dictionary are charged per font (verify-30, V30-1).
 // Content with no solidus names no resource (scan-content.ts), so it runs
 // the same everywhere: such a node has no resources and no edges, and is
 // one node however many contexts reach it.
@@ -109,7 +110,11 @@ const NAMES = {
   XObject: PDFName.of('XObject'), ExtGState: PDFName.of('ExtGState'), Pattern: PDFName.of('Pattern'), Font: PDFName.of('Font'),
   Subtype: PDFName.of('Subtype'), Form: PDFName.of('Form'), SMask: PDFName.of('SMask'), G: PDFName.of('G'), Resources: PDFName.of('Resources'),
   CharProcs: PDFName.of('CharProcs'), PatternType: PDFName.of('PatternType'), Contents: PDFName.of('Contents'),
+  DescendantFonts: PDFName.of('DescendantFonts'), FontDescriptor: PDFName.of('FontDescriptor'), FontBBox: PDFName.of('FontBBox'), Encoding: PDFName.of('Encoding'), Differences: PDFName.of('Differences'),
 } as const;
+// A font's arrays pdf.js reads per font dictionary, beside /Differences:
+// widths, and the matrix and box it reads for Type 3 and composite fonts.
+const FONT_ARRAY_KEYS = ['Widths', 'W', 'W2', 'DW2', 'FontMatrix', 'FontBBox'].map((key) => PDFName.of(key));
 
 // A map's streams: fixed, nodes whatever the context (resources of their
 // own, or naming none); bound, streams that take the caller's.
@@ -378,11 +383,39 @@ function addNamedEdges(build: Build, node: GraphNode, at: { readonly kind: 'form
   }
 }
 
+function readArrayLength(build: Build, value: PDFObject | undefined): number {
+  const found = value === undefined ? undefined : build.context.lookup(value);
+  return found instanceof PDFArray ? found.size() : 0;
+}
+
+// The entries pdf.js reads into structures of its own, or copies, each
+// time it translates a font dictionary, shared arrays included: its
+// encoding's /Differences (a map, and a Unicode map built from it), its
+// widths, its matrix and boxes (Dict.getArray copies an array on each
+// read), and the same for the descendant it reads (verify-30, V30-1: one
+// /Differences of 20,000 names named by 199 fonts, 88 KB, held pdf.js
+// past 128 MB). The stamp probe (build-stamp-probe.ts) keeps these only
+// in Type 3 fonts, whose encoding chooses the glyph a code runs, so there
+// this counts those; on the analysis copy (chargeDocument) it counts
+// every font's, before pdf.js reads the copy for text.
+function chargeFontEntries(build: Build, font: PDFDict): void {
+  const descendants = build.context.lookup(font.get(NAMES.DescendantFonts));
+  const descendant = descendants instanceof PDFArray ? lookupDict(build.context, descendants.get(0)) : lookupDict(build.context, descendants);
+  let entries = 0;
+  for (const dict of descendant === undefined ? [font] : [font, descendant]) {
+    entries += readArrayLength(build, lookupDict(build.context, dict.get(NAMES.Encoding))?.get(NAMES.Differences));
+    entries += readArrayLength(build, lookupDict(build.context, dict.get(NAMES.FontDescriptor))?.get(NAMES.FontBBox));
+    for (const key of FONT_ARRAY_KEYS) entries += readArrayLength(build, dict.get(key));
+  }
+  addEdges(build, entries);
+}
+
 function addFonts(build: Build, node: GraphNode, at: { readonly resources: PDFDict; readonly states: StateMap }): void {
   const fonts = [...readFonts(build, at.resources), ...at.states.fonts];
   addEdges(build, fonts.length);
   for (const font of fonts) {
     node.fonts.push(font);
+    if (!build.allFonts.has(font)) chargeFontEntries(build, font);
     build.allFonts.add(font);
     if (lookupDict(build.context, font.get(NAMES.CharProcs)) !== undefined) addFont(build, font, at.resources);
   }

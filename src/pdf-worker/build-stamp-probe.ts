@@ -28,12 +28,16 @@
 // pdf.js runs. Every other stream is a data stream (images, font
 // programs, functions, ICC profiles, a mesh shading's data) and is
 // written empty: none moves a graphics state, and pdf.js parsed a 32 MiB
-// mesh into gigabytes (V26-3). A font loses its descriptor (which
-// holds the font programs), /ToUnicode and /CIDToGIDMap, and a CMap
-// becomes /Identity-H: glyph shapes and codes move no graphics state, and
-// with no descriptor pdf.js never makes one font an alias of another, so
-// every Type 3 font the probe sets is loaded with its own glyphs and
-// resources. As the skeleton, resources keep only what is drawn (no
+// mesh into gigabytes (V26-3). An image XObject becomes one pixel of one
+// byte instead (copyImage; verify-30, V30-2). A font loses its descriptor
+// (which holds the font programs), /ToUnicode and /CIDToGIDMap, and a
+// CMap becomes /Identity-H: glyph shapes and codes move no graphics
+// state, and with no descriptor pdf.js never makes one font an alias of
+// another, so every Type 3 font the probe sets is loaded with its own
+// glyphs and resources. A font also loses the arrays pdf.js reads again
+// for each font that names them, but for those of a Type 3 font, which
+// the graph charges (isDroppedFontKey; verify-30, V30-1). As the
+// skeleton, resources keep only what is drawn (no
 // colour spaces, which pdf.js reads as gray when missing), and graphics
 // states and soft masks only their font and soft mask.
 //
@@ -44,7 +48,7 @@
 // (addCellPages), and the check walks each cell from there. The graph is
 // built here, once, and is what check-stamp-order.ts charges and applies
 // the Type 3 context rule to (verify-28).
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, type PDFContext, type PDFObject } from 'pdf-lib';
+import { PDFArray, PDFBool, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, type PDFContext, type PDFObject } from 'pdf-lib';
 import { assignDrawnRole, assignElementRole, isClosedRole, type SkeletonRole } from '@/pdf-worker/assign-skeleton-roles';
 import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
 import { addCellPage, buildExecutionGraph, listPageRoots, type ExecutionGraph, type GraphNode } from '@/pdf-worker/build-execution-graph';
@@ -110,13 +114,20 @@ type Copy = {
   decoded: number;
 };
 
-const NAMES = { Subtype: PDFName.of('Subtype'), Form: PDFName.of('Form'), Encoding: PDFName.of('Encoding'), Resources: PDFName.of('Resources') } as const;
+const NAMES = {
+  Subtype: PDFName.of('Subtype'), Form: PDFName.of('Form'), Image: PDFName.of('Image'), Encoding: PDFName.of('Encoding'), Resources: PDFName.of('Resources'),
+  Type3: PDFName.of('Type3'), CharProcs: PDFName.of('CharProcs'), ImageMask: PDFName.of('ImageMask'), IM: PDFName.of('IM'),
+} as const;
 // Streams whose bytes pdf.js runs as content in the page's graphics state
 // stack. A form XObject only when it says it is one, as pdf.js decides.
 const CONTENT_ROLES: ReadonlySet<SkeletonRole> = new Set(['glyph', 'mask_group', 'pattern']);
 // A font's data that moves no graphics state: the descriptor (and with it
 // the font programs), the Unicode map and the glyph index map.
 const FONT_DATA_KEYS: ReadonlySet<string> = new Set(['FontDescriptor', 'ToUnicode', 'CIDToGIDMap']);
+// Width keys of a composite font, dropped from every font in the probe.
+const FONT_WIDTH_KEYS: ReadonlySet<string> = new Set(['W', 'W2', 'DW2']);
+// Arrays only a Type 3 font keeps in the probe, beside an encoding dict.
+const TYPE3_FONT_KEYS: ReadonlySet<string> = new Set(['Widths', 'FontMatrix', 'FontBBox']);
 const STREAM_KEYS: ReadonlySet<PDFName> = new Set(['Length', 'Filter', 'DecodeParms', 'DL', 'F', 'FFilter', 'FDecodeParms'].map((key) => PDFName.of(key)));
 
 // A random integer of nine digits, written and read back exactly.
@@ -148,11 +159,39 @@ function copyRef(copy: Copy, ref: PDFRef, role: SkeletonRole): PDFRef {
   return to;
 }
 
+// Whether pdf.js may run glyph procedures of this font: its own /Subtype
+// says Type 3 (a composite font's descendant is its own font dict here),
+// or it has /CharProcs, as the execution graph reads it.
+function isType3Font(copy: Copy, dict: PDFDict): boolean {
+  return copy.source.lookup(dict.get(NAMES.Subtype)) === NAMES.Type3 || dict.has(NAMES.CharProcs);
+}
+
+// Font keys pdf.js reads again for every font dictionary it translates,
+// shared or not (verify-30, V30-1): an encoding's /Differences becomes a
+// map and a Unicode map, /Widths, /W and /W2 arrays of widths, and
+// /FontMatrix, /FontBBox and /DW2 are copied. None moves a graphics
+// state or chooses which operators run, but in a Type 3 font the
+// encoding chooses the glyph each code shows and the matrix places it.
+// So a font other than Type 3 loses all of them, keeping a named
+// encoding, and a Type 3 font keeps /Encoding, /Widths, /FontMatrix and
+// /FontBBox, which build-execution-graph.ts charges per font. /W, /W2
+// and /DW2 are read only for composite fonts, whose glyphs run nothing
+// either way.
+function isDroppedFontKey(copy: Copy, at: { readonly key: string; readonly value: PDFObject; readonly type3: boolean }): boolean {
+  if (FONT_WIDTH_KEYS.has(at.key)) return true;
+  if (at.type3) return false;
+  if (TYPE3_FONT_KEYS.has(at.key)) return true;
+  return at.key === 'Encoding' && copy.source.lookup(at.value) instanceof PDFDict;
+}
+
 function copyDict(copy: Copy, dict: PDFDict, role: SkeletonRole): PDFDict {
   const copied = copy.target.obj({});
+  const type3 = role === 'font' && isType3Font(copy, dict);
   for (const [key, value] of dict.entries()) {
-    const childRole = assignProbeRole(role, key.decodeText());
+    const name = key.decodeText();
+    const childRole = assignProbeRole(role, name);
     if (childRole === null) continue;
+    if (role === 'font' && isDroppedFontKey(copy, { key: name, value, type3 })) continue;
     // A CMap names composite font codes; any codes will do here.
     if (role === 'font' && key === NAMES.Encoding && copy.source.lookup(value) instanceof PDFRawStream) copied.set(key, PDFName.of('Identity-H'));
     else copied.set(key, copyValue(copy, value, childRole));
@@ -189,7 +228,28 @@ function isContentStream(stream: PDFRawStream, role: SkeletonRole): boolean {
   return CONTENT_ROLES.has(role) || (role === 'xobject' && stream.dict.get(NAMES.Subtype) === NAMES.Form);
 }
 
+function isImage(copy: Copy, stream: PDFRawStream, role: SkeletonRole): boolean {
+  return role === 'xobject' && copy.source.lookup(stream.dict.get(NAMES.Subtype)) === NAMES.Image;
+}
+
+// An image becomes one pixel of one byte, a stencil mask if it was one
+// (verify-30, V30-2). pdf.js builds a Type 3 glyph with errors not
+// ignored, so an image past maxImageSize threw there and emptied the
+// whole glyph: Chrome and LibreOffice draw colour emoji as Type 3 glyphs
+// that draw an image. One pixel is within check-stamp-order.ts's
+// maxImageSize of 1, and decodes in any viewer. An image moves no
+// graphics state; its soft mask, mask and optional content each add only
+// a balanced save and restore or a marked-content pair, so they are left
+// out with its colour space and data.
+function copyImage(copy: Copy, stream: PDFRawStream): PDFRawStream {
+  const { dict } = stream;
+  const mask = copy.source.lookup(dict.get(NAMES.IM) ?? dict.get(NAMES.ImageMask)) === PDFBool.True;
+  const pixel = mask ? { ImageMask: true, BitsPerComponent: 1 } : { ColorSpace: 'DeviceGray', BitsPerComponent: 8 };
+  return PDFRawStream.of(copy.target.obj({ Type: 'XObject', Subtype: 'Image', Width: 1, Height: 1, ...pixel }), Uint8Array.of(0));
+}
+
 function copyStream(copy: Copy, stream: PDFRawStream, role: SkeletonRole): PDFRawStream {
+  if (isImage(copy, stream, role)) return copyImage(copy, stream);
   const bytes = isContentStream(stream, role) ? endContent(copy, decodeContent(copy, stream)) : new Uint8Array(0);
   return PDFRawStream.of(streamDict(copy, stream.dict, role), bytes);
 }

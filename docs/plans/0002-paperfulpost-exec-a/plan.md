@@ -2699,10 +2699,25 @@ What changes, and why it is acceptable:
      loses `/FontDescriptor`, `/ToUnicode` and `/CIDToGIDMap` and a
      stream `/Encoding` becomes `/Identity-H` (glyph shapes and codes
      move no graphics state; without a descriptor pdf.js does not alias
-     two fonts by a hash that `/ToUnicode` was part of, V26-1). Every
-     data stream (images, font programs, CMaps, colour profiles,
-     functions, shading data) keeps its dictionary and gets no bytes,
-     and pdf.js is told `maxImageSize` 0. Every stream pdf.js runs in
+     two fonts by a hash that `/ToUnicode` was part of, V26-1). A font
+     other than Type 3 also loses `/Widths`, an `/Encoding` dict,
+     `/FontMatrix` and `/FontBBox`, and every font loses `/W`, `/W2` and
+     `/DW2`: pdf.js reads each again for every font dictionary that names
+     it, even when many fonts share one array, and none chooses an
+     operator (V30-1: 199 fonts sharing one `/Differences` of 20,000
+     names, 88 KB, held pdf.js past 128 MB). A Type 3 font keeps its
+     encoding (it chooses the glyph each code runs), widths, matrix and
+     box, and the execution graph charges their lengths per font. Every
+     data stream (font programs, CMaps, colour profiles, functions,
+     shading data) keeps its dictionary and gets no bytes. An image
+     XObject becomes one pixel of one byte (a gray image, or a stencil
+     mask if it was one; its soft mask, mask and optional content, which
+     add only balanced saves and marked content, are left out), and
+     pdf.js is told `maxImageSize` 1, so it draws the pixel: a Type 3
+     glyph is built with errors not ignored, and an image past the limit
+     threw there and emptied the glyph (V30-2: Chrome's "Save as PDF" and
+     LibreOffice draw a colour emoji as a Type 3 glyph that draws an
+     image, so a letter with an emoji was refused). Every stream pdf.js runs in
      the page's stack (the page content, forms, soft mask groups, Type 3
      glyph procedures, tiling pattern cells) gets a sentinel line width
      of another random value appended. After the caller's pages the
@@ -2757,7 +2772,13 @@ What changes, and why it is acceptable:
      and keeps each font it sets for the whole document, about 20 KB of
      heap each with its program emptied, and 10,000 Type 1 fonts on a
      page took the survey past 128 MB; the real-shaped files reach 4);
-     and when a stream may select a tiling cell pdf.js 6.5.438 builds and
+     past 262,144 listed entries counting, per distinct font, the length
+     of its encoding's `/Differences`, its `/Widths`, `/W`, `/W2`,
+     `/DW2`, `/FontMatrix`, `/FontBBox` and its descriptor's `/FontBBox`,
+     and its descendant's (V30-1: pdf.js builds a map, or copies the
+     array, for each font dictionary; on the probe only Type 3 fonts keep
+     them, on the analysis copy every font does, and real files have at
+     most a few hundred a font); and when a stream may select a tiling cell pdf.js 6.5.438 builds and
      then rejects (`getTilingPatternIR`: a `/BBox` that is not four
      numbers enclosing an area, an `/XStep` or `/YStep` that is not a
      number, a `/PaintType` or `/TilingType` that is not an integer) or
@@ -2887,7 +2908,14 @@ What changes, and why it is acceptable:
      by the walk rather than the charge: pdf.js adds the form's begin
      before the circular reference stops it, so the frame has no end.
      Another found later is a correctness risk (a stamp pdf.js does not
-     draw goes to `requires_action` at intake), not a disclosure.
+     draw goes to `requires_action` at intake), not a disclosure. The
+     same all or nothing rule refuses a Type 3 glyph that draws an inline
+     image of more than one pixel (the probe cannot replace inline image
+     bytes without reading the content differently from pdf.js, and a
+     larger `maxImageSize` would let pdf.js decode inline images it does
+     not charge): TeX bitmap fonts written by dvips are refused on both
+     paths. Image XObjects in glyphs, as Chrome and LibreOffice write
+     colour emoji, are not affected (V30-2).
    A pushed state too many costs only a `q`/`Q` pair; one too few would
    misplace the stamp in pdf.js, a correctness risk (a misplaced QR goes
    to `requires_action` at intake), not a disclosure.
@@ -3276,7 +3304,24 @@ cell pdf.js would not keep. Real-shaped files: 13 of 15 stay
 incremental, the other two go to the rewrite and are stamped there, and
 the two LibreOffice exports from verify-29 are stamped through the
 rewrite (their `/OpenAction` sends them there); the dense 30-page files
-survey in 2.5 to 2.9 s.
+survey in 2.3 to 2.7 s of wall time and about 2.8 to 3.6 s of CPU
+(process CPU time, all threads; `dense-30` 3.4 to 3.6 s, the object
+stream copy 2.8 to 3.0 s).
+
+**Verify-30 fixes (2026-12-16).** Verification 30 failed the branch on
+two majors (V30-1: fonts under the caps each read one shared
+`/Differences` or `/Widths` again, so an 88 KB upload ran the survey and
+the rewrite out of 128 MB; V30-2: the probe's `maxImageSize` 0 emptied
+every Type 3 glyph that draws an image, refusing Chrome and LibreOffice
+letters with an emoji); the fixes are in `verify-30.md`, "Response". The
+probe leaves those arrays out of fonts other than Type 3 and the graph
+charges what remains per font, on the probe and on the analysis copy;
+image XObjects in the probe are one pixel, which pdf.js draws. Real-shaped
+files: as for verify-29; the two emoji letters and verify-30's heavy
+LibreOffice exports (28 pages, 68 to 75 fonts) are all stamped, Chrome's
+in the tail and the rest through the rewrite (`/OpenAction` or a broken
+xref sends them there); the five with a colour emoji were refused
+before.
 
 ## Token actuals
 

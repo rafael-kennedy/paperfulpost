@@ -381,6 +381,56 @@ describe('the incremental stamp', () => {
     expect(results).toEqual([{ drawn: [true, true], pushes: [0, 0] }, { drawn: [true, true], pushes: [0, 0] }]);
   });
 
+  // verify-30, V30-2: Chrome's "Save as PDF" and LibreOffice write a
+  // colour emoji as a Type 3 glyph that draws an image (RGB with a soft
+  // mask) from the font's own resources. pdf.js builds glyphs with errors
+  // not ignored, so the probe's image size limit emptied the glyph and the
+  // letter was refused on both paths. Image masks and plain images in a
+  // glyph go the same way. Each is stamped in pdf.js's canvas: Chrome's
+  // and the plain shapes in the tail, LibreOffice's (with /OpenAction)
+  // through the rewrite.
+  it('stamps a letter whose Type 3 colour emoji glyphs draw images, as Chrome and LibreOffice write them', async () => {
+    const gray = (bytes: number) => Uint8Array.from({ length: bytes }, (_, index) => (index * 53) & 0xff);
+    const softMasked = (mask: number) => ({ dictionary: `/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask ${String(mask)} 0 R`, data: gray(12) });
+    const softMask = { dictionary: '/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8', data: gray(4) };
+    const stencil = { dictionary: '/Type /XObject /Subtype /Image /Width 8 /Height 2 /ImageMask true /BitsPerComponent 1', data: Uint8Array.of(0x5a, 0xa5) };
+    // Objects 1 to 5: catalog, pages, page, content, Helvetica; 6: the
+    // Type 3 font, 7 and 8 its glyphs, 9 on: what the font draws.
+    const letter = (at: { readonly catalog?: string; readonly font: string; readonly glyphs: readonly string[]; readonly content: string; readonly rest: readonly (string | { readonly dictionary: string; readonly data: Uint8Array })[] }) => makeRawPDF([
+      `<< /Type /Catalog /Pages 2 0 R${at.catalog ?? ''} >>`, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F4 5 0 R /F5 6 0 R >> >> /Contents 4 0 R >>',
+      { dictionary: '', data: latin1Bytes(SQUARE, at.content) }, HELVETICA, at.font, ...at.glyphs.map((glyph) => ({ dictionary: '', data: encodeLatin1(glyph) })), ...at.rest]);
+    // Chrome (Skia): a flipped font matrix, a descriptor and Unicode map,
+    // codes from 0, an empty d1 glyph beside the emoji's d0 glyph.
+    const chrome = (image: string) => letter({
+      font: '<< /Type /Font /Subtype /Type3 /FontMatrix [0.00048828125 0 0 -0.00048828125 0 0] /Resources << /XObject << /Xg17D 9 0 R >> >> /FirstChar 0 /LastChar 1 '
+        + '/FontBBox [0 508 2556 -1898] /CIDToGIDMap /Identity /ToUnicode 11 0 R /FontDescriptor 12 0 R /Widths [2550 2555] /Encoding << /Type /Encoding /Differences [0 /g0 /g17D] >> '
+        + '/CharProcs << /g0 7 0 R /g17D 8 0 R >> >>',
+      glyphs: ['2550 0 0 0 0 0 d1\n', `2555.3027 0 d0\n2560 0 0 -2432 0 512 cm\n/Xg17D Do\n`],
+      content: '.24 0 0 -.24 0 792 cm q 3.125 0 0 3.125 0 0 cm BT /F4 16 Tf 1 0 0 -1 8 23 Tm (Synthetic letter) Tj ET BT /F5 16 Tf 1 0 0 -1 8 23 Tm 120 0 Td <01> Tj ET Q',
+      rest: [image === 'stencil' ? stencil : softMasked(10), softMask, { dictionary: '', data: encodeLatin1('/CIDInit /ProcSet findresource begin 12 dict begin begincmap endcmap end end') },
+        '<< /Type /FontDescriptor /FontName /BAAAAA+Synthetic /Flags 4 /FontBBox [0 508 2556 -1898] /ItalicAngle 0 /Ascent 0 /Descent 0 /CapHeight 0 /StemV 0 >>'],
+    });
+    // LibreOffice: the image drawn between q and Q, codes from 1, and
+    // /OpenAction in the catalog (the rewrite) or not (the tail).
+    const libreOffice = (catalog: string) => letter({
+      catalog,
+      font: '<< /Type /Font /Subtype /Type3 /Name /Synthetic /FontBBox [0 -244 1245 928] /FontMatrix [0.001 0 0 0.001 0 0] /Encoding << /Type /Encoding /Differences [1 /gid381 /gid569] >> '
+        + '/FirstChar 0 /LastChar 2 /Widths [0 1245.11719 1245.11719] /Resources << /XObject << /Im19 9 0 R /Im20 9 0 R >> /ProcSet [/PDF /ImageC] >> /CharProcs << /gid381 7 0 R /gid569 8 0 R >> >>',
+      glyphs: ['1245.1171875 0 d0\nq 1247.55859375 0 0 1174.31640625 0 -247.55859375 cm /Im19 Do Q', '1245.1171875 0 d0\nq 1247.55859375 0 0 1174.31640625 0 -247.55859375 cm /Im20 Do Q'],
+      content: 'BT /F4 12 Tf 72 700 Td (Synthetic letter) Tj /F5 12 Tf <0102> Tj ET',
+      rest: [softMasked(10), softMask],
+    });
+    const stamped = async (bytes: Uint8Array) => (await countDarkPixels(bytes, 2, STAMP_BOX)) > 300;
+    const tail = await Promise.all([chrome('softMasked'), chrome('stencil'), libreOffice('')].map(async (bytes) => stamped(await stampAppended(bytes, { codes: codes(2) }))));
+    const withAction = libreOffice(' /OpenAction << /S /JavaScript /JS (app.alert\\(1\\)) >>');
+    const answer = await survey(withAction);
+    const instructions: StampInstructions = { mode: 'test', branding: 'standard', requested: [], reference: null, codes: codes(2) };
+    const { pushes } = await client.resolvePDFFields(withAction, { requested: [], param: 'file' });
+    const rewritten = await stamped(await client.stampPDF(withAction, { instructions, pushes, param: 'file' }));
+    expect({ tail, rewrite: answer.verdict === 'rewrite' ? answer.reason : answer.verdict, pushes, rewritten }).toEqual({ tail: [true, true, true], rewrite: 'active_content', pushes: [0], rewritten: true });
+  });
+
   // verify-25, V25-7: the tail restores every state it pushed, so the
   // stamp on a shrunk page whose content pops past its pushes is drawn
   // outside the shrink, as on a shrunk page that pops nothing.
