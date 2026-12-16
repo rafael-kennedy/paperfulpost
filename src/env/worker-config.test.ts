@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
-import { WEBHOOK_DEAD_LETTER_QUEUE_NAME, WEBHOOK_MAX_CRASH_RETRIES, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
+import { WEBHOOK_DEAD_LETTER_MAX_RETRIES, WEBHOOK_DEAD_LETTER_QUEUE_NAME, WEBHOOK_MAX_CRASH_RETRIES, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
 
 const configSchema = z.object({
   name: z.string(),
@@ -116,7 +116,7 @@ describe('worker configs', () => {
     const consumers = configs.find(({ folder }) => folder === 'webhooks')?.config.queues?.consumers ?? [];
     expect(consumers).toEqual([
       expect.objectContaining({ queue: WEBHOOK_QUEUE_NAME, max_retries: WEBHOOK_MAX_CRASH_RETRIES, dead_letter_queue: WEBHOOK_DEAD_LETTER_QUEUE_NAME }),
-      expect.objectContaining({ queue: WEBHOOK_DEAD_LETTER_QUEUE_NAME, max_retries: WEBHOOK_MAX_CRASH_RETRIES }),
+      expect.objectContaining({ queue: WEBHOOK_DEAD_LETTER_QUEUE_NAME, max_retries: WEBHOOK_DEAD_LETTER_MAX_RETRIES }),
     ]);
     expect(consumers[1]?.dead_letter_queue).toBeUndefined();
   });

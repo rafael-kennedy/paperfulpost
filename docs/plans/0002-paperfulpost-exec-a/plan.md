@@ -508,11 +508,12 @@ create with `signature_field_not_found`, nothing stored or charged.
   delivery attempt is its own message. A message costs 3 operations, or
   up to 8 when the consumer crashes on it (5 crash retries, so 6 reads),
   or up to 16 when it then goes to the dead-letter queue. One event: the
-  outbox message and up to 3 sweeper re-sends at 16 each (64), plus for
+  outbox message and up to 3 sweeper re-sends at 11 each (44), plus for
   each endpoint (at most 16) 11 attempts at 8, one of which may be
-  dead-lettered (10 x 8 + 16 = 96): at most 64 + 16 x 96 = 1,600 Queues
-  operations and 16 x 11 x 6 = 1,056 outbound fetches. Each resend adds
-  at most the same 1,600. Typically 6 operations and 1 fetch for one
+  dead-lettered and then retried for about 4 hours (10 x 8 + 111 = 191):
+  at most 44 + 16 x 191 = 3,100 Queues operations and 16 x 11 x 6 =
+  1,056 outbound fetches. The dead-letter retries only happen during an
+  outage (verify-18 V18-1). Each resend adds at most the same 3,100. Typically 6 operations and 1 fetch for one
   healthy endpoint. Each state change adds one KV read and at most one
   KV write (at most once a minute), and each delivery attempt one
   database write.
@@ -1188,22 +1189,27 @@ _None yet._
       so 3 operations.
     - A message the consumer crashes on is retried 150 seconds later, at
       most 5 times (`max_retries: 5`), then moved to the dead-letter queue
-      `pfp-webhooks-dlq`: up to 1 write, 6 reads and 1 delete (8), and
-      when dead-lettered another 1 write, up to 6 reads and 1 delete on
-      that queue, so at most 16. Its consumer fails the delivery and
-      releases the claim (`delivery_dead_letter`), which ends the chain.
-    - The outbox message: at most 16. The sweeper re-sends an
+      `pfp-webhooks-dlq`: up to 1 write, 6 reads and 1 delete (8).
+    - A dead-lettered delivery attempt: its consumer fails the delivery
+      and releases the claim (`delivery_dead_letter`), which ends the
+      chain. That needs the database, and a database outage is the
+      likeliest cause of the crashes, so the dead-letter consumer retries
+      every 150 seconds up to 100 times, about 4 hours (verify-18 V18-1):
+      1 write, up to 101 reads and 1 delete (103), so 8 + 103 = 111 in
+      all. A dead-lettered outbox message is only logged (3), so at most
+      8 + 3 = 11.
+    - The outbox message: at most 11. The sweeper re-sends an
       undispatched row at most every 5 minutes while its 15-minute window
-      is open, so at most 3 more after the last state change: 4 x 16 = 64.
+      is open, so at most 3 more after the last state change: 4 x 11 = 44.
     - Per endpoint, up to 11 attempt messages, each at most 8, and at
-      most one of them dead-lettered: 10 x 8 + 16 = 96.
-    - One event, at most 16 endpoints: 64 + 16 x 96 = 1,600 Queues
+      most one of them dead-lettered: 10 x 8 + 111 = 191.
+    - One event, at most 16 endpoints: 44 + 16 x 191 = 3,100 Queues
       operations. Outbound fetches: each read of an attempt message after
       a crash may take the 2-minute-old claim and send again, so 6 sends
       per attempt at most: 16 x 11 x 6 = 1,056.
     - Each resend repeats the event's bound (its deliveries restart at
       attempt 1, and its outbox row goes back to the sweeper): at most
-      1,600 operations more. Typically 3 per endpoint plus 3 for the
+      3,100 operations more. Typically 3 per endpoint plus 3 for the
       sweeper's pass over the outbox row.
     - Typical event: 6 operations and 1 fetch for one healthy endpoint.
       Plus one KV read per state change and per resend, and at most one

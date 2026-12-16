@@ -212,3 +212,13 @@ parent's Billing rule and its test line, (b) is bounded and
 traffic-driven, and (c) loses nothing, which the probe confirms. V18-1
 is a minor follow-up on the dead-letter consumer's retry budget and does
 not block the merge of unit 4.
+
+## Response
+
+- **V18-1:** fixed. The dead-letter consumer now retries up to 100 times,
+  150 seconds apart, about 4 hours (`WEBHOOK_DEAD_LETTER_MAX_RETRIES` in
+  `src/webhooks/webhooks-contract.ts`, `workers/webhooks/wrangler.jsonc`,
+  pinned by `src/env/worker-config.test.ts`). The operations bound is
+  recomputed in the plan: at most 3,100 Queues operations per event (was
+  1,600), with the extra only reachable during an outage. Fetches are
+  unchanged at 1,056.

@@ -56,3 +56,8 @@ export const WEBHOOK_DEAD_LETTER_QUEUE_NAME = 'pfp-webhooks-dlq';
 // window several times, so a crashed attempt is taken again before the
 // message is given up.
 export const WEBHOOK_MAX_CRASH_RETRIES = 5;
+// Retries for a dead-letter message, also 150 seconds apart: about 4
+// hours. The likeliest cause of six crashes is a database outage, and the
+// dead-letter handler needs the database too, so a short budget would let
+// Queues drop the message and strand the delivery pending (verify-18 V18-1).
+export const WEBHOOK_DEAD_LETTER_MAX_RETRIES = 100;
