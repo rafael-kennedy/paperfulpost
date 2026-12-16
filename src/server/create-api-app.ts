@@ -1,0 +1,108 @@
+// The public API (plan 0002, unit 2): every /v1 route, with the order of
+// checks that every route shares. Request-Id on every response; security
+// headers; a rate limit by connection before the key is looked at, then
+// the dated version, key auth by HMAC, a rate limit by key, and a request
+// log row for every authenticated call.
+import { OpenAPIHono } from '@hono/zod-openapi';
+import type { MiddlewareHandler } from 'hono';
+import { createBillingRoutes } from '@/billing/billing-routes';
+import { createPublicID } from '@/crypto/crypto-contract';
+import { createAppError } from '@/errors/app-error';
+import { createEventsRoutes } from '@/events/events-routes';
+import { createFilesRoutes } from '@/files/files-routes';
+import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
+import { recordRequestLog } from '@/request-logs/request-logs-contract';
+import { createRequestLogsRoutes } from '@/request-logs/request-logs-routes';
+import { createRequestsRoutes } from '@/requests/requests-routes';
+import { API_VERSION, runAccountTransaction, type APIContext, type APIDeps, type APIHonoEnv } from '@/server/api-context';
+import { authenticateAPIKey, readRawAPIKey } from '@/server/authenticate-api-key';
+import { securityHeaders } from '@/server/http-security';
+import { logDebugCause, logEvent } from '@/server/log-event';
+import { respondToAPIError } from '@/server/respond-to-api-error';
+import { createWebhookEndpointsRoutes } from '@/webhooks/webhook-endpoints-routes';
+
+function buildOpenAPIInfo() {
+  return {
+    openapi: '3.1.0',
+    info: { title: 'paperfulpost API', version: API_VERSION, description: 'Wet-ink signatures by mail, with test mode. See docs/plans/0001-paperfulpost/api.md.' },
+    servers: [{ url: 'https://api.paperfulpost.com' }],
+    security: [{ apiKey: [] }],
+  };
+}
+
+// One row per authenticated call. A failure to log never fails the call
+// the account already got an answer to.
+async function logCall(c: APIContext): Promise<void> {
+  const key = c.var.apiKey;
+  if (key === undefined) return;
+  try {
+    await runAccountTransaction(c, async (tx) => recordRequestLog(tx, {
+      accountID: key.accountID, mode: key.mode, apiKeyID: key.keyID, method: c.req.method, url: c.req.url,
+      status: c.res.status, requestRef: c.var.requestRef, at: c.var.deps.clock.now(),
+    }));
+  } catch (error) {
+    logEvent({ level: 'error', code: 'ERR_INTERNAL', path: '/v1/request_logs' });
+    logDebugCause(error);
+  }
+}
+
+// The connection a request came from, for limits before any key is known.
+function readConnection(c: APIContext): string {
+  return c.req.header('cf-connecting-ip') ?? 'unknown';
+}
+
+function authenticate(): MiddlewareHandler<APIHonoEnv> {
+  return async (c, next) => {
+    const deps = c.var.deps;
+    await enforceRateLimit(deps.rateLimiter, RATE_LIMIT_RULES.RL_API_CONNECTION, readConnection(c));
+    const version = c.req.header('paperful-version');
+    if (version !== undefined && version !== API_VERSION) throw createAppError('ERR_API_VERSION_INVALID');
+    const key = await authenticateAPIKey(deps, readRawAPIKey(c.req.header('authorization')));
+    c.set('apiKey', key);
+    await enforceRateLimit(deps.rateLimiter, RATE_LIMIT_RULES.RL_API_KEY, key.keyID);
+    try {
+      await next();
+    } finally {
+      await logCall(c);
+    }
+  };
+}
+
+export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) => APIDeps }) {
+  const app = new OpenAPIHono<APIHonoEnv>();
+  app.use(async (c, next) => {
+    c.set('deps', options.resolveDeps(c));
+    c.set('requestRef', createPublicID('req'));
+    c.set('apiKey', undefined);
+    await next();
+    c.header('Request-Id', c.var.requestRef);
+    c.header('Paperful-Version', API_VERSION);
+  });
+  app.use(securityHeaders({ extraScriptSources: [] }));
+  app.use('/v1/*', authenticate());
+  app.route('/', createRequestsRoutes());
+  app.route('/', createFilesRoutes());
+  app.route('/', createWebhookEndpointsRoutes());
+  app.route('/', createEventsRoutes());
+  app.route('/', createBillingRoutes());
+  app.route('/', createRequestLogsRoutes());
+  app.openAPIRegistry.registerComponent('securitySchemes', 'apiKey', {
+    type: 'http', scheme: 'bearer', description: 'A pfp_test_ key as a bearer token, or as the basic auth user name with an empty password.',
+  });
+  app.notFound(() => {
+    throw createAppError('ERR_ROUTE_NOT_FOUND');
+  });
+  app.onError((error, c) => respondToAPIError(error, c));
+  return app;
+}
+
+// The spec as committed in openapi.json: built from an app whose deps are
+// never resolved, since no request is served.
+export function renderOpenAPISpec(): string {
+  const app = createAPIApp({
+    resolveDeps: () => {
+      throw createAppError('ERR_INTERNAL');
+    },
+  });
+  return `${JSON.stringify(app.getOpenAPI31Document(buildOpenAPIInfo()), null, 2)}\n`;
+}

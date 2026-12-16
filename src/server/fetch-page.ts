@@ -1,0 +1,40 @@
+// Cursor pagination over (created_at, id) (api.md, Pagination): limit,
+// starting_after or ending_before, and has_more. A cursor is an object ID
+// the same key can see; anything else is parameter_invalid.
+import { asc, desc, sql, type SQL } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import { createParamError } from '@/errors/app-error';
+
+export type PageQuery = { readonly limit: number; readonly starting_after?: string | undefined; readonly ending_before?: string | undefined };
+export type Cursor = { readonly createdAt: Date; readonly id: string };
+
+export type PageSource<Row> = {
+  // The list's natural direction: newest first for most lists, oldest
+  // first for the event log, which polling reads forward (api.md, Webhooks).
+  readonly direction: 'asc' | 'desc';
+  readonly columns: { readonly createdAt: AnyPgColumn; readonly id: AnyPgColumn };
+  readonly findCursor: (id: string) => Promise<Cursor | null>;
+  readonly select: (cursorCondition: SQL | undefined, orderBy: SQL[], limit: number) => Promise<Row[]>;
+};
+
+async function readCursorCondition<Row>(source: PageSource<Row>, cursorID: string | undefined, scan: { readonly direction: 'asc' | 'desc'; readonly param: string }): Promise<SQL | undefined> {
+  if (cursorID === undefined) return undefined;
+  const cursor = await source.findCursor(cursorID);
+  if (cursor === null) throw createParamError('ERR_INVALID_REQUEST', scan.param);
+  const { createdAt, id } = source.columns;
+  return scan.direction === 'desc'
+    ? sql`(${createdAt}, ${id}) < (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id})`
+    : sql`(${createdAt}, ${id}) > (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id})`;
+}
+
+export async function fetchPage<Row>(page: PageQuery, source: PageSource<Row>): Promise<{ rows: Row[]; hasMore: boolean }> {
+  if (page.starting_after !== undefined && page.ending_before !== undefined) throw createParamError('ERR_INVALID_REQUEST', 'ending_before');
+  const backward = page.ending_before !== undefined;
+  const direction = backward === (source.direction === 'desc') ? 'asc' : 'desc';
+  const condition = await readCursorCondition(source, page.starting_after ?? page.ending_before, { direction, param: backward ? 'ending_before' : 'starting_after' });
+  const by = direction === 'desc' ? desc : asc;
+  const rows = await source.select(condition, [by(source.columns.createdAt), by(source.columns.id)], page.limit + 1);
+  const hasMore = rows.length > page.limit;
+  const kept = rows.slice(0, page.limit);
+  return { rows: backward ? kept.reverse() : kept, hasMore };
+}

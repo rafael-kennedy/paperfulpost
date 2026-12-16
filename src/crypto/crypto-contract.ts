@@ -29,3 +29,25 @@ export async function computeHMAC(secret: string, message: string): Promise<stri
   const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(message));
   return encodeBase64URL(new Uint8Array(signature));
 }
+
+const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+
+// Public object IDs: a typed prefix (sr_, file_, evt_, we_, qt_, req_) and
+// 22 base62 characters, about 130 random bits. IDs are not secrets; their
+// width only keeps them from colliding or being guessed in bulk.
+export function createPublicID(prefix: string): string {
+  // 248 is the largest multiple of 62 under 256, so rejection keeps the
+  // characters uniform.
+  const characters: string[] = [];
+  while (characters.length < 22) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(32))) {
+      if (byte < 248 && characters.length < 22) characters.push(BASE62[byte % 62] ?? '0');
+    }
+  }
+  return `${prefix}_${characters.join('')}`;
+}
+
+export async function computeSHA256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}

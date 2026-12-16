@@ -1,0 +1,56 @@
+// What every /v1 handler gets: its dependencies, the request's reference,
+// and the API key the request was authenticated with. Identity is never
+// passed to the database: only the key's HMAC is, and the database derives
+// the account and mode from it (R1-2).
+import type { Context } from 'hono';
+import type { Mode } from '@/accounts/accounts-shared';
+import type { BlobStore } from '@/blobs/blobs-contract';
+import type { Clock } from '@/clock/clock-contract';
+import { createAppError } from '@/errors/app-error';
+import { runInTransaction, type AppDatabase, type AppTransaction } from '@/database/database-contract';
+import type { RateLimiter } from '@/rate-limits/rate-limits-contract';
+import type { VaultClient } from '@/vault/vault-contract';
+
+export type APIDeps = {
+  readonly database: AppDatabase;
+  readonly vault: VaultClient;
+  readonly blobs: BlobStore;
+  readonly clock: Clock;
+  readonly rateLimiter: RateLimiter;
+  // Outbound fetch for caller-supplied URLs, always through the fetch guard.
+  readonly fetcher: (request: Request) => Promise<Response>;
+  // signer_url is built on the app origin, pdf_url on the files origin.
+  readonly origins: { readonly app: string; readonly files: string };
+  readonly secrets: { readonly apiKeyPepper: string; readonly signerLinkPepper: string };
+};
+
+// The authenticated key: its row ID and HMAC, and the account and mode the
+// database derived from that HMAC.
+export type AuthenticatedKey = { readonly keyID: string; readonly keyHMAC: string; readonly accountID: string; readonly mode: Mode };
+
+// The one dated version (api.md, Versioning). A Paperful-Version header
+// may name it; any other value is refused.
+export const API_VERSION = '2027-01-15';
+
+export type APIHonoEnv = { Variables: { deps: APIDeps; requestRef: string; apiKey: AuthenticatedKey | undefined } };
+
+export type APIContext = Context<APIHonoEnv>;
+
+export function readAPIKey(c: APIContext): AuthenticatedKey {
+  const key = c.var.apiKey;
+  if (key === undefined) throw createAppError('ERR_API_KEY_MISSING');
+  return key;
+}
+
+// One transaction as pfp_app under the request's key: every row it reads
+// or writes is held to that key's account and mode by RLS.
+export async function runAccountTransaction<T>(c: APIContext, work: (tx: AppTransaction) => Promise<T>): Promise<T> {
+  const deps = c.var.deps;
+  return runInTransaction(deps.database, { role: 'pfp_app', apiKeyHMAC: readAPIKey(c).keyHMAC, clockOverride: deps.clock.override() }, work);
+}
+
+// The hosts the fetch guard refuses besides paperfulpost.com: our own
+// configured origins.
+export function readOwnHosts(deps: APIDeps): string[] {
+  return [new URL(deps.origins.app).hostname, new URL(deps.origins.files).hostname];
+}

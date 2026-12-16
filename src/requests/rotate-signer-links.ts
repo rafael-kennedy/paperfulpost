@@ -1,0 +1,33 @@
+// POST /v1/signature_requests/{id}/signer_link: issues new signer and PDF
+// links and revokes the old ones in the same update, for a caller who lost
+// the create response (replays never return links). Only while a link may
+// be live (plan 0006 lifetime rule, R3-1); in test mode the new links live
+// 24 hours from now (decision A4). The audit row comes from the trigger.
+import { and, eq, gt, inArray, isNull, or } from 'drizzle-orm';
+import { createAppError } from '@/errors/app-error';
+import { issueSignerLinks } from '@/requests/issue-signer-links';
+import { requestsTable } from '@/requests/requests-schema';
+import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
+import { readRequestSealings } from '@/requests/requests-contract';
+import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
+import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
+import { runAccountTransaction, type APIContext } from '@/server/api-context';
+
+export async function rotateSignerLinks(c: APIContext, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
+  const deps = c.var.deps;
+  const issued = await issueSignerLinks(deps);
+  const now = deps.clock.now();
+  const sealing = await runAccountTransaction(c, async (tx) => {
+    const exists = await tx.select({ id: requestsTable.id }).from(requestsTable).where(eq(requestsTable.id, requestID));
+    if (exists.length === 0) throw createAppError('ERR_NOT_FOUND');
+    const linkable = and(
+      eq(requestsTable.id, requestID), isNull(requestsTable.dataDeletedAt), gt(requestsTable.expiresAt, now),
+      or(inArray(requestsTable.status, ['awaiting_signer', 'requires_action']), and(eq(requestsTable.status, 'processing'), eq(requestsTable.statusDetail, 'received'))),
+    );
+    const updated = await tx.update(requestsTable).set({ ...issued.columns, updatedAt: now }).where(linkable).returning({ id: requestsTable.id });
+    if (updated.length === 0) throw createAppError('ERR_LINKS_UNAVAILABLE');
+    return (await readRequestSealings(tx, [requestID])).get(requestID) ?? null;
+  });
+  const body = await retrieveSignatureRequest(c, requestID, issued.links);
+  return { body, savedBody: { ...body, signer_url: null, pdf_url: null }, sealing };
+}

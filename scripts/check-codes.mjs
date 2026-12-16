@@ -33,8 +33,52 @@ for (const file of files.filter((path) => path.endsWith('.sql'))) {
     if (!definitions.has(code)) failures.push(`${file}: audits ${code}, which src/audit/audit-shared.ts does not define`);
   }
 }
+
+// The public error contract (plan 0002, unit 2, R1-10 and R2-15): every
+// ERR_ maps to one public code, codes are unique, each type has a fitting
+// status, each code has a docs anchor, and the emitted spec lists exactly
+// these codes in the error schema every operation references.
+const STATUSES_BY_TYPE = {
+  invalid_request_error: [400, 404, 409, 413, 415],
+  authentication_error: [401, 403],
+  balance_error: [402],
+  rate_limit_error: [429],
+  api_error: [500, 502, 503],
+};
+const registryText = readFileSync('src/errors/errors-shared.ts', 'utf8');
+const registry = [...registryText.matchAll(/^ {2}(ERR_[A-Z0-9_]+): \{ status: (\d+), type: '([a-z_]+)', code: '([a-z_]+)', message: '[^']+' \},$/gmu)]
+  .map(([, name, status, type, code]) => ({ name, status: Number(status), type, code }));
+const errorNames = [...definitions.keys()].filter((name) => name.startsWith('ERR_'));
+const mapped = new Set(registry.map((entry) => entry.name));
+for (const name of errorNames) if (!mapped.has(name)) failures.push(`src/errors/errors-shared.ts: ${name} has no PUBLIC_ERROR_CODES entry`);
+for (const entry of registry) {
+  if (!definitions.has(entry.name)) failures.push(`src/errors/errors-shared.ts: PUBLIC_ERROR_CODES maps ${entry.name}, which is not defined`);
+  if (!(STATUSES_BY_TYPE[entry.type] ?? []).includes(entry.status)) failures.push(`src/errors/errors-shared.ts: ${entry.name} has type ${entry.type} with status ${entry.status}`);
+}
+const publicCodes = registry.map((entry) => entry.code);
+for (const code of new Set(publicCodes)) {
+  if (publicCodes.filter((other) => other === code).length > 1) failures.push(`src/errors/errors-shared.ts: public code ${code} is used twice`);
+}
+const docsText = readFileSync('docs/api/errors.md', 'utf8');
+const anchors = new Set([...docsText.matchAll(/<a id="([a-z_]+)"><\/a>/gu)].map(([, anchor]) => anchor));
+for (const code of publicCodes) if (!anchors.has(code)) failures.push(`docs/api/errors.md: no anchor for public code ${code}`);
+for (const anchor of anchors) if (!publicCodes.includes(anchor)) failures.push(`docs/api/errors.md: anchor ${anchor} is not a public code`);
+const spec = JSON.parse(readFileSync('openapi.json', 'utf8'));
+const specCodes = spec.components?.schemas?.Error?.properties?.error?.properties?.code?.enum ?? [];
+if ([...specCodes].sort().join() !== [...publicCodes].sort().join()) failures.push('openapi.json: the Error schema codes differ from PUBLIC_ERROR_CODES; run pnpm openapi:emit');
+for (const [path, operations] of Object.entries(spec.paths ?? {})) {
+  for (const [method, operation] of Object.entries(operations)) {
+    const errorRefs = Object.entries(operation.responses ?? {})
+      .filter(([status]) => /^[45]XX$/u.test(status))
+      .map(([, response]) => response?.content?.['application/json']?.schema?.$ref);
+    if (errorRefs.length !== 2 || errorRefs.some((ref) => ref !== '#/components/schemas/Error')) {
+      failures.push(`openapi.json: ${method.toUpperCase()} ${path} does not answer 4XX and 5XX with the Error schema`);
+    }
+  }
+}
+
 if (failures.length > 0) {
   console.error(`${failures.join('\n')}\nSee docs/architecture/conventions.md#greppability rule 9.`);
   process.exit(1);
 }
-console.log(`check-codes: ${definitions.size} codes, each unique and equal to its name.`);
+console.log(`check-codes: ${definitions.size} codes, each unique and equal to its name; ${registry.length} public error codes mapped, documented and in the spec.`);

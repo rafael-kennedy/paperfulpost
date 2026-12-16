@@ -1,9 +1,11 @@
 // Breakage alarms for the Worker configs (plan 0002: the vault Worker has
 // no route; APP_ENV is set only by .dev.vars locally and env.production at
-// deploy). Unit 2 adds the API Worker's checks, unit 5p the intake-dev one.
+// deploy). The API Worker has no route before plan B; unit 5p adds the
+// intake-dev checks.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 
 const configSchema = z.object({
   name: z.string(),
@@ -13,6 +15,7 @@ const configSchema = z.object({
   route: z.unknown().optional(),
   routes: z.unknown().optional(),
   assets: z.unknown().optional(),
+  ratelimits: z.array(z.object({ name: z.string(), simple: z.object({ limit: z.number(), period: z.number() }) })).optional(),
   vars: z.record(z.string(), z.string()).optional(),
   env: z.record(z.string(), z.object({
     vars: z.record(z.string(), z.string()).optional(),
@@ -26,8 +29,7 @@ const configSchema = z.object({
 const workersRoot = new URL('../../workers/', import.meta.url);
 
 function readConfigs() {
-  // A folder without a wrangler.jsonc holds only local .dev.vars (the api
-  // Worker's, until unit 2 adds its config).
+  // A folder without a wrangler.jsonc holds only local .dev.vars.
   const folders = readdirSync(workersRoot, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && existsSync(new URL(`${entry.name}/wrangler.jsonc`, workersRoot)));
   return folders.map((entry) => {
@@ -58,5 +60,22 @@ describe('worker configs', () => {
         .toEqual({ workers_dev: false, preview_urls: false, route: undefined, routes: undefined });
     }
     expect(vault?.assets).toBeUndefined();
+  });
+
+  it('gives the API Worker no route or workers.dev URL before plan B, and https origins in production', () => {
+    const api = configs.find(({ folder }) => folder === 'api')?.config;
+    expect(api?.main).toBe('../../src/server/api-worker.ts');
+    for (const environment of [api, ...Object.values(api?.env ?? {})]) {
+      expect({ workers_dev: environment?.workers_dev, preview_urls: environment?.preview_urls, route: environment?.route, routes: environment?.routes })
+        .toEqual({ workers_dev: false, preview_urls: false, route: undefined, routes: undefined });
+    }
+    const production = api?.env?.['production']?.vars ?? {};
+    expect([production['APP_ORIGIN'], production['FILES_ORIGIN']]).toEqual(['https://app.paperfulpost.com', 'https://files.paperfulpost.com']);
+  });
+
+  it('binds each API rate limit with the numbers in RATE_LIMIT_RULES', () => {
+    const api = configs.find(({ folder }) => folder === 'api')?.config;
+    const bound = (api?.ratelimits ?? []).map((binding) => ({ name: binding.name, limit: binding.simple.limit, period: binding.simple.period }));
+    expect(bound).toEqual(Object.values(RATE_LIMIT_RULES).map((rule) => ({ name: rule.name, limit: rule.limit, period: rule.period })));
   });
 });

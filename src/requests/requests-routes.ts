@@ -1,0 +1,143 @@
+// The signature_request and quote routes (api.md, Resources). Actions are
+// POST sub-resources; only metadata changes after create.
+import { createRoute, z } from '@hono/zod-openapi';
+import { computeSHA256Hex } from '@/crypto/crypto-contract';
+import { createAppError } from '@/errors/app-error';
+import { MAX_PDF_BYTES } from '@/files/files-shared';
+import { RATE_LIMIT_RULES, enforceRateLimit } from '@/rate-limits/rate-limits-contract';
+import { cancelSignatureRequest } from '@/requests/cancel-signature-request';
+import { createQuote } from '@/requests/create-quote';
+import { createSignatureRequest } from '@/requests/create-signature-request';
+import { deleteRequestData } from '@/requests/delete-request-data';
+import { listSignatureRequests, readMetadataFilters, retrieveSignatureRequest } from '@/requests/read-signature-requests';
+import { rotateSignerLinks } from '@/requests/rotate-signer-links';
+import {
+  createRequestBodySchema, listRequestsQuerySchema, metadataBodySchema, quoteBodySchema, quoteSchema, signatureRequestSchema,
+} from '@/requests/signature-request-schemas';
+import { updateRequestMetadata } from '@/requests/update-request-metadata';
+import { readAPIKey, type APIContext } from '@/server/api-context';
+import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/server/api-schemas';
+import { createRouteApp } from '@/server/create-route-app';
+import { readUploadBody } from '@/server/read-upload-body';
+import { runIdempotentRoute } from '@/server/run-idempotent-route';
+import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
+import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
+
+const TAG = ['Signature requests'];
+const requestParams = idParamsSchema('sr');
+
+// Not marked required: the JSON validator would then refuse every
+// multipart body. readUploadBody checks the body either way.
+function uploadBody(name: string, schema: z.ZodType) {
+  return {
+    content: {
+      'application/json': { schema },
+      'multipart/form-data': { schema: { $ref: `#/components/schemas/${name}` } },
+    },
+  };
+}
+
+const createRequestRoute = createRoute({
+  method: 'post', path: '/v1/signature_requests', tags: TAG, summary: 'Create a signature request',
+  description: 'Send file as a file_ ID, an https URL, or (multipart) the PDF itself: at most 10 MB and 30 pages. Charged at create from the page count.',
+  request: { body: uploadBody('SignatureRequestCreate', createRequestBodySchema) },
+  responses: { 201: jsonResponse('The signature request, with signer_url and pdf_url this once.', signatureRequestSchema), ...ERROR_RESPONSES },
+});
+
+const listRequestsRoute = createRoute({
+  method: 'get', path: '/v1/signature_requests', tags: TAG, summary: 'List signature requests',
+  description: 'Newest first. Filter on top-level string metadata with metadata[key]=value.',
+  request: { query: paginationQuerySchema.extend(listRequestsQuerySchema.shape) },
+  responses: { 200: jsonResponse('A page of signature requests.', listSchema(signatureRequestSchema)), ...ERROR_RESPONSES },
+});
+
+const retrieveRequestRoute = createRoute({
+  method: 'get', path: '/v1/signature_requests/{id}', tags: TAG, summary: 'Retrieve a signature request',
+  request: { params: requestParams },
+  responses: { 200: jsonResponse('The signature request.', signatureRequestSchema), ...ERROR_RESPONSES },
+});
+
+function actionRoute(action: string, summary: string, description: string) {
+  return createRoute({
+    method: 'post', path: `/v1/signature_requests/{id}/${action}`, tags: TAG, summary, description,
+    request: { params: requestParams },
+    responses: { 200: jsonResponse('The signature request.', signatureRequestSchema), ...ERROR_RESPONSES },
+  });
+}
+
+const cancelRoute = actionRoute('cancel', 'Cancel a signature request', 'Revokes the signer and PDF links and refunds lines not yet settled. Only while awaiting the signer or requiring action.');
+const signerLinkRoute = actionRoute('signer_link', 'Issue new signer links', 'Returns new signer_url and pdf_url and revokes the previous ones.');
+const deleteDataRoute = actionRoute('delete_data', 'Delete a request\'s data', 'Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open. The custody record stays.');
+const extendOriginalRoute = actionRoute('extend_original', 'Extend the hold on the original', 'Not available yet.');
+const releaseOriginalRoute = actionRoute('release_original', 'Release the original by mail', 'Not available yet.');
+
+const metadataRoute = createRoute({
+  method: 'post', path: '/v1/signature_requests/{id}/metadata', tags: TAG, summary: 'Update metadata',
+  request: { params: requestParams, body: { required: true, content: { 'application/json': { schema: metadataBodySchema } } } },
+  responses: { 200: jsonResponse('The signature request.', signatureRequestSchema), ...ERROR_RESPONSES },
+});
+
+const quoteRoute = createRoute({
+  method: 'post', path: '/v1/quotes', tags: ['Quotes'], summary: 'Price a signature request',
+  description: 'The same body as a create, or page_count in place of file. No side effects.',
+  request: { body: uploadBody('QuoteCreate', quoteBodySchema) },
+  responses: { 200: jsonResponse('The quote.', quoteSchema), ...ERROR_RESPONSES },
+});
+
+// Every action on one request shares this: a replay returns the saved
+// response, and a request whose data was deleted is shown as it is now.
+async function runRequestAction(c: APIContext, requestID: string, action: () => Promise<IdempotentOutcome<SignatureRequestObject>>): Promise<SignatureRequestObject> {
+  return runIdempotentRoute(c, {
+    body: { requestID }, responseSchema: signatureRequestSchema, status: 200, renderDeleted: async (id) => retrieveSignatureRequest(c, id),
+  }, action);
+}
+
+async function refuseUntilLater(c: APIContext, requestID: string): Promise<never> {
+  await retrieveSignatureRequest(c, requestID);
+  throw createAppError('ERR_NOT_AVAILABLE_YET');
+}
+
+export function createRequestsRoutes() {
+  const app = createRouteApp();
+  app.openapi(createRequestRoute, async (c) => {
+    const body = await readUploadBody(c, { schema: createRequestBodySchema, maxUploadBytes: MAX_PDF_BYTES });
+    const created = await runIdempotentRoute(c, {
+      body: body.input, uploadSHA256: body.upload === null ? null : await computeSHA256Hex(body.upload),
+      responseSchema: signatureRequestSchema, status: 201, renderDeleted: async (id) => retrieveSignatureRequest(c, id),
+    }, async () => createSignatureRequest(c, body));
+    return c.json(created, 201);
+  });
+  app.openapi(listRequestsRoute, async (c) => {
+    await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readAPIKey(c).accountID);
+    const query = c.req.valid('query');
+    const listed = await listSignatureRequests(c, { page: query, filters: query, metadata: readMetadataFilters(c.req.queries()) });
+    return c.json({ object: 'list' as const, ...listed }, 200);
+  });
+  app.openapi(retrieveRequestRoute, async (c) => c.json(await retrieveSignatureRequest(c, c.req.valid('param').id), 200));
+  app.openapi(cancelRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    return c.json(await runRequestAction(c, id, async () => cancelSignatureRequest(c, id)), 200);
+  });
+  app.openapi(signerLinkRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    return c.json(await runRequestAction(c, id, async () => rotateSignerLinks(c, id)), 200);
+  });
+  app.openapi(deleteDataRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    return c.json(await runRequestAction(c, id, async () => deleteRequestData(c, id)), 200);
+  });
+  app.openapi(metadataRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const { metadata } = c.req.valid('json');
+    return c.json(await runIdempotentRoute(c, {
+      body: { requestID: id, metadata }, responseSchema: signatureRequestSchema, status: 200, renderDeleted: async (requestID) => retrieveSignatureRequest(c, requestID),
+    }, async () => updateRequestMetadata(c, id, metadata)), 200);
+  });
+  app.openapi(extendOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));
+  app.openapi(releaseOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));
+  app.openapi(quoteRoute, async (c) => {
+    const body = await readUploadBody(c, { schema: quoteBodySchema, maxUploadBytes: MAX_PDF_BYTES });
+    return c.json(await createQuote(c, body), 200);
+  });
+  return app;
+}

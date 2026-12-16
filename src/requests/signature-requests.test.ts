@@ -1,0 +1,108 @@
+// The signature_request routes' alarms: metadata filters stay inside the
+// caller's account, delete_data removes the request's data and keeps its
+// custody chain, the test-mode daily cap holds, and live keys are refused.
+import { describe, expect, it } from 'vitest';
+import { seedAccount, seedAPIKey, seedPriceList, seedRequest, type SeededAccount } from '@/seed/scenarios/scenario-builders';
+import { startScenario } from '@/test-utils/scenario';
+import { useTestApp } from '@/test-utils/setup-app';
+import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
+import { buildTestPDF, pdfBlob } from '@/test-utils/test-pdf';
+
+const app = useTestApp();
+
+async function arrange(seed: number): Promise<{ account: SeededAccount; other: SeededAccount; client: TestClient; pdf: Uint8Array }> {
+  const context = startScenario(app, seed);
+  await seedPriceList(context);
+  const account = await seedAccount(context);
+  const other = await seedAccount(context);
+  return { account, other, client: createTestClient(app, account.testKey.raw), pdf: await buildTestPDF(2) };
+}
+
+async function create(client: TestClient, pdf: Uint8Array, metadata: Readonly<Record<string, string>>) {
+  const form = new FormData();
+  form.set('file', pdfBlob(pdf));
+  form.set('signer[name]', 'Test Signer');
+  for (const [key, value] of Object.entries(metadata)) form.set(`metadata[${key}]`, value);
+  const response = await client.post('/v1/signature_requests', { form });
+  expect(response.status, JSON.stringify(response.body)).toBe(201);
+  return String(response.body['id']);
+}
+
+function ids(response: { body: Record<string, unknown> }): string[] {
+  const rows = response.body['data'];
+  return Array.isArray(rows) ? rows.map((row: { id: string }) => row.id).sort() : [];
+}
+
+describe('metadata filters', () => {
+  it('return only matching requests of the caller\'s account, ANDed across keys', async () => {
+    const { client, pdf, other } = await arrange(61);
+    const both = await create(client, pdf, { team: 'blue', region: 'east' });
+    const blueOnly = await create(client, pdf, { team: 'blue', region: 'west' });
+    await create(client, pdf, { team: 'red', region: 'east' });
+    // The other account has a request with the same metadata.
+    await create(createTestClient(app, other.testKey.raw), pdf, { team: 'blue', region: 'east' });
+    expect(ids(await client.get('/v1/signature_requests?metadata[team]=blue'))).toEqual([both, blueOnly].sort());
+    expect(ids(await client.get('/v1/signature_requests?metadata[team]=blue&metadata[region]=east'))).toEqual([both]);
+    expect(ids(await client.get('/v1/signature_requests?metadata[team]=green'))).toEqual([]);
+  });
+});
+
+describe('delete_data', () => {
+  it('refuses an open request with 409 and changes nothing', async () => {
+    const { client, pdf } = await arrange(62);
+    const id = await create(client, pdf, { ref: 'keep' });
+    const before = await app.sql('select r.*, (select count(*) from metadata_index) as indexed, (select count(*) from files where deleted_at is null) as files from requests r');
+    const response = await client.post(`/v1/signature_requests/${id}/delete_data`);
+    expect([response.status, errorCode(response)]).toEqual([409, 'request_open']);
+    expect(await app.sql('select r.*, (select count(*) from metadata_index) as indexed, (select count(*) from files where deleted_at is null) as files from requests r')).toEqual(before);
+    expect(app.blobs.objects.size).toBe(1);
+  });
+
+  it('removes documents, signer fields, metadata and index rows, keeps custody and writes the audit row', async () => {
+    const { client, pdf } = await arrange(63);
+    const id = await create(client, pdf, { ref: 'erase-me' });
+    expect((await client.post(`/v1/signature_requests/${id}/cancel`)).status).toBe(200);
+    await app.sql(`insert into events (id, account_id, mode, type, request_id, object_id, snapshot_sealed, api_version, created_at)
+      select 'evt_delete_data', account_id, mode, 'signature_request.canceled', id, id, 'v1.sealed', '2027-01-15', now() from requests where id = $1`, [id]);
+    const custodyBefore = await app.sql<{ type: string }>('select type from custody_events where request_id = $1 order by seq', [id]);
+
+    const response = await client.post(`/v1/signature_requests/${id}/delete_data`);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body['data_deleted']).toBe(true);
+    expect(app.blobs.objects.size).toBe(0);
+    expect(await app.sql(`select signer_name_sealed, signer_address_sealed, metadata_sealed, name_hmac, address_hmac, stamped_object_key
+      from requests where id = $1`, [id])).toEqual([{
+      signer_name_sealed: null, signer_address_sealed: null, metadata_sealed: null, name_hmac: null, address_hmac: null, stamped_object_key: null,
+    }]);
+    expect(await app.sql('select object_key from files where deleted_at is null or object_key is not null')).toEqual([]);
+    expect(await app.sql('select * from metadata_index where request_id = $1', [id])).toEqual([]);
+    expect(await app.sql('select snapshot_sealed from events')).toEqual([{ snapshot_sealed: null }]);
+    expect(await app.sql<{ type: string }>('select type from custody_events where request_id = $1 order by seq', [id]))
+      .toEqual([...custodyBefore, { type: 'request.data_deleted' }]);
+    expect(await app.sql(`select action from audit_events where subject_id = $1 and action = 'AUDIT_REQUEST_DATA_DELETED'`, [id])).toHaveLength(1);
+    expect(ids(await client.get('/v1/signature_requests?metadata[ref]=erase-me'))).toEqual([]);
+    expect((await client.get(`/v1/signature_requests/${id}`)).body['metadata']).toEqual({});
+  });
+});
+
+describe('test mode limits', () => {
+  it('refuses the 51st test create in a UTC day, and allows it the next day', async () => {
+    const { account, client, pdf } = await arrange(64);
+    const context = startScenario(app, 65);
+    for (let index = 0; index < 49; index += 1) await seedRequest(context, account, { status: 'awaiting_signer' });
+    await create(client, pdf, {});
+    const refused = await client.post('/v1/signature_requests', { json: { signer: { name: 'Test Signer' }, file: 'file_unused' } });
+    expect([refused.status, errorCode(refused)]).toEqual([429, 'test_mode_daily_limit']);
+    app.clock.set(new Date('2026-01-06T00:00:01Z'));
+    await create(client, pdf, {});
+  });
+
+  it('refuses a live key before any work', async () => {
+    const context = startScenario(app, 66);
+    const account = await seedAccount(context);
+    const live = await seedAPIKey(context, account, 'live');
+    const response = await createTestClient(app, live.raw).get('/v1/signature_requests');
+    expect([response.status, errorCode(response)]).toEqual([401, 'live_mode_unavailable']);
+    expect(await app.sql('select id from request_logs')).toEqual([]);
+  });
+});

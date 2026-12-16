@@ -1,21 +1,30 @@
-import { ERROR_HTTP_STATUS, isErrorCode, type ErrorCode } from '@/errors/errors-shared';
+import { PUBLIC_ERROR_CODES, isErrorCode, type ErrorCode } from '@/errors/errors-shared';
 
-// The one error class (rule 19 allows classes for error subtypes).
+// The one error class (rule 19 allows classes for error subtypes). param
+// names the request parameter at fault, as a dotted path
+// ("signer.address.postal_code"), never its value.
 export class AppError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
+  readonly param: string | null;
 
-  constructor(code: ErrorCode, options?: { cause?: unknown }) {
-    super(code, options);
+  constructor(code: ErrorCode, options?: { cause?: unknown; param?: string }) {
+    super(code, options?.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'AppError';
     this.code = code;
-    this.status = ERROR_HTTP_STATUS[code];
+    this.status = PUBLIC_ERROR_CODES[code].status;
+    this.param = options?.param ?? null;
   }
 }
 
 // Rule 22: every throw goes through this.
 export function createAppError(code: ErrorCode, cause?: unknown): AppError {
   return cause === undefined ? new AppError(code) : new AppError(code, { cause });
+}
+
+// An error about one request parameter.
+export function createParamError(code: ErrorCode, param: string): AppError {
+  return new AppError(code, { param });
 }
 
 // Database functions raise P0001 with the code as message; drivers wrap

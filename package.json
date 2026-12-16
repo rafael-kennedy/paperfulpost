@@ -10,6 +10,8 @@
     "dev": "node scripts/run-dev.mjs",
     "setup:local": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/setup-local.ts",
     "db:seed": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/seed-local.ts",
+    "admin": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/admin.ts",
+    "openapi:emit": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/emit-openapi.ts",
     "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && depcruise src --config .dependency-cruiser.cjs && node scripts/check-codes.mjs && node scripts/check-em-dashes.mjs && pnpm -s check:glossary && knip",
@@ -21,9 +23,12 @@
     "hooks:install": "git config core.hooksPath .githooks"
   },
   "dependencies": {
+    "@hono/zod-openapi": "^1.6.4",
     "@hono/zod-validator": "^0.9.1",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.1",
+    "pako": "^2.2.0",
+    "pdf-lib": "^1.17.1",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
@@ -35,6 +40,7 @@
     "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.12",
+    "@types/pako": "^2.0.4",
     "@types/pg": "^8.23.1",
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/eslint-plugin": "^1.6.28",
