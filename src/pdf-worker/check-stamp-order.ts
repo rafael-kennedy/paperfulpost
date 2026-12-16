@@ -32,10 +32,10 @@
 //   the page's restores bring the transform back to the one our first q
 //   saved unless the caller pops past it, which is past
 //   MAX_SURPLUS_RESTORES (verify-27, V27-5).
-// - Every tiling cell is walked once, from the probe's last page, which
-//   selects each (build-stamp-probe.ts, list-tiling-cells.ts; verify-27,
-//   V27-1), and every operator list once however often it is named
-//   (V27-3).
+// - Every tiling cell is walked once, from the probe's cell pages, which
+//   select each cell of the execution graph once (build-stamp-probe.ts,
+//   build-execution-graph.ts; verify-27, V27-1; verify-28, V28-4), and
+//   every operator list once however often it is named (V27-3).
 // pdf.js's evaluator closes the marked content and saves a stream leaves
 // open, after the sentinel, so those closing operators are allowed there.
 import { getDocumentProxy, getResolvedPDFJS } from 'unpdf';
@@ -43,7 +43,7 @@ import { chargeStampProbe } from '@/pdf-worker/measure-content-streams';
 import { multiplyMatrices, IDENTITY, type Matrix } from '@/pdf-worker/page-frame';
 import { MAX_SURPLUS_RESTORES } from '@/pdf-worker/pdf-worker-contract';
 import type { PDFDocument } from 'pdf-lib';
-import { buildStampProbe, PROBE_PUSHES, type StampProbe } from '@/pdf-worker/build-stamp-probe';
+import { buildStampProbe, PROBE_CAPS, PROBE_PUSHES, type StampProbe } from '@/pdf-worker/build-stamp-probe';
 
 type PDFDocumentProxy = Awaited<ReturnType<typeof getDocumentProxy>>;
 type Operators = Awaited<ReturnType<typeof getResolvedPDFJS>>['OPS'];
@@ -298,8 +298,8 @@ async function walkProbe(walk: Walk, viewer: PDFDocumentProxy, pageCount: number
   for (let number = 1; number <= viewer.numPages; number += 1) {
     const page = await viewer.getPage(number);
     const list = await readOperatorList(page);
-    // The page after the caller's selects every tiling cell, in forms of
-    // ours that pop nothing, and ends with the sentinel.
+    // The pages after the caller's select every tiling cell, in forms of
+    // ours that pop nothing, and end with the sentinel.
     if (number <= pageCount) deficits.push(checkPage(walk, list));
     else checkIsolated(walk, list);
     for (let more = walk.lists.pop(); more !== undefined; more = walk.lists.pop()) checkIsolated(walk, more);
@@ -316,42 +316,21 @@ async function walkProbe(walk: Walk, viewer: PDFDocumentProxy, pageCount: number
   return deficits;
 }
 
-// What pdf.js may turn into operator lists here, charged before it runs
-// (measure-content-streams.ts). A page's content, with every form it
-// draws and every tiling pattern cell it reaches: pdf.js keeps about 540
-// bytes of heap per operator, and a page of short path operators is one
-// operator per 14 bytes, so 4 MiB of it held 157 MB, past the Worker's
-// 128 MB. 1 MiB holds at most about 40 MB per page, and each page's list
-// is let go before the next (walkProbe). Real pages measured 2 to 520 KB.
-const MAX_PROBED_PAGE_BYTES = 1024 * 1024;
-// Type 3 glyph lists pdf.js keeps for the whole document, and in the
-// in-process worker twice, so their operators count twice, with those of
-// the largest page. In 128 MB of heap, glyph procedures and a page of
-// path operators passed at 219,000 and 110,000 operators, or 110,000 and
-// 219,000, and failed at 219,000 and 219,000, or 329,000 of glyphs alone
-// (verify-26). The densest real page found has 28,000 operators;
-// matplotlib's Type 3 fonts for 30 pages about 1,000.
-const MAX_PROBED_HELD_OPERATORS = 500_000;
-// Operators in the whole probe, every page, form, cell and glyph
-// together, counted from the content before pdf.js reads it. CPU follows
-// the operators, about 2.5 seconds a million whether text or paths
-// (verify-26, V26-3: 16 pages of 1000 KiB of path operators, 3.5 million,
-// took 8.7 s). The densest real file found, 30 pages of contract text,
-// has about 0.9 million.
-const MAX_PROBED_OPERATORS = 1_500_000;
-
+// What pdf.js may turn into operator lists here is charged before it
+// runs, under PROBE_CAPS (build-stamp-probe.ts).
 export type StampOrder = { readonly pushes: readonly number[] } | { readonly reason: 'too_complex' | 'content_unbalanced' };
 
 async function readProbe(document: PDFDocument): Promise<StampProbe | { readonly reason: 'too_complex' | 'content_unbalanced' }> {
   try {
     const probe = await buildStampProbe(document);
-    const { contextBound } = chargeStampProbe(probe.document, { pageBytes: MAX_PROBED_PAGE_BYTES, operators: MAX_PROBED_OPERATORS, heldOperators: MAX_PROBED_HELD_OPERATORS });
+    const { contextBound } = chargeStampProbe(probe.graph, PROBE_CAPS);
     // No order of pages checks every glyph list a viewer could build
     // (verify-27, V27-2).
     return contextBound ? { reason: 'content_unbalanced' } : probe;
   } catch {
-    // A stream past a cap or that cannot be decoded: buildStampProbe and
-    // chargeStampProbe refuse with private sentinels only.
+    // A stream past a cap, a graph past its caps, or a stream that cannot
+    // be decoded: buildStampProbe and chargeStampProbe refuse with
+    // private sentinels only.
     return { reason: 'too_complex' };
   }
 }

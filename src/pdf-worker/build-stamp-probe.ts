@@ -39,17 +39,19 @@
 //
 // Missing colour spaces change which tiling cells pdf.js builds in the
 // flow of a page (verify-27, V27-1), so after the caller's pages the
-// probe has one more page that selects every cell in reach, under the
-// resources it would be selected with (addCellPage), and the check walks
-// each cell from there.
+// probe has pages that select every cell of the execution graph
+// (build-execution-graph.ts) once, under resources pdf.js builds it with
+// (addCellPages), and the check walks each cell from there. The graph is
+// built here, once, and is what check-stamp-order.ts charges and applies
+// the Type 3 context rule to (verify-28).
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, type PDFContext, type PDFObject } from 'pdf-lib';
 import { assignDrawnRole, assignElementRole, isClosedRole, type SkeletonRole } from '@/pdf-worker/assign-skeleton-roles';
 import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
-import { MAX_PAGE_CONTENT_BYTES } from '@/pdf-worker/measure-content-streams';
+import { addCellPage, buildExecutionGraph, listPageRoots, type ExecutionGraph, type GraphNode } from '@/pdf-worker/build-execution-graph';
+import { MAX_PAGE_CONTENT_BYTES, measureCellBytes, type ContentCaps } from '@/pdf-worker/measure-content-streams';
 import { readPageFrame, type Matrix } from '@/pdf-worker/page-frame';
 import { MAX_SURPLUS_RESTORES } from '@/pdf-worker/pdf-worker-contract';
 import { readDecodedContent } from '@/pdf-worker/read-form-content';
-import { listTilingCells } from '@/pdf-worker/list-tiling-cells';
 
 // As many as the tail may push, so pdf.js's canvas never runs out of
 // states to pop within the limit.
@@ -64,9 +66,33 @@ export const PROBE_FORM_NAME = 'PfpPage';
 // separately, and less, in check-stamp-order.ts.
 const MAX_PROBE_CONTENT_BYTES = 8 * MAX_PAGE_CONTENT_BYTES;
 
-// pageCount: the caller's pages, each a probe page; a page after them, if
-// any, selects every tiling cell (addCellPage).
-export type StampProbe = { readonly document: PDFDocument; readonly sentinel: number; readonly marker: number; readonly pageCount: number };
+// What pdf.js may turn into operator lists here, charged before it runs
+// (measure-content-streams.ts). A page's content, with every form it
+// draws and every tiling pattern cell it reaches: pdf.js keeps about 540
+// bytes of heap per operator, and a page of short path operators is one
+// operator per 14 bytes, so 4 MiB of it held 157 MB, past the Worker's
+// 128 MB. 1 MiB holds at most about 40 MB per page, and each page's list
+// is let go before the next (check-stamp-order.ts). Real pages measured
+// 2 to 520 KB.
+// heldOperators: Type 3 glyph lists pdf.js keeps for the whole document,
+// and in the in-process worker twice, so their operators count twice,
+// with those of the largest page. In 128 MB of heap, glyph procedures and
+// a page of path operators passed at 219,000 and 110,000 operators, or
+// 110,000 and 219,000, and failed at 219,000 and 219,000, or 329,000 of
+// glyphs alone (verify-26). The densest real page found has 28,000
+// operators; matplotlib's Type 3 fonts for 30 pages about 1,000.
+// operators: in the whole probe, every page, form, cell and glyph
+// together, counted from the content before pdf.js reads it. CPU follows
+// the operators, about 2.5 seconds a million whether text or paths
+// (verify-26, V26-3: 16 pages of 1000 KiB of path operators, 3.5 million,
+// took 8.7 s). The densest real file found, 30 pages of contract text,
+// has about 0.9 million.
+export const PROBE_CAPS: ContentCaps = { pageBytes: 1024 * 1024, operators: 1_500_000, heldOperators: 500_000 };
+
+// pageCount: the caller's pages, each a probe page; the pages after them
+// select every tiling cell (addCellPages). graph: every stream pdf.js
+// runs in the probe, cell pages included.
+export type StampProbe = { readonly document: PDFDocument; readonly sentinel: number; readonly marker: number; readonly pageCount: number; readonly graph: ExecutionGraph };
 
 const PROBE_REFUSED = Symbol('probe-refused');
 
@@ -183,25 +209,68 @@ function drainQueue(copy: Copy): void {
   }
 }
 
-// A last page whose forms select every tiling cell in reach, each under
-// the resources it would be selected with (list-tiling-cells.ts;
-// verify-27, V27-1), so pdf.js builds every cell a viewer could build
-// and check-stamp-order.ts walks each, whatever colour space selects it.
-function addCellPage(probe: PDFDocument, copy: Copy, roots: readonly PDFDict[]): void {
-  const uses = listTilingCells(probe.context, roots) ?? refuseProbe();
-  if (uses.length === 0) return;
-  const forms = probe.context.obj({});
-  const draws = uses.map((use, index) => {
-    const selects = use.names.map((name) => `/Pattern cs ${name.toString()} scn 0 0 1 1 re f`).join('\n');
-    const formDict = probe.context.obj({ Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 1, 1] });
-    formDict.set(NAMES.Resources, use.resources);
-    const name = `PfpCells${String(index)}`;
-    forms.set(PDFName.of(name), probe.context.register(PDFRawStream.of(formDict, endContent(copy, encodeText(selects)))));
-    return `q /${name} Do Q`;
+// Bytes a selection adds to a cell page beside the cell: the form's
+// content, its Do and the sentinels.
+const SELECTION_BYTES = 128;
+
+// Cells in groups whose selections stay under the probe's page cap, so
+// that cap is about the caller's content, not how many pages name a cell
+// (verify-28, V28-4). A cell past the cap alone gets a page of its own,
+// which the charge refuses.
+function packCells(cells: readonly GraphNode[]): GraphNode[][] {
+  const bytes = measureCellBytes(cells, PROBE_CAPS);
+  const packs: GraphNode[][] = [];
+  let current: GraphNode[] = [];
+  let used = 0;
+  cells.forEach((cell, index) => {
+    const size = (bytes[index] ?? 0) + SELECTION_BYTES;
+    if (current.length > 0 && used + size > PROBE_CAPS.pageBytes) {
+      packs.push(current);
+      current = [];
+      used = 0;
+    }
+    current.push(cell);
+    used += size;
   });
-  const page = probe.addPage([1, 1]);
-  page.node.set(NAMES.Resources, probe.context.obj({ XObject: forms }));
-  page.node.set(PDFName.of('Contents'), probe.context.register(PDFRawStream.of(probe.context.obj({}), endContent(copy, encodeText(draws.join('\n'))))));
+  if (current.length > 0) packs.push(current);
+  return packs;
+}
+
+// Pages after the caller's whose forms select every tiling cell of the
+// graph once, each under resources that name it, so pdf.js builds it
+// with the resources it runs with in a viewer, and check-stamp-order.ts
+// walks each, whatever colour space selects it (verify-27, V27-1). Each
+// page is a node of the graph, whose edges are its cells.
+function addCellPages(probe: PDFDocument, copy: Copy, graph: ExecutionGraph): void {
+  for (const cells of packCells(graph.cells)) {
+    const forms = probe.context.obj({});
+    const contents: Uint8Array[] = [];
+    const draws = cells.map((cell, index) => {
+      const selector = cell.selector ?? refuseProbe();
+      const content = endContent(copy, encodeText(`/Pattern cs ${selector.name.toString()} scn 0 0 1 1 re f`));
+      contents.push(content);
+      const formDict = probe.context.obj({ Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 1, 1] });
+      formDict.set(NAMES.Resources, selector.resources);
+      const name = `PfpCells${String(index)}`;
+      forms.set(PDFName.of(name), probe.context.register(PDFRawStream.of(formDict, content)));
+      return `q /${name} Do Q`;
+    });
+    const pageContent = endContent(copy, encodeText(draws.join('\n')));
+    const page = probe.addPage([1, 1]);
+    page.node.set(NAMES.Resources, probe.context.obj({ XObject: forms }));
+    page.node.set(PDFName.of('Contents'), probe.context.register(PDFRawStream.of(probe.context.obj({}), pageContent)));
+    addCellPage(graph, { content: joinContents([pageContent, ...contents]), cells });
+  }
+}
+
+function joinContents(parts: readonly Uint8Array[]): Uint8Array {
+  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    joined.set(part, at);
+    at += part.length;
+  }
+  return joined;
 }
 
 function formatPushes(): string {
@@ -215,7 +284,6 @@ export async function buildStampProbe(document: PDFDocument): Promise<StampProbe
   const sentinel = createNonce();
   const marker = createNonce();
   const copy: Copy = { source: document.context, target: probe.context, refs: new Map(), queue: [], ending: encodeText(`\n${String(sentinel)} w\n`), decoded: 0 };
-  const forms: PDFDict[] = [];
   for (const page of document.getPages()) {
     const { view } = readPageFrame(page);
     const resources = page.node.getInheritableAttribute(NAMES.Resources);
@@ -223,7 +291,6 @@ export async function buildStampProbe(document: PDFDocument): Promise<StampProbe
     formDict.set(NAMES.Resources, resources === undefined ? probe.context.obj({}) : copyValue(copy, resources, 'resources'));
     const content = readDecodedContent(document.context, page);
     copy.decoded += content.length;
-    forms.push(formDict);
     const form = probe.context.register(PDFRawStream.of(formDict, endContent(copy, content)));
     const probePage = probe.addPage([view.width, view.height]);
     probePage.node.set(NAMES.Resources, probe.context.obj({ XObject: { [PROBE_FORM_NAME]: form } }));
@@ -234,9 +301,7 @@ export async function buildStampProbe(document: PDFDocument): Promise<StampProbe
   drainQueue(copy);
   if (copy.decoded > MAX_PROBE_CONTENT_BYTES) refuseProbe();
   const pageCount = probe.getPageCount();
-  addCellPage(probe, copy, forms.flatMap((formDict) => {
-    const resources = probe.context.lookup(formDict.get(NAMES.Resources));
-    return resources instanceof PDFDict ? [resources] : [];
-  }));
-  return { document: probe, sentinel, marker, pageCount };
+  const graph = buildExecutionGraph(probe.context, listPageRoots(probe));
+  addCellPages(probe, copy, graph);
+  return { document: probe, sentinel, marker, pageCount, graph };
 }

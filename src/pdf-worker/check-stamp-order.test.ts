@@ -76,6 +76,27 @@ function cellInForm(draws: number): Uint8Array {
   ]);
 }
 
+const SOFT_MASK = '/ExtGState << /GS0 << /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 6 0 R >> >> >>';
+const GROUP = '/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceGray >>';
+
+// verify-28, V28-2: pdf.js builds a soft mask group again at each gs
+// that sets it. A 100 KiB group set 100 times, and a small group
+// selecting a 70 KiB cell set 100 times.
+function softMaskRepeated(cell: boolean): Uint8Array {
+  const page = { dictionary: '/Filter /FlateDecode', data: deflate('/GS0 gs 0 0 1 1 re f\n'.repeat(100)) };
+  if (!cell) return pagesPDF([page], `<< ${SOFT_MASK} >>`, [{ dictionary: `${GROUP} /Resources << >> /Filter /FlateDecode`, data: paths(100 * 1024) }]);
+  return pagesPDF([page], `<< ${SOFT_MASK} >>`, [{ dictionary: `${GROUP} /Resources << /Pattern << /C 7 0 R >> >>`, data: encodeLatin1('/Pattern cs /C scn 0 0 1 1 re f') },
+    { dictionary: `${TILING} /Resources << >> /Filter /FlateDecode`, data: paths(70 * 1024) }]);
+}
+
+// verify-28, V28-3: one /XObject map of 10,000 names shared by the
+// resources of 1,000 forms was copied once per form, 10 million entries.
+function sharedResourceMap(): Uint8Array {
+  const names = Array.from({ length: 10_000 }, (_, index) => `/N${String(index)} ${String(7 + Math.min(index, 999))} 0 R`).join(' ');
+  return pagesPDF([{ dictionary: '', data: encodeLatin1('0 0 1 1 re f') }], '<< /XObject 6 0 R >>', [`<< ${names} >>`,
+    ...Array.from({ length: 1000 }, () => ({ dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject 6 0 R >>', data: encodeLatin1('0 0 1 1 re f') }))]);
+}
+
 const REPOSITORY = path.resolve(import.meta.dirname, '../..');
 // Surveys each file named, through the pdf Worker's app, and prints its
 // verdict and CPU time, then the process's peak resident size.
@@ -113,7 +134,7 @@ describe('the stamp probe', () => {
   // 128 MB of heap, as workerd holds it (old space: operator lists), and
   // its peak resident size bounds what it holds outside the heap (mesh
   // data).
-  it('surveys 6 and 16 pages of path operators, a 3.9 MiB pattern cell, a 32 MiB mesh shading, Type 3 glyphs, nested cells and a cell in a repeated form within 128 MB of heap and in bounded time', () => {
+  it('surveys 6 and 16 pages of path operators, a 3.9 MiB pattern cell, a 32 MiB mesh shading, Type 3 glyphs, nested cells, a cell in a repeated form, repeated soft mask groups and a shared resource map within 128 MB of heap and in bounded time', () => {
     const pathPages = (count: number) => pagesPDF(Array.from({ length: count }, () => ({ dictionary: '/Filter /FlateDecode', data: paths(1000 * 1024) })));
     const cell = pagesPDF([{ dictionary: '', data: encodeLatin1('/Pattern cs /P1 scn 0 0 612 792 re f') }], '<< /Pattern << /P1 6 0 R >> >>', [
       { dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >> /Filter /FlateDecode', data: paths(3.9 * 1024 * 1024) }]);
@@ -130,8 +151,9 @@ describe('the stamp probe', () => {
         ...Array.from({ length: 4 }, () => ({ dictionary: '/Filter /FlateDecode', data: deflate(`0 0 d0 ${PATH_LINE.repeat(Math.floor(glyphKiB * 256 / PATH_LINE.length))}`) })),
       ]);
     // Six pages are within the operator budget, so pdf.js reads each.
-    const probes = [cell, pathPages(6), pathPages(16), mesh, glyphs(900, 280), glyphs(1500, 10), nestedCells(4, PATH_LINE.repeat(2000)), nestedCells(9), nestedCells(10), cellInForm(300)];
-    expect(Math.max(...probes.map((bytes) => bytes.length))).toBeLessThan(160 * 1024);
+    const probes = [cell, pathPages(6), pathPages(16), mesh, glyphs(900, 280), glyphs(1500, 10), softMaskRepeated(false), softMaskRepeated(true), sharedResourceMap(), nestedCells(4, PATH_LINE.repeat(2000)), nestedCells(9), nestedCells(10), cellInForm(300)];
+    // The shared map is 320 KB; the rest are under 160 KiB.
+    expect(Math.max(...probes.map((bytes) => bytes.length))).toBeLessThan(400 * 1024);
     const folder = mkdtempSync(path.join(tmpdir(), 'pfp-probe-cost-'));
     try {
       const files = probes.map((bytes, index) => {
@@ -145,13 +167,15 @@ describe('the stamp probe', () => {
       // Before: out of memory at the first probe.
       expect(run.status, run.stderr.slice(-400)).toBe(0);
       const lines = run.stdout.trim().split('\n').map((line) => readChildLine(line));
-      expect(lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'incremental', 'too_complex', 'incremental', 'incremental', 'too_complex', 'incremental', 'too_complex', 'too_complex', 'too_complex']);
+      expect(lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'incremental', 'too_complex', 'incremental', 'incremental', 'too_complex', 'too_complex', 'too_complex', 'incremental', 'incremental', 'too_complex', 'too_complex', 'too_complex']);
       // Before: 2.3, 3.4, 9.0 and 2.9 s.
       expect(lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 8)).toEqual(probes.map(() => true));
-      // The four cells deep, each list walked once (with a walk per
-      // naming, 6 million operators); before: 24 s and 233 s for the
-      // deeper nests, 9.8 s and 3 GB for the form.
-      expect(lines.slice(-5, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual([true, true, true, true]);
+      // The soft mask groups and the shared map (before: out of heap; with
+      // more heap 4.1 s, 3.5 s and 15 s); the four cells deep, each list
+      // walked once (with a walk per naming, 6 million operators);
+      // before: 24 s and 233 s for the deeper nests, 9.8 s and 3 GB for
+      // the form.
+      expect(lines.slice(-8, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.slice(-7).map(() => true));
       // Before: past 3 GB with the mesh.
       expect(lines.at(-1)?.peakMB).toBeLessThan(512);
     } finally {

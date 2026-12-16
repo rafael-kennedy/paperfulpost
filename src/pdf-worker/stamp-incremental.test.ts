@@ -125,6 +125,32 @@ function sharedType3PDF(glyph: string, forms: readonly string[], cell?: string):
 // verify-27, V27-1: a tiling cell selected through a named colour space,
 // which the skeleton does not keep: pdf.js's canvas throws on its bare ID.
 const NAMED_PATTERN_SPACE = '/ColorSpace << /CSP /Pattern >> /Pattern << /P1 5 0 R >>';
+// verify-28, V28-1: a Type 3 font without resources, shown on page 1
+// with a harmless /X0 and on page 2 only inside a soft mask group whose
+// own resources name a popping /X0. A viewer that opens page 2 first
+// builds the glyph with the group's.
+const softMaskType3PDF = makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /X0 7 0 R >> >> /Contents 4 0 R >>',
+  { dictionary: '', data: latin1Bytes(SQUARE, 'BT /F1 12 Tf 10 10 Td (a) Tj ET') }, TYPE3_WITHOUT_RESOURCES, { dictionary: '', data: encodeLatin1('1000 0 d0 /X0 Do') },
+  { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1('0 0 1 1 re f') }, POPPING_FORM,
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /ExtGState << /GS0 << /SMask << /S /Luminosity /G 11 0 R >> >> >> >> /Contents 10 0 R >>',
+  { dictionary: '', data: latin1Bytes(SQUARE, 'q /GS0 gs 0 0 1 1 re f Q') },
+  { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Font << /F1 5 0 R >> /XObject << /X0 8 0 R >> >>', data: encodeLatin1('BT /F1 12 Tf 10 10 Td (a) Tj ET') }]);
+// verify-28, V28-5: a tiling cell whose content pdf.js's canvas throws
+// on, selected through a named colour space (which the probe does not
+// keep), and named only in the resources of a form, a soft mask group,
+// a Type 3 font, or (NESTED_CELL_PDF) a cell's resources merged over its
+// selector's. Each is found only through that kind of edge of the
+// execution graph.
+const BARE_ID_CELL = TILING_CELL('0 0 1 1 re f ID');
+const NAMED_CELL_RESOURCES = '/Resources << /ColorSpace << /CSP /Pattern >> /Pattern << /P1 6 0 R >> >>';
+const SELECT_NAMED_CELL = '/CSP cs /P1 scn 0 0 612 792 re f';
+const NESTED_CELL_PDF = rawProbePDF(SELECT_NAMED_CELL, '/ColorSpace << /CSP /Pattern >> /Pattern << /P1 5 0 R /P2 6 0 R >> /XObject << /X 7 0 R >>', [
+  { ...TILING_CELL('/CSP cs /P2 scn 0 0 10 10 re f'), dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << /XObject << /X 8 0 R >> >>' },
+  TILING_CELL('/X Do'),
+  { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1('0 0 1 1 re f') },
+  { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1('0 0 1 1 re f ID') },
+]);
 // Content pdf.js reads to its end and after which it draws the stamp.
 const DRAWN_PROBES: Readonly<Record<string, Uint8Array>> = {
   control: probePDF(latin1Bytes('')),
@@ -194,6 +220,15 @@ const ROUTED_PROBES: Readonly<Record<string, Uint8Array>> = {
   // The same font, on one page and in a cell drawn there: the cell's
   // merged resources are a second set.
   type3InPageAndCell: sharedType3PDF('1000 0 d0 /X0 Do', ['0 0 1 1 re f', '0 0 1 1 re f'], 'BT /F1 12 Tf (a) Tj ET'),
+  type3InSoftMaskGroup: softMaskType3PDF,
+  cellInFormResources: rawProbePDF('/Fm Do', '/XObject << /Fm 5 0 R >>', [
+    { dictionary: `/Type /XObject /Subtype /Form /BBox [0 0 612 792] ${NAMED_CELL_RESOURCES}`, data: encodeLatin1(SELECT_NAMED_CELL) }, BARE_ID_CELL]),
+  cellInSoftMaskGroupResources: rawProbePDF('q /GS1 gs 0 0 1 1 re f Q', '/ExtGState << /GS1 << /SMask << /S /Luminosity /G 5 0 R >> >> >>', [
+    { dictionary: `/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceGray >> ${NAMED_CELL_RESOURCES}`, data: encodeLatin1(SELECT_NAMED_CELL) }, BARE_ID_CELL]),
+  cellInType3FontResources: rawProbePDF('BT /T3 12 Tf 10 10 Td (a) Tj ET', '/Font << /T3 5 0 R >>', [
+    TYPE3_FONT.replace('/Resources << >> /CharProcs << /a 6 0 R >>', '/Resources << /ColorSpace << /CSP /Pattern >> /Pattern << /P1 7 0 R >> >> /CharProcs << /a 6 0 R >>'),
+    { dictionary: '', data: encodeLatin1('1000 0 d0 /CSP cs /P1 scn 0 0 1 1 re f') }, BARE_ID_CELL]),
+  cellInMergedCellResources: NESTED_CELL_PDF,
 };
 // Where the stamp is drawn on a letter page with a free bottom right.
 const STAMP_BOX = { x: 462, y: 0, width: 150, height: 80 };
@@ -285,6 +320,19 @@ describe('the incremental stamp', () => {
   it('keeps incremental a Type 3 font without resources whose glyphs name nothing, shared by pages that draw a tiling cell', async () => {
     const answers = await Promise.all([undefined, '0 0 5 5 re f BT /F1 12 Tf (a) Tj ET'].map(async (cell) => survey(sharedType3PDF('1000 0 d0 0 0 1 1 re f', ['0 0 1 1 re f', '0 0 1 1 re f'], cell))));
     expect(answers.map((answer) => answer.verdict)).toEqual(['incremental', 'incremental']);
+  });
+
+  // verify-28, V28-4: a cell that names no resource runs the same under
+  // every page's resources, so it is selected once, not once a page: a
+  // 30-page file whose pages each fill with one 40 KiB pattern was
+  // refused when every use went on one probe page.
+  it('keeps incremental 30 pages that each fill with one shared 40 KiB tiling pattern', async () => {
+    const kids = Array.from({ length: 30 }, (_, index) => `${String(5 + 2 * index)} 0 R`).join(' ');
+    const cell = { dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >> /Filter /FlateDecode', data: deflate('1 2 m 3 4 l S\n'.repeat(Math.floor(40 * 1024 / 14))) };
+    const pages = Array.from({ length: 30 }, (_, index) => [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Pattern << /P1 3 0 R >> >> /Contents ${String(6 + 2 * index)} 0 R >>`,
+      { dictionary: '', data: latin1Bytes(SQUARE, 'q /Pattern cs /P1 scn 0 0 612 100 re f Q') }] as const).flat();
+    const answer = await survey(makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count 30 >>`, cell, '<< >>', ...pages]));
+    expect(answer.verdict).toBe('incremental');
   });
 
   // verify-25, V25-7: the tail restores every state it pushed, so the

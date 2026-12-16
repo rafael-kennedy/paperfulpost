@@ -1,31 +1,33 @@
-// Bounds the work pdfjs does on a PDF's text (verify-06, V6-2). The
-// inflate guard caps bytes, but text extraction costs time per string it
-// shows and per byte it parses, and a form XObject drawn many times is
-// interpreted each time. So each page is charged the decoded bytes, the
-// string operands and the string bytes of its content streams, plus, for
-// every Do, the charge of the largest form its resources reach, and each
-// Type3 font's glyph procedures once (pdfjs caches fonts). A page or document over a
-// cap is refused before pdfjs runs. Caps and timings: plan 0002,
-// Deviations, unit 2b.
+// Bounds the work pdfjs does on a PDF's content (verify-06, V6-2). The
+// inflate guard caps bytes, but pdf.js's work grows with every string it
+// shows, every byte it parses and every operator it keeps, and a stream
+// run many times is interpreted each time. So the execution graph of the
+// document (build-execution-graph.ts, verify-28) is charged: each page
+// its content's decoded bytes, string operands, string bytes and
+// operators, plus for every Do or gs the costliest form or soft mask
+// group in reach (names are not matched, so this can only overcharge),
+// for content that may select a pattern every tiling cell in reach, and
+// each Type 3 glyph procedure once for the document (pdf.js caches
+// fonts), at its costliest context. A page or document over a cap is
+// refused before pdf.js runs. Caps and timings: plan 0002, Deviations,
+// unit 2b.
 //
-// Draws are counted, not matched to names (verify-07, V7-1): a name can
-// be spelled with #xx escapes, split from its Do by a comment, NUL or a
-// stream boundary, so any match on the operand misses draws pdfjs makes.
-// Every Do is charged as if it drew the costliest form in reach, which
-// can only overcharge.
+// Every stream run is charged as often as pdf.js runs it (runs, the
+// product of the multiplicities on the way), the graph must have no
+// cycle but a stream naming itself, and no path may nest more than MAX_NESTING_DEPTH streams or
+// MAX_PATTERN_DEPTH tiling cells (verify-27, V27-3).
 //
-// Since verify-08 this runs on the analysis copy (build-analysis-copy.ts),
-// the bytes pdfjs reads, not on the caller's file.
-import { PDFArray, PDFDict, PDFName, PDFRawStream, type PDFContext, type PDFDocument, type PDFObject } from 'pdf-lib';
-import { MAX_STRING_BYTES } from '@/pdf-worker/canonicalize-content';
-import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
-import { LINE_FEED, readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worker/read-content-token';
-import { createResourceMerger, mergePatternResources, MAX_PATTERN_DEPTH, type ResourceMerger } from '@/pdf-worker/merge-pattern-resources';
+// Since verify-08 the text caps run on the analysis copy
+// (build-analysis-copy.ts), the bytes pdfjs reads, not on the caller's
+// file; since verify-26 the stamp probe is charged too, with lower caps.
+import type { PDFDocument } from 'pdf-lib';
+import { buildExecutionGraph, listPageRoots, type ExecutionGraph, type GraphNode } from '@/pdf-worker/build-execution-graph';
+import { MAX_PATTERN_DEPTH } from '@/pdf-worker/merge-pattern-resources';
 
 // text: the bytes of the string operands, decoded (verify-09, Follow-up).
-// operators: at most how many operators pdf.js reads (scanContent), which
-// only the stamp probe caps (check-stamp-order.ts).
-type Charge = { readonly bytes: number; readonly strings: number; readonly text: number; readonly operators: number };
+// operators: at most how many operators pdf.js reads, which only the
+// stamp probe caps (check-stamp-order.ts). runs: streams pdf.js runs.
+type Charge = { readonly bytes: number; readonly strings: number; readonly text: number; readonly operators: number; readonly runs: number };
 
 // A dense 30-page contract with every glyph its own string is about 5,600
 // strings and 0.25 MB a page, 170,000 strings and 7.5 MB in all. A string
@@ -34,9 +36,10 @@ type Charge = { readonly bytes: number; readonly strings: number; readonly text:
 // pdfjs and the layout also keep memory per glyph shown, about 26 bytes a
 // byte of string: 16 MB of strings on 4 pages peaked 455 to 540 MB above
 // baseline. The most string bytes we found in a real file are 7,535 on a
-// page and 215,000 in all (matplotlib, 30 pages of 60 lines).
-const PAGE_CAP: Charge = { bytes: 4 * 1024 * 1024, strings: 60_000, text: 256 * 1024, operators: Number.POSITIVE_INFINITY };
-const DOCUMENT_CAP: Charge = { bytes: 16 * 1024 * 1024, strings: 300_000, text: 1024 * 1024, operators: Number.POSITIVE_INFINITY };
+// page and 215,000 in all (matplotlib, 30 pages of 60 lines). Runs are
+// capped as strings are: each run also counts as a string.
+const PAGE_CAP: Charge = { bytes: 4 * 1024 * 1024, strings: 60_000, text: 256 * 1024, operators: Number.POSITIVE_INFINITY, runs: 60_000 };
+const DOCUMENT_CAP: Charge = { bytes: 16 * 1024 * 1024, strings: 300_000, text: 1024 * 1024, operators: Number.POSITIVE_INFINITY, runs: 300_000 };
 // Type3 glyph procedures in all, once each, with the forms they draw:
 // pdfjs builds an operator list for each glyph of a font it loads, about
 // 16 bytes a byte of procedure, so three 3.9 MB procedures peaked 215 to
@@ -44,25 +47,14 @@ const DOCUMENT_CAP: Charge = { bytes: 16 * 1024 * 1024, strings: 300_000, text: 
 // six faces and math total 0.26 MB.
 export const MAX_TYPE3_PROCEDURE_BYTES = 2 * 1024 * 1024;
 const TYPE3_CAP: Charge = { ...DOCUMENT_CAP, bytes: MAX_TYPE3_PROCEDURE_BYTES };
-// Each Do also costs pdfjs a lookup and a state save even for an empty
-// form, so it counts as one string on top of what it draws, and as the
-// operators pdf.js adds around a form (its begin and end, a group's).
-const DRAW_CHARGE: Charge = { bytes: 0, strings: 1, text: 0, operators: 4 };
-// Every operator of ISO 32000-1, Annex A: a run of regular bytes that is
-// one of these is one operator. A run that is a number, or true, false or
-// null, is none; any other run is charged one operator a byte, since
-// pdfjs splits a run such as "QQQ" or "1Q" into several.
-const OPERATOR_NAMES: ReadonlySet<string> = new Set([
-  'b', 'B', 'b*', 'B*', 'BDC', 'BI', 'BMC', 'BT', 'BX', 'c', 'cm', 'CS', 'cs', 'd', 'd0', 'd1', 'Do', 'DP', 'EI', 'EMC', 'ET', 'EX', 'f', 'F', 'f*', 'G', 'g',
-  'gs', 'h', 'i', 'ID', 'j', 'J', 'K', 'k', 'l', 'm', 'M', 'MP', 'n', 'q', 'Q', 're', 'RG', 'rg', 'ri', 's', 'S', 'SC', 'sc', 'SCN', 'scn', 'sh', 'T*', 'Tc',
-  'Td', 'TD', 'Tf', 'Tj', 'TJ', 'TL', 'Tm', 'Tr', 'Ts', 'Tw', 'Tz', 'v', 'w', 'W', 'W*', 'y', "'", '"',
-]);
-const NO_OPERATOR_WORDS: ReadonlySet<string> = new Set(['true', 'false', 'null']);
-const NUMBER_RUN = /^[0-9+\-.]+$/u;
-const OPEN_PARENTHESIS = 0x28;
-type BytePair = readonly [number, number];
-const DO_OPERATOR: BytePair = [0x44, 0x6f];
-const BEGIN_INLINE_IMAGE: BytePair = [0x42, 0x49];
+// Each stream run by Do, gs or a pattern also costs pdfjs a lookup and a
+// state save even when empty, so it counts as one string on top of what
+// it runs, and as the operators pdf.js adds around it (its begin and
+// end, a group's).
+const RUN_CHARGE: Charge = { bytes: 0, strings: 1, text: 0, operators: 4, runs: 0 };
+// Streams nested in streams on any path. Real files nest forms a few
+// deep.
+const MAX_NESTING_DEPTH = 64;
 
 export const MAX_PAGE_CONTENT_BYTES = PAGE_CAP.bytes;
 
@@ -76,361 +68,174 @@ const OVER_CAP = Symbol('content-over-cap');
 // in two copies, while it reads each page.
 export type ContentCaps = { readonly pageBytes: number; readonly operators: number; readonly heldOperators: number };
 
-type Walk = {
-  readonly context: PDFContext;
-  readonly decoded: Map<PDFRawStream, Uint8Array>;
-  // By stream, then by the resources it was drawn with: a form without
-  // its own resources reaches different forms for different callers.
-  readonly charged: Map<PDFRawStream, Map<PDFDict | undefined, Charge>>;
-  readonly largest: Map<PDFDict, Charge>;
-  readonly open: Set<PDFRawStream>;
-  // Each by the resources it was named in: pdfjs runs a Type3 font's
-  // glyphs with those when it has none of its own.
-  readonly fonts: Map<PDFDict, Set<PDFDict>>;
-  // A tiling cell's resources merged over its selector's, as pdf.js
-  // builds them (merge-pattern-resources.ts).
-  readonly merger: ResourceMerger;
-  // How many cells deep the stream being charged is.
-  cellDepth: number;
+// height: streams on the longest path from here; cells: tiling cells on
+// the path with the most.
+type Measured = { readonly charge: Charge; readonly height: number; readonly cells: number };
+
+type Charger = {
+  readonly measured: Map<GraphNode, Measured>;
+  readonly worst: WeakMap<readonly GraphNode[], Measured>;
+  readonly members: WeakMap<readonly GraphNode[], ReadonlySet<GraphNode>>;
+  readonly open: Set<GraphNode>;
   readonly pageCap: Charge;
   readonly documentCap: Charge;
 };
 
-const NO_CHARGE: Charge = { bytes: 0, strings: 0, text: 0, operators: 0 };
+const NOTHING: Measured = { charge: { bytes: 0, strings: 0, text: 0, operators: 0, runs: 0 }, height: 0, cells: 0 };
 
 function overCap(): never {
-  // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by buildAnalysisCopy
+  // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by the callers' callers
   throw OVER_CAP;
 }
 
 function addCharge(charge: Charge, more: Charge, cap: Charge): Charge {
-  const sum = { bytes: charge.bytes + more.bytes, strings: charge.strings + more.strings, text: charge.text + more.text, operators: charge.operators + more.operators };
-  if (sum.bytes > cap.bytes || sum.strings > cap.strings || sum.text > cap.text || sum.operators > cap.operators) overCap();
+  const sum = { bytes: charge.bytes + more.bytes, strings: charge.strings + more.strings, text: charge.text + more.text, operators: charge.operators + more.operators, runs: charge.runs + more.runs };
+  if (sum.bytes > cap.bytes || sum.strings > cap.strings || sum.text > cap.text || sum.operators > cap.operators || sum.runs > cap.runs) overCap();
   return sum;
 }
 
-function countPairs(content: Uint8Array, range: { readonly start: number; readonly end: number }, pair: BytePair): number {
-  let pairs = 0;
-  for (let index = range.start; index + 1 < range.end; index += 1) {
-    if (content[index] === pair[0] && content[index + 1] === pair[1]) pairs += 1;
-  }
-  return pairs;
-}
-
-// The string operands and Do operators in content. Strings are bounded
-// above by every "(" byte plus every hex string. pdfjs ends a command
-// early once it is a known operator and the next byte would not extend
-// it, so "qDo" and "DoDo" draw: every "Do" inside a run of regular bytes
-// counts. From the first inline image ("BI", also inside a run) on, every
-// "Do" counts, inside strings and comments too, since image data is
-// skipped by heuristics this does not follow. The analysis copy holds no
-// inline images, but the rule costs nothing.
-// The same goes for operators: from the first inline image on, every
-// byte may be one.
-function scanContent(content: Uint8Array): { readonly strings: number; readonly draws: number; readonly text: number; readonly operators: number } {
-  let strings = 0;
-  for (let index = content.indexOf(OPEN_PARENTHESIS); index !== -1; index = content.indexOf(OPEN_PARENTHESIS, index + 1)) strings += 1;
-  let draws = 0;
-  let text = 0;
-  let operators = 0;
-  for (let index = skipWhitespace(content, 0); index < content.length;) {
-    const token = readContentToken(content, index);
-    if (token.kind === 'hex_string') strings += 1;
-    text += readStringBytes(token);
-    if (token.kind === 'regular' && countPairs(content, token, BEGIN_INLINE_IMAGE) > 0) {
-      const rest = { start: token.start, end: content.length };
-      return { strings, text, draws: draws + countPairs(content, rest, DO_OPERATOR), operators: operators + rest.end - rest.start };
-    }
-    if (token.kind === 'regular') {
-      draws += countPairs(content, token, DO_OPERATOR);
-      operators += countOperators(content, token);
-    }
-    index = skipWhitespace(content, token.end);
-  }
-  return { strings, draws, text, operators };
-}
-
-// At most how many operators pdfjs reads in one run of regular bytes.
-function countOperators(content: Uint8Array, token: ContentToken): number {
-  const length = token.end - token.start;
-  // No operator is longer than three bytes, no number worth reading
-  // longer than a few dozen; a long run is charged by its length.
-  if (length > 32) return length;
-  const word = String.fromCharCode(...content.subarray(token.start, token.end));
-  if (NUMBER_RUN.test(word) || NO_OPERATOR_WORDS.has(word)) return 0;
-  return OPERATOR_NAMES.has(word) ? 1 : length;
-}
-
-// A string operand's bytes once decoded, as the copy writes it: a literal
-// string's escapes count as two bytes, which can only overcharge. A
-// string past MAX_STRING_BYTES is refused, as building the copy does.
-function readStringBytes(token: ContentToken): number {
-  const length = token.end - token.start - 2;
-  if (token.kind !== 'literal_string' && token.kind !== 'hex_string') return 0;
-  const bytes = token.kind === 'hex_string' ? Math.ceil(length / 2) : length;
-  if (bytes > MAX_STRING_BYTES) overCap();
-  return Math.max(0, bytes);
-}
-
-// A stream's decoded bytes; a stream past the page cap stops being
-// decoded there (STREAM_REFUSED, which buildAnalysisCopy refuses like a
-// cap). The copy's streams are unfiltered, but nothing here decodes a
-// stream except through the bounded decoder.
-function decodeStream(walk: Walk, stream: PDFRawStream): Uint8Array {
-  const known = walk.decoded.get(stream);
-  if (known !== undefined) return known;
-  const decoded = decodeStreamBounded(stream, PAGE_CAP.bytes);
-  walk.decoded.set(stream, decoded);
-  return decoded;
-}
-
-// pdfjs reads a page's /Contents array as one stream with a line feed
-// after each part, so an operand and its operator may sit in two parts.
-function joinBytes(parts: readonly Uint8Array[], separate: boolean): Uint8Array {
-  const separator = separate ? 1 : 0;
-  const length = parts.reduce((sum, part) => sum + part.length + separator, 0);
-  if (length > PAGE_CAP.bytes) overCap();
-  const joined = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    joined.set(part, offset);
-    offset += part.length + separator;
-    if (separate) joined[offset - 1] = LINE_FEED;
-  }
-  return joined;
-}
-
-function lookupDict(context: PDFContext, value: PDFObject | undefined): PDFDict | undefined {
-  const found = value === undefined ? undefined : context.lookup(value);
-  return found instanceof PDFDict ? found : undefined;
-}
-
-function lookupStream(context: PDFContext, value: PDFObject | undefined): PDFRawStream | undefined {
-  const found = value === undefined ? undefined : context.lookup(value);
-  return found instanceof PDFRawStream ? found : undefined;
-}
-
-function isForm(context: PDFContext, stream: PDFRawStream): boolean {
-  return context.lookup(stream.dict.get(PDFName.of('Subtype'))) === PDFName.of('Form');
-}
-
-function addFound<T>(found: Map<T, Set<PDFDict>>, value: T, resources: PDFDict): void {
-  found.set(value, (found.get(value) ?? new Set<PDFDict>()).add(resources));
-}
-
-// A font with glyph procedures: a Type3 font, or a Type0 font whose
-// descendant is one, which pdfjs runs with the Type0 font's /CharProcs.
-function addType3Font(walk: Walk, value: PDFObject | undefined, resources: PDFDict): void {
-  const font = lookupDict(walk.context, value);
-  if (font !== undefined && lookupDict(walk.context, font.get(PDFName.of('CharProcs'))) !== undefined) addFound(walk.fonts, font, resources);
-}
-
-function listStreams(walk: Walk, resources: PDFDict, category: string): PDFRawStream[] {
-  return (lookupDict(walk.context, resources.get(PDFName.of(category)))?.entries() ?? []).flatMap(([, value]) => lookupStream(walk.context, value) ?? []);
-}
-
-function ownResources(walk: Walk, stream: PDFRawStream): PDFDict | undefined {
-  return lookupDict(walk.context, stream.dict.get(PDFName.of('Resources')));
-}
-
-// Type3 fonts named in a resource dictionary, directly or as the /Font of
-// a graphics state, each recorded once.
-function collectType3Fonts(walk: Walk, resources: PDFDict | undefined): void {
-  if (resources === undefined) return;
-  const fonts = lookupDict(walk.context, resources.get(PDFName.of('Font')))?.entries() ?? [];
-  for (const [, value] of fonts) addType3Font(walk, value, resources);
-  const states = lookupDict(walk.context, resources.get(PDFName.of('ExtGState')))?.entries() ?? [];
-  for (const [, value] of states) {
-    const font = walk.context.lookup(lookupDict(walk.context, value)?.get(PDFName.of('Font')));
-    if (font instanceof PDFArray) addType3Font(walk, font.get(0), resources);
-  }
-}
-
-// The most any one Do can cost with these resources: the largest bytes
-// and the largest strings of any form they name, each form charged with
-// the forms it reaches in turn.
-function chargeLargestForm(walk: Walk, resources: PDFDict | undefined): Charge {
-  if (resources === undefined) return NO_CHARGE;
-  const known = walk.largest.get(resources);
-  if (known !== undefined) return known;
-  const xObjects = lookupDict(walk.context, resources.get(PDFName.of('XObject')));
-  let largest = NO_CHARGE;
-  for (const [, value] of xObjects?.entries() ?? []) {
-    const form = lookupStream(walk.context, value);
-    if (form === undefined || !isForm(walk.context, form)) continue;
-    largest = maxCharge(largest, chargeStream(walk, form, resources));
-  }
-  walk.largest.set(resources, largest);
-  return largest;
-}
-
-// Whether content may select a pattern: scn or SCN anywhere, in strings
-// and comments too, which can only overcharge.
-function selectsPattern(content: Uint8Array): boolean {
-  for (let index = content.indexOf(0x6e, 2); index !== -1; index = content.indexOf(0x6e, index + 1)) {
-    const [first, second] = [content[index - 2], content[index - 1]];
-    if ((first === 0x73 && second === 0x63) || (first === 0x53 && second === 0x43)) return true;
-  }
-  return false;
-}
-
-// pdf.js builds a cell's operator list in every operator list whose
-// content selects it, once there (LocalTilingPatternCache), with the
-// cell's resources merged over that content's; nested cells inside that
-// build. So a cell is charged inside the charge of each stream that may
-// select it, and a form's draws multiply it as they multiply the form
-// (verify-27, V27-3). A cell selected inside its own build is skipped,
-// as pdf.js skips it (a circular reference).
-function chargeCells(walk: Walk, resources: PDFDict | undefined): Charge {
-  if (resources === undefined) return NO_CHARGE;
-  let charge = NO_CHARGE;
-  for (const cell of listStreams(walk, resources, 'Pattern')) {
-    if (walk.open.has(cell)) continue;
-    if (walk.cellDepth >= MAX_PATTERN_DEPTH) overCap();
-    walk.cellDepth += 1;
-    const merged = mergePatternResources(walk.merger, ownResources(walk, cell), resources);
-    charge = addCharge(charge, chargeStreamWith(walk, cell, merged), walk.pageCap);
-    walk.cellDepth -= 1;
-  }
-  return charge;
-}
-
-// Content's own bytes and strings, plus for each Do the largest form in
-// reach, and the cells it may select.
-function chargeContent(walk: Walk, content: Uint8Array, resources: PDFDict | undefined): Charge {
-  const { strings, draws, text, operators } = scanContent(content);
-  const counted = addCharge(NO_CHARGE, { bytes: content.length, strings, text, operators }, walk.pageCap);
-  const own = selectsPattern(content) ? addCharge(counted, chargeCells(walk, resources), walk.pageCap) : counted;
-  if (draws === 0) return own;
-  const perDraw = addCharge(DRAW_CHARGE, chargeLargestForm(walk, resources), walk.pageCap);
-  const drawn = { bytes: perDraw.bytes * draws, strings: perDraw.strings * draws, text: perDraw.text * draws, operators: perDraw.operators * draws };
-  return addCharge(own, drawn, walk.pageCap);
-}
-
-// What interpreting a form or glyph procedure costs. Forms inherit the
-// caller's resources when they have none of their own. A stream reached
-// again while it is being charged could draw itself, which pdfjs would
-// stop at, so it is refused.
-function chargeStream(walk: Walk, stream: PDFRawStream, inherited: PDFDict | undefined): Charge {
-  return chargeStreamWith(walk, stream, lookupDict(walk.context, stream.dict.get(PDFName.of('Resources'))) ?? inherited);
-}
-
-function chargeStreamWith(walk: Walk, stream: PDFRawStream, resources: PDFDict | undefined): Charge {
-  const known = walk.charged.get(stream)?.get(resources);
-  if (known !== undefined) return known;
-  if (walk.open.has(stream)) overCap();
-  walk.open.add(stream);
-  collectType3Fonts(walk, resources);
-  const charge = chargeContent(walk, decodeStream(walk, stream), resources);
-  walk.open.delete(stream);
-  walk.charged.set(stream, (walk.charged.get(stream) ?? new Map<PDFDict | undefined, Charge>()).set(resources, charge));
-  return charge;
-}
-
-function listContentStreams(context: PDFContext, contents: PDFObject | undefined): PDFRawStream[] {
-  if (contents === undefined) return [];
-  const resolved = context.lookup(contents);
-  const references = resolved instanceof PDFArray ? resolved.asArray() : [contents];
-  return references.flatMap((reference) => lookupStream(context, reference) ?? []);
+function scaleCharge(charge: Charge, times: number): Charge {
+  return { bytes: charge.bytes * times, strings: charge.strings * times, text: charge.text * times, operators: charge.operators * times, runs: charge.runs * times };
 }
 
 function maxCharge(first: Charge, second: Charge): Charge {
   return {
     bytes: Math.max(first.bytes, second.bytes), strings: Math.max(first.strings, second.strings), text: Math.max(first.text, second.text),
-    operators: Math.max(first.operators, second.operators),
+    operators: Math.max(first.operators, second.operators), runs: Math.max(first.runs, second.runs),
   };
 }
 
-// A glyph procedure of a font without resources, run with each set the
-// font was found with: the most any of them costs.
-function chargeInContexts(walk: Walk, stream: PDFRawStream, contexts: ReadonlySet<PDFDict>): Charge {
-  let charge = chargeStream(walk, stream, undefined);
-  for (const resources of contexts) charge = maxCharge(charge, chargeStream(walk, stream, resources));
-  return charge;
+function maxMeasured(first: Measured, second: Measured): Measured {
+  return { charge: maxCharge(first.charge, second.charge), height: Math.max(first.height, second.height), cells: Math.max(first.cells, second.cells) };
 }
 
-// Glyph procedures of every Type3 font met on the way, once each, with
-// the cells they select, against the document cap and the cap on
-// procedures.
-function chargeType3Fonts(walk: Walk, total: Charge): { readonly charge: Charge; readonly procedures: Charge } {
+// The costliest stream of a list, once per list: lists of a resource map
+// are shared by every context that names the map (verify-28, V28-3).
+// pdf.js does not run a stream inside itself (getOperatorList ignores a
+// circular reference), so a list is measured without the node running
+// it, and then not kept for others.
+function measureWorst(charger: Charger, list: readonly GraphNode[], at: { readonly self: GraphNode; readonly depth: number }): Measured {
+  const members = charger.members.get(list) ?? new Set(list);
+  charger.members.set(list, members);
+  const shared = !members.has(at.self);
+  const known = shared ? charger.worst.get(list) : undefined;
+  if (known !== undefined) return known;
+  let worst = NOTHING;
+  for (const node of list) if (node !== at.self) worst = maxMeasured(worst, measureNode(charger, node, at.depth));
+  if (shared) charger.worst.set(list, worst);
+  return worst;
+}
+
+function measureEdges(charger: Charger, node: GraphNode, depth: number): Measured {
+  let total = NOTHING;
+  for (const group of node.groups) {
+    if (group.mode === 'any') {
+      const worst = group.lists.reduce((sum, list) => maxMeasured(sum, measureWorst(charger, list, { self: node, depth })), NOTHING);
+      const charge = addCharge(total.charge, scaleCharge(addCharge(RUN_CHARGE, worst.charge, charger.pageCap), group.times), charger.pageCap);
+      total = { ...maxMeasured(total, worst), charge };
+      continue;
+    }
+    for (const target of group.lists.flat()) {
+      if (target === node) continue;
+      const measured = measureNode(charger, target, depth);
+      const charge = addCharge(total.charge, scaleCharge(addCharge(RUN_CHARGE, measured.charge, charger.pageCap), group.times), charger.pageCap);
+      total = { ...maxMeasured(total, measured), charge };
+    }
+  }
+  return total;
+}
+
+// What running node once costs, with everything it runs. A stream that
+// names itself is not run there, as pdf.js does not; a longer cycle
+// (a stream reached again while it is being measured, through another)
+// is refused, since what pdf.js cuts then depends on the path, as are
+// paths past the nesting caps.
+function measureNode(charger: Charger, node: GraphNode, depth: number): Measured {
+  const known = charger.measured.get(node);
+  if (known !== undefined) return known;
+  if (charger.open.has(node) || depth > MAX_NESTING_DEPTH) overCap();
+  charger.open.add(node);
+  const { scan } = node;
+  const own: Charge = { bytes: node.content.length, strings: scan.strings, text: scan.text, operators: scan.operators, runs: 1 };
+  const edges = measureEdges(charger, node, depth + 1);
+  const measured = { charge: addCharge(own, edges.charge, charger.pageCap), height: edges.height + 1, cells: edges.cells + (node.kind === 'cell' ? 1 : 0) };
+  if (measured.height > MAX_NESTING_DEPTH || measured.cells > MAX_PATTERN_DEPTH) overCap();
+  charger.open.delete(node);
+  charger.measured.set(node, measured);
+  return measured;
+}
+
+function createCharger(caps: ContentCaps | undefined): Charger {
+  const pageCap = { ...PAGE_CAP, bytes: Math.min(caps?.pageBytes ?? PAGE_CAP.bytes, PAGE_CAP.bytes), operators: caps?.operators ?? PAGE_CAP.operators };
+  return { measured: new Map(), worst: new WeakMap(), members: new WeakMap(), open: new Set(), pageCap, documentCap: { ...DOCUMENT_CAP, operators: pageCap.operators } };
+}
+
+// Glyph procedures of every Type 3 font in the graph, once each at its
+// costliest context, against the document cap and the cap on procedures.
+function chargeGlyphs(charger: Charger, graph: ExecutionGraph, total: Charge): { readonly charge: Charge; readonly procedures: Charge } {
   let charge = total;
-  let procedures = NO_CHARGE;
-  const cap = { ...TYPE3_CAP, operators: walk.documentCap.operators };
-  for (const [font, contexts] of walk.fonts) {
-    const charProcs = lookupDict(walk.context, font.get(PDFName.of('CharProcs')));
-    const own = lookupDict(walk.context, font.get(PDFName.of('Resources')));
-    for (const [, value] of charProcs?.entries() ?? []) {
-      const procedure = lookupStream(walk.context, value);
-      if (procedure === undefined) continue;
-      const procedureCharge = own === undefined ? chargeInContexts(walk, procedure, contexts) : chargeStreamWith(walk, procedure, own);
-      procedures = addCharge(procedures, procedureCharge, cap);
-      charge = addCharge(charge, procedureCharge, walk.documentCap);
+  let procedures = NOTHING.charge;
+  const cap = { ...TYPE3_CAP, operators: charger.documentCap.operators };
+  for (const font of graph.fonts.values()) {
+    for (const nodes of font.glyphs.values()) {
+      const worst = [...nodes].reduce((sum, node) => maxMeasured(sum, measureNode(charger, node, 0)), NOTHING);
+      procedures = addCharge(procedures, worst.charge, cap);
+      charge = addCharge(charge, worst.charge, charger.documentCap);
     }
   }
   return { charge, procedures };
 }
 
-function runCharge(document: PDFDocument, caps: ContentCaps | undefined): { readonly charge: Charge; readonly walk: Walk } {
-  const pageCap = { ...PAGE_CAP, bytes: Math.min(caps?.pageBytes ?? PAGE_CAP.bytes, PAGE_CAP.bytes), operators: caps?.operators ?? PAGE_CAP.operators };
-  const documentCap = { ...DOCUMENT_CAP, operators: pageCap.operators };
-  const walk: Walk = {
-    context: document.context, decoded: new Map(), charged: new Map(), largest: new Map(), open: new Set(), fonts: new Map(),
-    merger: createResourceMerger(document.context), cellDepth: 0, pageCap, documentCap,
-  };
-  let total = NO_CHARGE;
+function chargeGraph(graph: ExecutionGraph, caps: ContentCaps | undefined): Charge {
+  const charger = createCharger(caps);
+  let total = NOTHING.charge;
   let largestPage = 0;
-  for (const page of document.getPages()) {
-    const resources = page.node.Resources();
-    collectType3Fonts(walk, resources);
-    const streams = listContentStreams(walk.context, page.node.get(PDFName.of('Contents')));
-    const content = joinBytes(streams.map((stream) => decodeStream(walk, stream)), true);
-    const pageCharge = chargeContent(walk, content, resources);
-    total = addCharge(total, pageCharge, documentCap);
-    largestPage = Math.max(largestPage, pageCharge.operators);
+  for (const page of graph.pages) {
+    const { charge } = measureNode(charger, page, 0);
+    total = addCharge(total, charge, charger.documentCap);
+    largestPage = Math.max(largestPage, charge.operators);
   }
-  const { charge, procedures } = chargeType3Fonts(walk, total);
+  const { charge, procedures } = chargeGlyphs(charger, graph, total);
   if (largestPage + 2 * procedures.operators > (caps?.heldOperators ?? Number.POSITIVE_INFINITY)) overCap();
-  return { charge, walk };
+  return charge;
 }
 
 // Refuses (by throwing) a document whose text work passes a cap, any
-// stream that cannot be decoded, or a form that draws itself: pdfjs would
-// stop at either with stopAtErrors anyway. caps lower the page cap and
-// cap operators and what is held at once, for a reader that keeps more
-// per byte than text extraction does (check-stamp-order.ts).
-export function chargeDocument(document: PDFDocument, caps?: ContentCaps): Charge {
-  return runCharge(document, caps).charge;
+// stream that cannot be decoded, or a stream that runs itself: pdfjs
+// would stop at either with stopAtErrors anyway.
+export function chargeDocument(document: PDFDocument): void {
+  chargeGraph(buildExecutionGraph(document.context, listPageRoots(document)), undefined);
 }
 
-// Whether a glyph procedure names a resource: every operator that reads
-// one takes a name, and every name starts with a solidus.
-function namesResources(walk: Walk, font: PDFDict): boolean {
-  const charProcs = lookupDict(walk.context, font.get(PDFName.of('CharProcs')));
-  return (charProcs?.entries() ?? []).some(([, value]) => {
-    const procedure = lookupStream(walk.context, value);
-    return procedure !== undefined && decodeStream(walk, procedure).includes(0x2f);
-  });
+// What selecting each cell once costs, by the page bytes it adds: the
+// probe's cell pages are filled up to the page cap (verify-28, V28-4).
+export function measureCellBytes(cells: readonly GraphNode[], caps: ContentCaps): number[] {
+  const charger = createCharger(caps);
+  return cells.map((cell) => measureNode(charger, cell, 0).charge.bytes);
 }
 
 // pdf.js builds a Type 3 font's glyph lists once per document, with the
 // font's /Resources or, lacking them, the resources of wherever it is
 // first loaded (loadType3Data), and a viewer loads pages in the order a
 // reader shows them (verify-27, V27-2). So a font without resources
-// whose glyphs name any resource, found with two sets of resources (a
-// tiling cell's merged set counts as its own), builds differently by
-// reading order: no probe order checks them all. The other caches pdf.js
+// whose glyphs name any resource, found in two contexts of the graph
+// (a page's, a form's, a soft mask group's, a glyph's, or a tiling
+// cell's merged set; verify-28, V28-1), builds differently by reading
+// order: no probe order checks them all. The other caches pdf.js
 // 6.5.438 keeps for a document (colour spaces, images, functions) hold
 // nothing that moves a graphics state, and forms and cells are built
 // again in each operator list.
-function hasContextBoundFont(walk: Walk): boolean {
-  for (const [font, contexts] of walk.fonts) {
-    if (contexts.size > 1 && lookupDict(walk.context, font.get(PDFName.of('Resources'))) === undefined && namesResources(walk, font)) return true;
+function hasContextBoundFont(graph: ExecutionGraph): boolean {
+  for (const font of graph.fonts.values()) {
+    if (font.own !== undefined || font.contexts.size < 2) continue;
+    if ([...font.glyphs.values()].some((nodes) => [...nodes].some((node) => node.scan.namesResource))) return true;
   }
   return false;
 }
 
-// The stamp probe's charge (chargeDocument, with caps), and whether it
-// has a Type 3 font whose glyphs depend on the page a viewer loads first.
-export function chargeStampProbe(document: PDFDocument, caps: ContentCaps): { readonly contextBound: boolean } {
-  return { contextBound: hasContextBoundFont(runCharge(document, caps).walk) };
+// The stamp probe's charge, with caps, and whether it has a Type 3 font
+// whose glyphs depend on the page a viewer loads first.
+export function chargeStampProbe(graph: ExecutionGraph, caps: ContentCaps): { readonly contextBound: boolean } {
+  chargeGraph(graph, caps);
+  return { contextBound: hasContextBoundFont(graph) };
 }

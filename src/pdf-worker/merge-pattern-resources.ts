@@ -4,9 +4,9 @@
 // handleTilingType with Dict.merge of the cell's own /Resources over the
 // resources of the content that selects it: per top-level key the cell's
 // entry wins, and sub-dictionaries are not merged. So a cell's forms,
-// fonts and nested cells depend on where it is selected, and both the
-// probe's cell walk (list-tiling-cells.ts) and the charge
-// (measure-content-streams.ts) build the same merged dictionary.
+// fonts and nested cells depend on where it is selected, and the
+// execution graph (build-execution-graph.ts) runs each cell with the
+// merged dictionary, which every consumer of the graph reads.
 //
 // Merged dictionaries are made once per distinct set of entries, so a
 // cell whose resources add nothing to the context's is built with the

@@ -200,6 +200,25 @@ describe('the stamped PDF', () => {
     expect(await countDarkPixels(plain, 3, { x: 462, y: 0, width: 150, height: 80 })).toBeGreaterThan(300);
   });
 
+  // verify-28, V28-1: a Type 3 font without resources shown on page 1,
+  // and on page 2 only inside a soft mask group whose own resources draw
+  // a form popping past the glyph: pdf.js builds the glyph with the
+  // group's resources when a reader opens page 2 first.
+  it('refuses at upload a Type 3 font whose glyphs a soft mask group builds with resources of its own', async () => {
+    const form = (content: string, more = '') => ({ dictionary: `/Type /XObject /Subtype /Form /BBox [0 0 612 792]${more}`, data: encodeLatin1(content) });
+    const text = 'BT /F1 12 Tf 10 10 Td (a) Tj ET';
+    const font = '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 6 0 R >> '
+      + '/Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] >>';
+    const bytes = makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /X0 7 0 R >> >> /Contents 4 0 R >>',
+      { dictionary: '', data: encodeLatin1(`0 g 100 400 100 100 re f\n${text}`) }, font, { dictionary: '', data: encodeLatin1('1000 0 d0 /X0 Do') },
+      form('0 0 1 1 re f'), form('Q Q Q Q 0 0 1 1 re W n'),
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /ExtGState << /GS0 << /SMask << /S /Luminosity /G 11 0 R >> >> >> >> /Contents 10 0 R >>',
+      { dictionary: '', data: encodeLatin1('0 g 100 400 100 100 re f\nq /GS0 gs 0 0 1 1 re f Q') },
+      form(text, ' /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Font << /F1 5 0 R >> /XObject << /X0 8 0 R >> >>')]);
+    expect(await codeOf(client.inspectPDF(bytes, 'file'))).toBe('ERR_PDF_UNPROCESSABLE');
+  });
+
   it('carries the test watermark on every page in test mode, and none in live mode', async () => {
     const test = await stamp(makePlainPDF(2), { codes: codes(3) });
     expect(test.getPages().map((page) => hasWatermark(readPageContents(test, page)))).toEqual([true, true, true, true]);
