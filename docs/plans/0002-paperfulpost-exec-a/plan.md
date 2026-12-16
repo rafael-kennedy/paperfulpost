@@ -2344,7 +2344,7 @@ about 100 ms per 20 MB.
    original (kind `original`, under the file key, as today) and the
    sealed skeleton bundle (new kind `skeleton`, under the file key,
    object ID the file ID) at `files.skeleton_object_key` (migration
-   `0006_streaming_pdf`). A `rewrite` file stores only the original, as
+   `0007_streaming_pdf`). A `rewrite` file stores only the original, as
    today, and has no skeleton.
 4. **Create on an incremental file.** The API opens only the skeleton
    bundle (small) and sends it to the pdf Worker's `/skeleton/fields` and
@@ -2559,7 +2559,7 @@ the streamed chunks made it measure the collector, not the code.
 
 ### Migration and generators
 
-Migration `0006_streaming_pdf` with its down file: `files.skeleton_object_key`
+Migration `0007_streaming_pdf` (numbered after PR 8's `0006_prototype_loop`, verify-21 V21-9) with its down file: `files.skeleton_object_key`
 (text, null, internal), `requests.stamped_layout` (text, not null, default
 `whole`, check `whole` or `incremental`). `generateFile` and
 `generateRequest` set both (a skeleton key on generated documents half
@@ -2665,6 +2665,59 @@ ship, and measure both on a deployed preview (R2 and service bindings
 behave differently from the simulator), with a follow-up if the
 deployed download is not flat. Alternative: hold the merge until the
 download path is profiled locally.
+
+**Verify-21 fixes (2026-12-16).** Verification 21 failed the branch on
+five majors and five minors; the fixes and their tests are listed in
+`verify-21.md`, "Response". In short: the skeleton decides a stream's
+role by the reference that reaches it, so only an XObject that says it
+is an image is stubbed and any other stream the skeleton needs (a page's
+content above all) must have been kept, else the file goes to the
+rewrite; xref tables are read only as 20-byte rows, and a subsection
+`1 N` with a free first row, object 0 in use or a number listed twice
+goes to the rewrite; xref stream rows count against the 500,000-object
+cap across the chain before any data is inflated, and a zero offset
+width is refused; the byte queue and the multipart reader copy each byte
+a bounded number of times whatever the chunk sizes; any multipart
+refusal after the file part removes what was stored; `/Rotate` not a
+multiple of 90 goes to the rewrite and others are written as 0 to 270;
+words past 255 bytes are a parse refusal; the migration is `0007`.
+
+**Measured again** (`pnpm measure:pdf`, 2026-12-16, after the fixes; the
+script now splits RSS and CPU by wrangler session and repeats each step:
+uploads and creates twice, downloads three times):
+
+| Step | 20 MB: step MB per run / CPU s | 100 MB: step MB per run / CPU s | Session that grew |
+|---|---|---|---|
+| Upload | +122, +9 / 1.05, 1.47 | +0, +13 / 4.66, 5.76 | api, vault and pdf |
+| Create | +6, +1 / 0.44, 0.41 | +1, +2 / 0.28, 0.43 | api, vault and pdf |
+| Download | +39, +32, +18 / 0.92, 1.13, 1.11 | +108, +17, +29 / 5.23, 4.12, 5.63 | files (files Worker, its vault copy, local R2 reads) |
+
+Peaks above the warmed baseline: upload 137 MB at 20 MB and 224 MB at
+100 MB, the latter including the download growth of the 20 MB run
+before it (workerd keeps memory it has grown into); download 222 and
+343 MB. Create holds its target (at most 2 MB and 0.43 s at 100 MB).
+
+**Reading of the download growth.** It is the local R2 simulator, not
+our code. verify-21's diagnosis split the sessions and served 100 and
+200 MB four ways in a separate two-Worker wrangler session: a generated
+stream returned by a Worker grew workerd 4 MB; the same through a
+service binding and an AES-GCM `TransformStream` (the vault's shape)
+65 MB on its first large run and 0 after it, 7 MB at 200 MB; local R2's
+`get(key).body` returned directly, with no code of ours on the path,
+54 MB at 100 MB and 162 MB at 200 MB; local R2 through the binding and
+the transform 38 MB, then 7, then 23 MB at 200 MB. So the size-scaling
+part comes from miniflare's R2 `get`, which does not exist in
+production, and repeats show a kept high-water mark rather than memory
+held per download (here: +108, +17, +29 MB at 100 MB). The files
+Worker's own code holds at most one chunk (`concatStreams` pulls one
+read at a time). The process split cannot separate R2 from our Workers
+further, since the simulator runs inside the same workerd.
+
+**Follow-up (open question III's default).** Measure upload and download
+on a deployed preview, where R2 is the real service: the files and pdf
+Workers' isolates through Workers observability (memory and CPU per
+invocation), each step run at least twice, with a follow-up plan if the
+deployed download is not flat in file size.
 
 ## Token actuals
 

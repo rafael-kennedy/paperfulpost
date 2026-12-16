@@ -406,3 +406,39 @@ and the streaming alarm catches buffering. But a survey-accepted file can
 make the signer's viewer draw content the analysis never saw (V21-1,
 V21-2), two kinds of small upload exhaust the pdf Worker (V21-3, V21-4),
 and refused multipart bodies leave stored documents behind (V21-5).
+
+## Response
+
+Fixes on `claude/streaming-pdf`, 2026-12-16. Each new test was run with
+its fix reverted (a scripted revert of the one change, the named test
+run, then restored) and failed; every row below says which assertion
+went red.
+
+| Finding | Fix | Test (red without the fix) |
+|---|---|---|
+| V21-1 | `build-skeleton.ts`: a stream's role comes from the reference that reaches it. Roles `xobject_map` and `xobject` follow `/Resources /XObject`; only a stream reached as an XObject whose `/Subtype` is `/Image` is stubbed. Any other stream the skeleton writes (page content, forms, Type3 glyphs) needs the data the survey kept, else `too_complex`. One object reached both as an XObject and any other way is refused (`too_complex`), so an image cannot also serve as content. | `survey-pdf-stream.test.ts`, "sends a page whose content stream says it is an image, or an image also used as content, to the rewrite": the verifier's `Q Q Q ... 4000 4000 cm` page with `/Subtype /Image`, and an image named in `/XObject` and in `/Contents`. Reverting the role check makes the first incremental; reverting the conflict check makes the second incremental. |
+| V21-2 | `survey-pdf-stream.ts`: a table row must be exactly 20 bytes (`\d{10} \d{5} [fn]` and ` \r`, ` \n` or `\r\n`); a subsection header ends at its line; a subsection `1 N` whose first row is free (pdf.js and poppler renumber it, PDFium does not), object 0 in use, or a number listed twice in one table is `broken_structure`. Overlapping `/Index` ranges in an xref stream are refused too. | "sends xref tables viewers repair, shadowed, misnumbered and misplaced objects to the rewrite": `fromOneFreeFirst` (objects 2 to 6, table `1 6`), `freeForm` (`9 0 n` rows), `duplicate`; controls `controlFromTwo` (table `2 5`, accepted) and `controlObjectStream`. Each revert turns its case incremental. |
+| V21-3 | `survey-xref-view.ts`: `/W` with a zero second width (so `[0 0 0]` and `[1 0 0]`) is `broken_structure`; an odd `/Index` is refused; rows of every section in the chain (tables and streams) count against `SURVEY_CAPS.objects` before any data is inflated, and the inflate is capped at the rows' size. `survey-pdf-stream.ts`: table rows count against the same cap across the pass. | "surveys degenerate xref streams, a long digit run and an 8 MiB kept stream in 512-byte chunks quickly and in little memory": the 249-byte `/W [0 0 0] /Index [0 50000000]` file (asserted under 250 bytes), the 16.5 KB `/W [1 0 0]` file over 16 MB of Flate zeros, and `/W [1 1 0]` over the same zeros (row cap alone: `too_complex`). All five inputs together must finish in 2 s and grow RSS under 256 MB. Reverting the width check changes the first two verdicts; reverting the row cap changes the third. |
+| V21-4 | `read-byte-queue.ts` rewritten: received chunks stay in a list; a cursor reads the first chunk as it is, and an item that runs past it gets twice as many bytes joined (so each retry costs at most what was read before it); `take` copies straight into a buffer of the stream's length; `readUntil` joins at most twice a marker's length across a chunk edge. `read-upload-stream.ts`: fields append into a buffer with room to grow, and `readUntil` resumes its search where the last one stopped. | The same survey test feeds an 8 MiB kept stream in 512-byte chunks: 10.7 s with the old queue, so the 2 s budget fails. `files-routes.test.ts`, "reads a 200 KB field sent a byte at a time quickly": 0.3 s now, 3.1 s with the old appends; budget 1.5 s. |
+| V21-5 | `readMultipartStream` takes `discardFile` and calls it for any error after the file part was received (second file, missing closing boundary, oversize field, bad part headers, and anything else in the loop); `readUploadBody` passes it. | "removes the stored upload when the body after the file part is refused": the four bodies from the probe, each 400 with `app.blobs.objects.size` 0 and no file row. |
+| V21-6 | Tests only. | M4: a `q skew q` page in "draws the stamp in the same place on a page whose content leaves q or Q unbalanced" (red under M4). M5: "writes the catalog under every root a trailer names" (a second revision with a new root; pdf-lib, which reads every object in order, must find our catalog under both numbers). M6: `shadow` (an unnamed `4 0 obj` before the table). M9: `farStartxref` (2,000 bytes of comment after `%%EOF`). M10: `wrongGeneration` (`4 1 obj` under a row of generation 0). M12: `wrongContainer` (an xref stream whose type 2 row for 6 names an object stream holding 7). A1: "refuses an upload past 100 MB by its own count, whatever the pdf Worker reads" (a pdf Worker stand-in that reads everything and answers 503: `file_too_large` only through the API's count). Each mutation now fails its test. |
+| V21-7 | `build-skeleton.ts`: `/Rotate` that is not an integer multiple of 90 is `broken_structure` (rewrite), since PDFium and pdf.js disagree on it; multiples are normalized to 0, 90, 180 or 270, which the page map and the tail's override carry. | `stamp-incremental.test.ts`, "sends a page rotated by other than a multiple of 90 to the rewrite and writes others as 0 to 270": `/Rotate 135` is a rewrite, `/Rotate -450` is written `/Rotate 270`. |
+| V21-8 | `readWord` refuses a run past 255 bytes as malformed before it builds a string. | The degenerate-input survey test includes a 300,000-digit run: `broken_structure`, where the revert throws `pdf_unprocessable`. |
+| V21-9 | Renamed to `drizzle/0007_streaming_pdf.sql` and `drizzle/down/0007_streaming_pdf.down.sql`; `meta/0007_snapshot.json` now has `prevId` of PR 8's 0006 snapshot (`982d3540-...`) and holds that snapshot plus this migration's two columns and check; the journal entry is idx 7. `apply-database.test.ts` also rolls 0007 back. origin/main had not moved (`64a2013`), so no merge was needed. A local database that applied the old tag needs its `__migrations` row renamed; the shared local one was. | `apply-database.test.ts` passes with the 0007 rollback. |
+| V21-10 | `scripts/measure-pdf-memory.mjs` splits RSS and CPU by wrangler session (by the `workers/<name>/wrangler.jsonc` on a workerd's ancestors) and repeats each step (uploads and creates twice, downloads three times). The plan's Execution section records the diagnosis above (the size-scaling growth is local R2's `get`), the new numbers, and the deployed-preview measurement as the follow-up. | Not a test: one run, recorded in the plan. |
+
+**Runs after the fixes** (commit after `8c2974b`):
+
+| Command | Result |
+|---|---|
+| `pnpm typecheck` | exit 0 |
+| `pnpm lint` | exit 0 |
+| `pnpm test` | exit 0, 40 files, 292 tests (8 new) |
+| `pnpm test:concurrency` | exit 0, 4 files, 4 tests |
+| `pnpm test:e2e --trace off` (headless shell 1243) | exit 0, 5 `@critical` tests |
+| `pnpm measure:pdf` | create at 100 MB: +1 and +2 MB, 0.28 and 0.43 s CPU; upload at 100 MB: +0 and +13 MB per run, peak +224 MB; download at 100 MB: +108, +17, +29 MB per run, all in the files session (see the plan) |
+
+**Left open.** The upload and download peaks are still over the plan's
+local targets; the diagnosis attributes the download's size-scaling
+part to the local R2 simulator, and open question III (measure on a
+deployed preview) stands. Nothing else is unfixed.
