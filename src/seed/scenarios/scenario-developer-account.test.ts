@@ -32,7 +32,8 @@ describe('developer account scenario', () => {
     expect(metadata).toEqual({ caller_ref: expect.stringMatching(/^ref-/u) });
 
     const resolved = await app.callAs({
-      role: 'pfp_public', text: 'select request_id, embed_origins from signer_resolve($1)', params: [await app.hashLinkToken(waiting.signerToken)],
+      role: 'pfp_public', text: 'select request_id, embed_origins from signer_resolve($1, $2)',
+      params: [await app.hashLinkToken(waiting.signerToken), await app.hashLinkToken(waiting.signerLinkID ?? '')],
     });
     expect(resolved.rows).toEqual([{ request_id: waiting.requestID, embed_origins: [LOCAL_EMBED_ORIGIN] }]);
 

@@ -25,13 +25,16 @@ export type SignerLoad = { readonly client: SignerAPIClient; readonly data: Sign
 type PageState = { readonly kind: 'loading' } | { readonly kind: 'unavailable' } | { readonly kind: 'ready'; readonly data: SignerData; readonly client: SignerAPIClient };
 type DownloadState = 'idle' | 'busy' | 'done' | 'failed';
 
-function startDownload(url: string): void {
-  // The files origin answers with Content-Disposition: attachment, so the
-  // page stays where it is.
+// Saves the fetched PDF from memory: the page never navigates to the files
+// origin, so a failure shows the error notice here, never the files
+// origin's answer (verify-13, V13-6).
+function saveDownload(pdf: Blob): void {
+  const url = URL.createObjectURL(pdf);
   const link = document.createElement('a');
   link.href = url;
-  link.rel = 'noreferrer';
+  link.download = 'document.pdf';
   link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 function DownloadNotice({ state }: { readonly state: DownloadState }) {
@@ -51,12 +54,12 @@ function SignerDocument({ data, client, notify }: { readonly data: SignerData; r
   const support = data.support_contact === null ? null : parseSupportContact(data.support_contact);
   const onDownload = async () => {
     setDownload('busy');
-    const url = await client.createDownloadURL();
-    if (url === null) {
+    const pdf = await client.downloadPDF();
+    if (pdf === null) {
       setDownload('failed');
       return;
     }
-    startDownload(url);
+    saveDownload(pdf);
     setDownload('done');
     notify(SIGNER_MESSAGES.downloaded);
   };

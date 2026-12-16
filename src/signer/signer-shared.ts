@@ -17,7 +17,21 @@ export const signerDataSchema = z.object({
 export type SignerData = z.infer<typeof signerDataSchema>;
 
 export const signerDownloadSchema = z.object({ url: z.string() });
-export const signerSessionBodySchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{20,128}$/u) });
+// The signer URL's path ID: 128 random bits, base64url (verify-13, V13-3).
+export const SIGNER_LINK_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/u;
+
+// token: the fragment's signer token; link: the link ID in the page's
+// path (/signer/{link ID}), which must name the same request.
+export const signerSessionBodySchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{20,128}$/u), link: z.string().regex(SIGNER_LINK_ID_PATTERN) });
+
+// The header a framed page sends its link ID in, beside the bearer token.
+export const SIGNER_LINK_HEADER = 'paperful-signer-link';
+
+// The link ID in the page's own path, or null.
+export function readSignerLinkID(pathname: string): string | null {
+  const linkID = pathname.replace(/^\/signer\//u, '');
+  return linkID !== pathname && SIGNER_LINK_ID_PATTERN.test(linkID) ? linkID : null;
+}
 
 export const SIGNER_MESSAGES = { loaded: 'paperful:loaded', downloaded: 'paperful:downloaded' } as const;
 export type SignerMessage = (typeof SIGNER_MESSAGES)[keyof typeof SIGNER_MESSAGES];

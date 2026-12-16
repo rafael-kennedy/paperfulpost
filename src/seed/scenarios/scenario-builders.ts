@@ -83,6 +83,8 @@ export type SeededRequest = {
   readonly mode: Mode;
   readonly context: SealingContext;
   readonly signerToken: string | null;
+  // The signer URL's path ID (/signer/{signerLinkID}).
+  readonly signerLinkID: string | null;
   readonly pdfToken: string | null;
 };
 
@@ -111,14 +113,19 @@ async function computeRequestHMACs(context: ScenarioContext, indexKey: AccountIn
 // Signer and PDF links, only for statuses whose links may be live.
 async function issueLinks(context: ScenarioContext, status: RequestStatus) {
   if (!['awaiting_signer', 'processing', 'requires_action'].includes(status)) {
-    return { tokens: { signerToken: null, pdfToken: null }, columns: { signerTokenHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null } };
+    return {
+      tokens: { signerToken: null, signerLinkID: null, pdfToken: null },
+      columns: { signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null },
+    };
   }
   const signerToken = generateOpaqueText(context.rng);
   const pdfToken = generateOpaqueText(context.rng);
+  const signerLinkID = generateOpaqueText(context.rng, 22);
   return {
-    tokens: { signerToken, pdfToken },
+    tokens: { signerToken, signerLinkID, pdfToken },
     columns: {
-      signerTokenHMAC: await context.deps.hashLinkToken(signerToken), pdfTokenHMAC: await context.deps.hashLinkToken(pdfToken), linksIssuedAt: context.now,
+      signerTokenHMAC: await context.deps.hashLinkToken(signerToken), signerLinkHMAC: await context.deps.hashLinkToken(signerLinkID),
+      pdfTokenHMAC: await context.deps.hashLinkToken(pdfToken), linksIssuedAt: context.now,
     },
   };
 }

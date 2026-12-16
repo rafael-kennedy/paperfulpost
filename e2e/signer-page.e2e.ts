@@ -17,6 +17,7 @@ const EMBEDDER = 'http://localhost:5173/e2e/embed-example.html';
 const STRANGER = 'http://127.0.0.1:5173/e2e/embed-example.html';
 const TITLE = '[Placeholder: signer page heading]';
 const DOWNLOAD = '[Placeholder: download button]';
+const DOWNLOAD_FAILED = '[Placeholder: download failed, try again]';
 
 // Two synthetic pages, the second with a {{sign}} tag.
 async function makeSamplePDF(): Promise<Uint8Array<ArrayBuffer>> {
@@ -72,6 +73,19 @@ test('@critical a signer opens the page, passes the accessibility scan and downl
   await expectPDF(await downloading);
   // A reload keeps working on the cookie alone.
   await page.reload();
+  await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+});
+
+test('@critical a failed download keeps the signer on the page with the error notice', async ({ page }) => {
+  const { signerURL } = await createRequest();
+  await page.goto(signerURL);
+  await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+  const pageURL = page.url();
+  // The files origin fails as it did on a cold stack (verify-13, V13-6).
+  await page.route('http://localhost:8789/d/**', async (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal_error"}}' }));
+  await page.getByRole('button', { name: DOWNLOAD }).click();
+  await expect(page.getByText(DOWNLOAD_FAILED)).toBeVisible();
+  expect(page.url()).toBe(pageURL);
   await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
 });
 

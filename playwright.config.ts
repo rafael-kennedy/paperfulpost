@@ -1,7 +1,8 @@
 // The @critical browser tests run against the full local stack (pnpm dev):
 // Postgres, the Workers on 8787 (api, vault, pdf) and 8789 (files), and
 // Vite's stand-in embedder on 5173, seeded with the developer account
-// scenario. The wait is on the API, which starts last; its 401 counts as up.
+// scenario. The wait is on Vite, which pnpm dev starts last, once the API
+// and the files origin answer (scripts/run-dev.mjs).
 import { defineConfig } from '@playwright/test';
 
 // Rule 5 waiver: Playwright requires a default export.
@@ -18,7 +19,7 @@ export default defineConfig({
   },
   webServer: {
     command: 'pnpm setup:local && pnpm db:seed && pnpm dev',
-    url: 'http://localhost:8787/v1/signature_requests',
+    url: 'http://localhost:5173/e2e/embed-example.html',
     reuseExistingServer: true,
     timeout: 120_000,
   },

@@ -29,6 +29,13 @@
       "when": 1797403699322,
       "tag": "0003_signature_field_deletion",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797419138112,
+      "tag": "0004_signer_link_id",
+      "breakpoints": true
     }
   ]
 }

@@ -3,17 +3,19 @@
 // key: the signer's token is the credential, and it reaches the database
 // only as its HMAC, through signer_resolve as pfp_public (R2-2).
 //
-// - GET /signer/{request ID}: the page, built by Vite from src/signer.
-//   Its frame-ancestors are the request's mode's stored origins while its
-//   links are live, else 'none'. The token is in the fragment, which the
-//   browser never sends.
-// - POST /signer/session: the page posts the token once, top level only;
-//   the answer sets a 30-minute cookie holding the token's HMAC and the
-//   issue time, signed with SIGNER_SESSION_KEY (R2-3).
+// - GET /signer/{link ID}: the page, built by Vite from src/signer. The
+//   link ID is random, issued and rotated with the tokens (verify-13,
+//   V13-3), so a request ID finds nothing here. Its frame-ancestors are the
+//   request's mode's stored origins while its links are live, else 'none'.
+//   The token is in the fragment, which the browser never sends.
+// - POST /signer/session: the page posts the token and its path's link ID
+//   once, top level only; the answer sets a 30-minute cookie holding both
+//   HMACs and the issue time, signed with SIGNER_SESSION_KEY (R2-3).
 // - GET /signer/data and POST /signer/download: by cookie, or in a frame
 //   (where third-party cookies are blocked) by the token in an
-//   Authorization header, never a query string (R1-22). Every call
-//   resolves the HMAC again, so a revoked link stops on its next call
+//   Authorization header and the link ID in Paperful-Signer-Link, never a
+//   query string (R1-22). Every call resolves both HMACs again, and they
+//   must name the same request, so a revoked link stops on its next call
 //   (R3-1), cookie or not.
 import { sql } from 'drizzle-orm';
 import { Hono } from 'hono';
@@ -27,13 +29,12 @@ import { createDownloadPath, DOWNLOAD_LINK_MS } from '@/files/files-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import type { APIContext, APIDeps, APIHonoEnv } from '@/server/api-context';
 import { checkCSRF } from '@/server/http-security';
-import { signerSessionBodySchema, type SignerData } from '@/signer/signer-shared';
+import { SIGNER_LINK_HEADER, SIGNER_LINK_ID_PATTERN, signerSessionBodySchema, type SignerData } from '@/signer/signer-shared';
 
 export const SIGNER_COOKIE = 'pfp_signer';
 const SESSION_SECONDS = 30 * 60;
 // A clock a little ahead on another isolate must not void a fresh cookie.
 const CLOCK_SKEW_MS = 60_000;
-const REQUEST_ID_PATTERN = /^sr_[A-Za-z0-9]{1,64}$/u;
 
 const signerRowSchema = z.object({
   request_id: z.string(),
@@ -43,6 +44,7 @@ const signerRowSchema = z.object({
   embed_origins: z.array(z.string()),
   account_name: z.string(),
   stamped_object_key: z.string().nullable(),
+  link_generation: z.string(),
 });
 type SignerRow = z.infer<typeof signerRowSchema>;
 
@@ -50,39 +52,53 @@ async function runPublic<T>(deps: APIDeps, work: Parameters<typeof runInTransact
   return runInTransaction(deps.publicDatabase, { role: 'pfp_public', apiKeyHMAC: null, clockOverride: deps.clock.override() }, work);
 }
 
-async function resolveSigner(deps: APIDeps, tokenHMAC: string): Promise<SignerRow | null> {
+// The HMACs of a signer token and of its page's link ID.
+type SignerKeys = { readonly tokenHMAC: string; readonly linkHMAC: string };
+
+async function hashSignerKeys(deps: APIDeps, token: string, linkID: string): Promise<SignerKeys> {
+  return { tokenHMAC: await computeHMAC(deps.secrets.signerLinkPepper, token), linkHMAC: await computeHMAC(deps.secrets.signerLinkPepper, linkID) };
+}
+
+async function resolveSigner(deps: APIDeps, keys: SignerKeys): Promise<SignerRow | null> {
   const rows = await runPublic(deps, async (tx) => queryRows(tx, sql`
-    select request_id, mode, page_count, support_contact, embed_origins, account_name, stamped_object_key from signer_resolve(${tokenHMAC})`));
+    select request_id, mode, page_count, support_contact, embed_origins, account_name, stamped_object_key, link_generation
+    from signer_resolve(${keys.tokenHMAC}, ${keys.linkHMAC})`));
   return rows.length === 1 ? signerRowSchema.parse(rows[0]) : null;
 }
 
-const sessionSchema = z.object({ h: z.string().min(1), t: z.number().int() });
+const sessionSchema = z.object({ h: z.string().min(1), l: z.string().min(1), t: z.number().int() });
 
-async function createSessionValue(deps: APIDeps, tokenHMAC: string): Promise<string> {
-  return createSignedValue(deps.secrets.signerSessionKey, { h: tokenHMAC, t: deps.clock.now().getTime() });
+async function createSessionValue(deps: APIDeps, keys: SignerKeys): Promise<string> {
+  return createSignedValue(deps.secrets.signerSessionKey, { h: keys.tokenHMAC, l: keys.linkHMAC, t: deps.clock.now().getTime() });
 }
 
-// The token HMAC a session cookie holds, or null when it is forged,
-// unreadable or older than 30 minutes.
-async function readSessionValue(deps: APIDeps, value: string): Promise<string | null> {
+// The HMACs a session cookie holds, or null when it is forged, unreadable
+// or older than 30 minutes.
+async function readSessionValue(deps: APIDeps, value: string): Promise<SignerKeys | null> {
   const session = await readSignedValue(deps.secrets.signerSessionKey, value, (raw) => sessionSchema.safeParse(raw).data ?? null);
   if (session === null) return null;
   const age = deps.clock.now().getTime() - session.t;
-  return age < SESSION_SECONDS * 1000 && age > -CLOCK_SKEW_MS ? session.h : null;
+  return age < SESSION_SECONDS * 1000 && age > -CLOCK_SKEW_MS ? { tokenHMAC: session.h, linkHMAC: session.l } : null;
 }
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]{20,128})$/u;
 
-// The signer this call is for: an embedded page's Authorization header,
-// else the session cookie.
-async function readSigner(c: APIContext): Promise<SignerRow> {
+// The signer keys of an embedded page's Authorization and link headers,
+// else of the session cookie.
+async function readSignerKeys(c: APIContext): Promise<SignerKeys | null> {
   const deps = c.var.deps;
   const bearer = BEARER.exec(c.req.header('authorization') ?? '')?.[1];
+  if (bearer !== undefined) {
+    const linkID = c.req.header(SIGNER_LINK_HEADER) ?? '';
+    return SIGNER_LINK_ID_PATTERN.test(linkID) ? hashSignerKeys(deps, bearer, linkID) : null;
+  }
   const cookie = getCookie(c, SIGNER_COOKIE);
-  let tokenHMAC: string | null = null;
-  if (bearer !== undefined) tokenHMAC = await computeHMAC(deps.secrets.signerLinkPepper, bearer);
-  else if (cookie !== undefined) tokenHMAC = await readSessionValue(deps, cookie);
-  const signer = tokenHMAC === null ? null : await resolveSigner(deps, tokenHMAC);
+  return cookie === undefined ? null : readSessionValue(deps, cookie);
+}
+
+async function readSigner(c: APIContext): Promise<SignerRow> {
+  const keys = await readSignerKeys(c);
+  const signer = keys === null ? null : await resolveSigner(c.var.deps, keys);
   if (signer === null) throw createAppError('ERR_NOT_FOUND');
   return signer;
 }
@@ -97,8 +113,9 @@ function serializeSignerData(signer: SignerRow): SignerData {
   };
 }
 
-async function readFrameOrigins(deps: APIDeps, requestID: string): Promise<string[]> {
-  const rows = await runPublic(deps, async (tx) => queryRows(tx, sql`select signer_frame_origins(${requestID}) as origins`));
+async function readFrameOrigins(deps: APIDeps, linkID: string): Promise<string[]> {
+  const linkHMAC = await computeHMAC(deps.secrets.signerLinkPepper, linkID);
+  const rows = await runPublic(deps, async (tx) => queryRows(tx, sql`select signer_frame_origins(${linkHMAC}) as origins`));
   return z.array(z.object({ origins: z.array(z.string()) })).parse(rows)[0]?.origins ?? [];
 }
 
@@ -117,12 +134,12 @@ export function createSignerRoutes() {
     checkCSRF(c.req.raw, deps.origins.app);
     const body = signerSessionBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw createAppError('ERR_INVALID_REQUEST');
-    const tokenHMAC = await computeHMAC(deps.secrets.signerLinkPepper, body.data.token);
-    if ((await resolveSigner(deps, tokenHMAC)) === null) {
+    const keys = await hashSignerKeys(deps, body.data.token, body.data.link);
+    if ((await resolveSigner(deps, keys)) === null) {
       deleteCookie(c, SIGNER_COOKIE, { path: '/signer', secure: true });
       throw createAppError('ERR_NOT_FOUND');
     }
-    setCookie(c, SIGNER_COOKIE, await createSessionValue(deps, tokenHMAC), { path: '/signer', httpOnly: true, secure: true, sameSite: 'Strict', maxAge: SESSION_SECONDS });
+    setCookie(c, SIGNER_COOKIE, await createSessionValue(deps, keys), { path: '/signer', httpOnly: true, secure: true, sameSite: 'Strict', maxAge: SESSION_SECONDS });
     return c.body(null, 204);
   });
 
@@ -134,16 +151,19 @@ export function createSignerRoutes() {
     const signer = await readSigner(c);
     if (signer.stamped_object_key === null) throw createAppError('ERR_NOT_FOUND');
     const path = await createDownloadPath(deps.secrets.filesLinkSigningKey, {
-      requestID: signer.request_id, objectKey: signer.stamped_object_key, expiresAt: deps.clock.now().getTime() + DOWNLOAD_LINK_MS,
+      requestID: signer.request_id, objectKey: signer.stamped_object_key, generation: signer.link_generation,
+      expiresAt: deps.clock.now().getTime() + DOWNLOAD_LINK_MS,
     });
     return c.json({ url: `${deps.origins.files}${path}` });
   });
 
-  app.get('/signer/:requestID', async (c) => {
+  app.get('/signer/:linkID', async (c) => {
     const deps = c.var.deps;
-    const requestID = c.req.param('requestID');
-    if (!REQUEST_ID_PATTERN.test(requestID)) throw createAppError('ERR_ROUTE_NOT_FOUND');
-    c.set('frameAncestors', await readFrameOrigins(deps, requestID));
+    const linkID = c.req.param('linkID');
+    if (!SIGNER_LINK_ID_PATTERN.test(linkID)) throw createAppError('ERR_ROUTE_NOT_FOUND');
+    c.set('frameAncestors', await readFrameOrigins(deps, linkID));
+    // The download is fetched from the files origin (verify-13, V13-6).
+    c.set('connectSources', [deps.origins.files]);
     const page = await deps.assets(new Request(new URL('/signer.html', c.req.url)));
     if (!page.ok) throw createAppError('ERR_INTERNAL');
     return c.body(await page.text(), 200, { 'content-type': 'text/html; charset=utf-8' });

@@ -3,7 +3,7 @@
 // Never a real document. Text is ASCII in Helvetica, placed in the page's
 // own (unrotated) user space.
 import { deflate } from 'pako';
-import { PDFDocument, PDFName, PDFString, rgb, StandardFonts } from 'pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFString, rgb, StandardFonts, type PDFObject, type PDFPage } from 'pdf-lib';
 
 // angle turns the text counterclockwise about (x, y), as a generator does
 // to keep text upright on a page with /Rotate.
@@ -112,7 +112,60 @@ export function pdfBlob(bytes: Uint8Array): Blob {
 // A PDF with every hostile part the stamped document must leave behind
 // (plan 0001, Sanitizing): a JavaScript open action, a link annotation
 // with a JavaScript action, a page action, an embedded file and a form
-// field. Built with pdf-lib, since hand-writing these parts adds nothing.
+// field on the catalog and the page; and, since the copier copies only the
+// page's resources, the same kinds of object inside them (verify-13,
+// V13-1): a form XObject with a reference XObject, /OPI, /Alternates,
+// external stream data and action dicts, a nested form inside its own
+// resources, a font, a graphics state, a color space and marked content
+// properties. Built with pdf-lib, since hand-writing these parts adds
+// nothing. Every URL is on the reserved example domain.
+export const HOSTILE_STRINGS = ['tracker.example', 'synthetic-launch', 'synthetic-script'] as const;
+
+function addHostileResources(document: PDFDocument, page: PDFPage): void {
+  const context = document.context;
+  const action = (kind: 'JavaScript' | 'Launch' | 'URI' | 'GoToR') => context.register(({
+    JavaScript: context.obj({ Type: 'Action', S: 'JavaScript', JS: PDFString.of('app.alert("synthetic-script")') }),
+    Launch: context.obj({ S: 'Launch', F: PDFString.of('synthetic-launch.exe') }),
+    URI: context.obj({ S: 'URI', URI: PDFString.of('https://tracker.example/uri') }),
+    GoToR: context.obj({ S: 'GoToR', D: [0, 'Fit'], F: context.obj({ FS: 'URL', F: PDFString.of('https://tracker.example/remote.pdf') }) }),
+  })[kind]);
+  const hostileKeys = () => ({
+    Ref: context.obj({ F: context.obj({ FS: 'URL', F: PDFString.of('https://tracker.example/ref.pdf') }), Page: 0 }),
+    OPI: context.obj({ '1.3': context.obj({ Type: 'OPI', F: PDFString.of('https://tracker.example/opi.tif') }) }),
+    Alternates: [context.obj({ Image: action('URI'), DefaultForPrinting: true })],
+    F: PDFString.of('https://tracker.example/external.bin'), FFilter: 'FlateDecode', FDecodeParms: context.obj({ Predictor: 1 }),
+    OC: context.obj({ Type: 'OCG', Name: PDFString.of('Synthetic layer'), Usage: context.obj({ Extra: action('JavaScript') }) }),
+    Extra: action('JavaScript'), Launcher: action('Launch'), Remote: action('GoToR'),
+  });
+  const form = (resources: Record<string, unknown>) => context.register(context.stream('0 0 m 1 1 l S', {
+    Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10], ...hostileKeys(), Resources: context.obj(resources as never),
+  }));
+  const nested = form({});
+  const fontFile = context.register(context.stream('synthetic font program', { Length1: 22, F: PDFString.of('https://tracker.example/font.bin'), Metadata: action('URI') }));
+  const font = context.register(context.obj({
+    Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica', Extra: action('URI'), AA: context.obj({ O: action('JavaScript') }),
+    FontDescriptor: context.obj({ Type: 'FontDescriptor', FontName: 'Helvetica', Flags: 32, FontFile: fontFile, A: action('Launch') }),
+  }));
+  const outer = form({ XObject: context.obj({ Nested: nested }), Font: context.obj({ Hf: font }) });
+  const graphics = context.obj({ Type: 'ExtGState', CA: 1, AA: context.obj({ O: action('GoToR') }), SMask: context.obj({ S: 'Luminosity', G: nested, Extra: action('URI') }) });
+  const separation = [PDFName.of('Separation'), PDFName.of('Spot'), PDFName.of('DeviceGray'),
+    context.obj({ FunctionType: 2, Domain: [0, 1], C0: [0], C1: [1], N: 1, Next: action('JavaScript') })];
+  const properties = context.obj({ Type: 'OCG', Name: PDFString.of('Synthetic layer'), A: action('Launch'), Usage: context.obj({ Extra: action('URI') }) });
+  const resources = page.node.Resources() ?? context.obj({});
+  const addResource = (category: string, name: string, value: PDFObject) => {
+    const existing = resources.lookup(PDFName.of(category));
+    const map = existing instanceof PDFDict ? existing : context.obj({});
+    map.set(PDFName.of(name), value);
+    resources.set(PDFName.of(category), map);
+  };
+  addResource('XObject', 'Hx', outer);
+  addResource('Font', 'Hf', font);
+  addResource('ExtGState', 'Hg', context.register(graphics));
+  addResource('ColorSpace', 'Hc', context.obj(separation));
+  addResource('Properties', 'Hp', context.register(properties));
+  page.node.set(PDFName.of('Resources'), resources);
+}
+
 export async function makeHostilePDF(): Promise<Uint8Array> {
   const document = await PDFDocument.create();
   const font = await document.embedFont(StandardFonts.Helvetica);
@@ -126,7 +179,8 @@ export async function makeHostilePDF(): Promise<Uint8Array> {
   page.node.set(PDFName.of('AA'), context.obj({ O: context.register(context.obj({ S: 'URI', URI: PDFString.of('https://example.com/tracker') })) }));
   await document.attach(new TextEncoder().encode('synthetic attachment'), 'attachment.txt', { mimeType: 'text/plain' });
   document.getForm().createTextField('synthetic.field').addToPage(page, { x: 72, y: 500, width: 200, height: 20 });
-  return document.save();
+  addHostileResources(document, page);
+  return document.save({ useObjectStreams: false });
 }
 
 // Letter pages drawn with pdf-lib: text in the given corners, and a filled

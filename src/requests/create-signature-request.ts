@@ -198,7 +198,7 @@ export async function createSignatureRequest(
   const subject = { accountID: key.accountID, mode: key.mode, subjectID: requestID };
   const sealing: SealingContext = { ...subject, ...(await deps.vault.createDataKey(subject)) };
   const signer = await sealSignerAndMetadata(deps.vault, { sealing, indexKey: preflight.indexKey }, input);
-  const issued = await issueSignerLinks(deps, requestID);
+  const issued = await issueSignerLinks(deps);
   const stampedObjectKey = await sealAndStoreStampedPDF(deps, sealing, stamped);
   let newFile: StoredFile | null;
   try {

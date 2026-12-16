@@ -97,6 +97,7 @@ describe('worker configs', () => {
     expect(files?.assets).toBeUndefined();
     expect(files?.services).toEqual([{ binding: 'VAULT', service: 'pfp-vault' }]);
     expect(files?.observability).toEqual({ enabled: true, logs: { invocation_logs: false } });
+    expect(files?.env?.['production']?.vars?.['APP_ORIGIN']).toBe('https://app.paperfulpost.com');
     for (const environment of [files, ...Object.values(files?.env ?? {})]) {
       expect([environment?.workers_dev, environment?.preview_urls]).toEqual([false, false]);
     }

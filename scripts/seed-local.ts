@@ -51,5 +51,5 @@ console.log(`Seeded the developer account ${world.accountID} (synthetic data, lo
 console.log(`  Test API key:      ${world.testKey.raw}`);
 console.log(`  Webhook endpoint:  ${world.endpoint.endpointID}, secret ${world.endpoint.secret}`);
 for (const request of world.requests) {
-  console.log(`  Request ${request.requestID}${request.signerToken === null ? '' : `  signer token ${request.signerToken}, PDF token ${request.pdfToken ?? ''}`}`);
+  console.log(`  Request ${request.requestID}${request.signerToken === null ? '' : `  signer page /signer/${request.signerLinkID ?? ''}#token=${request.signerToken}, PDF token ${request.pdfToken ?? ''}`}`);
 }

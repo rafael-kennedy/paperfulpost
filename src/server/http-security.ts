@@ -9,11 +9,14 @@ import { logDebugCause, logEvent } from '@/server/log-event';
 // Per-request framing and referrer (unit 3): the signer page sets the
 // frame origins of its request's mode, which are known only once the
 // request is looked up, and the signer and file routes ask for no
-// referrer. The middleware below reads them after the handler ran.
+// referrer, and the signer page may fetch its download from the files
+// origin (verify-13, V13-6). The middleware below reads them after the
+// handler ran.
 declare module 'hono' {
   interface ContextVariableMap {
     frameAncestors?: readonly string[];
     noReferrer?: boolean;
+    connectSources?: readonly string[];
   }
 }
 
@@ -40,6 +43,9 @@ type SecurityOptions = {
   // Signer and file routes send `Referrer-Policy: no-referrer` (plan 0006);
   // everything else keeps same-origin.
   readonly noReferrer?: boolean;
+  // Origins the page may fetch from besides its own (the signer page's
+  // files origin).
+  readonly connectSources?: readonly string[];
 };
 
 export function buildContentSecurityPolicy(options: SecurityOptions): string {
@@ -47,13 +53,14 @@ export function buildContentSecurityPolicy(options: SecurityOptions): string {
   const frames = options.extraScriptSources.length > 0 ? options.extraScriptSources.join(' ') : "'none'";
   const allowed = (options.frameAncestors ?? []).filter(isSerializedOrigin);
   const ancestors = allowed.length === 0 ? "'none'" : allowed.join(' ');
+  const connect = ["'self'", ...(options.connectSources ?? []).filter(isSerializedOrigin)].join(' ');
   return [
     "default-src 'self'",
     `script-src ${scripts}`,
     "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
-    "connect-src 'self'",
+    `connect-src ${connect}`,
     `frame-src ${frames}`,
     `frame-ancestors ${ancestors}`,
     "base-uri 'none'",
@@ -67,7 +74,8 @@ export function securityHeaders(options: SecurityOptions): MiddlewareHandler {
     await next();
     const frameAncestors = (c.get('frameAncestors') ?? options.frameAncestors ?? []).filter(isSerializedOrigin);
     const framed = frameAncestors.length > 0;
-    c.header('Content-Security-Policy', buildContentSecurityPolicy({ ...options, frameAncestors }));
+    const connectSources = c.get('connectSources') ?? options.connectSources ?? [];
+    c.header('Content-Security-Policy', buildContentSecurityPolicy({ ...options, frameAncestors, connectSources }));
     c.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
     c.header('X-Content-Type-Options', 'nosniff');
     // X-Frame-Options cannot list origins, so a framed route omits it and

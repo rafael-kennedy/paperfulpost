@@ -32,9 +32,14 @@ export const requestsTable = pgTable('requests', {
   dataKeyWrapped: text('data_key_wrapped').notNull(),
   keyVersion: integer('key_version').notNull().default(1),
   signerTokenHMAC: text('signer_token_hmac'),
+  // The HMAC of the signer URL's random path ID, issued and rotated with
+  // the tokens (verify-13, V13-3): the page's frame origins are found by
+  // it, so a request ID alone reveals nothing.
+  signerLinkHMAC: text('signer_link_hmac'),
   pdfTokenHMAC: text('pdf_token_hmac'),
-  // When the current signer and PDF links were issued; a test-mode link
-  // lives 24 hours from here (decision A4).
+  // When the current signer and PDF links were issued. A test-mode link
+  // lives 24 hours from created_at, not from here, so rotation cannot
+  // extend it (decision A4, verify-13 V13-4).
   linksIssuedAt: timestamp('links_issued_at', timestamps),
   signerNameSealed: text('signer_name_sealed'),
   signerAddressSealed: text('signer_address_sealed'),
@@ -53,6 +58,7 @@ export const requestsTable = pgTable('requests', {
 }, (t) => [
   index('requests_account_idx').on(t.accountID, t.mode, t.createdAt, t.id),
   uniqueIndex('requests_signer_token_unique').on(t.signerTokenHMAC),
+  uniqueIndex('requests_signer_link_unique').on(t.signerLinkHMAC),
   // A file belongs to one request (api.md: kept until its request is
   // closed), so deleting one request's data never removes another's PDF.
   uniqueIndex('requests_file_unique').on(t.fileID).where(sql`${t.fileID} is not null`),
@@ -81,7 +87,7 @@ export const requestsTable = pgTable('requests', {
   check('requests_deleted_data', sql`${t.dataDeletedAt} is null or (
     ${t.signerNameSealed} is null and ${t.signerAddressSealed} is null and ${t.metadataSealed} is null
     and ${t.nameHMAC} is null and ${t.addressHMAC} is null and ${t.signerTokenHMAC} is null
-    and ${t.pdfTokenHMAC} is null)`),
+    and ${t.signerLinkHMAC} is null and ${t.pdfTokenHMAC} is null)`),
 ]);
 
 export const requestsClassified = classifyTable(requestsTable, {
@@ -106,6 +112,7 @@ export const requestsClassified = classifyTable(requestsTable, {
   dataKeyWrapped: { classification: 'restricted' },
   keyVersion: { classification: 'internal' },
   signerTokenHMAC: { classification: 'restricted' },
+  signerLinkHMAC: { classification: 'restricted' },
   pdfTokenHMAC: { classification: 'restricted' },
   linksIssuedAt: { classification: 'internal' },
   signerNameSealed: { classification: 'confidential' },

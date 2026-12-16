@@ -2,12 +2,12 @@
 // the pdf Worker's /stamp route in process through its contract client,
 // as the API does.
 import { describe, expect, it } from 'vitest';
-import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { createPageCode } from '@/crypto/crypto-contract';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
 import { formatReference } from '@/pdf-worker/stamp-sheets';
-import { makeCornerPDF, makeHostilePDF, makePDF, makePlainPDF } from '@/test-utils/make-documents';
+import { HOSTILE_STRINGS, makeCornerPDF, makeHostilePDF, makePDF, makePlainPDF } from '@/test-utils/make-documents';
 import { decodePageQRCodes, hasWatermark, readPageContents, readPageForms } from '@/test-utils/read-stamped-pdf';
 
 const pdfApp = createPDFApp();
@@ -25,7 +25,7 @@ async function stamp(bytes: Uint8Array, instructions: Partial<StampInstructions>
 const latin1 = new TextDecoder('latin1');
 
 describe('the stamped PDF', () => {
-  it('leaves behind the JavaScript, actions, annotations, attachments and form fields of a hostile file, and each page QR code decodes to its page code', async () => {
+  it('leaves behind the JavaScript, actions, annotations, attachments, form fields and external references of a hostile file, page resources included, and each page QR code decodes to its page code', async () => {
     const pageCodes = codes(2);
     // The hostile page has no field, so a signature page is appended: two
     // pages to stamp.
@@ -33,9 +33,19 @@ describe('the stamped PDF', () => {
     const text = latin1.decode(await stamped.save({ useObjectStreams: false }));
     // pdf-lib gives every new page an empty /Annots array; no annotation
     // object is carried.
-    for (const part of ['/JavaScript', '/JS', '/OpenAction', '/Annot\n', '/Link', '/Widget', '/AA', '/EmbeddedFiles', '/AcroForm', '/URI', 'attachment.txt', 'synthetic.field']) {
-      expect(text, part).not.toContain(part);
-    }
+    const parts = ['/JavaScript', '/JS', '/OpenAction', '/Annot\n', '/Link', '/Widget', '/AA', '/EmbeddedFiles', '/AcroForm', '/URI', 'attachment.txt', 'synthetic.field',
+      '/Launch', '/GoToR', '/Ref', '/FS', '/URL', '/OPI', '/Alternates', '/FFilter', '/FDecodeParms', '/Usage', '/Extra', '/Launcher', '/Remote', '/Next', '/Metadata',
+      ...HOSTILE_STRINGS];
+    for (const part of parts) expect(text, part).not.toContain(part);
+    // No external data key (/F followed by a string or a dict) anywhere.
+    expect(text).not.toMatch(/\/F\s*[(<]/u);
+    // The page's drawing resources themselves are kept: the hostile form,
+    // font, graphics state, color space and properties are still named.
+    const [form] = readPageForms(stamped, stamped.getPage(1));
+    const resources = form?.dict.lookup(PDFName.of('Resources'), PDFDict);
+    expect(['XObject', 'Font', 'ExtGState', 'ColorSpace', 'Properties'].map((category) => resources?.lookup(PDFName.of(category), PDFDict).keys().map(String))).toEqual([
+      ['/Hx'], expect.arrayContaining(['/Hf']), ['/Hg'], ['/Hc'], ['/Hp'],
+    ]);
     const [, ...signerPages] = stamped.getPages();
     expect(signerPages).toHaveLength(2);
     for (const [index, page] of signerPages.entries()) {

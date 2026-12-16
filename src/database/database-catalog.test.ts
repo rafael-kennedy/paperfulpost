@@ -142,7 +142,7 @@ describe('database catalog', () => {
     const readable = await app.sql<{ grant: string }>(`
       select r.role || ' ' || c.table_name || '.' || c.column_name as grant
       from information_schema.columns c cross join (values ('pfp_app'), ('pfp_public'), ('pfp_queue_webhooks')) r(role)
-      where c.table_schema = 'public' and c.column_name in ('key_hmac', 'signer_token_hmac', 'pdf_token_hmac', 'secret_wrapped')
+      where c.table_schema = 'public' and c.column_name in ('key_hmac', 'signer_token_hmac', 'signer_link_hmac', 'pdf_token_hmac', 'secret_wrapped')
         and has_column_privilege(r.role, format('public.%I', c.table_name), c.column_name, 'select')`);
     expect(readable).toEqual([]);
   });

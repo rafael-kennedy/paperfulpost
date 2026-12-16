@@ -1,8 +1,9 @@
 // The unauthenticated routes' alarms (plan 0002, Tests, "Unauthenticated
 // routes" and "Embedding and settings"): a link serves its own request only
-// and stops on the next call after it is revoked, cookie or not; the
-// session cookie's attributes; the 5-minute download link; frame-ancestors
-// from the request's mode's stored origins only; and no token in a log.
+// and stops on the next call after it is revoked, cookie, bearer, pdf_url
+// or download link; the session cookie's attributes; the 5-minute download
+// link; frame-ancestors from the request's mode's stored origins only,
+// found by the link ID and never by the request ID; and no token in a log.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { decodeBase64URL, encodeBase64URL } from '@/crypto/crypto-contract';
@@ -11,12 +12,13 @@ import { selectMessageOrigin, signerDataSchema, signerDownloadSchema } from '@/s
 import { decodePageQRCodes, readPageContents } from '@/test-utils/read-stamped-pdf';
 import { startScenario } from '@/test-utils/scenario';
 import { TEST_ORIGINS, useTestApp } from '@/test-utils/setup-app';
-import { createTestClient, type TestClient } from '@/test-utils/test-client';
+import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
 import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
 
 const app = useTestApp();
 
-type Created = { readonly id: string; readonly token: string; readonly pdfPath: string };
+// link: the signer URL's path ID.
+type Created = { readonly id: string; readonly token: string; readonly link: string; readonly pdfPath: string };
 
 async function arrange(seed: number): Promise<{ account: SeededAccount; client: TestClient }> {
   const context = startScenario(app, seed);
@@ -28,7 +30,7 @@ async function arrange(seed: number): Promise<{ account: SeededAccount; client: 
 function readLinks(body: Record<string, unknown>): Created {
   const signerURL = new URL(String(body['signer_url']));
   const token = new URLSearchParams(signerURL.hash.slice(1)).get('token') ?? '';
-  return { id: String(body['id']), token, pdfPath: new URL(String(body['pdf_url'])).pathname };
+  return { id: String(body['id']), token, link: signerURL.pathname.replace(/^\/signer\//u, ''), pdfPath: new URL(String(body['pdf_url'])).pathname };
 }
 
 async function create(client: TestClient, pages = 2): Promise<Created> {
@@ -40,10 +42,15 @@ async function create(client: TestClient, pages = 2): Promise<Created> {
   return readLinks(response.body);
 }
 
-async function callSigner(path: string, init: { method?: string; cookie?: string; bearer?: string; json?: unknown; origin?: string } = {}): Promise<Response> {
+type SignerKeys = Pick<Created, 'token' | 'link'>;
+
+async function callSigner(path: string, init: { method?: string; cookie?: string; bearer?: SignerKeys; json?: unknown; origin?: string } = {}): Promise<Response> {
   const headers = new Headers();
   if (init.cookie !== undefined) headers.set('cookie', init.cookie);
-  if (init.bearer !== undefined) headers.set('authorization', `Bearer ${init.bearer}`);
+  if (init.bearer !== undefined) {
+    headers.set('authorization', `Bearer ${init.bearer.token}`);
+    headers.set('paperful-signer-link', init.bearer.link);
+  }
   if (init.json !== undefined) {
     headers.set('content-type', 'application/json');
     headers.set('origin', init.origin ?? TEST_ORIGINS.app);
@@ -51,9 +58,10 @@ async function callSigner(path: string, init: { method?: string; cookie?: string
   return app.api.request(`${TEST_ORIGINS.app}${path}`, { method: init.method ?? 'GET', headers, body: init.json === undefined ? null : JSON.stringify(init.json) });
 }
 
-// Posts the token as the page does and returns the Set-Cookie header.
-async function openSession(token: string): Promise<string> {
-  const response = await callSigner('/signer/session', { method: 'POST', json: { token } });
+// Posts the token and link ID as the page does and returns the Set-Cookie
+// header.
+async function openSession(keys: SignerKeys): Promise<string> {
+  const response = await callSigner('/signer/session', { method: 'POST', json: { token: keys.token, link: keys.link } });
   expect(response.status).toBe(204);
   return response.headers.get('set-cookie') ?? '';
 }
@@ -66,13 +74,23 @@ async function fetchFile(path: string): Promise<Response> {
   return app.files.request(`${TEST_ORIGINS.files}${path}`);
 }
 
+// A 5-minute download link, minted as the page does.
+async function mintDownloadPath(keys: SignerKeys): Promise<string> {
+  const response = await callSigner('/signer/download', { method: 'POST', bearer: keys, json: {} });
+  expect(response.status).toBe(200);
+  const url = new URL(signerDownloadSchema.parse(await response.json()).url);
+  expect(url.origin).toBe(TEST_ORIGINS.files);
+  return url.pathname;
+}
+
 // Status of every door a signer link opens: the page's data by cookie and
-// by bearer token, and pdf_url.
-async function readDoors(created: Created, cookie: string): Promise<number[]> {
+// by bearer token, pdf_url, and a download link minted under it.
+async function readDoors(created: Created, cookie: string, downloadPath: string): Promise<number[]> {
   return [
     (await callSigner('/signer/data', { cookie })).status,
-    (await callSigner('/signer/data', { bearer: created.token })).status,
+    (await callSigner('/signer/data', { bearer: created })).status,
     (await fetchFile(created.pdfPath)).status,
+    (await fetchFile(downloadPath)).status,
   ];
 }
 
@@ -80,7 +98,7 @@ describe('signer links', () => {
   it('opens a session whose cookie is HttpOnly, Secure, SameSite=Strict, Path=/signer and 30 minutes long', async () => {
     const { client } = await arrange(301);
     const created = await create(client);
-    const setCookie = await openSession(created.token);
+    const setCookie = await openSession(created);
     expect(setCookie.split('; ').slice(1).sort()).toEqual(['HttpOnly', 'Max-Age=1800', 'Path=/signer', 'SameSite=Strict', 'Secure']);
     const signerData = signerDataSchema.parse(await (await callSigner('/signer/data', { cookie: cookieValue(setCookie) })).json());
     expect([signerData.page_count, signerData.test_mode]).toEqual([2, true]);
@@ -89,20 +107,25 @@ describe('signer links', () => {
     // Thirty minutes later the cookie is refused, though the link is live.
     app.clock.advance(30 * 60 * 1000);
     expect((await callSigner('/signer/data', { cookie: cookieValue(setCookie) })).status).toBe(404);
-    expect((await callSigner('/signer/data', { bearer: created.token })).status).toBe(200);
+    expect((await callSigner('/signer/data', { bearer: created })).status).toBe(200);
   });
 
   it('answers 404 for an unknown token, and serves each request\'s own PDF and data only', async () => {
     const { client } = await arrange(302);
     const first = await create(client, 2);
     const second = await create(client, 3);
-    expect((await callSigner('/signer/session', { method: 'POST', json: { token: 'x'.repeat(43) } })).status).toBe(404);
-    expect((await callSigner('/signer/data', { bearer: 'x'.repeat(43) })).status).toBe(404);
+    expect((await callSigner('/signer/session', { method: 'POST', json: { token: 'x'.repeat(43), link: first.link } })).status).toBe(404);
+    expect((await callSigner('/signer/data', { bearer: { token: 'x'.repeat(43), link: first.link } })).status).toBe(404);
+    // A token and a link ID of two different requests open neither
+    // (verify-13, V13-3), nor does a token without its link ID.
+    expect((await callSigner('/signer/session', { method: 'POST', json: { token: first.token, link: second.link } })).status).toBe(404);
+    expect((await callSigner('/signer/data', { bearer: { token: first.token, link: second.link } })).status).toBe(404);
+    expect((await callSigner('/signer/data', { bearer: { token: first.token, link: '' } })).status).toBe(404);
     expect((await fetchFile(`/p/${'x'.repeat(43)}.pdf`)).status).toBe(404);
     // The signer token is not a PDF token, nor the reverse.
     expect((await fetchFile(`/p/${first.token}.pdf`)).status).toBe(404);
     for (const [created, pages] of [[first, 2], [second, 3]] as const) {
-      const signerData = signerDataSchema.parse(await (await callSigner('/signer/data', { bearer: created.token })).json());
+      const signerData = signerDataSchema.parse(await (await callSigner('/signer/data', { bearer: created })).json());
       expect(signerData.page_count).toBe(pages);
       // The QR codes on the served PDF are this request's page codes.
       const document = await PDFDocument.load(new Uint8Array(await (await fetchFile(created.pdfPath)).arrayBuffer()));
@@ -119,7 +142,8 @@ describe('signer links', () => {
       expect(rotated.status).toBe(200);
       // The new links work; only the old ones stop.
       const fresh = readLinks({ ...rotated.body, id: created.id });
-      expect(await readDoors(fresh, cookieValue(await openSession(fresh.token)))).toEqual([200, 200, 200]);
+      expect(fresh.link).not.toBe(created.link);
+      expect(await readDoors(fresh, cookieValue(await openSession(fresh)), await mintDownloadPath(fresh))).toEqual([200, 200, 200, 200]);
     }],
     ['cancel', async (client, created) => {
       expect((await client.post(`/v1/signature_requests/${created.id}/cancel`)).status).toBe(200);
@@ -139,40 +163,58 @@ describe('signer links', () => {
     }],
   ];
 
-  it.each(revocations)('stops every old door after %s, on the next call', async (_name, revoke) => {
+  it.each(revocations)('stops every old door after %s, on the next call', async (name, revoke) => {
     const { client } = await arrange(303);
     const created = await create(client);
     // A fresh cookie each call, so the 30-minute cookie life is not what
     // ends it after the 24-hour step.
-    const cookie = cookieValue(await openSession(created.token));
-    expect(await readDoors(created, cookie)).toEqual([200, 200, 200]);
+    const cookie = cookieValue(await openSession(created));
+    const downloadPath = await mintDownloadPath(created);
+    expect(await readDoors(created, cookie, downloadPath)).toEqual([200, 200, 200, 200]);
     await revoke(client, created);
-    expect(await readDoors(created, cookie)).toEqual([404, 404, 404]);
-    expect((await callSigner('/signer/session', { method: 'POST', json: { token: created.token } })).status).toBe(404);
+    // The download link is still inside its 5 minutes, except after the
+    // 24-hour step, where its expiry makes it 403 before any lookup.
+    const download = name.startsWith('test-mode') ? 403 : 404;
+    expect(await readDoors(created, cookie, downloadPath)).toEqual([404, 404, 404, download]);
+    expect((await callSigner('/signer/session', { method: 'POST', json: { token: created.token, link: created.link } })).status).toBe(404);
+  });
+
+  it('keeps test-mode links 24 hours from create, however often they are rotated (decision A4)', async () => {
+    const { client } = await arrange(305);
+    const created = await create(client);
+    app.clock.advance(23 * 60 * 60 * 1000);
+    const rotated = await client.post(`/v1/signature_requests/${created.id}/signer_link`);
+    expect(rotated.status).toBe(200);
+    const fresh = readLinks({ ...rotated.body, id: created.id });
+    expect(await readDoors(fresh, cookieValue(await openSession(fresh)), await mintDownloadPath(fresh))).toEqual([200, 200, 200, 200]);
+    // One hour after create plus a second, the rotated links are dead too,
+    // and a further rotation is refused.
+    app.clock.advance(60 * 60 * 1000 + 1000);
+    expect((await callSigner('/signer/data', { bearer: fresh })).status).toBe(404);
+    expect((await fetchFile(fresh.pdfPath)).status).toBe(404);
+    const again = await client.post(`/v1/signature_requests/${created.id}/signer_link`);
+    expect([again.status, errorCode(again)]).toEqual([409, 'links_unavailable']);
   });
 
   it('refuses a session or download posted from another origin or not as JSON', async () => {
     const { client } = await arrange(304);
     const created = await create(client);
-    expect((await callSigner('/signer/session', { method: 'POST', json: { token: created.token }, origin: 'https://elsewhere.caller-fixture.net' })).status).toBe(403);
-    expect((await callSigner('/signer/download', { method: 'POST', bearer: created.token, json: {}, origin: 'https://elsewhere.caller-fixture.net' })).status).toBe(403);
+    expect((await callSigner('/signer/session', { method: 'POST', json: { token: created.token, link: created.link }, origin: 'https://elsewhere.caller-fixture.net' })).status).toBe(403);
+    expect((await callSigner('/signer/download', { method: 'POST', bearer: created, json: {}, origin: 'https://elsewhere.caller-fixture.net' })).status).toBe(403);
   });
 });
 
 describe('download links', () => {
   async function createLink(client: TestClient): Promise<{ created: Created; path: string }> {
     const created = await create(client);
-    const response = await callSigner('/signer/download', { method: 'POST', bearer: created.token, json: {} });
-    const url = new URL(signerDownloadSchema.parse(await response.json()).url);
-    expect(url.origin).toBe(TEST_ORIGINS.files);
-    return { created, path: url.pathname };
+    return { created, path: await mintDownloadPath(created) };
   }
 
-  it('serves the stamped PDF as an attachment', async () => {
+  it('serves the stamped PDF as an attachment that only the signer page\'s origin may read', async () => {
     const { path } = await createLink((await arrange(311)).client);
     const response = await fetchFile(path);
-    expect([response.status, response.headers.get('content-type'), response.headers.get('content-disposition')])
-      .toEqual([200, 'application/pdf', 'attachment; filename="document.pdf"']);
+    expect([response.status, response.headers.get('content-type'), response.headers.get('content-disposition'), response.headers.get('access-control-allow-origin')])
+      .toEqual([200, 'application/pdf', 'attachment; filename="document.pdf"', TEST_ORIGINS.app]);
     expect(new TextDecoder().decode((await response.arrayBuffer()).slice(0, 5))).toBe('%PDF-');
   });
 
@@ -202,8 +244,8 @@ describe('embedding', () => {
     expect(outcome.code).toBeNull();
   }
 
-  async function readFrameAncestors(id: string): Promise<string> {
-    const response = await callSigner(`/signer/${id}`);
+  async function readFrameAncestors(link: string): Promise<string> {
+    const response = await callSigner(`/signer/${link}`);
     expect(response.status).toBe(200);
     return /frame-ancestors ([^;]+)/u.exec(response.headers.get('content-security-policy') ?? '')?.[1] ?? '';
   }
@@ -211,18 +253,34 @@ describe('embedding', () => {
   it('builds frame-ancestors from exactly the request\'s mode\'s stored origins, and \'none\' without any or once revoked', async () => {
     const { account, client } = await arrange(321);
     const created = await create(client);
-    expect(await readFrameAncestors(created.id)).toBe('\'none\'');
+    expect(await readFrameAncestors(created.link)).toBe('\'none\'');
     await addOrigin(account.accountID, 'test', 'https://b.caller-fixture.net');
     await addOrigin(account.accountID, 'test', 'http://localhost:5173');
     await addOrigin(account.accountID, 'live', 'https://live.caller-fixture.net');
-    expect(await readFrameAncestors(created.id)).toBe('http://localhost:5173 https://b.caller-fixture.net');
+    expect(await readFrameAncestors(created.link)).toBe('http://localhost:5173 https://b.caller-fixture.net');
     // Another account's origins never reach this request's page.
     const other = await seedAccount(startScenario(app, 322));
     await addOrigin(other.accountID, 'test', 'https://other.caller-fixture.net');
-    expect(await readFrameAncestors(created.id)).toBe('http://localhost:5173 https://b.caller-fixture.net');
+    expect(await readFrameAncestors(created.link)).toBe('http://localhost:5173 https://b.caller-fixture.net');
+    // The request ID is no signer page (verify-13, V13-3): it answers the
+    // same 404 as any other path, with no frame origins.
+    const byRequestID = await callSigner(`/signer/${created.id}`);
+    expect([byRequestID.status, /frame-ancestors ([^;]+)/u.exec(byRequestID.headers.get('content-security-policy') ?? '')?.[1]]).toEqual([404, '\'none\'']);
+    // A rotated link ID shows nothing; the new one shows the origins.
+    const rotated = await client.post(`/v1/signature_requests/${created.id}/signer_link`);
+    const fresh = readLinks({ ...rotated.body, id: created.id });
+    expect(await readFrameAncestors(created.link)).toBe('\'none\'');
+    expect(await readFrameAncestors(fresh.link)).toBe('http://localhost:5173 https://b.caller-fixture.net');
     expect((await client.post(`/v1/signature_requests/${created.id}/cancel`)).status).toBe(200);
-    expect(await readFrameAncestors(created.id)).toBe('\'none\'');
-    expect(await readFrameAncestors('sr_unknown0000000000')).toBe('\'none\'');
+    expect(await readFrameAncestors(fresh.link)).toBe('\'none\'');
+    expect(await readFrameAncestors('A'.repeat(22))).toBe('\'none\'');
+  });
+
+  it('lets the signer page fetch from the files origin and nowhere else', async () => {
+    const { client } = await arrange(324);
+    const created = await create(client);
+    const response = await callSigner(`/signer/${created.link}`);
+    expect(/connect-src ([^;]+)/u.exec(response.headers.get('content-security-policy') ?? '')?.[1]).toBe(`'self' ${TEST_ORIGINS.files}`);
   });
 
   it('posts messages only to a claimed origin in the stored set, and only when framed', () => {
@@ -241,7 +299,7 @@ describe('embedding', () => {
     await app.sql('alter table accounts disable trigger all');
     await app.sql('update accounts set support_contact = $2 where id = $1', [account.accountID, 'javascript:alert(1)']);
     await app.sql('alter table accounts enable trigger all');
-    const signerData = signerDataSchema.parse(await (await callSigner('/signer/data', { bearer: created.token })).json());
+    const signerData = signerDataSchema.parse(await (await callSigner('/signer/data', { bearer: created })).json());
     expect(signerData.support_contact).toBeNull();
   });
 });
@@ -261,8 +319,8 @@ describe('logs', () => {
     vi.spyOn(console, 'log').mockImplementation(record);
     const created = await create(client);
     const pdfToken = created.pdfPath.slice('/p/'.length, -'.pdf'.length);
-    await openSession(created.token);
-    await callSigner('/signer/data', { bearer: created.token });
+    await openSession(created);
+    await callSigner('/signer/data', { bearer: created });
     app.setVaultInterceptor(async () => {
       throw new TypeError('vault down');
     });

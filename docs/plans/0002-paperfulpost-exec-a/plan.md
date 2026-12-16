@@ -1044,8 +1044,17 @@ _None yet._
   decoder and carries the page's annotations and actions. The copier
   keeps a single content stream's bytes and filter untouched (so the
   unbranded page is byte-identical), joins several streams through the
-  bounded decoder, keeps only drawing resources, and drops actions,
-  annotations, attachments, forms, JavaScript and metadata.
+  bounded decoder, and copies the page's resources through an allowlist
+  (`page-resource-allowlist.ts`, verify-13 V13-1): per kind of object
+  (font, descriptor, font file, encoding, form and image XObject,
+  graphics state, soft mask, color space, function, pattern, shading,
+  marked content properties) only the keys drawing reads. Every other
+  key is dropped, including `/Ref`, `/OPI`, `/Alternates`, `/OC`,
+  `/Metadata` and a stream's `/F`, `/FFilter` and `/FDecodeParms`, and a
+  dict that names an action or a file specification, or an XObject that
+  is neither a form nor an image, is dropped whole. Nothing of the
+  catalog or the page dict is copied, so annotations, attachments, forms
+  and open actions never reach the signer either.
 - Unit 3, the stamp is a vector QR (`qrcode`'s `create()`, version 2, EC
   level Q, 25 modules, alphanumeric `PT` or `PL` plus the 26-character
   page code, so a test page never reads as a live one), not a PNG, so
@@ -1066,13 +1075,23 @@ _None yet._
   Unit 5p and plan B's intake must map them through the stamped page's
   transform (recorded under Handed to plans B and C by the next unit
   that edits it).
-- Unit 3, the signer URL is `{app}/signer/{request ID}#token=...`, not
+- Unit 3, the signer URL is `{app}/signer/{link ID}#token=...`, not
   `/signer#token=...`. Reason: frame-ancestors must be set on the HTML
   response, before the page's script can send the token, so the server
-  needs the request. `signer_frame_origins(request_id)` returns the
-  request's mode's stored origins while its links are live, else none;
-  it reveals only whether a random request ID is live and which origins
-  frame it, which the framing sites show anyway.
+  needs to find the request. The link ID is 128 random bits, issued and
+  rotated with the tokens and stored only as its HMAC
+  (`requests.signer_link_hmac`, migration `0004_signer_link_id`).
+  `signer_frame_origins(link HMAC)` returns the request's mode's stored
+  origins while its links are live, else none. It was first the request
+  ID, which let anyone holding a request ID (webhooks, caller logs,
+  support threads) learn whether the request was live and, through its
+  origins, whose it was (verify-13, V13-3); a request ID now opens and
+  shows nothing. The page sends the link ID with the token (session body,
+  or the `Paperful-Signer-Link` header beside the bearer in a frame), and
+  `signer_resolve(token HMAC, link HMAC)` requires both to name the same
+  request. api.md does not fix the shape: `signer_url` stays an opaque
+  URL. Links issued before the migration have no link ID and need a
+  `signer_link` rotation; none were issued outside local development.
 - Unit 3, the signer page is built by Vite into `dist/` and served by the
   API Worker through a Workers Static Assets binding (`run_worker_first`,
   `html_handling: none`) so every response gets the security headers.
@@ -1082,10 +1101,24 @@ _None yet._
 - Unit 3, `pdf_url` and the download button's 5-minute links are served
   by their own Worker, `pfp-files` (`workers/files/`), with invocation
   logs off because they record the URL; the app logs `/p/[redacted]`.
-  The download link is `{files}/d/{payload}.{HMAC}` and is re-checked at
-  download through `files_resolve_download`, so revocation holds within
-  its 5 minutes. Locally it is a second `wrangler dev` on 8789 sharing the
-  first one's R2 state. Its production bindings go in plan B's runbook.
+  The download link is `{files}/d/{payload}.{HMAC}`. Its payload names
+  the request, the stamped object and the signer link generation (a
+  short hash of the current signer token HMAC), and
+  `files_resolve_download` re-checks at download that the request's
+  links are live, the object is its stamped PDF and the generation is
+  current, so every revocation, `signer_link` rotation included, ends a
+  link minted before it on its next call (verify-13, V13-2; the route
+  test's every-old-door table checks it). The signer page fetches the
+  link across origins (the files Worker allows `APP_ORIGIN` on `/d/`
+  answers only, and the page's CSP allows the files origin in
+  `connect-src`) and saves the PDF from memory, so a failed download
+  shows `COPY_SIGNER_DOWNLOAD_FAILED` on the page instead of leaving it
+  for the files origin's error (verify-13, V13-6). Locally it is a second
+  `wrangler dev` on 8789 sharing the first one's R2 state and running its
+  own copy of the stateless vault, so its `VAULT` binding never goes
+  through wrangler's dev registry; `run-dev.mjs` starts the sessions in
+  order and Vite last, and Playwright waits on Vite. Its production
+  bindings, `APP_ORIGIN` included, go in plan B's runbook.
 - Unit 3, the copy store is drafts only: `src/copy/copy-drafts.json`, every
   value a placeholder for Rafael, read through `readCopy`, with
   `scripts/check-copy.ts` failing on a missing or unused key. OnlyHuman's
@@ -1102,6 +1135,17 @@ _None yet._
   `tmp/local-seed.json` (gitignored) for the Playwright smoke, which
   creates its own request each run. The 10 MB cap was not re-measured for
   stamping on a deployed Worker (plan B).
+- Unit 3, decision A4 as built (verify-13, V13-4): test-mode links live
+  24 hours from the request's `created_at`, not from the last issue, so
+  `signer_link` cannot keep a test document served; it answers
+  `links_unavailable` for a test request older than 24 hours. Until
+  verify-13 the window ran from `links_issued_at`, which each rotation
+  reset. Not a deviation from A4, recorded because the code first
+  differed from it.
+- Unit 3, the seed's business names are plainly invented ("Example
+  Holdings Test Co" and the like) after verify-13 V13-5 found one a
+  suffix away from a real brand; they keep an ampersand, a hyphen,
+  diacritics and an apostrophe.
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.

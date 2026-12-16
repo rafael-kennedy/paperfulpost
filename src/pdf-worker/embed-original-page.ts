@@ -7,64 +7,70 @@
 // here: its content is the page's one content stream exactly as sent,
 // filters and all, so an unbranded page prints byte for byte as the caller
 // made it; a page split over several streams is decoded with the bounded
-// decoder and joined. Its resources are copied with only the resource
-// categories, and the copy drops every key that names an action, a
-// script, an annotation, a parent or an attachment, so nothing but
-// drawing reaches the signer.
+// decoder and joined. Its resources are copied through an allowlist
+// (page-resource-allowlist.ts): per kind of object only the keys drawing
+// reads, so no action, file specification, external reference or anything
+// else reaches the signer (verify-13, V13-1).
 import {
   PDFArray, PDFBool, PDFDict, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFContext, type PDFDocument, type PDFObject, type PDFPage,
 } from 'pdf-lib';
 import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
 import { MAX_PAGE_CONTENT_BYTES } from '@/pdf-worker/measure-content-streams';
 import type { PageFrame } from '@/pdf-worker/page-frame';
+import { CONTENT_FILTER_SCHEMA, isHostileObject, PAGE_RESOURCES, PLAIN_VALUE, type ResourceSchema } from '@/pdf-worker/page-resource-allowlist';
 
-const RESOURCE_KEYS = ['Font', 'XObject', 'ExtGState', 'ColorSpace', 'Pattern', 'Shading', 'Properties', 'ProcSet'].map((key) => PDFName.of(key));
-const DROPPED_KEYS: ReadonlySet<PDFName> = new Set([
-  'Parent', 'P', 'AA', 'A', 'OpenAction', 'JS', 'JavaScript', 'Annots', 'EmbeddedFiles', 'EF', 'FileAttachment', 'Names', 'AcroForm', 'URI', 'Launch',
-  'SubmitForm', 'Next', 'Dest', 'Metadata', 'PieceInfo', 'StructParent', 'StructParents',
-].map((key) => PDFName.of(key)));
-const CONTENT_FILTER_KEYS = ['Filter', 'DecodeParms'].map((key) => PDFName.of(key));
 const LINE_FEED = new Uint8Array([0x0a]);
 
-export type PageCopier = { readonly source: PDFContext; readonly target: PDFContext; readonly refs: Map<PDFRef, PDFRef> };
+// refs: each source object already copied, by the schema it was copied
+// with, since one object may be reached as two kinds.
+export type PageCopier = { readonly source: PDFContext; readonly target: PDFContext; readonly refs: Map<PDFRef, Map<ResourceSchema, PDFRef>> };
 
 export function createPageCopier(source: PDFDocument, target: PDFDocument): PageCopier {
   return { source: source.context, target: target.context, refs: new Map() };
 }
 
-function copyDict(copier: PageCopier, dict: PDFDict): PDFDict {
+// The dict's allowed keys, or its every entry for a name map. null drops
+// the dict: plain values allow none, and a hostile or unaccepted one goes
+// whole.
+function copyDict(copier: PageCopier, dict: PDFDict, schema: ResourceSchema): PDFDict | null {
+  if (schema === PLAIN_VALUE || isHostileObject(dict) || (schema.accept !== null && !schema.accept(dict))) return null;
   const copied = copier.target.obj({});
-  for (const [key, value] of dict.entries()) if (!DROPPED_KEYS.has(key)) copied.set(key, copyObject(copier, value));
+  for (const [key, value] of dict.entries()) {
+    const child = schema.entries ?? schema.keys.get(key);
+    if (child !== undefined) copied.set(key, copyObject(copier, value, child));
+  }
   return copied;
 }
 
-function copyDirect(copier: PageCopier, value: PDFObject | undefined): PDFObject {
-  if (value instanceof PDFRawStream) return PDFRawStream.of(copyDict(copier, value.dict), value.getContents());
-  if (value instanceof PDFDict) return copyDict(copier, value);
-  if (value instanceof PDFArray) return copier.target.obj(value.asArray().map((element) => copyObject(copier, element)));
-  if (value instanceof PDFName || value instanceof PDFNumber || value instanceof PDFBool || value instanceof PDFString || value instanceof PDFHexString) return value;
-  return PDFNull;
+function isPlainValue(value: PDFObject | undefined): boolean {
+  return value instanceof PDFName || value instanceof PDFNumber || value instanceof PDFBool || value instanceof PDFString || value instanceof PDFHexString;
 }
 
-function copyObject(copier: PageCopier, value: PDFObject): PDFObject {
-  if (!(value instanceof PDFRef)) return copyDirect(copier, value);
-  const known = copier.refs.get(value);
+function copyDirect(copier: PageCopier, value: PDFObject | undefined, schema: ResourceSchema): PDFObject {
+  if (value instanceof PDFRawStream) {
+    const dict = schema.entries === null ? copyDict(copier, value.dict, schema) : null;
+    return dict === null ? PDFNull : PDFRawStream.of(dict, value.getContents());
+  }
+  if (value instanceof PDFDict) return copyDict(copier, value, schema) ?? PDFNull;
+  if (value instanceof PDFArray) return copier.target.obj(value.asArray().map((element) => copyObject(copier, element, schema)));
+  return value !== undefined && isPlainValue(value) ? value : PDFNull;
+}
+
+function copyObject(copier: PageCopier, value: PDFObject, schema: ResourceSchema): PDFObject {
+  if (!(value instanceof PDFRef)) return copyDirect(copier, value, schema);
+  const copies = copier.refs.get(value) ?? new Map<ResourceSchema, PDFRef>();
+  copier.refs.set(value, copies);
+  const known = copies.get(schema);
   if (known !== undefined) return known;
   const ref = copier.target.nextRef();
-  copier.refs.set(value, ref);
-  copier.target.assign(ref, copyDirect(copier, copier.source.lookup(value)));
+  copies.set(schema, ref);
+  copier.target.assign(ref, copyDirect(copier, copier.source.lookup(value), schema));
   return ref;
 }
 
 function copyResources(copier: PageCopier, page: PDFPage): PDFDict {
   const resources = copier.source.lookup(page.node.getInheritableAttribute(PDFName.of('Resources')));
-  const copied = copier.target.obj({});
-  if (!(resources instanceof PDFDict)) return copied;
-  for (const key of RESOURCE_KEYS) {
-    const value = resources.get(key);
-    if (value !== undefined) copied.set(key, copyObject(copier, value));
-  }
-  return copied;
+  return (resources instanceof PDFDict ? copyDict(copier, resources, PAGE_RESOURCES) : null) ?? copier.target.obj({});
 }
 
 function listContentStreams(context: PDFContext, page: PDFPage): PDFRawStream[] {
@@ -83,9 +89,10 @@ function buildFormContent(copier: PageCopier, page: PDFPage): { readonly bytes: 
   const streams = listContentStreams(copier.source, page);
   const [only] = streams;
   if (only !== undefined && streams.length === 1) {
-    const filters = CONTENT_FILTER_KEYS.flatMap((key) => {
+    const filters = Object.entries(CONTENT_FILTER_SCHEMA).flatMap(([name, schema]) => {
+      const key = PDFName.of(name);
       const value = only.dict.get(key);
-      return value === undefined ? [] : [[key, copyObject(copier, value)] as const];
+      return value === undefined ? [] : [[key, copyObject(copier, value, schema)] as const];
     });
     return { bytes: only.getContents(), filters };
   }

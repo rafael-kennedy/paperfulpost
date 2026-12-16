@@ -123,7 +123,8 @@ export async function setupApp() {
     }),
   });
   const files = createFilesApp({
-    resolveDeps: () => ({ database: db, vault, blobs, clock, rateLimiter, secrets: { signerLinkPepper: TEST_SECRETS.signerLinkPepper, filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey } }),
+    resolveDeps: () => ({ database: db, vault, blobs, clock, rateLimiter, secrets: { signerLinkPepper: TEST_SECRETS.signerLinkPepper, filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey },
+      appOrigin: TEST_ORIGINS.app }),
   });
   const sql = async <Row,>(text: string, params: unknown[] = []): Promise<Row[]> => (await pg.query<Row>(text, params)).rows;
   const hashAPIKey = async (rawKey: string): Promise<string> => computeHMAC(TEST_SECRETS.apiKeyPepper, rawKey);

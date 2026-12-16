@@ -5,8 +5,10 @@ import { daysAfterSeed } from '@/seed/seed-instant';
 
 export type AccountRow = typeof accountsTable.$inferInsert & { readonly id: string };
 
-const BUSINESS_WORDS = ['Northwind', 'Larkspur', 'Juniper & Hale', 'Quillon', 'Brightwater', 'Okonkwo-Patel', 'Fjällräv', "Marlowe's"];
-const BUSINESS_KINDS = ['Staffing', 'Lettings', 'Legal Services', 'Lending', 'Health Clinic', 'Studios'];
+// Plainly invented names that resemble no real company (verify-13, V13-5),
+// still with an ampersand, a hyphen, diacritics and an apostrophe.
+const BUSINESS_WORDS = ['Example Holdings', 'Sample & Specimen', 'Placeholder-Okonkwo', 'Ëxample Ünterwäld', "Testcase O'Mara", 'Mockingdale Example', 'Demo Quillonby', 'Fictional Brightmere'];
+const BUSINESS_KINDS = ['Test Co', 'Staffing Test Co', 'Lettings Test Co', 'Legal Test Co', 'Lending Test Co', 'Clinic Test Co'];
 
 // An open account. index_key_wrapped is an opaque stand-in; scenarios that
 // compute HMACs replace it with a real key from the vault.

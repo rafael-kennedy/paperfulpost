@@ -170,24 +170,26 @@ export async function removeStoredObjects(deps: APIDeps, objectKeys: readonly st
 
 // The signer page's download button mints a 5-minute link to the files
 // origin (plan 0006, The signer page), signed with FILES_LINK_SIGNING_KEY
-// so the files Worker needs no session. It names the request and its
-// stamped object and expires; the files Worker still re-checks that the
-// request's links are live (files_resolve_download), so a revocation also
-// ends a link minted before it.
+// so the files Worker needs no session. It names the request, its stamped
+// object and the signer link generation it was minted under, and expires;
+// the files Worker still re-checks that the request's links are live and
+// that the generation is current (files_resolve_download), so a
+// revocation, rotation included (verify-13, V13-2), also ends a link
+// minted before it.
 export const DOWNLOAD_LINK_MS = 5 * 60 * 1000;
-const downloadLinkSchema = z.object({ r: z.string().min(1).max(80), k: z.string().min(1).max(256), e: z.number().int() });
-export type DownloadLink = { readonly requestID: string; readonly objectKey: string; readonly expiresAt: number };
+const downloadLinkSchema = z.object({ r: z.string().min(1).max(80), k: z.string().min(1).max(256), g: z.string().min(1).max(64), e: z.number().int() });
+export type DownloadLink = { readonly requestID: string; readonly objectKey: string; readonly generation: string; readonly expiresAt: number };
 
 export async function createDownloadPath(signingKey: string, link: DownloadLink): Promise<string> {
-  return `/d/${await createSignedValue(signingKey, { r: link.requestID, k: link.objectKey, e: link.expiresAt })}`;
+  return `/d/${await createSignedValue(signingKey, { r: link.requestID, k: link.objectKey, g: link.generation, e: link.expiresAt })}`;
 }
 
-// The link's request and object, or null when its signature does not
-// match, it cannot be read, or it has expired.
+// The link's request, object and generation, or null when its signature
+// does not match, it cannot be read, or it has expired.
 export async function readDownloadPath(signingKey: string, segment: string, now: Date): Promise<DownloadLink | null> {
   const link = await readSignedValue(signingKey, segment, (raw) => downloadLinkSchema.safeParse(raw).data ?? null);
   if (link === null || link.e <= now.getTime()) return null;
-  return { requestID: link.r, objectKey: link.k, expiresAt: link.e };
+  return { requestID: link.r, objectKey: link.k, generation: link.g, expiresAt: link.e };
 }
 
 // A stamped PDF opened through the vault, as a stream for the download.

@@ -7,9 +7,11 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createSignerAPIClient, startSignerSession, type SignerCredential } from '@/signer/signer-api-client';
 import { SignerPage, type SignerFrame, type SignerLoad } from '@/signer/signer-page';
-import { readSignerFragment } from '@/signer/signer-shared';
+import { readSignerFragment, readSignerLinkID } from '@/signer/signer-shared';
 
 const { token, origin } = readSignerFragment(window.location.hash);
+// The path's link ID must name the same request as the token (V13-3).
+const linkID = readSignerLinkID(window.location.pathname);
 history.replaceState(null, '', window.location.pathname);
 const framed = window.self !== window.top;
 const frame: SignerFrame = {
@@ -19,9 +21,10 @@ const frame: SignerFrame = {
 };
 
 async function openCredential(): Promise<SignerCredential | null> {
-  if (framed) return token === null ? null : { kind: 'bearer', token };
+  if (linkID === null) return null;
+  if (framed) return token === null ? null : { kind: 'bearer', token, linkID };
   // A reload has no fragment and keeps the cookie set the first time.
-  if (token !== null && !(await startSignerSession(token))) return null;
+  if (token !== null && !(await startSignerSession(token, linkID))) return null;
   return { kind: 'cookie' };
 }
 

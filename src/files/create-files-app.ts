@@ -5,7 +5,10 @@
 //   pdf_resolve as pfp_public, with the same lifetime as the signer link.
 // - GET /d/{link}, the signer page's 5-minute download link, signed with
 //   FILES_LINK_SIGNING_KEY: a changed signature or object, or a past
-//   expiry, is 403; a link whose request is no longer live is 404.
+//   expiry, is 403; a link whose request is no longer live, or that was
+//   minted before the signer link was rotated, is 404. The signer page
+//   fetches it from the app origin (verify-13, V13-6), so its answers, and
+//   only its answers, allow that one origin to read them.
 // The object is opened through the vault. Log lines carry the path with
 // its token or link redacted, and the Worker's own invocation logs are
 // off (workers/files/wrangler.jsonc), since they record the URL.
@@ -33,6 +36,8 @@ export type FilesDeps = {
   readonly clock: Clock;
   readonly rateLimiter: RateLimiter;
   readonly secrets: { readonly signerLinkPepper: string; readonly filesLinkSigningKey: string };
+  // The signer page's origin, the only one that may read a /d/ answer.
+  readonly appOrigin: string;
 };
 
 type FilesHonoEnv = { Variables: { deps: FilesDeps } };
@@ -92,11 +97,16 @@ export function createFilesApp(options: { readonly resolveDeps: (c: Context<File
     return servePDF(deps, await resolveRow(deps, sql`select * from pdf_resolve(${tokenHMAC})`));
   });
 
+  app.use('/d/*', async (c, next) => {
+    await next();
+    c.header('Access-Control-Allow-Origin', c.var.deps.appOrigin);
+  });
+
   app.get('/d/:link', async (c) => {
     const deps = c.var.deps;
     const link = await readDownloadPath(deps.secrets.filesLinkSigningKey, c.req.param('link'), deps.clock.now());
     if (link === null) throw createAppError('ERR_FILE_LINK_INVALID');
-    return servePDF(deps, await resolveRow(deps, sql`select * from files_resolve_download(${link.requestID}, ${link.objectKey})`));
+    return servePDF(deps, await resolveRow(deps, sql`select * from files_resolve_download(${link.requestID}, ${link.objectKey}, ${link.generation})`));
   });
 
   app.notFound(() => {

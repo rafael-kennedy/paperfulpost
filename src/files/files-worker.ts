@@ -6,7 +6,7 @@ import { createR2BlobStore } from '@/blobs/blobs-contract';
 import { systemClock } from '@/clock/clock-contract';
 import { openPostgresDatabase } from '@/database/database-contract';
 import {
-  hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readRequiredSecret, readWorkerEnv, type WorkerEnv,
+  hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readRequiredSecret, readRequiredURL, readWorkerEnv, type WorkerEnv,
 } from '@/env/env-contract';
 import { createFilesApp, type FilesDeps } from '@/files/create-files-app';
 import { readRateLimitBindings } from '@/rate-limits/rate-limits-contract';
@@ -29,6 +29,7 @@ function readFilesDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => 
       signerLinkPepper: readRequiredSecret(env['SIGNER_LINK_PEPPER']),
       filesLinkSigningKey: readRequiredSecret(env['FILES_LINK_SIGNING_KEY']),
     },
+    appOrigin: readRequiredURL(env['APP_ORIGIN']),
   };
 }
 

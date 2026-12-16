@@ -1,5 +1,6 @@
 // The files origin (plan 0002, unit 3): GET /p/{token}.pdf and the signer
-// page's 5-minute /d/ links, nothing else. Invocation logs are off because
+// page's 5-minute /d/ links, nothing else. APP_ORIGIN is the one origin
+// that may read a /d/ answer (the signer page fetches it). Invocation logs are off because
 // they record the URL, and the URL holds the token; the app logs only a
 // redacted path. Local values only: APP_ENV is set by .dev.vars locally
 // and env.production at deploy, whose bindings and route plan B's
@@ -25,6 +26,9 @@
   },
   "limits": {
     "cpu_ms": 30000
+  },
+  "vars": {
+    "APP_ORIGIN": "http://localhost:8787"
   },
   "hyperdrive": [
     {
@@ -60,7 +64,8 @@
       "workers_dev": false,
       "preview_urls": false,
       "vars": {
-        "APP_ENV": "production"
+        "APP_ENV": "production",
+        "APP_ORIGIN": "https://app.paperfulpost.com"
       }
     }
   }
