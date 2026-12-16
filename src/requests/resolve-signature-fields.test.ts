@@ -9,7 +9,7 @@ import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
-import { readPDFLayout } from '@/files/files-contract';
+import { createAnalysisCopy, readPDFLayout } from '@/files/files-contract';
 import { resolveSignatureFields } from '@/requests/resolve-signature-fields';
 import { makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
 
@@ -124,6 +124,8 @@ describe('signature fields', () => {
       // Adobe Sign style tags a caller migrating templates leaves behind.
       ...['{{signature1}}', '{{sign_here_1}}', '{{sign-here}}', '{{dtae}}', '{{dates}}', '{{Sig_es_:signer1:signature}}', '{{Dte_es_:signer1:date}}']
         .map((text) => [{ text, x: 72, y: 100 }]),
+      // verify-08, V8-3: date with a letter swapped, added or missing.
+      ...['{{daet}}', '{{ddate}}', '{{dte}}', '{{dat}}'].map((text) => [{ text, x: 72, y: 100 }]),
     ];
     for (const texts of nearMisses) {
       const refused = await create(client, makePDF([{ texts }]));
@@ -148,7 +150,11 @@ describe('signature fields', () => {
       field({ page: 1, x: 300, y: 197, width: 180, height: 36, source: 'tag' }),
       field({ page: 2, x: 130, y: 297, width: 180, height: 36, source: 'tag', label: 'Synthetic Witness' }),
     ]);
-    const placeholders = makePDF([{ texts: [{ text: '{{signer_name}} {{date_of_birth}} {{signed_at}} {{name}}', x: 72, y: 500 }] }]);
+    // verify-08, V8-3: one replaced letter from date is a word, not a tag.
+    const placeholders = makePDF([{ texts: [
+      { text: '{{signer_name}} {{date_of_birth}} {{signed_at}} {{name}}', x: 72, y: 500 },
+      { text: '{{rate}} {{rate_1}} {{data}} {{late}} {{Kate}} {{Dave}}', x: 72, y: 480 },
+    ] }]);
     expect(fieldsOf(await create(client, placeholders))).toEqual([field({ page: 2, x: 72, y: 576, width: 288, height: 72, source: 'appended' })]);
   });
 
@@ -162,7 +168,7 @@ describe('signature fields', () => {
     // The verifier's page of 32,000 tags took 18 s in our code before the
     // cap was checked as fields are found. The near-miss after them would
     // fail differently if the scan went on past the 101st.
-    const layout = await readPDFLayout(makePDF([{ texts: [...tags(32_000), { text: '{{Sign}}', x: 300, y: 400 }] }]), 'file');
+    const layout = await readPDFLayout(await createAnalysisCopy(makePDF([{ texts: [...tags(32_000), { text: '{{Sign}}', x: 300, y: 400 }] }]), 'file'), 'file');
     const started = performance.now();
     expect(() => resolveSignatureFields(layout, [])).toThrow(expect.objectContaining({ code: 'ERR_INVALID_REQUEST', param: 'signature_fields' }));
     expect(performance.now() - started).toBeLessThan(250);

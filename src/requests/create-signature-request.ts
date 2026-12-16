@@ -15,7 +15,7 @@ import { createPublicID } from '@/crypto/crypto-contract';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { createAppError, createParamError } from '@/errors/app-error';
 import {
-  findAttachableFile, insertStoredFile, loadStoredPDF, preparePDF, readPDFLayout, readPDFSource, removeStoredObjects, rethrowFileAlreadyUsed,
+  createAnalysisCopy, findAttachableFile, insertStoredFile, loadStoredPDF, preparePDF, readPDFLayout, readPDFSource, removeStoredObjects, rethrowFileAlreadyUsed,
   sealAndStorePDF, type AttachableFile, type PDFSource, type PreparedPDF, type StoredFile,
 } from '@/files/files-contract';
 import { issueSignerLinks, type IssuedLinkColumns } from '@/requests/issue-signer-links';
@@ -142,22 +142,23 @@ async function writeRequest(c: APIContext, written: Written, bind: BindClaim) {
   }
 }
 
-type ResolvedDocument = { readonly pageCount: number; readonly prepared: PreparedPDF | null; readonly bytes: Uint8Array };
+type ResolvedDocument = { readonly pageCount: number; readonly prepared: PreparedPDF | null; readonly analysisCopy: PreparedPDF['analysisCopy'] };
 
 // A new PDF passes inspectPDF (the inflate guard first) in preparePDF; an
-// attached file passed it at upload.
+// attached file passed it at upload and passes it again here, which
+// builds its analysis copy.
 async function resolveDocument(deps: APIDeps, owner: { readonly accountID: string; readonly mode: Mode }, input: { readonly source: PDFSource; readonly preflight: Preflight }): Promise<ResolvedDocument> {
   const { source, preflight } = input;
   if (preflight.attachFile !== null) {
-    return { pageCount: preflight.attachFile.pageCount, prepared: null, bytes: await loadStoredPDF(deps, owner, preflight.attachFile) };
+    return { pageCount: preflight.attachFile.pageCount, prepared: null, analysisCopy: await createAnalysisCopy(await loadStoredPDF(deps, owner, preflight.attachFile), 'file') };
   }
   if ('fileID' in source) throw createAppError('ERR_INTERNAL');
   const prepared = await preparePDF(deps, source, 'file');
-  return { pageCount: prepared.inspected.pageCount, prepared, bytes: prepared.bytes };
+  return { pageCount: prepared.inspected.pageCount, prepared, analysisCopy: prepared.analysisCopy };
 }
 
 async function resolveFields(document: ResolvedDocument, input: CreateRequestInput): Promise<ResolvedField[]> {
-  const layout = await readPDFLayout(document.bytes, 'file');
+  const layout = await readPDFLayout(document.analysisCopy, 'file');
   // pdf-lib counted the pages that are priced; pdfjs must see the same.
   if (layout.pages.length !== document.pageCount) throw createParamError('ERR_PDF_UNPROCESSABLE', 'file');
   return resolveSignatureFields(layout, input.signature_fields ?? []);

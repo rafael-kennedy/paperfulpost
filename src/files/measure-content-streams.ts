@@ -13,8 +13,11 @@
 // stream boundary, so any match on the operand misses draws pdfjs makes.
 // Every Do is charged as if it drew the costliest form in reach, which
 // can only overcharge.
+//
+// Since verify-08 this runs on the analysis copy (build-analysis-copy.ts),
+// the bytes pdfjs reads, not on the caller's file.
 import { decodePDFRawStream, PDFArray, PDFDict, PDFName, PDFRawStream, type PDFContext, type PDFDocument, type PDFObject } from 'pdf-lib';
-import { createParamError } from '@/errors/app-error';
+import { LINE_FEED, readContentToken, skipWhitespace } from '@/files/read-content-token';
 
 type Charge = { readonly bytes: number; readonly strings: number };
 
@@ -28,23 +31,12 @@ const DOCUMENT_CAP: Charge = { bytes: 16 * 1024 * 1024, strings: 300_000 };
 // form, so it counts as one string on top of what it draws.
 const DRAW_CHARGE: Charge = { bytes: 0, strings: 1 };
 const DECODE_SLICE = 64 * 1024;
-const LINE_FEED = 0x0a;
-const CARRIAGE_RETURN = 0x0d;
 const OPEN_PARENTHESIS = 0x28;
-const CLOSE_PARENTHESIS = 0x29;
-const SOLIDUS = 0x2f;
-const PERCENT = 0x25;
-const LESS_THAN = 0x3c;
-const GREATER_THAN = 0x3e;
-const BACKSLASH = 0x5c;
 type BytePair = readonly [number, number];
 const DO_OPERATOR: BytePair = [0x44, 0x6f];
 const BEGIN_INLINE_IMAGE: BytePair = [0x42, 0x49];
-// PDF's six whitespace bytes and ten delimiters (ISO 32000-1, 7.2.2);
-// every other byte is regular. pdfjs lexes by the same table.
-const WHITESPACE = [0x00, 0x09, LINE_FEED, 0x0c, CARRIAGE_RETURN, 0x20];
-const DELIMITERS = [OPEN_PARENTHESIS, CLOSE_PARENTHESIS, LESS_THAN, GREATER_THAN, 0x5b, 0x5d, 0x7b, 0x7d, SOLIDUS, PERCENT];
-const IS_REGULAR: readonly boolean[] = Array.from({ length: 256 }, (_, byte) => !WHITESPACE.includes(byte) && !DELIMITERS.includes(byte));
+
+export const MAX_PAGE_CONTENT_BYTES = PAGE_CAP.bytes;
 
 const OVER_CAP = Symbol('content-over-cap');
 
@@ -62,7 +54,7 @@ type Walk = {
 const NO_CHARGE: Charge = { bytes: 0, strings: 0 };
 
 function overCap(): never {
-  // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by checkContentStreams
+  // eslint-disable-next-line @typescript-eslint/only-throw-error -- a private sentinel, caught by buildAnalysisCopy
   throw OVER_CAP;
 }
 
@@ -70,57 +62,6 @@ function addCharge(charge: Charge, more: Charge, cap: Charge): Charge {
   const sum = { bytes: charge.bytes + more.bytes, strings: charge.strings + more.strings };
   if (sum.bytes > cap.bytes || sum.strings > cap.strings) overCap();
   return sum;
-}
-
-// An upper bound on the string operands: every "(" and every "<" that is
-// not half of a "<<" dictionary bracket. Parentheses inside a string and
-// bytes of inline images only make it count more.
-function countStrings(content: Uint8Array): number {
-  let strings = 0;
-  for (let index = 0; index < content.length; index += 1) {
-    const byte = content[index];
-    const isHexString = byte === LESS_THAN && content[index - 1] !== LESS_THAN && content[index + 1] !== LESS_THAN;
-    if (byte === OPEN_PARENTHESIS || isHexString) strings += 1;
-  }
-  return strings;
-}
-
-function isRegular(byte: number | undefined): boolean {
-  return byte !== undefined && IS_REGULAR[byte] === true;
-}
-
-// The index after a comment, at its line end.
-function skipComment(content: Uint8Array, start: number): number {
-  let index = start;
-  while (index < content.length && content[index] !== LINE_FEED && content[index] !== CARRIAGE_RETURN) index += 1;
-  return index;
-}
-
-// The index after a literal string: balanced parentheses, and a backslash
-// takes the next byte with it. Unterminated, it runs to the end, as in
-// pdfjs.
-function skipLiteralString(content: Uint8Array, start: number): number {
-  let depth = 1;
-  let index = start + 1;
-  for (; index < content.length && depth > 0; index += 1) {
-    const byte = content[index];
-    if (byte === BACKSLASH) index += 1;
-    else if (byte === OPEN_PARENTHESIS) depth += 1;
-    else if (byte === CLOSE_PARENTHESIS) depth -= 1;
-  }
-  return index;
-}
-
-// The index after a hex string, which pdfjs ends at the first ">".
-function skipHexString(content: Uint8Array, start: number): number {
-  const end = content.indexOf(GREATER_THAN, start + 1);
-  return end === -1 ? content.length : end + 1;
-}
-
-function skipRegular(content: Uint8Array, start: number): number {
-  let index = start;
-  while (isRegular(content[index])) index += 1;
-  return index;
 }
 
 function countPairs(content: Uint8Array, range: { readonly start: number; readonly end: number }, pair: BytePair): number {
@@ -131,39 +72,28 @@ function countPairs(content: Uint8Array, range: { readonly start: number; readon
   return pairs;
 }
 
-type Token = { readonly end: number; readonly draws: number; readonly inlineImage: boolean };
-
-// One token from start. pdfjs ends a command early once it is a known
-// operator and the next byte would not extend it, so "qDo" and "DoDo"
-// draw: every "Do" inside a run of regular bytes counts. An inline image
-// ("BI", also inside a run) holds binary data that pdfjs skips by its own
-// heuristics, which this does not follow.
-function readToken(content: Uint8Array, start: number): Token {
-  const byte = content[start];
-  if (isRegular(byte)) {
-    const end = skipRegular(content, start);
-    const range = { start, end };
-    return { end, draws: countPairs(content, range, DO_OPERATOR), inlineImage: countPairs(content, range, BEGIN_INLINE_IMAGE) > 0 };
-  }
-  if (byte === PERCENT) return { end: skipComment(content, start), draws: 0, inlineImage: false };
-  if (byte === OPEN_PARENTHESIS) return { end: skipLiteralString(content, start), draws: 0, inlineImage: false };
-  if (byte === SOLIDUS) return { end: skipRegular(content, start + 1), draws: 0, inlineImage: false };
-  const isHexString = byte === LESS_THAN && content[start + 1] !== LESS_THAN;
-  return { end: isHexString ? skipHexString(content, start) : start + 1, draws: 0, inlineImage: false };
-}
-
-// The Do operators in content. From the first inline image on, every
-// "Do" counts, inside strings and comments too, so image data cannot
-// hide a draw by opening a string or comment this tokenizer would see.
-function countDraws(content: Uint8Array): number {
+// The string operands and Do operators in content. Strings are bounded
+// above by every "(" byte plus every hex string. pdfjs ends a command
+// early once it is a known operator and the next byte would not extend
+// it, so "qDo" and "DoDo" draw: every "Do" inside a run of regular bytes
+// counts. From the first inline image ("BI", also inside a run) on, every
+// "Do" counts, inside strings and comments too, since image data is
+// skipped by heuristics this does not follow. The analysis copy holds no
+// inline images, but the rule costs nothing.
+function scanContent(content: Uint8Array): { readonly strings: number; readonly draws: number } {
+  let strings = 0;
+  for (let index = content.indexOf(OPEN_PARENTHESIS); index !== -1; index = content.indexOf(OPEN_PARENTHESIS, index + 1)) strings += 1;
   let draws = 0;
-  for (let index = 0; index < content.length;) {
-    const token = readToken(content, index);
-    if (token.inlineImage) return draws + countPairs(content, { start: index, end: content.length }, DO_OPERATOR);
-    draws += token.draws;
-    index = token.end;
+  for (let index = skipWhitespace(content, 0); index < content.length;) {
+    const token = readContentToken(content, index);
+    if (token.kind === 'hex_string') strings += 1;
+    if (token.kind === 'regular' && countPairs(content, token, BEGIN_INLINE_IMAGE) > 0) {
+      return { strings, draws: draws + countPairs(content, { start: token.start, end: content.length }, DO_OPERATOR) };
+    }
+    if (token.kind === 'regular') draws += countPairs(content, token, DO_OPERATOR);
+    index = skipWhitespace(content, token.end);
   }
-  return draws;
+  return { strings, draws };
 }
 
 // A stream's decoded bytes, read in slices so a stream past the page cap
@@ -210,16 +140,25 @@ function lookupStream(context: PDFContext, value: PDFObject | undefined): PDFRaw
   return found instanceof PDFRawStream ? found : undefined;
 }
 
-function isForm(stream: PDFRawStream): boolean {
-  return stream.dict.get(PDFName.of('Subtype')) === PDFName.of('Form');
+function isForm(context: PDFContext, stream: PDFRawStream): boolean {
+  return context.lookup(stream.dict.get(PDFName.of('Subtype'))) === PDFName.of('Form');
 }
 
-// Type3 fonts named in a resource dictionary, each recorded once.
+function addType3Font(walk: Walk, value: PDFObject | undefined): void {
+  const font = lookupDict(walk.context, value);
+  if (font !== undefined && walk.context.lookup(font.get(PDFName.of('Subtype'))) === PDFName.of('Type3')) walk.fonts.add(font);
+}
+
+// Type3 fonts named in a resource dictionary, directly or as the /Font of
+// a graphics state, each recorded once.
 function collectType3Fonts(walk: Walk, resources: PDFDict | undefined): void {
-  const fonts = lookupDict(walk.context, resources?.get(PDFName.of('Font')));
-  for (const [, value] of fonts?.entries() ?? []) {
-    const font = lookupDict(walk.context, value);
-    if (font?.get(PDFName.of('Subtype')) === PDFName.of('Type3')) walk.fonts.add(font);
+  if (resources === undefined) return;
+  const fonts = lookupDict(walk.context, resources.get(PDFName.of('Font')))?.entries() ?? [];
+  for (const [, value] of fonts) addType3Font(walk, value);
+  const states = lookupDict(walk.context, resources.get(PDFName.of('ExtGState')))?.entries() ?? [];
+  for (const [, value] of states) {
+    const font = walk.context.lookup(lookupDict(walk.context, value)?.get(PDFName.of('Font')));
+    if (font instanceof PDFArray) addType3Font(walk, font.get(0));
   }
 }
 
@@ -234,7 +173,7 @@ function chargeLargestForm(walk: Walk, resources: PDFDict | undefined): Charge {
   let largest = NO_CHARGE;
   for (const [, value] of xObjects?.entries() ?? []) {
     const form = lookupStream(walk.context, value);
-    if (form === undefined || !isForm(form)) continue;
+    if (form === undefined || !isForm(walk.context, form)) continue;
     const charge = chargeStream(walk, form, resources);
     largest = { bytes: Math.max(largest.bytes, charge.bytes), strings: Math.max(largest.strings, charge.strings) };
   }
@@ -245,8 +184,8 @@ function chargeLargestForm(walk: Walk, resources: PDFDict | undefined): Charge {
 // Content's own bytes and strings, plus for each Do the largest form in
 // reach.
 function chargeContent(walk: Walk, content: Uint8Array, resources: PDFDict | undefined): Charge {
-  const own = addCharge(NO_CHARGE, { bytes: content.length, strings: countStrings(content) }, PAGE_CAP);
-  const draws = countDraws(content);
+  const { strings, draws } = scanContent(content);
+  const own = addCharge(NO_CHARGE, { bytes: content.length, strings }, PAGE_CAP);
   if (draws === 0) return own;
   const perDraw = addCharge(DRAW_CHARGE, chargeLargestForm(walk, resources), PAGE_CAP);
   return addCharge(own, { bytes: perDraw.bytes * draws, strings: perDraw.strings * draws }, PAGE_CAP);
@@ -290,7 +229,10 @@ function chargeType3Fonts(walk: Walk, total: Charge): Charge {
   return charge;
 }
 
-function chargeDocument(document: PDFDocument): Charge {
+// Refuses (by throwing) a document whose text work passes a cap, any
+// stream that cannot be decoded, or a form that draws itself: pdfjs would
+// stop at either with stopAtErrors anyway.
+export function chargeDocument(document: PDFDocument): Charge {
   const walk: Walk = { context: document.context, decoded: new Map(), charged: new Map(), largest: new Map(), open: new Set(), fonts: new Set() };
   let total = NO_CHARGE;
   for (const page of document.getPages()) {
@@ -301,15 +243,4 @@ function chargeDocument(document: PDFDocument): Charge {
     total = addCharge(total, chargeContent(walk, content, resources), DOCUMENT_CAP);
   }
   return chargeType3Fonts(walk, total);
-}
-
-// Refuses a document whose text work passes a cap with pdf_unprocessable.
-// So does any stream that cannot be decoded, or a form that draws itself:
-// pdfjs would stop at either with stopAtErrors anyway.
-export function checkContentStreams(document: PDFDocument, param: string): void {
-  try {
-    chargeDocument(document);
-  } catch {
-    throw createParamError('ERR_PDF_UNPROCESSABLE', param);
-  }
 }

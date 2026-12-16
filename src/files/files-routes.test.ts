@@ -1,7 +1,8 @@
 // File metadata (V3-6) is sealed under the file's own key, also in a saved
 // idempotent response. delete_data drops that key, so the file then shows
 // no metadata, and a replay of its create shows the file as it is now.
-// Content that would cost pdfjs too long (V6-2) is refused at upload.
+// Content that would cost pdfjs too long (V6-2) is refused at upload, and
+// pdfjs reads only the analysis copy whose content was measured (V8-2).
 import { describe, expect, it } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
@@ -45,6 +46,10 @@ function scatterRuns(count: number, text: string): SyntheticText[] {
   return Array.from({ length: count }, (_, index) => ({ text, x: (index * 7) % 600, y: 1 + ((index * 3) % 780), size: 1 }));
 }
 
+function appendText(pdf: Uint8Array, text: string): Uint8Array {
+  return Uint8Array.from([...pdf, ...Array.from(text, (character) => character.charCodeAt(0))]);
+}
+
 async function upload(client: TestClient, pdf: Uint8Array) {
   const form = new FormData();
   form.set('file', pdfBlob(pdf));
@@ -52,7 +57,7 @@ async function upload(client: TestClient, pdf: Uint8Array) {
 }
 
 describe('page content caps', () => {
-  it('refuse a page of 300,000 runs and a form drawn 10,000 times, however spelled, quickly, and accept a dense 30-page contract', async () => {
+  it('refuse a page of 300,000 runs and a form drawn 10,000 times, however spelled, quickly, accept a dense 30-page contract, and let pdfjs read only what was measured', async () => {
     const context = startScenario(app, 92);
     await seedPriceList(context);
     const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
@@ -71,6 +76,9 @@ describe('page content caps', () => {
       makePDF([{ form: { ...form, drawWith: '/Fm0\u0000Do\n' } }], { compress: true }),
       makePDF([{ form: { ...form, drawWith: '/F#6d0 Do\n' } }], { compress: true }),
       makePDF([{ form: { ...form, draws: 1_000, splitDraws: true } }]),
+      // verify-08, V8-1: "<<" read as "<" and a hex string ending at the
+      // ">" inside the dictionary's string, which hid the line's Do.
+      makePDF([{ form: { ...form, draws: 2_000, drawWith: '<</A(>%)>>/Fm0 Do\n' } }], { compress: true }),
     ];
     for (const [index, pdf] of [manyRuns, manyStrings, manyDraws, ...hiddenDraws].entries()) {
       const started = performance.now();
@@ -84,5 +92,16 @@ describe('page content caps', () => {
     const line = (row: number): SyntheticText[] => Array.from({ length: 90 }, (_, column) => ({ text: 'e', x: 54 + column * 5.5, y: 740 - row * 11.5, size: 9 }));
     const page: SyntheticPage = { texts: Array.from({ length: 62 }, (_, row) => line(row)).flat() };
     expect((await upload(client, makePDF(Array.from({ length: 30 }, () => page), { compress: true }))).status).toBe(201);
-  }, 30_000);
+
+    // verify-08, V8-2: the page's content stream (object 6) drawing the
+    // form 2,000 times, redefined as empty after %%EOF without a new xref.
+    // pdf-lib reads the later, empty definition and pdfjs the xref's heavy
+    // one, which took pdfjs 12 s. Now pdfjs reads the analysis copy built
+    // from pdf-lib's view, so the file is accepted and costs nothing.
+    const shadowed = appendText(makePDF([{ form: { ...form, draws: 2_000 } }], { compress: true }), '6 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n');
+    const started = performance.now();
+    const uploaded = await upload(client, shadowed);
+    const request = await client.post('/v1/signature_requests', { json: { file: uploaded.body['id'], signer: { name: 'Test Signer' } } });
+    expect([uploaded.status, request.status, performance.now() - started < 2_000]).toEqual([201, 201, true]);
+  }, 60_000);
 });

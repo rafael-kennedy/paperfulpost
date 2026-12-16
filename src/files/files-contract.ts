@@ -13,6 +13,7 @@ import { safeFetch } from '@/fetch/fetch-contract';
 import { buildPageLayout, type PageLayout, type TextRun } from '@/files/build-page-layout';
 import { filesTable } from '@/files/files-schema';
 import { MAX_PDF_BYTES } from '@/files/files-shared';
+import type { AnalysisCopy } from '@/files/build-analysis-copy';
 import { inspectPDF, type InspectedPDF } from '@/files/inspect-pdf';
 import { readOwnHosts, type APIDeps } from '@/server/api-context';
 import type { DocumentSealingContext } from '@/vault/vault-contract';
@@ -48,12 +49,14 @@ async function loadPDFBytes(deps: APIDeps, source: { readonly upload: Uint8Array
   }
 }
 
-export type PreparedPDF = { readonly bytes: Uint8Array; readonly inspected: InspectedPDF };
+// The caller's bytes, which are sealed and stored, and the analysis copy,
+// which is all pdfjs reads (verify-08).
+export type PreparedPDF = { readonly bytes: Uint8Array; readonly inspected: InspectedPDF; readonly analysisCopy: AnalysisCopy };
 
 // Loads and inspects a new PDF; nothing is stored or charged yet.
 export async function preparePDF(deps: APIDeps, source: { readonly upload: Uint8Array } | { readonly url: string }, param: string): Promise<PreparedPDF> {
   const bytes = await loadPDFBytes(deps, source, param);
-  return { bytes, inspected: await inspectPDF(bytes, param) };
+  return { bytes, ...(await inspectPDF(bytes, param)) };
 }
 
 export type StoredFile = {
@@ -125,6 +128,13 @@ export async function loadStoredPDF(deps: APIDeps, owner: { readonly accountID: 
   return collectStream(await deps.vault.openDocument(context, sealed));
 }
 
+// The analysis copy of PDF bytes that are already stored, such as an
+// attached file's original: inspected again as at upload, so the caps in
+// force now apply.
+export async function createAnalysisCopy(bytes: Uint8Array, param: string): Promise<AnalysisCopy> {
+  return (await inspectPDF(bytes, param)).analysisCopy;
+}
+
 export type PDFLayout = { readonly pages: readonly PageLayout[] };
 
 type PDFDocumentProxy = Awaited<ReturnType<typeof getDocumentProxy>>;
@@ -136,13 +146,14 @@ function readTextRuns(items: PDFTextItems): TextRun[] {
 }
 
 // Each page's text and displayed geometry, read with pdfjs (through
-// unpdf) for text tags and anchors. Call only on bytes that passed
-// inspectPDF: pdfjs inflates without a cap (unit 0 spike). pdfjs detaches
-// the buffer it is given, so it gets its own copy.
-export async function readPDFLayout(bytes: Uint8Array, param: string): Promise<PDFLayout> {
+// unpdf) for text tags and anchors. pdfjs reads only an analysis copy,
+// never a caller's bytes: its caps were measured on exactly these bytes,
+// and pdfjs inflates without a cap (unit 0 spike). pdfjs detaches the
+// buffer it is given, so it gets its own copy.
+export async function readPDFLayout(copy: AnalysisCopy, param: string): Promise<PDFLayout> {
   let document: PDFDocumentProxy;
   try {
-    document = await getDocumentProxy(bytes.slice(), { verbosity: 0, disableFontFace: true, useSystemFonts: false, stopAtErrors: true });
+    document = await getDocumentProxy(copy.bytes.slice(), { verbosity: 0, disableFontFace: true, useSystemFonts: false, stopAtErrors: true });
   } catch {
     throw createParamError('ERR_PDF_UNPROCESSABLE', param);
   }

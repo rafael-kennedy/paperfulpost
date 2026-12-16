@@ -1286,17 +1286,22 @@ _None yet._
     Anything else is a near miss, refused, when its keyword in lower case
     with all whitespace, digits, `_` and `-` removed is `sign`, `date`,
     `signature` or `signhere`, or one edit (insert, delete, replace or
-    swap of neighbors) from `sign` or `date`, or when any later
-    `:`-separated part, trimmed and in lower case, is `signature`, `sign`
-    or `date` (verify-07, V7-2): `{{Sign}}`, `{{si gn}}`,
+    swap of neighbors) from `sign`, or one insert, delete or swap of
+    neighbors (not a replace, verify-08, V8-3) from `date`, or when any
+    later `:`-separated part, trimmed and in lower case, is `signature`,
+    `sign` or `date` (verify-07, V7-2): `{{Sign}}`, `{{si gn}}`,
     `{{signature}}`, `{{signature1}}`, `{{sign_here_1}}`, `{{sign-here}}`,
-    `{{dtae}}`, `{{dates}}`, `{{date:x}}`, `{{sign:}}`, Adobe Sign's
+    `{{dtae}}`, `{{daet}}`, `{{dates}}`, `{{ddate}}`, `{{dte}}`,
+    `{{dat}}`, `{{date:x}}`, `{{sign:}}`, Adobe Sign's
     `{{Sig_es_:signer1:signature}}` and `{{Dte_es_:signer1:date}}`, and
-    `{{sign} }` (seen as an unclosed `{{sign`). The edit from `date` also
-    refuses a few unrelated words such as `{{data}}` and `{{rate}}`, which
-    `errors.md` names. Every other candidate is left alone, so a
-    template's `{{signer_name}}`, `{{date_of_birth}}`, `{{signed_at}}` or
-    `{{name}}` does not fail the create. A tag on two lines keeps one white-out box
+    `{{sign} }` (seen as an unclosed `{{sign`). Every other candidate is
+    left alone, so a template's `{{signer_name}}`, `{{date_of_birth}}`,
+    `{{signed_at}}`, `{{name}}`, and words one replaced letter from
+    `date` such as `{{rate}}`, `{{rate_1}}`, `{{data}}`, `{{late}}`,
+    `{{Kate}}` or `{{Dave}}` do not fail the create. Before verify-08 a
+    replace from `date` was refused too, which made an unfilled
+    `{{rate}}` impossible to get past; a misspelled `{{dage}}` is now
+    left alone and gets the appended page. A tag on two lines keeps one white-out box
     per line (`tagBoxes`), and its field starts at the first. `errors.md`
     states the rule for callers.
   - "A missing tag". No request parameter names a tag, so a tag the
@@ -1328,19 +1333,21 @@ _None yet._
     The verifier's page of 32,000 `{{date}}` runs took 18 s in our code
     and now fails in under 5 ms (reading its layout, pdfjs included,
     takes about 0.3 s).
-  - pdfjs runs only after `inspectPDF` (inflate guard first), on its own
-    copy of the bytes, with `stopAtErrors`, so a content stream pdfjs
+  - pdfjs runs only after `inspectPDF` (inflate guard first), and only
+    on the analysis copy that `inspectPDF` builds (see below), never on
+    the caller's bytes, with `stopAtErrors`, so a content stream pdfjs
     cannot read fails with `pdf_unprocessable` rather than hiding a tag.
     pdf-lib's page count (which is priced) and pdfjs's must agree.
-  - Content caps (verify-06, V6-2). `inspectPDF` charges each page, in
-    `src/files/measure-content-streams.ts`, the decoded bytes and the
-    string operands (every `(`, and every `<` not part of `<<`, an upper
-    bound) of its content streams, plus, for every `Do`, one string and the
+  - Content caps (verify-06, V6-2). `inspectPDF` charges each page of
+    the analysis copy, in `src/files/measure-content-streams.ts`, the
+    decoded bytes and the string operands (every `(` byte plus every hex
+    string, an upper bound) of its content streams, plus, for every `Do`, one string and the
     charge of the largest form XObject its resources reach, plus each
     Type3 font's glyph procedures once per document. Draws are counted,
     not matched to names (verify-07, V7-1): a page's content streams are
     joined in order with a line feed after each, as pdfjs reads them; `%`
-    comments, literal and hex strings and names are skipped, all six PDF
+    comments, literal and hex strings and names are skipped, `<<` and
+    `>>` are one token each (verify-08, V8-1), all six PDF
     whitespace bytes (NUL, HT, LF, FF, CR, SP) separate tokens, and every
     `Do` inside a run of regular bytes counts, since pdfjs splits `qDo`
     into `q` and `Do`. From the first inline image (`BI`) on, every `Do`
@@ -1374,6 +1381,68 @@ _None yet._
     pdfjs. Not bounded here: work that text extraction does not do
     (annotation appearances, patterns, soft masks), which unit 3's
     operator list pass must charge when it adds them.
+  - Analysis copy (verify-08, V8-1 and V8-2). Three review rounds each
+    found one more place where pdf-lib, our lexer and pdfjs read a
+    hostile PDF differently (a comment, NUL, a `#xx` escape or a split
+    `/Contents` array hiding a `Do`; `<<` read as `<` and a hex string;
+    an object number defined twice, which pdf-lib resolves to its last
+    definition and pdfjs through the xref), and each let pdfjs do work
+    the caps never counted. Rather than patch each difference, pdfjs no
+    longer reads the caller's file. `inspectPDF` parses it once with
+    pdf-lib and `src/files/build-analysis-copy.ts` writes, from pdf-lib's
+    view, a new PDF holding only the pages (MediaBox, CropBox and
+    `/Rotate`, inherited values resolved), their resources and their
+    content. Every stream pdfjs's text extraction can interpret (page
+    contents, form XObjects, Type3 glyph procedures) is decoded, read by
+    our lexer (`src/files/read-content-token.ts`) and re-serialized by
+    `src/files/canonicalize-content.ts`: one space between tokens,
+    comments dropped, names re-encoded with `#XX` for every byte that is
+    not plain, strings written as a literal string of printable ASCII
+    with `(`, `)` and `\` escaped, or else in hex, `<<` and `>>` as
+    their own tokens. Inline images are dropped with their data (text
+    extraction does not use them; their end is found as the image's
+    computed length followed by `EI`, else the first `EI` between
+    whitespace and a non-regular byte), and a run of regular bytes that
+    holds `BI` but is not `BI` (pdfjs would split `qBI` into an inline
+    image) is refused. Other objects are copied as pdf-lib parsed them,
+    strings as hex, with `/Resources` and `/CharProcs` dropped from
+    them, so no stream we did not re-serialize can be run as content.
+    Resource dictionaries keep only `/Font`, `/XObject` and the `/Font`
+    of each `/ExtGState` entry (all that text extraction reads); an
+    XObject that is not a form becomes an empty stub of the same subtype
+    (an image becomes a 1 by 1 gray image); a Type3 font gets resources
+    of its own, empty if it had none, so pdfjs never runs its glyphs with
+    the page's resources (it did before, and the caps charged them with
+    the font's). The copy is saved without object streams, so every
+    object is written once and the xref is pdf-lib's own; the caps are
+    then measured on pdf-lib's parse of the saved bytes, and those bytes
+    are what `readPDFLayout` gives pdfjs (it takes an `AnalysisCopy`,
+    not bytes). An attached `file_` is inspected again at create to
+    build its copy, so the caps in force at create apply. A tokenizer
+    difference can now only change what pdfjs sees into what we counted:
+    with the V8-1 fix reverted, the V8-1 file is accepted at upload and
+    pdfjs fails fast on the copy (`pdf_unprocessable`), and the V8-2 file
+    is accepted, its copy holding the empty definition pdf-lib read
+    (create in 0.05 s of layout, against 12 s before). Caps added: 32 MiB
+    of decoded content in all while building the copy (forms nobody
+    draws included), and 4 MiB per re-serialized stream. Measured
+    locally (same machine as below), the dense 30-page contract: the
+    copy is 7.2 MB, `buildAnalysisCopy` with the caps takes 0.31 to 0.35
+    s against 0.11 s for the caps alone on the original before, so the
+    copy costs about 0.2 s; `inspectPDF` 0.32 to 0.38 s; layout on the
+    copy 0.34 to 0.46 s. The 4-page worst case of about 4 MB strings
+    (262,000 `{{signer_name}}`) inspects in 0.27 to 0.36 s, its layout
+    2.4 to 2.7 s as before. Text and geometry read from a probe page
+    with escapes, a `#xx` name, a hex string, an inline image, a form
+    with a `/Matrix`, an `/ExtGState` font, marked content, an inherited
+    MediaBox and `/Rotate` and a CropBox were identical on the original
+    and on the copy, and the rectangle tests in
+    `resolve-signature-fields.test.ts` pass unchanged on the copy.
+    Seam for unit 3: its operator list pass must also run on the
+    `AnalysisCopy`, and extend the copy (patterns, shadings, soft masks,
+    annotation appearances, all dropped now) with each stream it adds
+    re-serialized and charged, rather than read the caller's file;
+    stamping still copies pages from the caller's original with pdf-lib.
   - Signature field text after `delete_data` (verify-06, V6-3).
     `request_delete_data` sets `label` and `anchor_text` to null and
     `data_deleted_at` on the request's `signature_fields`, so the API

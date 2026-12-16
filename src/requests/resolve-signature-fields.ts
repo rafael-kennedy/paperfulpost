@@ -56,28 +56,30 @@ const NEAR_MISS_PARTS: ReadonlySet<string> = new Set(['signature', 'sign', 'date
 
 type Tag = { readonly kind: FieldKind; readonly label: string | null };
 
-// True when a and b differ by at most one inserted, deleted or replaced
-// character, or two neighbors swapped.
-function isOneEditApart(a: string, b: string): boolean {
+// True when a and b differ by one inserted or deleted character, two
+// neighbors swapped, or, with replace, one replaced character.
+function isOneEditApart(a: string, b: string, replace: boolean): boolean {
   if (Math.abs(a.length - b.length) > 1) return false;
   let prefix = 0;
   while (prefix < a.length && a[prefix] === b[prefix]) prefix += 1;
   const swapped = `${a.slice(0, prefix)}${a.slice(prefix + 1, prefix + 2)}${a.slice(prefix, prefix + 1)}${a.slice(prefix + 2)}`;
   const restA = a.slice(prefix + 1);
   const restB = b.slice(prefix + 1);
-  return swapped === b || restA === restB || restA === b.slice(prefix) || a.slice(prefix) === restB;
+  return swapped === b || (replace && restA === restB) || restA === b.slice(prefix) || a.slice(prefix) === restB;
 }
 
 // Nearly a tag (verify-07, V7-2): the keyword, in lower case without
-// whitespace, digits, "_" or "-", is sign, date, signature or signhere, or
-// one edit from sign or date; or any later ":" part, trimmed and in lower
-// case, is signature, sign or date. So {{signature1}}, {{sign-here}},
-// {{dtae}} and {{Dte_es_:signer1:date}} are refused, while
-// {{signer_name}} and {{date_of_birth}} are not.
+// whitespace, digits, "_" or "-", is sign, date, signature or signhere,
+// or one edit from sign, or one inserted, deleted or swapped letter from
+// date; or any later ":" part, trimmed and in lower case, is signature,
+// sign or date. So {{signature1}}, {{sign-here}}, {{dtae}}, {{dates}}
+// and {{Dte_es_:signer1:date}} are refused, while {{signer_name}},
+// {{date_of_birth}} and words one replaced letter from date, such as
+// {{rate}}, {{data}} or {{Kate}}, are not (verify-08, V8-3).
 function isNearMiss(inner: string): boolean {
   const [keyword = '', ...parts] = inner.split(':');
   const compact = keyword.replace(/[\s\d_-]+/gu, '').toLowerCase();
-  if (NEAR_MISS_KEYWORDS.has(compact) || isOneEditApart(compact, 'sign') || isOneEditApart(compact, 'date')) return true;
+  if (NEAR_MISS_KEYWORDS.has(compact) || isOneEditApart(compact, 'sign', true) || isOneEditApart(compact, 'date', false)) return true;
   return parts.some((part) => NEAR_MISS_PARTS.has(part.trim().toLowerCase()));
 }
 
