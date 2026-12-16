@@ -36,7 +36,9 @@ describe('intake scan page numbers', () => {
     expect((matched.body['pages'] as { scan_page: number }[]).map((page) => page.scan_page)).toEqual(stamped.codes.map((code) => code.scanPage + 2));
     const [crop] = crops;
     if (crop === undefined) throw new TypeError('a crop expected');
-    for (const place of [{ source: 1, page: 5 }, { source: 2, page: 1 }]) {
+    // Page 3 of the two-page first file would otherwise be the second
+    // file's first page (verify-22, V22-2).
+    for (const place of [{ source: 0, page: 3 }, { source: 1, page: 5 }, { source: 2, page: 1 }]) {
       expect((await callIntake(`/intakes/${intake}/match`, { crops: [{ ...crop, ...place }] })).body).toEqual({ error: 'ERR_INVALID_REQUEST' });
     }
   });

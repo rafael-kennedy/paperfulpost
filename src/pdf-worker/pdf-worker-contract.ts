@@ -57,7 +57,7 @@ export const PDF_PARAM = 'file';
 // The codes the pdf Worker refuses with. Field errors name their own
 // signature_fields param.
 const PDF_REFUSAL_CODES = [
-  'ERR_FILE_TOO_LARGE', 'ERR_FILE_NOT_PDF', 'ERR_PDF_ENCRYPTED', 'ERR_PDF_TOO_MANY_PAGES', 'ERR_PDF_UNPROCESSABLE', 'ERR_INVALID_REQUEST', 'ERR_SIGNATURE_FIELD_NOT_FOUND',
+  'ERR_FILE_TOO_LARGE', 'ERR_FILE_NOT_PDF', 'ERR_PDF_ENCRYPTED', 'ERR_PDF_TOO_MANY_PAGES', 'ERR_PDF_UNPROCESSABLE', 'ERR_UNSUPPORTED_MEDIA_TYPE', 'ERR_INVALID_REQUEST', 'ERR_SIGNATURE_FIELD_NOT_FOUND',
 ] as const;
 const refusalSchema = z.object({ error: z.enum(PDF_REFUSAL_CODES), param: z.string().regex(/^(?:file|signature_fields(?:\.\d{1,2}(?:\.[a-z_]{1,16})?)?)$/u) });
 

@@ -3,7 +3,8 @@
 // upload passed through. A PDF page is drawn as a form XObject by the same
 // allowlisting copier stamping uses (embed-original-page.ts), so nothing
 // but drawing reaches the caller. A photo becomes a page of its own: a PNG
-// is decoded and encoded again by pdf-lib's embedPng, which drops every
+// is walked chunk by chunk and rebuilt from an allowlist (V22-1), then
+// decoded and encoded again by pdf-lib's embedPng, which drops every
 // chunk but the pixels; pdf-lib's embedJpg copies a JPEG's bytes as they
 // are, so the JPEG is first rewritten keeping only the segments decoding
 // needs, which drops EXIF (GPS included), XMP, ICC and comments, and ends
@@ -141,6 +142,51 @@ function readPNGSize(bytes: Uint8Array): PhotoSize {
   return { width: readUint32(bytes, 16), height: readUint32(bytes, 20) };
 }
 
+const PNG_SIGNATURE_LENGTH = 8;
+// The chunks a still image needs, and the colour chunks pdf-lib reads.
+// pdf-lib's decoder (@pdf-lib/upng) takes its size from every IHDR it
+// meets, the last one winning, and inflates every APNG frame at its own
+// fcTL size, with no limit (verify-22, V22-1). So a PNG is walked whole
+// before it is embedded: IHDR first and only once, no other critical
+// chunk (an animation's acTL, fcTL or fdAT included), and only these
+// chunks kept.
+const KEPT_PNG_CHUNKS: ReadonlySet<string> = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'sRGB', 'cHRM', 'pHYs']);
+const ANIMATION_PNG_CHUNKS: ReadonlySet<string> = new Set(['acTL', 'fcTL', 'fdAT']);
+
+function readChunkType(bytes: Uint8Array, offset: number): string {
+  return String.fromCharCode(...bytes.subarray(offset, offset + 4));
+}
+
+// The PNG rebuilt from its kept chunks, up to and including IEND; anything
+// after IEND is never read. A second IHDR, an animation chunk or any other
+// critical chunk outside the list is refused as an unsupported media type;
+// a chunk that runs past the file, or a file with no IEND, as
+// unprocessable. Called after readPNGSize has checked the first IHDR.
+function keepPNGChunks(bytes: Uint8Array): Uint8Array {
+  const kept: Uint8Array[] = [bytes.subarray(0, PNG_SIGNATURE_LENGTH)];
+  for (let offset = PNG_SIGNATURE_LENGTH; offset + 8 <= bytes.length;) {
+    const end = offset + 12 + readUint32(bytes, offset);
+    if (end > bytes.length) break;
+    const type = readChunkType(bytes, offset + 4);
+    const isCritical = type.charCodeAt(0) < 0x61;
+    if ((type === 'IHDR') !== (offset === PNG_SIGNATURE_LENGTH) || ANIMATION_PNG_CHUNKS.has(type) || (isCritical && !KEPT_PNG_CHUNKS.has(type))) {
+      throw createParamError('ERR_UNSUPPORTED_MEDIA_TYPE', PDF_PARAM);
+    }
+    if (KEPT_PNG_CHUNKS.has(type)) kept.push(bytes.subarray(offset, end));
+    if (type === 'IEND') {
+      const output = new Uint8Array(kept.reduce((sum, chunk) => sum + chunk.length, 0));
+      let at = 0;
+      for (const chunk of kept) {
+        output.set(chunk, at);
+        at += chunk.length;
+      }
+      return output;
+    }
+    offset = end;
+  }
+  throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+}
+
 function readJPEGSize(bytes: Uint8Array, segments: readonly JPEGSegment[]): PhotoSize {
   const frame = segments.find((segment) => SOF_MARKERS.has(segment.marker));
   if (frame === undefined || frame.end - frame.start < 10) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
@@ -187,7 +233,7 @@ export function stripJPEGMetadata(bytes: Uint8Array): { readonly bytes: Uint8Arr
 // The photo fitted to a Letter page, centred, turned as its EXIF said.
 async function addPhotoPage(document: PDFDocument, source: ScanSource): Promise<void> {
   if (source.kind === 'png') checkPhotoSize(readPNGSize(source.bytes), MAX_PNG_PIXELS);
-  const stripped = source.kind === 'jpeg' ? stripJPEGMetadata(source.bytes) : { bytes: source.bytes, turn: 0 };
+  const stripped = source.kind === 'jpeg' ? stripJPEGMetadata(source.bytes) : { bytes: keepPNGChunks(source.bytes), turn: 0 };
   let image;
   try {
     image = source.kind === 'jpeg' ? await document.embedJpg(stripped.bytes) : await document.embedPng(stripped.bytes);

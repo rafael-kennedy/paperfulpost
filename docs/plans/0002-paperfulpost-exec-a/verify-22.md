@@ -224,3 +224,26 @@ Completion is atomic and cannot leave an intake half closed. JPEG results
 end at the first EOI after a scan. V22-1 should be fixed before plan B
 reuses `/scan/result`, because the PNG pixel budget is not yet enforced
 against a crafted file.
+
+## Response
+
+All three minors are fixed. Each new or changed test was run with its fix
+reverted (and the fix restored afterwards) and fails then.
+
+| Finding | Fix | Alarm (fix reverted, result) |
+|---|---|---|
+| V22-1 | `keepPNGChunks` (`src/pdf-worker/build-scan-result.ts`) walks every chunk of a PNG before `embedPng`, after the first IHDR's size is checked. IHDR must be the first chunk and appear only once; `acTL`, `fcTL`, `fdAT` and any other critical chunk outside the allowlist (IHDR, PLTE, IDAT, IEND, tRNS, gAMA, sRGB, cHRM, pHYs) are refused with `ERR_UNSUPPORTED_MEDIA_TYPE`, param `file`. The PNG is rebuilt from the allowlisted chunks only, up to IEND: other ancillary chunks and anything after IEND are dropped. A chunk that runs past the file, or no IEND, is `ERR_PDF_UNPROCESSABLE`. `ERR_UNSUPPORTED_MEDIA_TYPE` is added to the pdf Worker's refusal codes (`pdf-worker-contract.ts`) so the intake relays it rather than logging a Worker failure. | Embedding the bytes unwalked: both probe tests in `build-scan-result.test.ts` (a 2 x 2 PNG with a second IHDR of 8,000 x 8,000; the same PNG with `acTL` and an 8,000 x 8,000 `fcTL`) fail, each getting status 200 and a PDF (the IHDR probe took 3.6 s). A third test embeds a still PNG with a `tEXt` chunk and bytes after IEND, so a walker that refuses valid files is caught. |
+| V22-2 | `{ source: 0, page: 3 }` added to the refused places in `intake-guards.test.ts`. | Dropping `place.page > source.pages` in `match-intake.ts`: the test fails. |
+| V22-3 | `request_delete_data` first locks the request's open intakes `for update` (found through the request held to the caller's account and mode), then the request, the order `intake_complete` takes them. A lock-order comment says why. | New `src/requests/delete-intake-lock-order.concurrency.test.ts`, run by `pnpm test:concurrency` on real connections as `pfp_intake_dev_login` and `pfp_app_login`. The intake transaction takes its intake lock with an `intake_match` that matches nothing (it goes through `app_intake_for_update` and reads no request row for update), `request_delete_data` starts on a canceled request and is waited on until it blocks, then the intake transaction runs `intake_complete`. With the old order Postgres reports `deadlock detected` and the test fails; with the fix Complete is refused with `ERR_TRANSITION_INVALID`, delete_data succeeds, and the intake ends `discarded` with no key. |
+
+Command runs on the fix, before committing it:
+
+| Command | Result |
+|---|---|
+| `pnpm typecheck` | exit 0 |
+| `pnpm lint` | exit 0 |
+| `pnpm test` | exit 0, 44 files, 316 tests |
+| `pnpm test:concurrency` | exit 0, 5 files, 5 tests |
+| `pnpm test:e2e --trace off` (local headless shell via `PLAYWRIGHT_CHROMIUM_PATH`) | exit 0, 6 tests |
+
+No process started for these runs was left running.

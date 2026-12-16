@@ -38,6 +38,16 @@ language plpgsql volatile security definer set search_path = public, pg_temp as 
 declare
   v_request requests;
 begin
+  -- Lock order: the request's open intakes, then the request, as the
+  -- intake functions take them (app_intake_for_update, then the request in
+  -- intake_complete), so a delete racing a Complete or Discard waits
+  -- instead of deadlocking (verify-22, V22-3). The intakes are found
+  -- through the request held to the caller's account and mode.
+  perform 1 from intakes i
+  where i.state = 'open' and i.request_id = (
+    select r.id from requests r
+    where r.id = p_request_id and r.account_id = app_current_account_id() and r.mode = app_current_mode())
+  for update of i;
   select * into v_request from requests
   where id = p_request_id and account_id = app_current_account_id() and mode = app_current_mode()
   for update;
