@@ -27,9 +27,9 @@ export type ByteQueue = {
   readonly take: (count: number) => Promise<Uint8Array>;
   readonly skip: (count: number) => Promise<void>;
   // Bytes up to the next occurrence of the marker (not consumed), kept
-  // while they fit in keepLimit, else dropped; null if the stream ends
-  // first.
-  readonly readUntil: (marker: Uint8Array, keepLimit: number) => Promise<{ readonly length: number; readonly bytes: Uint8Array | null } | null>;
+  // while they fit in keepLimit, else dropped, and their last two bytes
+  // either way; null if the stream ends first.
+  readonly readUntil: (marker: Uint8Array, keepLimit: number) => Promise<{ readonly length: number; readonly bytes: Uint8Array | null; readonly end: Uint8Array } | null>;
   readonly drain: () => Promise<void>;
 };
 
@@ -148,8 +148,10 @@ export function createByteQueue(reader: ReadableStreamDefaultReader<Uint8Array>,
     let parts: Uint8Array[] = [];
     let length = 0;
     let keep = keepLimit > 0;
+    let end = EMPTY;
     const keepPiece = (piece: Uint8Array): void => {
       if (keep) parts.push(piece.slice());
+      end = piece.length >= 2 ? piece.slice(-2) : Uint8Array.of(...end, ...piece).slice(-2);
       length += piece.length;
       advance(piece.length);
       if (keep && length > keepLimit) {
@@ -165,7 +167,7 @@ export function createByteQueue(reader: ReadableStreamDefaultReader<Uint8Array>,
       const at = findMarker(head, marker);
       if (at !== -1) {
         keepPiece(head.subarray(0, at));
-        return { length, bytes: keep ? concatParts(parts, length) : null };
+        return { length, bytes: keep ? concatParts(parts, length) : null, end };
       }
       // Keep back a marker's length less one, which may be its start.
       const safe = Math.max(0, head.length - (marker.length - 1));

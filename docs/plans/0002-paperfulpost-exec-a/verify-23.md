@@ -224,3 +224,95 @@ open through a shared `/XObject` map (V23-1), and V21-2's through xref
 keys the survey defaults instead of refusing (V23-2): in both, a
 survey-accepted file makes a real viewer draw content the analysis never
 saw, and in one, poppler shows the page without its code.
+
+## Response
+
+Fixed on `claude/streaming-pdf` in one commit after `1d52dca`. As asked,
+the two bypass families are closed by structure rather than case by
+case: the survey and skeleton now fail closed on anything they do not
+model. The plan's Security analysis, item 3, describes the rules.
+
+| Finding | Fix | Test (red when the fix is reverted, then restored) |
+|---|---|---|
+| V23-1 | One role per object. The skeleton walk gives every dict, array and stream it reaches one role from a fixed schema (`src/pdf-worker/assign-skeleton-roles.ts`): a child's role comes from its parent's role and key, never from its own `/Type` or `/Subtype`. Roles are recorded by original object number in one map that the page tree walk, the page map and the writer share. A second, different role is `too_complex`, containers included. A value of a shape its role does not take (a `/Font` map that is an array, an XObject that is not a stream, or one whose `/Subtype` is neither `/Form` nor `/Image`) is refused. The old `asXObject`/`asOther` pair is gone. | `survey-pdf-stream.test.ts`, "sends an object reached in two roles, or in a shape its role does not take, to the rewrite": your probe (one dict as the page's `/XObject` map and a Type3 font's `/CharProcs`, glyph `/Subtype /Image`) in both resource orders, an array `/Font` map, an XObject with no `/Subtype`. Reverting the role conflict check: red. Reverting both shape checks: red. Reverting the subtype check: red. |
+| V23-2 (keys) | Strict keys (`survey-xref-view.ts`): `/Size` required in every section, a direct non-negative integer, every row under it, never larger in an older section than a newer one; `/Prev` a direct non-negative integer if present; `/Index` a direct flat array of non-negative integer pairs if present; `/DecodeParms` a direct dict, `/Colors` 1, `/BitsPerComponent` 8, PNG `/Columns` equal to the row width; every `/Root` a reference, the newest trailer's present. Anything else is `broken_structure`. `/W` was already strict, and `/XRefStm` in any form is still `hybrid_xref`. | "sends unusual xref keys and unresolved references to the rewrite": `/Index [0 -1 1 6]`, an indirect `/Index`, an indirect `/DecodeParms`, no `/Size`, a `/Size` under the rows, `/Prev N 0 R` over a complete newest section, `/Prev N 0 R` with font 5 only in the older section (your probe), an older trailer whose `/Root` is a number. Each rule reverted alone: red. |
+| V23-2 (nulls) | No silent nulls. `resolveRef` in `build-skeleton.ts` refuses (`broken_structure`) a reference the view does not resolve, one naming another generation, and one whose object is itself a reference (pdf.js follows one reference, not two). Every lookup the walk makes goes through it, so the skeleton never holds `null` for a caller's reference. | Same test: an `/Encoding` naming an object no section lists, `/F1 5 1 R` against generation 0, an `/Encoding` whose object is `7 0 R`. Each reverted alone: red. Your `/Prev` probe is closed by both rules. |
+| V23-3 | `/Pattern` and `/Shading` maps are walked. A tiling pattern's cell and an ExtGState soft mask's `/G` group are written to the skeleton with the resources they reach (fonts, forms, nested patterns, all under one role each), must have been kept by the survey (8 MiB a stream), and are decoded under page content's caps: 4 MiB each and 16 MiB in all, Flate or no filter only. Shadings are walked as plain values. The stamp guard is unchanged: it counts the page's content only, and these run in their own graphics state. | "takes a small tiling pattern, and sends one past the survey or side-content caps to the rewrite": a small cell is `incremental`; your 20 MB cell and a 5 MiB Flate cell are `too_complex`. Not walking patterns: red. Not charging: red. |
+| V23-4 | `src/files/regroup-stream.ts` regroups the upload into 64 KB chunks (the last may be shorter), copying each byte at most once and passing a large chunk through uncopied, before the meter and fan-out in `files-contract.ts`. It holds at most one chunk of read-ahead, so `fetch-contract.test.ts` "cuts off a body streaming past the cap" now allows 5 chunks of read-ahead instead of 4. | `src/files/regroup-stream.test.ts`: an 8 MiB file sent as 1-byte chunks reaches the survey in 64 KB chunks and is `incremental`. Removing the regrouping: red. |
+| V23-5 | No code change. | Overlapping `/Index` (`[0 8 3 1]`, row 3 written twice with its correct offset, so overlap is the only fault): red without the check. Two stray tables of 250,001 rows each (`too_complex`, "sends a file whose stray xref tables pass the row cap together"): `incremental 1` without the cap. |
+
+Two smaller changes came with these. First, a survey that hits a cap
+during the pass now reports `too_complex` and not `broken_structure`:
+`surveyPass` adds `broken_structure` only when no cap was reached, and
+`survey-pdf.ts` ignores the cross-reference view's reason when the pass
+has already failed, because that view is then incomplete. Second, a
+real-world fix found while measuring fallback, below.
+
+**V23-4 timing.** In this environment, the 1-byte source costs most of
+the time on its own: draining 8 MiB of 1-byte chunks takes 1.8 to 7 s in
+vitest, depending on how many chunks are enqueued per pull. Calling the
+survey route directly (`surveyPDF`, which skips the in-process Request,
+since that regroups on its own), the survey adds about 0.25 to 0.5 s
+over that drain, with or without the regrouping. I could not reproduce
+the 13.4 s. So the test does not measure a strict "under 2 s" from
+start to finish. It times the regrouped survey minus a drain of the same
+source (under 1 s), and the alarm that goes red on revert is the
+chunk-size assertion. In production, the regrouping bounds the chunk
+count that every stage after it sees (the meter, SHA-256, both fan-out
+branches, the vault, and the pdf Worker request) at size / 64 KB.
+
+**Fallback on real-world-shaped files.** I surveyed 26 synthetic files
+in 4 KB chunks, before and after this change. They came from
+`/tmp/stream-spike/data` and `/tmp/stream-spike/out`, reportlab
+(contract, gradients), matplotlib (Type3, Type42, hatch patterns, a
+5-page file with images and hatching), Chrome headless print (gradients,
+SVG pattern, opacity, images, 5 pages), LibreOffice Writer and Draw
+(gradients, hatching, transparency), and LibreOffice copies with
+`/OpenAction` renamed to show the structural verdict:
+
+| Verdict | Before (`1d52dca`) | After |
+|---|---|---|
+| incremental | 11 | 15 |
+| rewrite `active_content` | 5 (`hostile` x3, LibreOffice x2) | 5 (the same) |
+| rewrite `broken_structure` | 4 (LibreOffice x3 with `/OpenAction` renamed, matplotlib with images) | 0 |
+| rewrite `content_unbalanced` | 1 (the spike's unbalanced page) | 1 |
+| refused, more than 30 pages | 5 (spike outputs) | 5 |
+
+None of the new rules sent a file to the rewrite. Every file that was
+`incremental` before is still `incremental`. The four `broken_structure`
+files were a separate defect that this work found: when the survey drops
+a stream's data (a font program or image) and the stream has an
+indirect `/Length`, the length was compared without the stream's end of
+line. So every LibreOffice file (embedded fonts) and every matplotlib
+file with an image went to the rewrite, and over 15 MB was refused. The
+byte queue's `readUntil` now returns the last two bytes of the data even
+when it drops the data. The new probe of a font program and an image
+with indirect lengths in the first survey test goes red on revert. Each
+of the 15 incremental files was stamped through `/skeleton/stamp` and
+opens in pdf.js with its own pages, the cover sheet and, where it has no
+signature tag, the appended signature page.
+
+**Runs** on the fixed tree: `pnpm typecheck` exit 0; `pnpm lint` exit 0;
+`pnpm test` exit 0, 47 files, 341 tests (336 before; new: the role,
+xref-key, pattern and stray-table cases in `survey-pdf-stream.test.ts`,
+and `regroup-stream.test.ts`); `pnpm test:concurrency` 5 of 5;
+`pnpm test:e2e --trace off` (headless shell 1243) 6 of 6, including the
+full prototype loop. No wrangler, workerd, webhook-receiver or vite
+process was left running. Probes and mutation scripts were throwaway
+files outside the repo or removed.
+
+**Left open.**
+- Every LibreOffice export carries `/OpenAction` (a destination array,
+  not a script), which is on the active-content list. So all
+  LibreOffice files take the rewrite, and those over 15 MB are refused.
+  Allowing an `/OpenAction` that is a plain destination array is a
+  policy change to the list, so it is for Rafael. I did not make it.
+- The new rules were judged by survey verdict only. Every probe now goes
+  to the rewrite, so I did not render them again in pdf.js, PDFium or
+  poppler.
+- Colour spaces, `/Properties`, functions and halftones are not walked
+  (plan, Security analysis, item 3). Nothing in them is drawn as
+  content, and the full rewrite copies them by allowlist too.
+- The shape check is layered (once when a role is recorded and once when
+  the value is rewritten), so reverting one layer alone stays green.
+  Reverting both goes red.

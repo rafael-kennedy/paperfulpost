@@ -17,6 +17,7 @@ import { createPublicID, createSignedValue, readSignedValue } from '@/crypto/cry
 import { AppError, createAppError, createParamError } from '@/errors/app-error';
 import { safeFetchStream } from '@/fetch/fetch-contract';
 import { fanOutStream } from '@/files/fan-out-stream';
+import { regroupStream } from '@/files/regroup-stream';
 import { MAX_PDF_BYTES, MAX_REWRITE_PDF_BYTES } from '@/files/files-shared';
 import { z } from 'zod';
 import { isUniqueViolation, type AppTransaction } from '@/database/database-contract';
@@ -310,7 +311,7 @@ function pickFailure(meter: Meter, results: readonly PromiseSettledResult<unknow
 type Pending = { readonly owner: Owner; readonly fileID: string; readonly key: { readonly dataKeyWrapped: string; readonly keyVersion: number } };
 
 async function readDocument(deps: APIDeps, stream: ReadableStream<Uint8Array>, at: { readonly pending: Pending | null; readonly param: string }) {
-  const { meter, stream: metered } = meterStream(stream, at.param);
+  const { meter, stream: metered } = meterStream(regroupStream(stream), at.param);
   const { pending } = at;
   const fanned = pending === null ? null : fanOutStream(metered, 2);
   const branches = fanned?.branches ?? [metered];

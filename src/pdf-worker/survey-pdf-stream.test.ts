@@ -69,11 +69,16 @@ function onePage(base: number, content: string | { readonly dictionary: string; 
 
 // A file whose last section is an xref stream (/W [1 4 2], no filter):
 // catalog 1, pages 2, page 3, content 4, object stream 5 holding the
-// font under the number given, and the font row 6 naming stream 5.
-function writeObjectStreamPDF(heldNumber: number): Uint8Array {
+// font under the number given, and the font row 6 naming stream 5. The
+// page names font 6.
+type XrefStreamOptions = { readonly dictionary?: string; readonly extraRows?: (rows: readonly number[][]) => number[][] };
+
+function writeObjectStreamPDF(heldNumber: number, options: XrefStreamOptions = {}): Uint8Array {
   const held = `${String(heldNumber)} 0 `;
   const objects: Numbered[] = [
-    ...onePage(1).slice(0, 4),
+    ...onePage(1).slice(0, 2),
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents 4 0 R >>'],
+    [4, { dictionary: '', data: encodeLatin1(TEXT) }],
     [5, { dictionary: `/Type /ObjStm /N 1 /First ${String(held.length)}`, data: encodeLatin1(`${held}${HELVETICA}`) }],
   ];
   const plain = latin1.decode(writeNumberedPDF(objects, { first: 0 }));
@@ -87,8 +92,9 @@ function writeObjectStreamPDF(heldNumber: number): Uint8Array {
     else if (num === 7) rows.push([1, xrefAt, 0]);
     else rows.push([1, offset ?? 0, 0]);
   }
-  const rowBytes = Uint8Array.from(rows.flatMap(([type = 0, second = 0, third = 0]) => [type, second >>> 24, (second >>> 16) & 255, (second >>> 8) & 255, second & 255, third >>> 8, third & 255]));
-  const head = `7 0 obj\n<< /Type /XRef /W [1 4 2] /Size 8 /Root 1 0 R /Length ${String(rowBytes.length)} >>\nstream\n`;
+  const written = options.extraRows?.(rows) ?? rows;
+  const rowBytes = Uint8Array.from(written.flatMap(([type = 0, second = 0, third = 0]) => [type, second >>> 24, (second >>> 16) & 255, (second >>> 8) & 255, second & 255, third >>> 8, third & 255]));
+  const head = `7 0 obj\n<< /Type /XRef /W [1 4 2] ${options.dictionary ?? '/Size 8'} /Root 1 0 R /Length ${String(rowBytes.length)} >>\nstream\n`;
   return encodeLatin1(`${body}${head}${latin1.decode(rowBytes)}\nendstream\nendobj\nstartxref\n${String(xrefAt)}\n%%EOF\n`);
 }
 
@@ -108,7 +114,7 @@ function inTrailer(bytes: Uint8Array, entry: string): Uint8Array {
 const clean = (extra: Parameters<typeof makeOneFontPDF>[2] = []) => makeOneFontPDF(HELVETICA, TEXT, extra);
 
 describe('the survey', () => {
-  it('stamps a clean file, a pdf-lib file with object streams and a file with a second revision incrementally', async () => {
+  it('stamps a clean file, a pdf-lib file with object streams, a file with a second revision and dropped streams of indirect length incrementally', async () => {
     const saved = await PDFDocument.create();
     const font = await saved.embedFont(StandardFonts.Helvetica);
     for (let page = 0; page < 3; page += 1) saved.addPage([612, 792]).drawText('Synthetic page', { x: 72, y: 700, font, size: 12 });
@@ -119,7 +125,13 @@ describe('the survey', () => {
     // Object 4 (the content) redefined in a second revision with its own xref.
     const update = `4 0 obj\n<< /Length 5 >>\nstream\nBT ET\nendstream\nendobj\n`;
     const revised = `${text}${update}xref\n4 1\n${String(original.length).padStart(10, '0')} 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R /Prev ${String(startxref)} >>\nstartxref\n${String(original.length + update.length)}\n%%EOF\n`;
-    expect(await Promise.all([clean(), withStreams, encodeLatin1(revised)].map(async (bytes) => verdictOf(bytes)))).toEqual(['incremental 1', 'incremental 3', 'incremental 1']);
+    // As LibreOffice and matplotlib write them: a font program and an image,
+    // whose data the survey drops, with an indirect /Length.
+    const dropped = writeNumberedPDF([...onePage(1).map(([num, body]): Numbered => [num, num === 5 ? '<< /Type /Font /Subtype /TrueType /BaseFont /Helvetica /FontDescriptor 6 0 R >>' : body]),
+      [6, '<< /Type /FontDescriptor /FontName /Helvetica /Flags 32 /FontFile2 7 0 R >>'], [7, '<< /Length1 3 /Length 8 0 R >>\nstream\nabc\nendstream'], [8, '3'],
+      [9, '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 10 0 R >>\nstream\n\x80\nendstream'], [10, '1']], { first: 0 });
+    const files = [clean(), withStreams, encodeLatin1(revised), dropped];
+    expect(await Promise.all(files.map(async (bytes) => verdictOf(bytes)))).toEqual(['incremental 1', 'incremental 3', 'incremental 1', 'incremental 1']);
   });
 
   it('sends active content anywhere, escaped or in an object stream, to the rewrite', async () => {
@@ -197,6 +209,99 @@ describe('the survey', () => {
       controlFromTwo: 'incremental 1', controlObjectStream: 'incremental 1', fromOneFreeFirst: 'broken_structure', freeForm: 'broken_structure',
       duplicate: 'broken_structure', shadow: 'broken_structure', farStartxref: 'broken_structure', wrongGeneration: 'broken_structure', wrongContainer: 'broken_structure',
     });
+  });
+
+  // verify-23, V23-1: one role per object. A dict that is both the page's
+  // /XObject map and a Type3 font's /CharProcs made its entry an XObject,
+  // so a glyph saying /Subtype /Image was stubbed while viewers drew it.
+  it('sends an object reached in two roles, or in a shape its role does not take, to the rewrite', async () => {
+    const glyphFile = (resources: string) => writeNumberedPDF([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'], [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << ${resources} >> /Contents 4 0 R >>`],
+      [4, { dictionary: '', data: encodeLatin1('BT /T3 100 Tf 100 400 Td (a) Tj ET') }],
+      [5, '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [0.01 0 0 0.01 0 0] /CharProcs 6 0 R /Encoding << /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [100] >>'],
+      [6, '<< /a 7 0 R >>'],
+      [7, { dictionary: '/Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8', data: encodeLatin1('100 0 d0 0 0 100 100 re f') }],
+    ], { first: 0 });
+    const form = '/Type /XObject /BBox [0 0 1 1]';
+    const files = [
+      glyphFile('/Font << /T3 5 0 R >> /XObject 6 0 R'), glyphFile('/XObject 6 0 R /Font << /T3 5 0 R >>'),
+      // A resource of a shape no viewer uses there, and an XObject that is
+      // neither a form nor an image.
+      swap(clean(), '/Font << /F1 5 0 R >>', '/Font [ /F1 5 0 R   ]'),
+      writeNumberedPDF([...onePage(1, { dictionary: '', data: encodeLatin1('/X1 Do') }).map(([num, body]): Numbered => [num, num === 3 && typeof body === 'string' ? body.replace('>> >>', '>> /XObject << /X1 6 0 R >> >>') : body]),
+        [6, { dictionary: form, data: encodeLatin1('0 0 m') }]], { first: 0 }),
+    ];
+    expect(await Promise.all(files.map(async (bytes) => verdictOf(bytes)))).toEqual(['too_complex', 'too_complex', 'broken_structure', 'too_complex']);
+  });
+
+  // verify-23, V23-2 and V23-5: a cross-reference key some viewer reads
+  // another way is refused, never defaulted, and a reference the view
+  // does not resolve is never written as null.
+  it('sends unusual xref keys and unresolved references to the rewrite', async () => {
+    const base = clean();
+    const text = latin1.decode(base);
+    const xrefAt = text.indexOf('xref\n');
+    const table = text.slice(xrefAt, text.indexOf('trailer\n'));
+    // A newest section that lists objects 0 to 4; font 5 is only in the
+    // older section its /Prev names by reference.
+    const newest = `${table.replace('0 6\n', '0 5\n').split('\n').slice(0, 7).join('\n')}\ntrailer\n<< /Size 6 /Root 1 0 R /Prev ${String(xrefAt)} 0 R >>\n`;
+    const olderOnly = `${text.slice(0, text.indexOf('startxref'))}${newest}startxref\n${String(text.indexOf('startxref'))}\n%%EOF\n`;
+    const files: Readonly<Record<string, Uint8Array>> = {
+      control: writeObjectStreamPDF(6, { dictionary: '/Size 8 /Index [0 8]' }),
+      negativeIndex: writeObjectStreamPDF(6, { dictionary: '/Size 8 /Index [0 -1 1 6]' }),
+      indirectIndex: writeObjectStreamPDF(6, { dictionary: '/Size 8 /Index 9 0 R' }),
+      // Row 3 written twice with the same, right offset.
+      overlappingIndex: writeObjectStreamPDF(6, { dictionary: '/Size 8 /Index [0 8 3 1]', extraRows: (rows) => [...rows, rows[3] ?? []] }),
+      indirectParameters: writeObjectStreamPDF(6, { dictionary: '/Size 8 /DecodeParms 9 0 R' }),
+      noSize: swap(base, '/Size 6', '/Sise 6'),
+      smallSize: swap(base, '/Size 6', '/Size 2'),
+      prevReference: inTrailer(base, `/Prev ${String(xrefAt)} 0 R`),
+      prevOlderOnly: encodeLatin1(olderOnly),
+      // The font's /Encoding names an object no section lists.
+      unlisted: makeOneFontPDF('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >>', TEXT),
+      otherGeneration: swap(base, '/F1 5 0 R', '/F1 5 1 R'),
+      // Object 6 is "7 0 R": pdf.js does not follow a second reference.
+      referenceToReference: makeOneFontPDF('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >>', TEXT, ['7 0 R', '/WinAnsiEncoding']),
+      // The older trailer of two names its root by a number.
+      olderRootNumber: encodeLatin1(`${text.replace('/Root 1 0 R', '/Root 1    ')}xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 6 /Root 1 0 R /Prev ${String(xrefAt)} >>\nstartxref\n${String(text.length)}\n%%EOF\n`),
+    };
+    const verdicts = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([name, bytes]) => [name, await verdictOf(bytes)] as const)));
+    expect(verdicts).toEqual({
+      control: 'incremental 1', negativeIndex: 'broken_structure', indirectIndex: 'broken_structure', overlappingIndex: 'broken_structure', indirectParameters: 'broken_structure',
+      noSize: 'broken_structure', smallSize: 'broken_structure', prevReference: 'broken_structure', prevOlderOnly: 'broken_structure', unlisted: 'broken_structure',
+      otherGeneration: 'broken_structure', referenceToReference: 'broken_structure', olderRootNumber: 'broken_structure',
+    });
+  });
+
+  // verify-23, V23-3: tiling pattern cells and soft mask groups are drawn
+  // by viewers, so they are in the skeleton, charged as page content.
+  it('takes a small tiling pattern, and sends one past the survey or side-content caps to the rewrite', async () => {
+    const withPattern = (cell: Uint8Array, filter = '') => makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Pattern << /P1 5 0 R >> >> /Contents 4 0 R >>',
+      { dictionary: '', data: encodeLatin1('/Pattern cs /P1 scn 0 0 612 792 re f') },
+      { dictionary: `/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>${filter}`, data: cell }]);
+    const spaces = (bytes: number) => new Uint8Array(bytes).fill(0x20);
+    const verdicts = [
+      await verdictOf(withPattern(encodeLatin1('0 0 5 5 re f'))),
+      await verdictOf(withPattern(spaces(20 * 1024 * 1024)), 64 * 1024),
+      await verdictOf(withPattern(deflate(spaces(5 * 1024 * 1024)), ' /Filter /FlateDecode')),
+    ];
+    expect(verdicts).toEqual(['incremental 1', 'too_complex', 'too_complex']);
+  });
+
+  // verify-23, V23-5: two tables no startxref names, of 250,001 rows
+  // each, pass the 500,000-row cap together, not alone.
+  const strayTables = () => {
+    const text = latin1.decode(clean());
+    const xrefAt = text.indexOf('xref\n');
+    const stray = `xref\n0 250001\n0000000000 65535 f \n${'0000000000 00000 n \n'.repeat(250_000)}trailer\n<< /Size 250001 >>\n`;
+    const real = text.slice(xrefAt).replace(/startxref\n\d+/u, `startxref\n${String(xrefAt + 2 * stray.length)}`);
+    return encodeLatin1(`${text.slice(0, xrefAt)}${stray}${stray}${real}`);
+  };
+
+  it('sends a file whose stray xref tables pass the row cap together to the rewrite', async () => {
+    expect(await verdictOf(strayTables(), 64 * 1024)).toBe('too_complex');
   });
 
   // verify-21, V21-3, V21-4, V21-8: small files that cost seconds and

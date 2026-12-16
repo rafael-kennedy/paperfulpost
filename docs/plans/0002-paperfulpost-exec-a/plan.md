@@ -2516,7 +2516,9 @@ Rewrite reasons, each logged by the pdf Worker with its code:
   (`/XRefStm`); an object or cross-reference stream with a filter other
   than Flate (with PNG predictors); an object stream entry whose number
   does not match; a page tree loop or more than 32 levels; a page that
-  is also a catalog; `/UserUnit` other than 1.
+  is also a catalog; `/UserUnit` other than 1; any cross-reference
+  key or unresolved reference that the fail-closed rules under Security
+  analysis refuse.
 - **Content the stamp cannot safely follow**: a page whose content leaves
   a text object open (`BT` without `ET`), or pops more than 24 graphics
   states it did not push (Acrobat's nesting limit is 28).
@@ -2602,6 +2604,48 @@ What changes, and why it is acceptable:
    files and junk between objects refused), so what we analyzed is what
    the viewer draws. Where a viewer would still repair the file, it finds
    our catalog under every old root number.
+   Since verify-23 the survey and skeleton fail closed by structure, not
+   by a list of known quirks:
+   - **One role per object.** The skeleton walk gives every dict, array
+     and stream it reaches exactly one role (catalog, page tree, page,
+     content, resources, font, glyph map, glyph, XObject map, XObject,
+     graphics state, soft mask, mask group, pattern, shading, or plain
+     value; `assign-skeleton-roles.ts`). A child's role comes from its
+     parent's role and key alone, never from the object's own `/Type` or
+     `/Subtype`. An object reached in two roles, a container included (a
+     dict that is both an `/XObject` map and a `/CharProcs`), goes to the
+     rewrite (`too_complex`); so does a value whose shape its role does
+     not take (a `/Font` map that is an array, an XObject that is not a
+     stream, or one whose `/Subtype` is neither `/Form` nor `/Image`).
+     Only an object in the XObject role whose own `/Subtype` is `/Image`
+     is stubbed, so nothing stubbed or dropped is drawn some other way.
+   - **Strict cross-reference keys.** `/Size` is required in every
+     section, as a direct non-negative integer that every row of the
+     section is under and no older section's `/Size` exceeds; `/Prev`, if
+     present, is a direct non-negative integer; `/Index`, if present, a
+     direct flat array of non-negative integer pairs, no number listed
+     twice; `/W` three direct widths up to 8, the second not 0;
+     `/DecodeParms` a direct dict of one 8-bit colour whose PNG
+     `/Columns` equal the row width; every `/Root` a reference, the
+     newest trailer's present; `/XRefStm` in any form is a hybrid file.
+     Anything else is `broken_structure`, never a default.
+   - **No silent nulls.** A reference the walk needs must resolve in the
+     view, to an object of the generation it names that is not itself a
+     reference (pdf.js follows one reference, not two); otherwise the
+     file goes to the rewrite, never to a skeleton holding `null`.
+   - **Side content.** Tiling pattern cells and soft mask groups, which
+     viewers draw in their own graphics state, are walked into the
+     skeleton with the resources they reach, kept whole by the survey (8
+     MiB a stream) or the file goes to the rewrite, and decoded under
+     page content's caps: 4 MiB each and 16 MiB in all, Flate only.
+     The stamp guard does not count them, since they cannot move the
+     page's state. Shadings are walked as plain values.
+   - **What is not walked.** `/ColorSpace`, `/Properties` and
+     `/ProcSet` resources, and the non-drawing keys of fonts, forms and
+     graphics states (functions, halftones, transfer functions, form
+     `/Group` and `/OC`, image masks). None is drawn as content; they
+     reach the signer's viewer as the caller sent them, as the full
+     rewrite copies them by allowlist.
 4. **The stamp's placement depends on our q/Q count.** If our tokenizer
    undercounted, the stamp could be drawn under the caller's transform:
    a correctness risk (a misplaced QR goes to `requires_action` at
@@ -2827,6 +2871,19 @@ on a deployed preview, where R2 is the real service: the files and pdf
 Workers' isolates through Workers observability (memory and CPU per
 invocation), each step run at least twice, with a follow-up plan if the
 deployed download is not flat in file size.
+
+**Verify-23 fixes (2026-12-16).** Verification 23 failed the branch on
+two majors (V23-1, V23-2) and three minors; the fixes are listed in
+`verify-23.md`, "Response". The survey and skeleton now fail closed by
+structure (Security analysis, item 3): one role per object, strict
+cross-reference keys, no silent nulls, and pattern cells and soft mask
+groups walked and charged. The upload is regrouped into 64 KB chunks
+before the fan-out (`src/files/regroup-stream.ts`). Found while
+measuring the fallback rate: a dropped stream (font program or image)
+with an indirect `/Length` was compared without its end of line, so
+every LibreOffice file and matplotlib file with images went to the
+rewrite as `broken_structure`; the byte queue now reports the last two
+bytes of dropped data.
 
 ## Token actuals
 

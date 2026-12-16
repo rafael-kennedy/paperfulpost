@@ -35,9 +35,12 @@ function addGuards(pageMap: SkeletonPageMap, checked: CheckedPDF): SkeletonPageM
 export async function surveyPDF(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const pass = await surveyPass(body, MAX_PDF_BYTES);
   const { reasons } = pass;
-  // Every object stream is read here, so its names are checked too.
+  const passed = reasons.size === 0;
+  // Every object stream is read here, so its names are checked too. A
+  // pass that already failed leaves the view incomplete, so the view's
+  // own reason would only hide the pass's.
   const viewed = buildXrefView(pass, createNameCheck(reasons));
-  if ('reason' in viewed) reasons.add(viewed.reason);
+  if ('reason' in viewed && passed) reasons.add(viewed.reason);
   if (reasons.size > 0 || !('view' in viewed)) return rewrite(reasons);
   if (viewed.view.trailers.some((trailer) => trailer.entries.has('Encrypt'))) return rewrite(new Set(['encrypted']));
   const built = buildSkeleton(viewed.view);

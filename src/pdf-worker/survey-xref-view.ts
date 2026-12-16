@@ -7,7 +7,7 @@
 // viewer might repair, and so read differently from us: the full rewrite.
 import { inflateBounded } from '@/pdf-worker/decode-stream-bounded';
 import {
-  createCompleteCursor, isArrayValue, isDictValue, isNameValue, PDF_TOO_COMPLEX, readPDFValue, readWord, type PDFDictValue, type PDFValue,
+  createCompleteCursor, isArrayValue, isDictValue, isNameValue, isRefValue, PDF_TOO_COMPLEX, readPDFValue, readWord, type PDFDictValue, type PDFValue,
 } from '@/pdf-worker/read-pdf-object';
 import type { RewriteReason } from '@/pdf-worker/pdf-worker-contract';
 import { SURVEY_CAPS, type SurveyObject, type SurveyPass, type SurveyStream, type XrefRow, type XrefTable } from '@/pdf-worker/survey-pdf-stream';
@@ -46,6 +46,16 @@ function isRefusal(error: unknown): error is Refusal {
 function readNumber(dict: PDFDictValue, key: string, fallback: number): number {
   const value = dict.entries.get(key);
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : fallback;
+}
+
+// A key of a cross-reference section or its parameters, read strictly
+// (verify-23, V23-2): absent, or a direct non-negative integer. Anything
+// else is a key some viewer reads another way, so it is never defaulted.
+function readStrictCount(dict: PDFDictValue, key: string): number | undefined {
+  const value = dict.entries.get(key);
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return refuse('broken_structure');
+  return value;
 }
 
 function readNumbers(value: PDFValue | undefined): number[] | null {
@@ -93,14 +103,30 @@ function unpredictRow(out: Uint8Array, at: { readonly bytes: Uint8Array; readonl
   }
 }
 
+function checkParameter(parameters: PDFDictValue, key: string, at: { readonly fallback: number; readonly required: number }): void {
+  if ((readStrictCount(parameters, key) ?? at.fallback) !== at.required) refuse('broken_structure');
+}
+
+// The predictor of an xref stream's parameters, read strictly: one
+// colour of 8 bits, and for a PNG predictor exactly one row of the table
+// to a row of pixels.
+function readPredictor(parameters: PDFValue | undefined, rowWidth: number): number {
+  if (parameters === undefined) return 1;
+  if (!isDictValue(parameters)) return refuse('broken_structure');
+  const predictor = readStrictCount(parameters, 'Predictor') ?? 1;
+  readStrictCount(parameters, 'Columns');
+  checkParameter(parameters, 'Colors', { fallback: 1, required: 1 });
+  checkParameter(parameters, 'BitsPerComponent', { fallback: 8, required: 8 });
+  if (predictor === 1) return predictor;
+  if (predictor < 10) return refuse('unsupported_filter');
+  checkParameter(parameters, 'Columns', { fallback: 1, required: rowWidth });
+  return predictor;
+}
+
 // PNG predictors (one byte a pixel), as cross-reference streams use them.
-function unpredict(bytes: Uint8Array, parameters: PDFValue | undefined): Uint8Array {
-  const predictor = isDictValue(parameters) ? readNumber(parameters, 'Predictor', 1) : 1;
-  if (predictor < 10) {
-    if (predictor !== 1) refuse('unsupported_filter');
-    return bytes;
-  }
-  const columns = isDictValue(parameters) ? readNumber(parameters, 'Columns', 1) : 1;
+function unpredict(bytes: Uint8Array, at: { readonly parameters: PDFValue | undefined; readonly rowWidth: number }): Uint8Array {
+  if (readPredictor(at.parameters, at.rowWidth) < 10) return bytes;
+  const columns = at.rowWidth;
   const rows = Math.floor(bytes.length / (columns + 1));
   const out = new Uint8Array(rows * columns);
   for (let row = 0; row < rows; row += 1) unpredictRow(out, { bytes, row, columns });
@@ -140,9 +166,21 @@ function readWidths(dict: PDFDictValue): readonly [number, number, number] {
   return [typeWidth, secondWidth, thirdWidth];
 }
 
+// /Size is required in every section (ISO 32000-1, 7.5.5 and 7.5.8.2).
+function readSize(trailer: PDFDictValue): number {
+  const size = readStrictCount(trailer, 'Size');
+  if (size === undefined || size === 0) return refuse('broken_structure');
+  return size;
+}
+
+// A direct, flat array of non-negative integer pairs, or absent for
+// [0 Size]. pdf.js and poppler skip a pair they cannot read and number
+// the rows after it from the next one, so any other /Index is refused.
 function readIndex(dict: PDFDictValue): number[] {
-  const index = readNumbers(dict.entries.get('Index')) ?? [0, readNumber(dict, 'Size', 0)];
-  if (index.length % 2 !== 0) refuse('broken_structure');
+  const value = dict.entries.get('Index');
+  if (value === undefined) return [0, readSize(dict)];
+  const index = readNumbers(value);
+  if (index === null || index.length === 0 || index.length % 2 !== 0) return refuse('broken_structure');
   return index;
 }
 
@@ -166,7 +204,7 @@ function readXrefStream(object: SurveyObject, rowBudget: { remaining: number }):
   const rowWidth = widths[0] + widths[1] + widths[2];
   // Room for a PNG predictor's byte a row, and a little slack.
   const decodedCap = Math.min(MAX_XREF_STREAM_BYTES, (total + 1) * (rowWidth + 1) + 1024);
-  const layout: RowLayout = { bytes: unpredict(decodeFlate(stream, decodedCap), dict.entries.get('DecodeParms')), widths };
+  const layout: RowLayout = { bytes: unpredict(decodeFlate(stream, decodedCap), { parameters: dict.entries.get('DecodeParms'), rowWidth }), widths };
   const rows = new Map<number, XrefRow>();
   let row = 0;
   for (let pair = 0; pair + 1 < index.length; pair += 2) {
@@ -192,6 +230,26 @@ function readSection(pass: SurveyPass, at: { readonly offset: number; readonly r
   return { ...readXrefStream(object, at.rowBudget), kind: 'stream' };
 }
 
+// Every row inside its section's /Size, an older section's /Size no
+// larger than a newer one's, and every /Root a reference, the newest
+// trailer's present.
+function checkTrailers(sections: readonly Section[]): void {
+  let newer = Number.POSITIVE_INFINITY;
+  for (const [position, section] of sections.entries()) {
+    const size = readSize(section.trailer);
+    if (size > newer || [...section.rows.keys()].some((num) => num >= size)) refuse('broken_structure');
+    newer = size;
+    const root = section.trailer.entries.get('Root');
+    if ((root !== undefined || position === 0) && !isRefValue(root)) refuse('broken_structure');
+  }
+}
+
+// A /Prev that is present is a direct non-negative integer: poppler
+// follows a reference as an offset (verify-23, V23-2).
+function readPrevious(trailer: PDFDictValue): number | null {
+  return readStrictCount(trailer, 'Prev') ?? null;
+}
+
 function readChain(pass: SurveyPass): Section[] {
   const start = pass.startxref;
   if (start === null || pass.size - start.keywordOffset > STARTXREF_WINDOW) return refuse('broken_structure');
@@ -204,9 +262,9 @@ function readChain(pass: SurveyPass): Section[] {
     const section = readSection(pass, { offset, rowBudget });
     if (section.trailer.entries.has('XRefStm')) refuse('hybrid_xref');
     sections.push(section);
-    const previous = section.trailer.entries.get('Prev');
-    offset = typeof previous === 'number' ? previous : null;
+    offset = readPrevious(section.trailer);
   }
+  checkTrailers(sections);
   return sections;
 }
 

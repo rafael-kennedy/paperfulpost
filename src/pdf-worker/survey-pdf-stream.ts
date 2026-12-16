@@ -169,10 +169,12 @@ function readStreamEnd(cursor: PDFCursor): boolean {
   return readWord(cursor) === 'endstream' && readWord(cursor) === 'endobj';
 }
 
-function countEOL(bytes: Uint8Array | null, length: number): number {
-  if (bytes === null || length === 0) return 0;
-  const last = bytes[length - 1];
-  if (last === 0x0a) return length >= 2 && bytes[length - 2] === 0x0d ? 2 : 1;
+// The end of line before endstream, from the data's last two bytes, which
+// the queue reports even for data it dropped: an indirect /Length of a
+// font program or image counts its data without it.
+function countEOL(end: Uint8Array): number {
+  const last = end[end.length - 1];
+  if (last === 0x0a) return end.length >= 2 && end[end.length - 2] === 0x0d ? 2 : 1;
   return last === 0x0d ? 1 : 0;
 }
 
@@ -201,7 +203,7 @@ async function readStreamData(state: PassState, dict: PDFDictValue): Promise<Sur
   if (found === null) return broken();
   if (!(await parseItem(state, readStreamEnd, 64))) broken();
   const kept = found.bytes !== null && found.length <= limit ? found.bytes : null;
-  const trimmed = found.length - countEOL(found.bytes, found.length);
+  const trimmed = found.length - countEOL(found.end);
   return { dict, data: kept?.subarray(0, trimmed) ?? null, length: trimmed, lengthWithEOL: found.length, lengthRef: length };
 }
 
@@ -345,7 +347,8 @@ export async function surveyPass(body: ReadableStream<Uint8Array>, maxBytes: num
     else await readItems(state);
   } catch (error) {
     if (error !== BROKEN && error !== PDF_MALFORMED) throw error;
-    reasons.add('broken_structure');
+    // A cap reached is reported as such, not as a damaged file.
+    if (!reasons.has('too_complex')) reasons.add('broken_structure');
   }
   await queue.drain();
   return { size: queue.offset(), objects: state.objects, tables: state.tables, startxref: state.startxref, reasons, budget };
