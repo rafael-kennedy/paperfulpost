@@ -1,0 +1,125 @@
+// The Enforcement table of docs/architecture/conventions.md. Each custom
+// message names the fix and links the rule. Config files need a default
+// export (rule 5 waiver: the tool requires it).
+import js from '@eslint/js';
+import tseslint from 'typescript-eslint';
+import importX from 'eslint-plugin-import-x';
+import checkFile from 'eslint-plugin-check-file';
+import vitest from '@vitest/eslint-plugin';
+import react from 'eslint-plugin-react';
+import eslintComments from '@eslint-community/eslint-plugin-eslint-comments';
+
+const RULES = 'docs/architecture/conventions.md';
+
+const restrictedSyntax = [
+  { selector: 'ImportExpression', message: `No dynamic import(); import statically so grep finds the caller. See ${RULES}#greppability rule 6.` },
+  { selector: 'MemberExpression[computed=true] > TemplateLiteral.property', message: `No string-built keys; use a literal registry keyed by a closed union. See ${RULES}#greppability rule 6.` },
+  { selector: 'ExportAllDeclaration', message: `No barrel re-exports; import from the defining file. See ${RULES}#greppability rule 7.` },
+  { selector: 'ExportNamedDeclaration[source]', message: `No re-exports; import from the defining file. See ${RULES}#greppability rule 7.` },
+  { selector: 'VariableDeclarator > Identifier.id[name=/^(data|info|item|handle|process|manager|temp)$/], :function > Identifier.params[name=/^(data|info|item|handle|process|manager|temp)$/]', message: `Vague name; say what it holds. See ${RULES}#naming rule 3.` },
+  { selector: 'Decorator', message: `No decorators. See ${RULES}#code rule 19.` },
+  { selector: 'ClassDeclaration', message: `Classes only for error subtypes in src/errors/. Use functions and plain data. See ${RULES}#code rule 19.` },
+  { selector: "ThrowStatement > NewExpression[callee.name='Error']", message: `Throw createAppError(CODE) from @/errors/app-error. See ${RULES}#code rule 22.` },
+  { selector: "CallExpression[callee.object.name='JSON'][callee.property.name='parse']", message: `JSON.parse only in boundary modules, followed by a schema. See ${RULES}#code rule 17.` },
+  { selector: "TSAsExpression:not([typeAnnotation.type='TSTypeReference'][typeAnnotation.typeName.name='const'])", message: `\`as\` only inside boundary validators (files named *-shared.ts, *-contract.ts, env, database). Narrow with a schema instead. See ${RULES}#code rule 20.` },
+];
+
+export default tseslint.config(
+  { ignores: ['.dependency-cruiser.cjs', 'dist/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs'] },
+  js.configs.recommended,
+  ...tseslint.configs.strictTypeChecked,
+  {
+    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+    plugins: { 'import-x': importX, 'check-file': checkFile, '@eslint-community/eslint-comments': eslintComments, react },
+    settings: { react: { version: 'detect' } },
+    rules: {
+      'import-x/no-default-export': 'error',
+      'no-restricted-syntax': ['error', ...restrictedSyntax],
+      'no-eval': 'error',
+      'no-implied-eval': 'off',
+      '@typescript-eslint/no-implied-eval': 'error',
+      'no-new-func': 'error',
+      'no-restricted-globals': ['error',
+        { name: 'Proxy', message: `No Proxy. See ${RULES}#greppability rule 6.` },
+        { name: 'Reflect', message: `No Reflect. See ${RULES}#greppability rule 6.` }],
+      'no-restricted-imports': ['error', { patterns: [{ group: ['../*', './*'], message: `Import with the @/ alias so the import string equals the path. See ${RULES}#greppability rule 8.` }] }],
+      'check-file/filename-naming-convention': ['error', { '**/*.{ts,tsx,mjs}': 'KEBAB_CASE' }, { ignoreMiddleExtensions: true }],
+      'check-file/filename-blocklist': ['error', {
+        '**/utils.*': '**/*-*.*', '**/helpers.*': '**/*-*.*', '**/common.*': '**/*-*.*',
+        '**/misc.*': '**/*-*.*', '**/shared.*': '**/*-shared.ts', '**/lib.*': '**/*-*.*',
+        '**/types.*': '**/*-*.*', '**/index.*': '**/*-*.*',
+      }],
+      complexity: ['error', 10],
+      'max-depth': ['error', 3],
+      'max-params': ['error', 3],
+      '@typescript-eslint/consistent-type-assertions': ['error', { assertionStyle: 'as', objectLiteralTypeAssertions: 'never' }],
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/switch-exhaustiveness-check': 'error',
+      '@typescript-eslint/ban-ts-comment': ['error', { 'ts-expect-error': 'allow-with-description', 'ts-ignore': true }],
+      '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
+      '@eslint-community/eslint-comments/require-description': 'error',
+      // Fakes implement async interfaces without awaiting anything.
+      '@typescript-eslint/require-await': 'off',
+      '@typescript-eslint/no-confusing-void-expression': ['error', { ignoreArrowShorthand: true }],
+      'no-else-return': ['error', { allowElseIf: false }],
+      'no-nested-ternary': 'error',
+      // Glossary banned synonyms (docs/glossary.md, rule 4). "caller" is allowed in prose only.
+      'id-denylist': ['error', 'customer', 'customers', 'caller', 'callers', 'tenant', 'tenants', 'recipient', 'recipients',
+        'job', 'jobs', 'order', 'orders', 'hook', 'hooks', 'subscription', 'subscriptions',
+        'signatureBlock', 'signatureBlocks', 'signature_block', 'signature_blocks'],
+    },
+  },
+  {
+    // Browser screens build from the paper library (rules 26, 27, 30).
+    files: ['src/**/*.tsx'],
+    ignores: ['src/ui/**'],
+    rules: {
+      'react/forbid-elements': ['error', { forbid: ['button', 'input', 'select', 'textarea', 'table', 'dialog'].map((element) => ({ element, message: `Use the src/ui/ component instead of a raw <${element}>. See ${RULES}#ui rule 30.` })) }],
+      'no-restricted-syntax': ['error', ...restrictedSyntax,
+        { selector: 'Literal[value=/#[0-9a-fA-F]{3,8}\\b|\\b(rgb|rgba|hsl|hsla|oklch)\\(/]', message: `No color literals outside src/ui/tokens.css; use a token class. See ${RULES}#ui rule 27.` },
+        { selector: 'JSXAttribute[name.name=/^(className|class)$/] Literal[value=/[a-z]-\\[/]', message: `No Tailwind arbitrary values outside src/ui/; add a token or a ui variant. See ${RULES}#ui rule 27.` }],
+    },
+  },
+  {
+    // Boundary modules: the one place `as` and JSON.parse may appear.
+    files: ['src/**/*-shared.ts', 'src/**/*-contract.ts', 'src/**/*-worker.ts', 'src/server/http-security.ts', 'src/env/**', 'src/database/**', 'src/signer/signer-api-client.ts', 'scripts/**', 'src/**/*.test.ts', 'src/test-utils/**', 'src/seed/**'],
+    rules: { 'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'"))] },
+  },
+  {
+    // The error module is the one place classes are allowed.
+    files: ['src/errors/**'],
+    rules: { 'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => rule.selector !== 'ClassDeclaration')] },
+  },
+  {
+    // Worker and Vite entries and tool configs need a default export.
+    files: ['src/**/*-worker.ts', '*.config.ts', 'vitest.config.ts', 'drizzle.config.ts'],
+    rules: { 'import-x/no-default-export': 'off' },
+  },
+  {
+    files: ['**/*.test.ts', '**/*.test.tsx'],
+    plugins: { vitest },
+    rules: { 'vitest/no-focused-tests': 'error', 'vitest/no-disabled-tests': 'error',
+      'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'")),
+        { selector: "CallExpression[callee.name='setupApp']", message: `Use useTestApp() so each test gets a fresh app. See docs/process/testing.md.` }], 'max-params': 'off', complexity: 'off', '@typescript-eslint/no-unsafe-assignment': 'off' },
+  },
+  {
+    // Local tooling runs in Node, owns the process, and reads pg's untyped rows.
+    files: ['scripts/**'],
+    rules: { 'no-restricted-imports': 'off', '@typescript-eslint/no-unsafe-return': 'off' },
+  },
+  {
+    files: ['src/**/*.ts', 'src/**/*.tsx'],
+    ignores: ['src/server/log-event.ts', 'src/database/apply-database.ts', 'src/**/*.test.ts', 'src/**/*.test.tsx', 'src/test-utils/**'],
+    rules: {
+      'no-restricted-properties': ['error', ...['log', 'error', 'warn', 'info', 'debug'].map((property) => ({
+        object: 'console', property,
+        message: 'Log through logEvent in src/server/log-event.ts, which takes codes and counts only (Security and privacy: one typed logger).',
+      }))],
+    },
+  },
+  {
+    files: ['**/*.mjs'],
+    ...tseslint.configs.disableTypeChecked,
+    languageOptions: { ...tseslint.configs.disableTypeChecked.languageOptions, globals: { URL: 'readonly', fetch: 'readonly', process: 'readonly', console: 'readonly', setTimeout: 'readonly' } },
+  },
+);
