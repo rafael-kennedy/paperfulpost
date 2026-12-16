@@ -1,0 +1,46 @@
+// pnpm setup:local: creates the local database with every role, policy and
+// function and the baseline settings row, and writes each Worker's
+// .dev.vars (plan 0002, secrets table). Safe to run again: secrets already
+// written are kept, so sealed local data stays readable.
+import { mkdir } from 'node:fs/promises';
+import { applyDatabase } from '@/database/apply-database';
+import { encodeBase64URL, generateRandomToken } from '@/crypto/crypto-contract';
+import {
+  createClientRunner, LOCAL_DATABASE_NAME, openSuperuserClient, readDevVars, WORKER_NAMES, writeDevVars, type WorkerName,
+} from './open-local-database.ts';
+
+const admin = await openSuperuserClient('postgres');
+const exists = await admin.query('select 1 from pg_database where datname = $1', [LOCAL_DATABASE_NAME]);
+if (exists.rowCount === 0) await admin.query(`create database ${LOCAL_DATABASE_NAME}`);
+await admin.end();
+
+const client = await openSuperuserClient(LOCAL_DATABASE_NAME);
+const runner = createClientRunner(client);
+await applyDatabase(runner, { local: true });
+// The local clock stays real and live mode stays off (plan C turns it on).
+await runner.exec('insert into platform_settings (id, clock_override_allowed, live_mode_enabled) values (1, false, false) on conflict (id) do nothing');
+await client.end();
+
+// One value per secret, shared by every Worker that holds it.
+const existing: Record<string, string> = {};
+for (const worker of WORKER_NAMES) Object.assign(existing, await readDevVars(worker));
+const aesKey = (): string => encodeBase64URL(crypto.getRandomValues(new Uint8Array(32)));
+const secret = (name: string, make: () => string): string => existing[name] ?? make();
+const secrets = {
+  API_KEY_PEPPER: secret('API_KEY_PEPPER', () => generateRandomToken()),
+  SIGNER_LINK_PEPPER: secret('SIGNER_LINK_PEPPER', () => generateRandomToken()),
+  SIGNER_SESSION_KEY: secret('SIGNER_SESSION_KEY', () => generateRandomToken()),
+  FILES_LINK_SIGNING_KEY: secret('FILES_LINK_SIGNING_KEY', () => generateRandomToken()),
+  DOCUMENT_KEK: secret('DOCUMENT_KEK', aesKey),
+  ACCOUNT_KEY_KEK: secret('ACCOUNT_KEY_KEK', aesKey),
+  WEBHOOK_SECRET_KEK: secret('WEBHOOK_SECRET_KEK', aesKey),
+};
+const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
+  api: ['API_KEY_PEPPER', 'SIGNER_LINK_PEPPER', 'SIGNER_SESSION_KEY', 'FILES_LINK_SIGNING_KEY'],
+  vault: ['DOCUMENT_KEK', 'ACCOUNT_KEY_KEK', 'WEBHOOK_SECRET_KEK'],
+};
+for (const worker of WORKER_NAMES) {
+  await mkdir(new URL(`../workers/${worker}/`, import.meta.url), { recursive: true });
+  await writeDevVars(worker, { APP_ENV: 'local', ...Object.fromEntries(perWorker[worker].map((name) => [name, secrets[name]])) });
+}
+console.log(`Local database "${LOCAL_DATABASE_NAME}" is ready and .dev.vars files are written. Next: pnpm db:seed.`);
