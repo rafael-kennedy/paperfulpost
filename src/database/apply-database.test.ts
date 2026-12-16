@@ -11,6 +11,8 @@ describe('migrations', () => {
     const runner = createPGliteRunner(pg);
     try {
       await applyDatabase(runner, { local: false });
+      await rollbackMigration(runner, '0002_api_fixes');
+      await rollbackMigration(runner, '0001_api');
       await rollbackMigration(runner, '0000_initial');
       const left = await runner.query<{ n: number }>(
         `select count(*)::int as n from pg_tables where schemaname = 'public' and tablename <> '__migrations'`);

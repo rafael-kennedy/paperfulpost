@@ -7,7 +7,10 @@ const timestamps = { withTimezone: true } as const;
 
 // A stored PDF (purpose document) or scan. The object in R2 is sealed by
 // the vault in 64 KB chunks; a file uploaded before its request exists has
-// its own data key, with the file ID in the associated data.
+// its own data key, with the file ID in the associated data. Deleting a
+// file's data drops its wrapped key in the same transaction, so the object
+// is unreadable at once (crypto-shredding, V3-4); object_key stays until
+// the object itself is removed, so a retry knows what is left to remove.
 export const filesTable = pgTable('files', {
   id: text('id').primaryKey(),
   accountID: text('account_id').notNull().references(() => accountsTable.id),
@@ -17,7 +20,9 @@ export const filesTable = pgTable('files', {
   sha256: text('sha256').notNull(),
   pageCount: integer('page_count').notNull(),
   byteSize: integer('byte_size').notNull(),
-  dataKeyWrapped: text('data_key_wrapped').notNull(),
+  dataKeyWrapped: text('data_key_wrapped'),
+  // The caller's metadata (V3-6), sealed under the file's key.
+  metadataSealed: text('metadata_sealed'),
   keyVersion: integer('key_version').notNull().default(1),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', timestamps),
@@ -27,8 +32,9 @@ export const filesTable = pgTable('files', {
   check('files_purpose', sql`${t.purpose} in ('document', 'scan')`),
   check('files_id_prefix', sql`${t.id} like 'file\\_%'`),
   check('files_sizes', sql`${t.pageCount} >= 0 and ${t.byteSize} >= 0`),
-  // Deleting a file's data removes its object; the row stays as evidence.
-  check('files_deleted_has_no_object', sql`${t.deletedAt} is null or ${t.objectKey} is null`),
+  // A deleted file has no key and no metadata; the row stays as evidence.
+  check('files_deleted_has_no_key', sql`${t.deletedAt} is null or (${t.dataKeyWrapped} is null and ${t.metadataSealed} is null)`),
+  check('files_live_has_key', sql`${t.deletedAt} is not null or ${t.dataKeyWrapped} is not null`),
 ]);
 
 export const filesClassified = classifyTable(filesTable, {
@@ -42,6 +48,7 @@ export const filesClassified = classifyTable(filesTable, {
   pageCount: { classification: 'internal' },
   byteSize: { classification: 'internal' },
   dataKeyWrapped: { classification: 'restricted' },
+  metadataSealed: { classification: 'confidential' },
   keyVersion: { classification: 'internal' },
   createdAt: { classification: 'internal' },
   deletedAt: { classification: 'internal' },

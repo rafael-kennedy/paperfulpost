@@ -1,0 +1,128 @@
+// Reads requests the way the API returns them: every column pfp_app may
+// select (never the link token HMACs, which it cannot read), the charged
+// lines, the resolved fields, and the metadata opened by the vault.
+import { asc, inArray, type SQL } from 'drizzle-orm';
+import { z } from 'zod';
+import { MODES } from '@/accounts/accounts-shared';
+import { readRequestPrices, type Price } from '@/billing/billing-contract';
+import type { AppTransaction } from '@/database/database-contract';
+import { toRequestSealing } from '@/requests/requests-contract';
+import { requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
+import {
+  BRANDING_STYLES, DELIVERY_METHODS, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES,
+} from '@/requests/requests-shared';
+import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
+import { toISO } from '@/server/api-schemas';
+import { openMetadataField, type VaultClient } from '@/vault/vault-contract';
+
+export const requestColumns = {
+  id: requestsTable.id, accountID: requestsTable.accountID, mode: requestsTable.mode, status: requestsTable.status,
+  statusDetail: requestsTable.statusDetail, outcome: requestsTable.outcome, delivery: requestsTable.delivery, branding: requestsTable.branding,
+  attestation: requestsTable.attestation, disposition: requestsTable.disposition, holdDays: requestsTable.holdDays,
+  scanRetentionDays: requestsTable.scanRetentionDays, keepEnvelopeImage: requestsTable.keepEnvelopeImage, fileID: requestsTable.fileID,
+  webhookEndpointID: requestsTable.webhookEndpointID, pageCount: requestsTable.pageCount, stampedObjectKey: requestsTable.stampedObjectKey,
+  dataKeyWrapped: requestsTable.dataKeyWrapped, keyVersion: requestsTable.keyVersion, linksIssuedAt: requestsTable.linksIssuedAt,
+  nameHMAC: requestsTable.nameHMAC, addressHMAC: requestsTable.addressHMAC, metadataSealed: requestsTable.metadataSealed,
+  resultScanFileID: requestsTable.resultScanFileID, expiresAt: requestsTable.expiresAt, receivedAt: requestsTable.receivedAt,
+  dataDeletedAt: requestsTable.dataDeletedAt, createdAt: requestsTable.createdAt, updatedAt: requestsTable.updatedAt,
+} as const;
+
+// Enum columns are checked once here, at the database boundary.
+const enumsSchema = z.object({
+  mode: z.enum(MODES), status: z.enum(REQUEST_STATUSES), outcome: z.enum(REQUEST_OUTCOMES).nullable(), delivery: z.enum(DELIVERY_METHODS),
+  branding: z.enum(BRANDING_STYLES), disposition: z.enum(ORIGINAL_DISPOSITIONS),
+});
+
+function selectAllRequests(tx: AppTransaction) {
+  return tx.select(requestColumns).from(requestsTable);
+}
+type RawRecord = Awaited<ReturnType<typeof selectAllRequests>>[number];
+export type RequestRecord = Omit<RawRecord, keyof z.infer<typeof enumsSchema>> & z.infer<typeof enumsSchema>;
+
+export async function selectRequestRecords(tx: AppTransaction, query: { readonly where: SQL | undefined; readonly orderBy?: SQL[]; readonly limit?: number }): Promise<RequestRecord[]> {
+  const base = selectAllRequests(tx).where(query.where).orderBy(...(query.orderBy ?? [asc(requestsTable.createdAt)]));
+  const rows = await (query.limit === undefined ? base : base.limit(query.limit));
+  return rows.map((row) => ({ ...row, ...enumsSchema.parse(row) }));
+}
+
+type FieldObject = SignatureRequestObject['signature_fields'][number];
+
+const fieldEnumsSchema = z.object({ kind: z.enum(SIGNATURE_FIELD_KINDS), source: z.enum(SIGNATURE_FIELD_SOURCES) });
+
+async function readFields(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, FieldObject[]>> {
+  if (requestIDs.length === 0) return new Map();
+  const rows = await tx.select({
+    requestID: signatureFieldsTable.requestID, page: signatureFieldsTable.page, x: signatureFieldsTable.x, y: signatureFieldsTable.y,
+    width: signatureFieldsTable.width, height: signatureFieldsTable.height, kind: signatureFieldsTable.kind, source: signatureFieldsTable.source,
+    label: signatureFieldsTable.label,
+  }).from(signatureFieldsTable).where(inArray(signatureFieldsTable.requestID, [...requestIDs])).orderBy(signatureFieldsTable.position);
+  const fields = new Map<string, FieldObject[]>();
+  for (const row of rows) {
+    const field: FieldObject = { page: row.page, x: row.x, y: row.y, width: row.width, height: row.height, ...fieldEnumsSchema.parse(row), label: row.label };
+    fields.set(row.requestID, [...(fields.get(row.requestID) ?? []), field]);
+  }
+  return fields;
+}
+
+export type RequestChildren = { readonly prices: ReadonlyMap<string, Price>; readonly fields: ReadonlyMap<string, FieldObject[]> };
+
+export async function readRequestChildren(tx: AppTransaction, requestIDs: readonly string[]): Promise<RequestChildren> {
+  return { prices: await readRequestPrices(tx, requestIDs), fields: await readFields(tx, requestIDs) };
+}
+
+function buildResult(record: RequestRecord): SignatureRequestObject['result'] {
+  if (record.status !== 'completed' || record.outcome === null) return null;
+  return {
+    outcome: record.outcome,
+    received_at: record.receivedAt === null ? null : toISO(record.receivedAt),
+    postmark: null,
+    scan: record.resultScanFileID,
+    receipt: null,
+    original: { disposition: record.disposition, held_until: null },
+  };
+}
+
+export function toPriceObject(price: Price): SignatureRequestObject['price'] {
+  return {
+    currency: price.currency, total: price.total,
+    lines: price.lines.map((line) => ({ code: line.code, quantity: line.quantity, unit_amount: line.unitAmount, amount: line.amount, state: line.state, settles_on: line.settlesOn })),
+  };
+}
+
+export type IssuedLinks = { readonly signerURL: string; readonly pdfURL: string };
+
+// One request as the API shows it. links are set only by create and
+// signer_link, the two responses that carry them (never stored or replayed).
+export async function serializeSignatureRequest(vault: VaultClient, record: RequestRecord, extra: { readonly children: RequestChildren; readonly links: IssuedLinks | null }): Promise<SignatureRequestObject> {
+  const price = extra.children.prices.get(record.id) ?? { currency: 'usd', total: 0, lines: [] };
+  return {
+    id: record.id,
+    object: 'signature_request',
+    livemode: record.mode === 'live',
+    created: toISO(record.createdAt),
+    updated: toISO(record.updatedAt),
+    status: record.status,
+    status_detail: record.statusDetail,
+    file: record.fileID,
+    signer: { name_hmac: record.nameHMAC, address_hmac: record.addressHMAC },
+    options: {
+      branding: record.branding, delivery: record.delivery, attestation: record.attestation, original: record.disposition,
+      hold_days: record.holdDays, scan_retention_days: record.scanRetentionDays, keep_envelope_image: record.keepEnvelopeImage,
+    },
+    signature_fields: extra.children.fields.get(record.id) ?? [],
+    tracking: { outbound: null },
+    price: toPriceObject(price),
+    result: buildResult(record),
+    webhook_endpoint: record.webhookEndpointID,
+    expires_at: toISO(record.expiresAt),
+    data_deleted: record.dataDeletedAt !== null,
+    signer_url: extra.links?.signerURL ?? null,
+    pdf_url: extra.links?.pdfURL ?? null,
+    metadata: await openMetadataField(vault, toRequestSealing(record), record.metadataSealed),
+  };
+}
+
+// Several requests, their children read in one query each.
+export async function serializeSignatureRequests(vault: VaultClient, records: readonly RequestRecord[], children: RequestChildren): Promise<SignatureRequestObject[]> {
+  return Promise.all(records.map(async (record) => serializeSignatureRequest(vault, record, { children, links: null })));
+}

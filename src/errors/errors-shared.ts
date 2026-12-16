@@ -1,14 +1,41 @@
 // Rule 9: every error code is a constant whose value equals its name. Codes
-// raised by database functions use the same names: the generic codes the
-// shared server code uses, then paperfulpost's own codes from unit 1 on.
+// raised by database functions use the same names.
 export const ERR_INVALID_REQUEST = 'ERR_INVALID_REQUEST';
+export const ERR_PARAMETER_MISSING = 'ERR_PARAMETER_MISSING';
 export const ERR_CSRF_REJECTED = 'ERR_CSRF_REJECTED';
 export const ERR_RATE_LIMITED = 'ERR_RATE_LIMITED';
 export const ERR_CONFIG_INVALID = 'ERR_CONFIG_INVALID';
 export const ERR_INTERNAL = 'ERR_INTERNAL';
 export const ERR_NOT_FOUND = 'ERR_NOT_FOUND';
+export const ERR_ROUTE_NOT_FOUND = 'ERR_ROUTE_NOT_FOUND';
+export const ERR_UNSUPPORTED_MEDIA_TYPE = 'ERR_UNSUPPORTED_MEDIA_TYPE';
 // Live keys and live requests are refused until plan C.
 export const ERR_LIVE_MODE_UNAVAILABLE = 'ERR_LIVE_MODE_UNAVAILABLE';
+export const ERR_API_KEY_MISSING = 'ERR_API_KEY_MISSING';
+export const ERR_API_KEY_INVALID = 'ERR_API_KEY_INVALID';
+export const ERR_API_VERSION_INVALID = 'ERR_API_VERSION_INVALID';
+export const ERR_IDEMPOTENCY_KEY_REUSED = 'ERR_IDEMPOTENCY_KEY_REUSED';
+export const ERR_IDEMPOTENCY_KEY_IN_USE = 'ERR_IDEMPOTENCY_KEY_IN_USE';
+// Plan B (extend_original, release_original) and unit 4 (event resend).
+export const ERR_NOT_AVAILABLE_YET = 'ERR_NOT_AVAILABLE_YET';
+export const ERR_FEATURE_UNAVAILABLE = 'ERR_FEATURE_UNAVAILABLE';
+export const ERR_TEST_MODE_DAILY_LIMIT = 'ERR_TEST_MODE_DAILY_LIMIT';
+export const ERR_ENDPOINT_LIMIT_REACHED = 'ERR_ENDPOINT_LIMIT_REACHED';
+export const ERR_EMBED_ORIGIN_LIMIT_REACHED = 'ERR_EMBED_ORIGIN_LIMIT_REACHED';
+export const ERR_SETTING_INVALID = 'ERR_SETTING_INVALID';
+export const ERR_ADDRESS_UNDELIVERABLE = 'ERR_ADDRESS_UNDELIVERABLE';
+export const ERR_REQUEST_OPEN = 'ERR_REQUEST_OPEN';
+export const ERR_REQUEST_NOT_CANCELABLE = 'ERR_REQUEST_NOT_CANCELABLE';
+export const ERR_REQUEST_DATA_DELETED = 'ERR_REQUEST_DATA_DELETED';
+export const ERR_LINKS_UNAVAILABLE = 'ERR_LINKS_UNAVAILABLE';
+export const ERR_FILE_NOT_PDF = 'ERR_FILE_NOT_PDF';
+export const ERR_FILE_TOO_LARGE = 'ERR_FILE_TOO_LARGE';
+export const ERR_FILE_ALREADY_USED = 'ERR_FILE_ALREADY_USED';
+export const ERR_PDF_ENCRYPTED = 'ERR_PDF_ENCRYPTED';
+export const ERR_PDF_TOO_MANY_PAGES = 'ERR_PDF_TOO_MANY_PAGES';
+export const ERR_PDF_UNPROCESSABLE = 'ERR_PDF_UNPROCESSABLE';
+export const ERR_URL_REFUSED = 'ERR_URL_REFUSED';
+export const ERR_URL_FETCH_FAILED = 'ERR_URL_FETCH_FAILED';
 export const ERR_CUSTODY_BODY_INVALID = 'ERR_CUSTODY_BODY_INVALID';
 // A webhook delivery paired an event with another account's or mode's
 // endpoint (R2-6): a bug, never a caller error.
@@ -17,21 +44,64 @@ export const ERR_DELIVERY_ACCOUNT_MISMATCH = 'ERR_DELIVERY_ACCOUNT_MISMATCH';
 // opened under another account, mode or request.
 export const ERR_VAULT_OPEN_FAILED = 'ERR_VAULT_OPEN_FAILED';
 
-export const ERROR_HTTP_STATUS = {
-  ERR_INVALID_REQUEST: 400,
-  ERR_CSRF_REJECTED: 403,
-  ERR_RATE_LIMITED: 429,
-  ERR_CONFIG_INVALID: 500,
-  ERR_INTERNAL: 500,
-  ERR_NOT_FOUND: 404,
-  ERR_LIVE_MODE_UNAVAILABLE: 401,
-  ERR_CUSTODY_BODY_INVALID: 400,
-  ERR_DELIVERY_ACCOUNT_MISMATCH: 500,
-  ERR_VAULT_OPEN_FAILED: 500,
-} as const;
+// The public error types (api.md, Errors; plan 0002 adds rate_limit_error
+// for test_mode_daily_limit and rate_limited).
+export const PUBLIC_ERROR_TYPES = ['invalid_request_error', 'authentication_error', 'balance_error', 'rate_limit_error', 'api_error'] as const;
 
-export type ErrorCode = keyof typeof ERROR_HTTP_STATUS;
+// The public contract's one recorded exception to rule 9 (plan 0002, unit 2,
+// R1-10): each internal ERR_ code maps to its public snake_case code, its
+// type, its HTTP status and a message that says what to change. One entry
+// per line, so scripts/check-codes.mjs can check that every ERR_ is mapped,
+// every public code is unique and has a docs anchor in docs/api/errors.md,
+// and every public code is in the emitted spec. Messages hold no request
+// values.
+export const PUBLIC_ERROR_CODES = {
+  ERR_INVALID_REQUEST: { status: 400, type: 'invalid_request_error', code: 'parameter_invalid', message: 'A parameter is invalid. Check the value named in param against the API reference.' },
+  ERR_PARAMETER_MISSING: { status: 400, type: 'invalid_request_error', code: 'parameter_missing', message: 'A required parameter is missing. Add the parameter named in param.' },
+  ERR_NOT_FOUND: { status: 404, type: 'invalid_request_error', code: 'resource_missing', message: 'No such object for this API key. Check the ID, and that the key is for the same account and mode.' },
+  ERR_ROUTE_NOT_FOUND: { status: 404, type: 'invalid_request_error', code: 'route_not_found', message: 'No such route. Check the method and path against the API reference.' },
+  ERR_UNSUPPORTED_MEDIA_TYPE: { status: 415, type: 'invalid_request_error', code: 'unsupported_media_type', message: 'Send the body as application/json, or as multipart/form-data where the route accepts a file.' },
+  ERR_API_VERSION_INVALID: { status: 400, type: 'invalid_request_error', code: 'api_version_invalid', message: 'Paperful-Version must be a released version. The current version is 2027-01-15.' },
+  ERR_IDEMPOTENCY_KEY_REUSED: { status: 409, type: 'invalid_request_error', code: 'idempotency_key_reused', message: 'This Idempotency-Key was used with a different request. Use a new key for a new request.' },
+  ERR_IDEMPOTENCY_KEY_IN_USE: { status: 409, type: 'invalid_request_error', code: 'idempotency_key_in_use', message: 'A request with this Idempotency-Key is still running. Retry after it finishes.' },
+  ERR_NOT_AVAILABLE_YET: { status: 400, type: 'invalid_request_error', code: 'not_available_yet', message: 'This action is not available yet. It ships in a later release.' },
+  ERR_FEATURE_UNAVAILABLE: { status: 400, type: 'invalid_request_error', code: 'feature_unavailable', message: 'This option needs a feature your account does not have. Choose another option or contact support.' },
+  ERR_ENDPOINT_LIMIT_REACHED: { status: 400, type: 'invalid_request_error', code: 'endpoint_limit_reached', message: 'This account has 16 webhook endpoints in this mode. Delete one before adding another.' },
+  ERR_EMBED_ORIGIN_LIMIT_REACHED: { status: 400, type: 'invalid_request_error', code: 'embed_origin_limit_reached', message: 'This account has 10 embed origins in this mode. Remove one before adding another.' },
+  ERR_SETTING_INVALID: { status: 400, type: 'invalid_request_error', code: 'setting_invalid', message: 'This setting value is not allowed. Embed origins are https origins with no path; support contacts are mailto: or https: links.' },
+  ERR_ADDRESS_UNDELIVERABLE: { status: 400, type: 'invalid_request_error', code: 'address_undeliverable', message: 'USPS cannot deliver to signer.address. Check line1 and postal_code.' },
+  ERR_REQUEST_OPEN: { status: 409, type: 'invalid_request_error', code: 'request_open', message: 'The signature request is still open. Cancel it, or wait until it is completed or expired, before deleting its data.' },
+  ERR_REQUEST_NOT_CANCELABLE: { status: 409, type: 'invalid_request_error', code: 'request_not_cancelable', message: 'Only a request awaiting its signer or needing action can be canceled.' },
+  ERR_REQUEST_DATA_DELETED: { status: 409, type: 'invalid_request_error', code: 'request_data_deleted', message: 'The data of this request was deleted, so it cannot be changed.' },
+  ERR_LINKS_UNAVAILABLE: { status: 409, type: 'invalid_request_error', code: 'links_unavailable', message: 'Signer links exist only while a request waits on its signer. This request has moved on.' },
+  ERR_FILE_NOT_PDF: { status: 400, type: 'invalid_request_error', code: 'file_not_pdf', message: 'The file is not a PDF. Upload a PDF document.' },
+  ERR_FILE_TOO_LARGE: { status: 400, type: 'invalid_request_error', code: 'file_too_large', message: 'The file is larger than 10 MB. Compress it or split it into several requests.' },
+  ERR_FILE_ALREADY_USED: { status: 409, type: 'invalid_request_error', code: 'file_already_used', message: 'This file belongs to another signature request. Upload the document again for a new request.' },
+  ERR_PDF_ENCRYPTED: { status: 400, type: 'invalid_request_error', code: 'pdf_encrypted', message: 'The PDF is encrypted or password protected. Upload an unencrypted copy.' },
+  ERR_PDF_TOO_MANY_PAGES: { status: 400, type: 'invalid_request_error', code: 'pdf_too_many_pages', message: 'The PDF has more than 30 pages. Split it into several requests.' },
+  ERR_PDF_UNPROCESSABLE: { status: 400, type: 'invalid_request_error', code: 'pdf_unprocessable', message: 'The PDF could not be read. Save it again from its source application and retry.' },
+  ERR_URL_REFUSED: { status: 400, type: 'invalid_request_error', code: 'url_refused', message: 'The URL must be https on port 443 with a public host name, not an IP address or one of our own hosts.' },
+  ERR_URL_FETCH_FAILED: { status: 400, type: 'invalid_request_error', code: 'url_fetch_failed', message: 'The URL could not be fetched within 10 seconds and 3 redirects. Check that it is public and returns the document.' },
+  ERR_CUSTODY_BODY_INVALID: { status: 400, type: 'invalid_request_error', code: 'custody_body_invalid', message: 'A custody record was malformed. Retry; if it persists, contact support with the request ID.' },
+  ERR_API_KEY_MISSING: { status: 401, type: 'authentication_error', code: 'api_key_missing', message: 'Send your API key as a bearer token or as the basic auth user name.' },
+  ERR_API_KEY_INVALID: { status: 401, type: 'authentication_error', code: 'invalid_api_key', message: 'The API key is not valid. Check that it is current and was copied whole.' },
+  ERR_LIVE_MODE_UNAVAILABLE: { status: 401, type: 'authentication_error', code: 'live_mode_unavailable', message: 'Live mode is not available yet. Use a pfp_test_ key.' },
+  ERR_CSRF_REJECTED: { status: 403, type: 'authentication_error', code: 'csrf_rejected', message: 'The request did not come from the signer page. Reload the page and try again.' },
+  ERR_TEST_MODE_DAILY_LIMIT: { status: 429, type: 'rate_limit_error', code: 'test_mode_daily_limit', message: 'This account created 50 test signature requests today (UTC). Try again tomorrow.' },
+  ERR_RATE_LIMITED: { status: 429, type: 'rate_limit_error', code: 'rate_limited', message: 'Too many requests. Slow down and retry with backoff.' },
+  ERR_CONFIG_INVALID: { status: 500, type: 'api_error', code: 'service_misconfigured', message: 'The service is misconfigured. Retry later; we have been alerted.' },
+  ERR_INTERNAL: { status: 500, type: 'api_error', code: 'internal_error', message: 'Something went wrong on our side. It is safe to retry.' },
+  ERR_DELIVERY_ACCOUNT_MISMATCH: { status: 500, type: 'api_error', code: 'delivery_mismatch', message: 'A webhook delivery was refused by an internal check. It is safe to retry.' },
+  ERR_VAULT_OPEN_FAILED: { status: 500, type: 'api_error', code: 'document_unavailable', message: 'A stored document or field could not be opened. Contact support with the request ID.' },
+} as const satisfies Record<string, { status: number; type: (typeof PUBLIC_ERROR_TYPES)[number]; code: string; message: string }>;
+
+export type ErrorCode = keyof typeof PUBLIC_ERROR_CODES;
+export type PublicErrorCode = (typeof PUBLIC_ERROR_CODES)[ErrorCode]['code'];
 
 export function isErrorCode(value: string): value is ErrorCode {
-  return Object.hasOwn(ERROR_HTTP_STATUS, value);
+  return Object.hasOwn(PUBLIC_ERROR_CODES, value);
 }
+
+// Where each public code is documented (api.md: every code has a docs
+// anchor). The domain waits on decision 10.
+export const ERROR_DOCS_URL = 'https://paperfulpost.com/docs/errors';

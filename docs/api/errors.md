@@ -1,0 +1,227 @@
+# API errors
+
+Every error response has the shape in [api.md](../plans/0001-paperfulpost/api.md#errors): `{ "error": { "type", "code", "message", "param", "doc_url", "request_id" } }`, and a `Request-Id` header. `doc_url` links to the anchor for its code below. `scripts/check-codes.mjs` fails if a code in `PUBLIC_ERROR_CODES` (`src/errors/errors-shared.ts`) has no anchor here, or an anchor here is not a code.
+
+Types: `invalid_request_error` (400, 404, 409, 415), `authentication_error` (401, 403), `balance_error` (402), `rate_limit_error` (429), `api_error` (500, safe to retry).
+
+<a id="parameter_invalid"></a>
+
+## parameter_invalid
+
+400, `invalid_request_error`. A parameter is invalid. Check the value named in param against the API reference.
+
+<a id="parameter_missing"></a>
+
+## parameter_missing
+
+400, `invalid_request_error`. A required parameter is missing. Add the parameter named in param.
+
+<a id="resource_missing"></a>
+
+## resource_missing
+
+404, `invalid_request_error`. No such object for this API key. Check the ID, and that the key is for the same account and mode.
+
+<a id="route_not_found"></a>
+
+## route_not_found
+
+404, `invalid_request_error`. No such route. Check the method and path against the API reference.
+
+<a id="unsupported_media_type"></a>
+
+## unsupported_media_type
+
+415, `invalid_request_error`. Send the body as application/json, or as multipart/form-data where the route accepts a file.
+
+<a id="api_version_invalid"></a>
+
+## api_version_invalid
+
+400, `invalid_request_error`. Paperful-Version must be a released version. The current version is 2027-01-15.
+
+<a id="idempotency_key_reused"></a>
+
+## idempotency_key_reused
+
+409, `invalid_request_error`. This Idempotency-Key was used with a different request. Use a new key for a new request.
+
+<a id="idempotency_key_in_use"></a>
+
+## idempotency_key_in_use
+
+409, `invalid_request_error`. A request with this Idempotency-Key is still running. Retry after it finishes.
+
+<a id="not_available_yet"></a>
+
+## not_available_yet
+
+400, `invalid_request_error`. This action is not available yet. It ships in a later release.
+
+<a id="feature_unavailable"></a>
+
+## feature_unavailable
+
+400, `invalid_request_error`. This option needs a feature your account does not have. Choose another option or contact support.
+
+<a id="endpoint_limit_reached"></a>
+
+## endpoint_limit_reached
+
+400, `invalid_request_error`. This account has 16 webhook endpoints in this mode. Delete one before adding another.
+
+<a id="embed_origin_limit_reached"></a>
+
+## embed_origin_limit_reached
+
+400, `invalid_request_error`. This account has 10 embed origins in this mode. Remove one before adding another.
+
+<a id="setting_invalid"></a>
+
+## setting_invalid
+
+400, `invalid_request_error`. This setting value is not allowed. Embed origins are https origins with no path; support contacts are mailto: or https: links.
+
+<a id="address_undeliverable"></a>
+
+## address_undeliverable
+
+400, `invalid_request_error`. USPS cannot deliver to signer.address. Check line1 and postal_code.
+
+<a id="request_open"></a>
+
+## request_open
+
+409, `invalid_request_error`. The signature request is still open. Cancel it, or wait until it is completed or expired, before deleting its data.
+
+<a id="request_not_cancelable"></a>
+
+## request_not_cancelable
+
+409, `invalid_request_error`. Only a request awaiting its signer or needing action can be canceled.
+
+<a id="request_data_deleted"></a>
+
+## request_data_deleted
+
+409, `invalid_request_error`. The data of this request was deleted, so it cannot be changed.
+
+<a id="links_unavailable"></a>
+
+## links_unavailable
+
+409, `invalid_request_error`. Signer links exist only while a request waits on its signer. This request has moved on.
+
+<a id="file_not_pdf"></a>
+
+## file_not_pdf
+
+400, `invalid_request_error`. The file is not a PDF. Upload a PDF document.
+
+<a id="file_too_large"></a>
+
+## file_too_large
+
+400, `invalid_request_error`. The file is larger than 10 MB. Compress it or split it into several requests.
+
+<a id="file_already_used"></a>
+
+## file_already_used
+
+409, `invalid_request_error`. This file belongs to another signature request. Upload the document again for a new request.
+
+<a id="pdf_encrypted"></a>
+
+## pdf_encrypted
+
+400, `invalid_request_error`. The PDF is encrypted or password protected. Upload an unencrypted copy.
+
+<a id="pdf_too_many_pages"></a>
+
+## pdf_too_many_pages
+
+400, `invalid_request_error`. The PDF has more than 30 pages. Split it into several requests.
+
+<a id="pdf_unprocessable"></a>
+
+## pdf_unprocessable
+
+400, `invalid_request_error`. The PDF could not be read. Save it again from its source application and retry.
+
+<a id="url_refused"></a>
+
+## url_refused
+
+400, `invalid_request_error`. The URL must be https on port 443 with a public host name, not an IP address or one of our own hosts.
+
+<a id="url_fetch_failed"></a>
+
+## url_fetch_failed
+
+400, `invalid_request_error`. The URL could not be fetched within 10 seconds and 3 redirects. Check that it is public and returns the document.
+
+<a id="custody_body_invalid"></a>
+
+## custody_body_invalid
+
+400, `invalid_request_error`. A custody record was malformed. Retry; if it persists, contact support with the request ID.
+
+<a id="api_key_missing"></a>
+
+## api_key_missing
+
+401, `authentication_error`. Send your API key as a bearer token or as the basic auth user name.
+
+<a id="invalid_api_key"></a>
+
+## invalid_api_key
+
+401, `authentication_error`. The API key is not valid. Check that it is current and was copied whole.
+
+<a id="live_mode_unavailable"></a>
+
+## live_mode_unavailable
+
+401, `authentication_error`. Live mode is not available yet. Use a pfp_test_ key.
+
+<a id="csrf_rejected"></a>
+
+## csrf_rejected
+
+403, `authentication_error`. The request did not come from the signer page. Reload the page and try again.
+
+<a id="test_mode_daily_limit"></a>
+
+## test_mode_daily_limit
+
+429, `rate_limit_error`. This account created 50 test signature requests today (UTC). Try again tomorrow.
+
+<a id="rate_limited"></a>
+
+## rate_limited
+
+429, `rate_limit_error`. Too many requests. Slow down and retry with backoff.
+
+<a id="service_misconfigured"></a>
+
+## service_misconfigured
+
+500, `api_error`. The service is misconfigured. Retry later; we have been alerted.
+
+<a id="internal_error"></a>
+
+## internal_error
+
+500, `api_error`. Something went wrong on our side. It is safe to retry.
+
+<a id="delivery_mismatch"></a>
+
+## delivery_mismatch
+
+500, `api_error`. A webhook delivery was refused by an internal check. It is safe to retry.
+
+<a id="document_unavailable"></a>
+
+## document_unavailable
+
+500, `api_error`. A stored document or field could not be opened. Contact support with the request ID.

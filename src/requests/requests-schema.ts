@@ -53,6 +53,9 @@ export const requestsTable = pgTable('requests', {
 }, (t) => [
   index('requests_account_idx').on(t.accountID, t.mode, t.createdAt, t.id),
   uniqueIndex('requests_signer_token_unique').on(t.signerTokenHMAC),
+  // A file belongs to one request (api.md: kept until its request is
+  // closed), so deleting one request's data never removes another's PDF.
+  uniqueIndex('requests_file_unique').on(t.fileID).where(sql`${t.fileID} is not null`),
   uniqueIndex('requests_pdf_token_unique').on(t.pdfTokenHMAC),
   check('requests_mode', sql`${t.mode} in ('test', 'live')`),
   check('requests_id_prefix', sql`${t.id} like 'sr\\_%'`),
@@ -73,10 +76,12 @@ export const requestsTable = pgTable('requests', {
   check('requests_scan_retention', sql`${t.scanRetentionDays} between 30 and 2555`),
   check('requests_page_count', sql`${t.pageCount} between 1 and 30`),
   // Deleted data leaves no personal data, no links and no index HMACs (R3-2).
+  // stamped_object_key may outlive it until the object is removed (V3-4);
+  // with pdf_token_hmac gone nothing serves it meanwhile.
   check('requests_deleted_data', sql`${t.dataDeletedAt} is null or (
     ${t.signerNameSealed} is null and ${t.signerAddressSealed} is null and ${t.metadataSealed} is null
     and ${t.nameHMAC} is null and ${t.addressHMAC} is null and ${t.signerTokenHMAC} is null
-    and ${t.pdfTokenHMAC} is null and ${t.stampedObjectKey} is null)`),
+    and ${t.pdfTokenHMAC} is null)`),
 ]);
 
 export const requestsClassified = classifyTable(requestsTable, {

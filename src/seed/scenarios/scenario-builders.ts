@@ -5,8 +5,12 @@ import { API_KEY_PREFIXES, type Mode } from '@/accounts/accounts-shared';
 import { accountsTable, apiKeysTable, embedOriginsTable } from '@/accounts/accounts-schema';
 import { generateAccount } from '@/accounts/generate-account';
 import { generateAPIKey } from '@/accounts/generate-api-key';
-import { requestChargesTable } from '@/billing/billing-schema';
+import { priceListTable, requestChargesTable } from '@/billing/billing-schema';
+import { generatePriceLine, TEST_PRICE_LINES } from '@/billing/generate-price-line';
 import { generateRequestCharge } from '@/billing/generate-request-charge';
+import { sealEventSnapshot } from '@/events/events-contract';
+import { eventsTable } from '@/events/events-schema';
+import { generateEvent } from '@/events/generate-event';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
 import { generatePageCode } from '@/requests/generate-page-code';
@@ -68,7 +72,7 @@ export async function seedWebhookEndpoint(
   const endpointID = generateTypedID(context.rng, 'we');
   const issued = await context.deps.vault.issueWebhookSecret({ accountID: account.accountID, mode: account.mode, subjectID: endpointID });
   const row = generateWebhookEndpoint({
-    ...account, id: endpointID, secretWrapped: issued.secretWrapped, secretKeyVersion: issued.keyVersion, enabledEvents: [], createdAt: context.now, updatedAt: context.now,
+    ...account, id: endpointID, secretWrapped: issued.secretWrapped, secretKeyVersion: issued.keyVersion, enabledEvents: ['*'], createdAt: context.now, updatedAt: context.now,
   }, context.rng);
   await insertGeneratedRow(context.sql, webhookEndpointsTable, row);
   return { endpointID, secret: issued.secret };
@@ -157,4 +161,23 @@ async function seedRequestChildren(context: ScenarioContext, parent: { requestID
   await insertGeneratedRow(context.sql, requestChargesTable, generateRequestCharge({
     ...parent, line: 'pages', quantity: 3, unitCents: 50, cents: 200, state: 'refundable', settledAt: null, refundedAt: null, createdAt: context.now,
   }, context.rng));
+}
+
+// The pricing thread's test numbers (generate-price-line.ts), in effect
+// from a year before now.
+export async function seedPriceList(context: ScenarioContext): Promise<void> {
+  for (const line of TEST_PRICE_LINES) {
+    await insertGeneratedRow(context.sql, priceListTable, generatePriceLine({
+      line: line.line, cents: line.cents, effectiveFrom: new Date(context.now.getTime() - 365 * 86_400_000),
+    }, context.rng));
+  }
+}
+
+// An event about a seeded request, its snapshot sealed under the request's
+// key the way unit 4's recordEvent seals one.
+export async function seedEvent(context: ScenarioContext, request: SeededRequest, account: { readonly accountID: string }): Promise<{ readonly eventID: string }> {
+  const row = generateEvent({ accountID: account.accountID, requestID: request.requestID, mode: request.mode, createdAt: context.now }, context.rng);
+  const snapshotSealed = await sealEventSnapshot(context.deps.vault, request.context, { eventID: row.id, snapshot: { id: request.requestID, object: 'signature_request' } });
+  await insertGeneratedRow(context.sql, eventsTable, { ...row, snapshotSealed });
+  return { eventID: row.id };
 }

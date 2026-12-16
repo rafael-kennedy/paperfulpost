@@ -87,8 +87,12 @@ export const embedOriginsTable = pgTable('embed_origins', {
   check('embed_origins_mode', sql`${t.mode} in ('test', 'live')`),
   // A last line of defense under unit 2's URL parsing: scheme, host and
   // optional port only, and plain http only for localhost in test mode.
-  check('embed_origins_shape', sql`${t.origin} ~ '^https?://[a-z0-9.-]+(:[0-9]{1,5})?$'`),
-  check('embed_origins_http_local_test', sql`${t.origin} like 'https://%' or (${t.mode} = 'test' and ${t.origin} ~ '^http://localhost(:[0-9]{1,5})?$')`),
+  // The port, if any, is 1 to 65535 with no leading zero and never the
+  // scheme's default, so the stored text equals the browser's origin.
+  check('embed_origins_shape', sql`${t.origin} ~ '^https?://[a-z0-9.-]+(:[1-9][0-9]{0,4})?$'`),
+  check('embed_origins_port', sql`coalesce(substring(${t.origin} from ':([0-9]{1,5})$')::integer, 1) <= 65535
+    and ${t.origin} !~ '^https://[^:]+:443$' and ${t.origin} !~ '^http://[^:]+:80$'`),
+  check('embed_origins_http_local_test', sql`${t.origin} like 'https://%' or (${t.mode} = 'test' and ${t.origin} ~ '^http://localhost(:[1-9][0-9]{0,4})?$')`),
 ]);
 
 export const embedOriginsClassified = classifyTable(embedOriginsTable, {

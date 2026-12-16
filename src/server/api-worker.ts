@@ -1,0 +1,54 @@
+// The API Worker (workers/api/wrangler.jsonc): /v1/* only in unit 2. The
+// signer page and its assets arrive with unit 3. It reaches the database
+// through Hyperdrive as pfp_app and the vault through a service binding.
+import { systemClock } from '@/clock/clock-contract';
+import { openPostgresDatabase } from '@/database/database-contract';
+import { createR2BlobStore } from '@/blobs/blobs-contract';
+import {
+  hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readRequiredSecret, readRequiredURL, readWorkerEnv, type WorkerEnv,
+} from '@/env/env-contract';
+import { readRateLimitBindings } from '@/rate-limits/rate-limits-contract';
+import type { APIDeps } from '@/server/api-context';
+import { createAPIApp } from '@/server/create-api-app';
+import { createVaultClient } from '@/vault/vault-contract';
+
+type Fetcher = { fetch: (request: Request) => Promise<Response> };
+
+function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => void): APIDeps {
+  readAppEnvName(env['APP_ENV']);
+  const database = openPostgresDatabase(readHyperdriveURL(env, 'DB_APP'));
+  onClose(database.close);
+  const vault = readBinding<Fetcher>(env, 'VAULT', hasMethods('fetch'));
+  return {
+    database: database.database,
+    vault: createVaultClient(async (request) => vault.fetch(request)),
+    blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list'))),
+    clock: systemClock,
+    rateLimiter: readRateLimitBindings(env, ['RL_API_CONNECTION', 'RL_API_KEY', 'RL_API_POLLING']),
+    fetcher: async (request) => fetch(request),
+    origins: { app: readRequiredURL(env['APP_ORIGIN']), files: readRequiredURL(env['FILES_ORIGIN']) },
+    secrets: { apiKeyPepper: readRequiredSecret(env['API_KEY_PEPPER']), signerLinkPepper: readRequiredSecret(env['SIGNER_LINK_PEPPER']) },
+  };
+}
+
+type RequestDeps = { readonly deps: APIDeps };
+
+const apiApp = createAPIApp({
+  // The fetch handler below puts this request's deps on the Hono env.
+  resolveDeps: (c) => (c.env as RequestDeps).deps,
+});
+
+const apiWorker: ExportedHandler = {
+  fetch: async (request, rawEnv, ctx) => {
+    const closers: (() => Promise<void>)[] = [];
+    try {
+      const deps = readAPIDeps(readWorkerEnv(rawEnv), (close) => closers.push(close));
+      return await apiApp.fetch(request, { deps } satisfies RequestDeps, ctx);
+    } finally {
+      ctx.waitUntil(Promise.all(closers.map(async (close) => close())));
+    }
+  },
+};
+
+// Workers require a default export (rule 5 waiver).
+export default apiWorker;

@@ -39,6 +39,53 @@ begin
 end
 $$;
 
+-- Account settings (plan 0002, unit 2, R1-8, R2-12), set in plan A only by
+-- the seed and pnpm admin. The admin command parses each value first
+-- (accounts-shared.ts); these functions and the table checks hold the same
+-- rules again so no other writer can skip them.
+create or replace function admin_add_embed_origin(p_account_id text, p_mode text, p_origin text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  if not exists (select 1 from accounts where id = p_account_id and closed_at is null) then
+    perform app_raise('ERR_NOT_FOUND');
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('embed_origins:' || p_account_id || ':' || coalesce(p_mode, ''), 0));
+  if (select count(*) from embed_origins where account_id = p_account_id and mode = p_mode) >= 10 then
+    perform app_raise('ERR_EMBED_ORIGIN_LIMIT_REACHED');
+  end if;
+  begin
+    insert into embed_origins (account_id, mode, origin, created_at) values (p_account_id, p_mode, p_origin, app_now())
+    on conflict (account_id, mode, origin) do nothing;
+  exception when check_violation or not_null_violation then
+    perform app_raise('ERR_SETTING_INVALID');
+  end;
+end
+$$;
+
+create or replace function admin_remove_embed_origin(p_account_id text, p_mode text, p_origin text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  delete from embed_origins where account_id = p_account_id and mode = p_mode and origin = p_origin;
+  if not found then
+    perform app_raise('ERR_NOT_FOUND');
+  end if;
+end
+$$;
+
+-- mailto: or https: only, with no spaces or controls; null clears it.
+create or replace function admin_set_support_contact(p_account_id text, p_contact text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  if p_contact is not null and (p_contact !~ '^(mailto:|https://)[^[:space:][:cntrl:]<>"]+$' or length(p_contact) > 320) then
+    perform app_raise('ERR_SETTING_INVALID');
+  end if;
+  update accounts set support_contact = p_contact where id = p_account_id and closed_at is null;
+  if not found then
+    perform app_raise('ERR_NOT_FOUND');
+  end if;
+end
+$$;
+
 -- Audit rows come from triggers, so no writer can skip them.
 create or replace function app_audit_api_key_change() returns trigger
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -84,4 +131,5 @@ create trigger accounts_audit after update on accounts
   for each row execute function app_audit_account_change();
 
 grant execute on function admin_create_account(text, text, text), admin_create_api_key(text, text, text, text, text),
-  admin_revoke_api_key(text) to pfp_admin_dev;
+  admin_revoke_api_key(text), admin_add_embed_origin(text, text, text), admin_remove_embed_origin(text, text, text),
+  admin_set_support_contact(text, text) to pfp_admin_dev;

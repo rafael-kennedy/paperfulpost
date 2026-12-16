@@ -1,0 +1,2955 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "paperfulpost API",
+    "version": "2027-01-15",
+    "description": "Wet-ink signatures by mail, with test mode. See docs/plans/0001-paperfulpost/api.md."
+  },
+  "servers": [
+    {
+      "url": "https://api.paperfulpost.com"
+    }
+  ],
+  "security": [
+    {
+      "apiKey": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "apiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A pfp_test_ key as a bearer token, or as the basic auth user name with an empty password."
+      }
+    },
+    "schemas": {
+      "SignatureRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "signature_request"
+            ]
+          },
+          "livemode": {
+            "type": "boolean"
+          },
+          "created": {
+            "type": "string"
+          },
+          "updated": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "awaiting_signer",
+              "processing",
+              "requires_action",
+              "completed",
+              "canceled",
+              "expired"
+            ]
+          },
+          "status_detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signer": {
+            "type": "object",
+            "properties": {
+              "name_hmac": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "address_hmac": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name_hmac",
+              "address_hmac"
+            ]
+          },
+          "options": {
+            "type": "object",
+            "properties": {
+              "branding": {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "unbranded"
+                ]
+              },
+              "delivery": {
+                "type": "string",
+                "enum": [
+                  "link",
+                  "mail",
+                  "mail_with_return_envelope",
+                  "email"
+                ]
+              },
+              "attestation": {
+                "type": "boolean"
+              },
+              "original": {
+                "type": "string",
+                "enum": [
+                  "destroy",
+                  "hold"
+                ]
+              },
+              "hold_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "scan_retention_days": {
+                "type": "integer"
+              },
+              "keep_envelope_image": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "branding",
+              "delivery",
+              "attestation",
+              "original",
+              "hold_days",
+              "scan_retention_days",
+              "keep_envelope_image"
+            ]
+          },
+          "signature_fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "page": {
+                  "type": "integer"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "sign",
+                    "date"
+                  ]
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "tag",
+                    "anchor",
+                    "rect",
+                    "appended"
+                  ]
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "page",
+                "x",
+                "y",
+                "width",
+                "height",
+                "kind",
+                "source",
+                "label"
+              ]
+            }
+          },
+          "tracking": {
+            "type": "object",
+            "properties": {
+              "outbound": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "outbound"
+            ]
+          },
+          "price": {
+            "$ref": "#/components/schemas/Price"
+          },
+          "result": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "signed",
+                  "refused",
+                  "rejected"
+                ]
+              },
+              "received_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "postmark": {
+                "type": "null"
+              },
+              "scan": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "receipt": {
+                "type": "null"
+              },
+              "original": {
+                "type": "object",
+                "properties": {
+                  "disposition": {
+                    "type": "string",
+                    "enum": [
+                      "destroy",
+                      "hold"
+                    ]
+                  },
+                  "held_until": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "disposition",
+                  "held_until"
+                ]
+              }
+            },
+            "required": [
+              "outcome",
+              "received_at",
+              "postmark",
+              "scan",
+              "receipt",
+              "original"
+            ]
+          },
+          "webhook_endpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "data_deleted": {
+            "type": "boolean"
+          },
+          "signer_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only in the create and signer_link responses; never stored or replayed."
+          },
+          "pdf_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only in the create and signer_link responses; never stored or replayed."
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "livemode",
+          "created",
+          "updated",
+          "status",
+          "status_detail",
+          "file",
+          "signer",
+          "options",
+          "signature_fields",
+          "tracking",
+          "price",
+          "result",
+          "webhook_endpoint",
+          "expires_at",
+          "data_deleted",
+          "signer_url",
+          "pdf_url",
+          "metadata"
+        ]
+      },
+      "Price": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "usd"
+            ]
+          },
+          "total": {
+            "type": "integer"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer"
+                },
+                "unit_amount": {
+                  "type": "integer"
+                },
+                "amount": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "refundable",
+                    "settled",
+                    "refunded"
+                  ]
+                },
+                "settles_on": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "quantity",
+                "unit_amount",
+                "amount",
+                "state",
+                "settles_on"
+              ]
+            }
+          }
+        },
+        "required": [
+          "currency",
+          "total",
+          "lines"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "invalid_request_error",
+                  "authentication_error",
+                  "balance_error",
+                  "rate_limit_error",
+                  "api_error"
+                ]
+              },
+              "code": {
+                "type": "string",
+                "enum": [
+                  "parameter_invalid",
+                  "parameter_missing",
+                  "resource_missing",
+                  "route_not_found",
+                  "unsupported_media_type",
+                  "api_version_invalid",
+                  "idempotency_key_reused",
+                  "idempotency_key_in_use",
+                  "not_available_yet",
+                  "feature_unavailable",
+                  "endpoint_limit_reached",
+                  "embed_origin_limit_reached",
+                  "setting_invalid",
+                  "address_undeliverable",
+                  "request_open",
+                  "request_not_cancelable",
+                  "request_data_deleted",
+                  "links_unavailable",
+                  "file_not_pdf",
+                  "file_too_large",
+                  "file_already_used",
+                  "pdf_encrypted",
+                  "pdf_too_many_pages",
+                  "pdf_unprocessable",
+                  "url_refused",
+                  "url_fetch_failed",
+                  "custody_body_invalid",
+                  "api_key_missing",
+                  "invalid_api_key",
+                  "live_mode_unavailable",
+                  "csrf_rejected",
+                  "test_mode_daily_limit",
+                  "rate_limited",
+                  "service_misconfigured",
+                  "internal_error",
+                  "delivery_mismatch",
+                  "document_unavailable"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "param": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "doc_url": {
+                "type": "string"
+              },
+              "request_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "code",
+              "message",
+              "param",
+              "doc_url",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "SignatureRequestCreate": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "A file_ ID from POST /v1/files, an https URL we fetch once, or (multipart) the PDF itself."
+          },
+          "signer": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "address": {
+                "type": "object",
+                "properties": {
+                  "line1": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "line2": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "city": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "state": {
+                    "type": "string",
+                    "pattern": "^[A-Z]{2}$/u"
+                  },
+                  "postal_code": {
+                    "type": "string",
+                    "pattern": "^\\d{5}(-\\d{4})?$/u"
+                  }
+                },
+                "required": [
+                  "line1",
+                  "city",
+                  "state",
+                  "postal_code"
+                ]
+              },
+              "email": {
+                "type": "string",
+                "maxLength": 254,
+                "format": "email"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "link",
+              "mail",
+              "mail_with_return_envelope",
+              "email"
+            ],
+            "default": "link"
+          },
+          "branding": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "unbranded"
+            ],
+            "default": "standard"
+          },
+          "attestation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "default": false
+          },
+          "original": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "disposition": {
+                    "type": "string",
+                    "enum": [
+                      "destroy"
+                    ]
+                  }
+                },
+                "required": [
+                  "disposition"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "disposition": {
+                    "type": "string",
+                    "enum": [
+                      "hold"
+                    ]
+                  },
+                  "hold_days": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^-?\\d+$/u"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "disposition",
+                  "hold_days"
+                ]
+              }
+            ],
+            "default": {
+              "disposition": "destroy"
+            }
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+$/u"
+              }
+            ],
+            "default": 60
+          },
+          "scan_retention_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+$/u"
+              }
+            ],
+            "default": 365
+          },
+          "keep_envelope_image": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "default": false
+          },
+          "signature_fields": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "page": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+$/u"
+                        }
+                      ]
+                    },
+                    "x": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ]
+                    },
+                    "y": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ]
+                    },
+                    "width": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ]
+                    },
+                    "height": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "sign",
+                        "date"
+                      ],
+                      "default": "sign"
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  },
+                  "required": [
+                    "page",
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "anchor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "offset_x": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ],
+                      "default": 0
+                    },
+                    "offset_y": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ],
+                      "default": 0
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "sign",
+                        "date"
+                      ],
+                      "default": "sign"
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  },
+                  "required": [
+                    "anchor"
+                  ]
+                }
+              ]
+            },
+            "maxItems": 20
+          },
+          "webhook_endpoint": {
+            "type": "string",
+            "pattern": "^we_[A-Za-z0-9]{1,64}$/u"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          }
+        },
+        "required": [
+          "signer"
+        ]
+      },
+      "Metadata": {
+        "type": "object",
+        "additionalProperties": {},
+        "description": "Any JSON object up to 4 KB serialized, 5 levels deep and 50 keys. No personal data. On signature requests, top-level string values can be filtered on."
+      },
+      "SignatureRequestMetadataUpdate": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          }
+        },
+        "required": [
+          "metadata"
+        ],
+        "description": "Merged into the stored metadata: each key given replaces its value, and a key set to null is removed."
+      },
+      "Quote": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "quote"
+            ]
+          },
+          "livemode": {
+            "type": "boolean"
+          },
+          "created": {
+            "type": "string"
+          },
+          "page_count": {
+            "type": "integer"
+          },
+          "price": {
+            "$ref": "#/components/schemas/Price"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "livemode",
+          "created",
+          "page_count",
+          "price",
+          "metadata"
+        ]
+      },
+      "QuoteCreate": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "page_count": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+$/u"
+              }
+            ]
+          },
+          "signer": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "address": {
+                "type": "object",
+                "properties": {
+                  "line1": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "line2": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "city": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "state": {
+                    "type": "string",
+                    "pattern": "^[A-Z]{2}$/u"
+                  },
+                  "postal_code": {
+                    "type": "string",
+                    "pattern": "^\\d{5}(-\\d{4})?$/u"
+                  }
+                },
+                "required": [
+                  "line1",
+                  "city",
+                  "state",
+                  "postal_code"
+                ]
+              },
+              "email": {
+                "type": "string",
+                "maxLength": 254,
+                "format": "email"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "link",
+              "mail",
+              "mail_with_return_envelope",
+              "email"
+            ],
+            "default": "link"
+          },
+          "branding": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "unbranded"
+            ],
+            "default": "standard"
+          },
+          "attestation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "default": false
+          },
+          "original": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "disposition": {
+                    "type": "string",
+                    "enum": [
+                      "destroy"
+                    ]
+                  }
+                },
+                "required": [
+                  "disposition"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "disposition": {
+                    "type": "string",
+                    "enum": [
+                      "hold"
+                    ]
+                  },
+                  "hold_days": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^-?\\d+$/u"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "disposition",
+                  "hold_days"
+                ]
+              }
+            ],
+            "default": {
+              "disposition": "destroy"
+            }
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+$/u"
+              }
+            ],
+            "default": 60
+          },
+          "scan_retention_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+$/u"
+              }
+            ],
+            "default": 365
+          },
+          "keep_envelope_image": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "default": false
+          },
+          "signature_fields": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "page": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+$/u"
+                        }
+                      ]
+                    },
+                    "x": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ]
+                    },
+                    "y": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ]
+                    },
+                    "width": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ]
+                    },
+                    "height": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "sign",
+                        "date"
+                      ],
+                      "default": "sign"
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  },
+                  "required": [
+                    "page",
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "anchor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "offset_x": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ],
+                      "default": 0
+                    },
+                    "offset_y": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                        }
+                      ],
+                      "default": 0
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "sign",
+                        "date"
+                      ],
+                      "default": "sign"
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  },
+                  "required": [
+                    "anchor"
+                  ]
+                }
+              ]
+            },
+            "maxItems": 20
+          },
+          "webhook_endpoint": {
+            "type": "string",
+            "pattern": "^we_[A-Za-z0-9]{1,64}$/u"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          }
+        },
+        "required": [
+          "signer"
+        ]
+      },
+      "File": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "file"
+            ]
+          },
+          "livemode": {
+            "type": "boolean"
+          },
+          "created": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "document",
+              "scan"
+            ]
+          },
+          "size": {
+            "type": "integer"
+          },
+          "page_count": {
+            "type": "integer"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "livemode",
+          "created",
+          "purpose",
+          "size",
+          "page_count",
+          "deleted",
+          "metadata"
+        ]
+      },
+      "FileCreate": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "An https URL we fetch once; or send the PDF itself as multipart file."
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "document"
+            ],
+            "default": "document"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          }
+        }
+      },
+      "WebhookEndpoint": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "webhook_endpoint"
+            ]
+          },
+          "livemode": {
+            "type": "boolean"
+          },
+          "created": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "enabled_events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "payload_style": {
+            "type": "string",
+            "enum": [
+              "rich",
+              "doorbell"
+            ]
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The signing secret, only in the create response."
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "livemode",
+          "created",
+          "url",
+          "enabled_events",
+          "payload_style",
+          "secret",
+          "metadata"
+        ]
+      },
+      "WebhookEndpointCreate": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "enabled_events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "*",
+                "signature_request.created",
+                "signature_request.updated",
+                "signature_request.requires_action",
+                "signature_request.completed",
+                "signature_request.canceled",
+                "signature_request.expired",
+                "original.disposed",
+                "balance.low",
+                "account.suspended"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 9,
+            "default": [
+              "*"
+            ],
+            "description": "[\"*\"] for every event type, or a non-empty list of event types. An empty list is refused.",
+            "example": [
+              "*"
+            ]
+          },
+          "payload_style": {
+            "type": "string",
+            "enum": [
+              "rich",
+              "doorbell"
+            ],
+            "default": "rich"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "WebhookEndpointUpdate": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "enabled_events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "*",
+                "signature_request.created",
+                "signature_request.updated",
+                "signature_request.requires_action",
+                "signature_request.completed",
+                "signature_request.canceled",
+                "signature_request.expired",
+                "original.disposed",
+                "balance.low",
+                "account.suspended"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 9,
+            "description": "[\"*\"] for every event type, or a non-empty list of event types. An empty list is refused.",
+            "example": [
+              "*"
+            ]
+          },
+          "payload_style": {
+            "type": "string",
+            "enum": [
+              "rich",
+              "doorbell"
+            ]
+          },
+          "metadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Metadata"
+              },
+              {
+                "description": "Merged into the stored metadata: each key given replaces its value, and a key set to null is removed."
+              }
+            ]
+          }
+        }
+      },
+      "WebhookEndpointDeleted": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "webhook_endpoint"
+            ]
+          },
+          "deleted": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "deleted"
+        ]
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "event"
+            ]
+          },
+          "type": {
+            "type": "string"
+          },
+          "livemode": {
+            "type": "boolean"
+          },
+          "created": {
+            "type": "string"
+          },
+          "api_version": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "type",
+          "livemode",
+          "created",
+          "api_version",
+          "data"
+        ]
+      },
+      "Balance": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": [
+              "balance"
+            ]
+          },
+          "livemode": {
+            "type": "boolean"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "usd"
+            ]
+          },
+          "available": {
+            "type": "integer"
+          },
+          "refundable": {
+            "type": "integer"
+          },
+          "settled": {
+            "type": "object",
+            "properties": {
+              "current_month": {
+                "type": "integer"
+              },
+              "all_time": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "current_month",
+              "all_time"
+            ]
+          }
+        },
+        "required": [
+          "object",
+          "livemode",
+          "currency",
+          "available",
+          "refundable",
+          "settled"
+        ]
+      },
+      "RequestLog": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "request_log"
+            ]
+          },
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "created": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "method",
+          "path",
+          "status",
+          "request_id",
+          "created"
+        ]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/v1/signature_requests": {
+      "post": {
+        "tags": [
+          "Signature requests"
+        ],
+        "summary": "Create a signature request",
+        "description": "Send file as a file_ ID, an https URL, or (multipart) the PDF itself: at most 10 MB and 30 pages. Charged at create from the page count.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignatureRequestCreate"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SignatureRequestCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The signature request, with signer_url and pdf_url this once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRequest"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Signature requests"
+        ],
+        "summary": "List signature requests",
+        "description": "Newest first. Filter on top-level string metadata with metadata[key]=value.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 10
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "required": false,
+            "name": "starting_after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "required": false,
+            "name": "ending_before",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "awaiting_signer",
+                "processing",
+                "requires_action",
+                "completed",
+                "canceled",
+                "expired"
+              ]
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "required": false,
+            "name": "created[gte]",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "required": false,
+            "name": "created[lte]",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "required": false,
+            "name": "updated[gte]",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of signature requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": [
+                        "list"
+                      ]
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SignatureRequest"
+                      }
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "object",
+                    "data",
+                    "has_more"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/signature_requests/{id}": {
+      "get": {
+        "tags": [
+          "Signature requests"
+        ],
+        "summary": "Retrieve a signature request",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "example": "sr_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The signature request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRequest"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/signature_requests/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Signature requests"
+        ],
+        "summary": "Cancel a signature request",
+        "description": "Revokes the signer and PDF links and refunds lines not yet settled. Only while awaiting the signer or requiring action.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "example": "sr_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The signature request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRequest"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/signature_requests/{id}/signer_link": {
+      "post": {
+        "tags": [
+          "Signature requests"
+        ],
+        "summary": "Issue new signer links",
+        "description": "Returns new signer_url and pdf_url and revokes the previous ones.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "example": "sr_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The signature request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRequest"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/signature_requests/{id}/delete_data": {
+      "post": {
+        "tags": [
+          "Signature requests"
+        ],
+        "summary": "Delete a request's data",
+        "description": "Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open. The custody record stays.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "example": "sr_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The signature request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRequest"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/signature_requests/{id}/metadata": {
+      "post": {
+        "tags": [
+          "Signature requests"
+        ],
+        "summary": "Update metadata",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "example": "sr_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignatureRequestMetadataUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The signature request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRequest"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/signature_requests/{id}/extend_original": {
+      "post": {
+        "tags": [
+          "Signature requests"
+        ],
+        "summary": "Extend the hold on the original",
+        "description": "Not available yet.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "example": "sr_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The signature request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRequest"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/signature_requests/{id}/release_original": {
+      "post": {
+        "tags": [
+          "Signature requests"
+        ],
+        "summary": "Release the original by mail",
+        "description": "Not available yet.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "example": "sr_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The signature request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRequest"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/quotes": {
+      "post": {
+        "tags": [
+          "Quotes"
+        ],
+        "summary": "Price a signature request",
+        "description": "The same body as a create, or page_count in place of file. No side effects.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteCreate"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The quote.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/files": {
+      "post": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Upload a PDF",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileCreate"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/FileCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/File"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/files/{id}": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Retrieve a file",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^file_[A-Za-z0-9]{1,64}$/u",
+              "example": "file_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/File"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/webhook_endpoints": {
+      "post": {
+        "tags": [
+          "Webhook endpoints"
+        ],
+        "summary": "Create a webhook endpoint",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEndpointCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The endpoint, with its secret this once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Webhook endpoints"
+        ],
+        "summary": "List webhook endpoints",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 10
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "required": false,
+            "name": "starting_after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "required": false,
+            "name": "ending_before",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": [
+                        "list"
+                      ]
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WebhookEndpoint"
+                      }
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "object",
+                    "data",
+                    "has_more"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/webhook_endpoints/{id}": {
+      "get": {
+        "tags": [
+          "Webhook endpoints"
+        ],
+        "summary": "Retrieve a webhook endpoint",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^we_[A-Za-z0-9]{1,64}$/u",
+              "example": "we_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The endpoint.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Webhook endpoints"
+        ],
+        "summary": "Update a webhook endpoint",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^we_[A-Za-z0-9]{1,64}$/u",
+              "example": "we_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEndpointUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The endpoint.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Webhook endpoints"
+        ],
+        "summary": "Delete a webhook endpoint",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^we_[A-Za-z0-9]{1,64}$/u",
+              "example": "we_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The endpoint was deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointDeleted"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/events": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "List events",
+        "description": "Oldest first, for 30 days. Poll with starting_after set to the last event seen.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 10
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "required": false,
+            "name": "starting_after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "required": false,
+            "name": "ending_before",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": [
+                        "list"
+                      ]
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Event"
+                      }
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "object",
+                    "data",
+                    "has_more"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/events/{id}": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Retrieve an event",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^evt_[A-Za-z0-9]{1,64}$/u",
+              "example": "evt_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/events/{id}/resend": {
+      "post": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Resend an event to its endpoints",
+        "description": "Not available yet.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^evt_[A-Za-z0-9]{1,64}$/u",
+              "example": "evt_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The event, queued for delivery.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/balance": {
+      "get": {
+        "tags": [
+          "Balance"
+        ],
+        "summary": "Retrieve the balance",
+        "responses": {
+          "200": {
+            "description": "The balance in cents.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Balance"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/request_logs": {
+      "get": {
+        "tags": [
+          "Request logs"
+        ],
+        "summary": "List recent API calls",
+        "description": "The last 7 days. Paths are stored without their query strings.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 10
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "required": false,
+            "name": "starting_after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "required": false,
+            "name": "ending_before",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of request logs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": [
+                        "list"
+                      ]
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RequestLog"
+                      }
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "object",
+                    "data",
+                    "has_more"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}

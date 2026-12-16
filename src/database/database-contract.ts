@@ -1,10 +1,20 @@
 import { sql, type SQL } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import pg from 'pg';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { toAppError } from '@/errors/app-error';
 
 export type AppDatabase = PgDatabase<PgQueryResultHKT>;
 export type AppTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
+
+export type OpenDatabase = { readonly database: AppDatabase; readonly close: () => Promise<void> };
+
+// A Worker's connection through Hyperdrive: one connection per request.
+export function openPostgresDatabase(connectionString: string): OpenDatabase {
+  const pool = new pg.Pool({ connectionString, max: 1 });
+  return { database: drizzle({ client: pool }), close: async () => pool.end() };
+}
 
 // The request roles (plan 0002, role table). pfp_admin_dev is local only
 // and kept out of this list so no Worker code path can name it.
@@ -72,4 +82,19 @@ const executeResultSchema = z.object({ rows: z.array(z.record(z.string(), z.unkn
 export async function queryRows(tx: AppTransaction, query: SQL): Promise<Record<string, unknown>[]> {
   const result: unknown = await tx.execute(query);
   return executeResultSchema.parse(result).rows;
+}
+
+// Postgres unique_violation (23505) on the named constraint or index, as
+// either driver reports it.
+function namesConstraint(error: object, constraint: string): boolean {
+  if ('constraint' in error && error.constraint === constraint) return true;
+  return 'message' in error && typeof error.message === 'string' && error.message.includes(`"${constraint}"`);
+}
+
+export function isUniqueViolation(error: unknown, constraint: string): boolean {
+  for (let current: unknown = error, depth = 0; depth < 4 && typeof current === 'object' && current !== null; depth += 1) {
+    if (readSQLState(current) === '23505' && namesConstraint(current, constraint)) return true;
+    current = readCause(current);
+  }
+  return false;
 }

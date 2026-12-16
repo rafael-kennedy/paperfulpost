@@ -17,11 +17,22 @@ export function generateWebhookEndpoint(overrides: Partial<WebhookEndpointRow> &
     secretWrapped: generateOpaqueText(rng, 100),
     secretKeyVersion: 1,
     payloadStyle: rng.chance(0.8) ? 'rich' : 'doorbell',
-    enabledEvents: rng.chance(0.7) ? [] : ['signature_request.completed'],
+    enabledEvents: rng.chance(0.7) ? ['*'] : ['signature_request.completed'],
     staticIP: false,
+    dataKeyWrapped: null,
+    keyVersion: null,
+    metadataSealed: null,
     createdAt,
     updatedAt: createdAt,
     deletedAt: null,
     ...overrides,
   };
+}
+
+// An endpoint with metadata (V3-6): it has its own data key, made the first
+// time it had metadata, and the metadata sealed under it.
+export function generateWebhookEndpointWithMetadata(overrides: Partial<WebhookEndpointRow> & { readonly accountID: string }, rng: Rng): WebhookEndpointRow {
+  return generateWebhookEndpoint({
+    dataKeyWrapped: generateOpaqueText(rng, 80), keyVersion: 1, metadataSealed: `v1.${generateOpaqueText(rng, 90)}`, ...overrides,
+  }, rng);
 }

@@ -1,12 +1,17 @@
 {
+  "admin_add_embed_origin": "pfp_admin_dev",
   "admin_create_account": "pfp_admin_dev",
   "admin_create_api_key": "pfp_admin_dev",
+  "admin_remove_embed_origin": "pfp_admin_dev",
   "admin_revoke_api_key": "pfp_admin_dev",
+  "admin_set_support_contact": "pfp_admin_dev",
   "custody_append": "pfp_app",
   "delivery_record": "pfp_queue_webhooks",
   "outbox_mark_dispatched": "pfp_queue_webhooks",
   "outbox_pending": "pfp_queue_webhooks",
   "outbox_targets": "pfp_queue_webhooks",
   "pdf_resolve": "pfp_public",
+  "request_delete_data": "pfp_app",
+  "request_object_removed": "pfp_app",
   "signer_resolve": "pfp_public"
 }

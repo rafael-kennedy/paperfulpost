@@ -17,8 +17,13 @@ export const webhookEndpointsTable = pgTable('webhook_endpoints', {
   secretWrapped: text('secret_wrapped').notNull(),
   secretKeyVersion: integer('secret_key_version').notNull().default(1),
   payloadStyle: text('payload_style').notNull().default('rich'),
-  // Empty means every event type.
-  enabledEvents: text('enabled_events').array().notNull().default(sql`'{}'::text[]`),
+  // {*} means every event type, as Stripe's ["*"]; never empty (V3-5).
+  enabledEvents: text('enabled_events').array().notNull().default(sql`'{*}'::text[]`),
+  // The caller's metadata (V3-6), sealed under the endpoint's own data
+  // key, which is made when the endpoint first has metadata.
+  dataKeyWrapped: text('data_key_wrapped'),
+  keyVersion: integer('key_version'),
+  metadataSealed: text('metadata_sealed'),
   // Not settable through the API until the add-on exists (R1-25).
   staticIP: boolean('static_ip').notNull().default(false),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
@@ -30,6 +35,8 @@ export const webhookEndpointsTable = pgTable('webhook_endpoints', {
   check('webhook_endpoints_style', sql`${t.payloadStyle} in ('rich', 'doorbell')`),
   check('webhook_endpoints_https', sql`${t.url} like 'https://%'`),
   check('webhook_endpoints_id_prefix', sql`${t.id} like 'we\\_%'`),
+  check('webhook_endpoints_metadata_key', sql`${t.metadataSealed} is null or (${t.dataKeyWrapped} is not null and ${t.keyVersion} is not null)`),
+  check('webhook_endpoints_enabled_events', sql`cardinality(${t.enabledEvents}) >= 1 and ('*' <> all(${t.enabledEvents}) or cardinality(${t.enabledEvents}) = 1)`),
 ]);
 
 export const webhookEndpointsClassified = classifyTable(webhookEndpointsTable, {
@@ -41,6 +48,9 @@ export const webhookEndpointsClassified = classifyTable(webhookEndpointsTable, {
   secretKeyVersion: { classification: 'internal' },
   payloadStyle: { classification: 'internal' },
   enabledEvents: { classification: 'internal' },
+  dataKeyWrapped: { classification: 'restricted' },
+  keyVersion: { classification: 'internal' },
+  metadataSealed: { classification: 'confidential' },
   staticIP: { classification: 'internal' },
   createdAt: { classification: 'internal' },
   updatedAt: { classification: 'internal' },

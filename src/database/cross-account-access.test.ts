@@ -159,13 +159,32 @@ describe('identity and account isolation', () => {
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname not like 'app\\_%' and has_function_privilege('pfp_app', p.oid, 'execute')
         and pg_get_function_identity_arguments(p.oid) ~ 'p_[a-z_]*id ' order by 1`);
-    expect(functions.map((row) => row.name)).toEqual(['custody_append']);
+    expect(functions.map((row) => row.name)).toEqual(['custody_append', 'request_delete_data', 'request_object_removed']);
     const append = async (hmac: string, requestID: string) => app.callAs({
       role: 'pfp_app', apiKeyHMAC: hmac, text: `select custody_append($1, 'status.advanced', '{}'::jsonb)`, params: [requestID],
     });
     expect((await append(world.b.testKey.hmac, world.requestA)).code).toBe('ERR_NOT_FOUND');
     expect((await append(world.a.testKey.hmac, world.requestB)).code).toBe('ERR_NOT_FOUND');
     expect((await append(world.a.testKey.hmac, world.requestA)).code).toBeNull();
+    const deleteData = async (hmac: string, requestID: string) => app.callAs({
+      role: 'pfp_app', apiKeyHMAC: hmac, text: 'select * from request_delete_data($1)', params: [requestID],
+    });
+    expect((await deleteData(world.b.testKey.hmac, world.requestA)).code).toBe('ERR_NOT_FOUND');
+    expect((await deleteData(world.a.testKey.hmac, world.requestB)).code).toBe('ERR_NOT_FOUND');
+    // A's own key reaches its request, which is still open.
+    expect((await deleteData(world.a.testKey.hmac, world.requestA)).code).toBe('ERR_REQUEST_OPEN');
+    // Forgetting a removed object: only for the caller's own request whose
+    // data was deleted.
+    const deleted = await seedRequest(world.context, world.a, { status: 'canceled', overrides: { stampedObjectKey: 'stamped/forget-me' } });
+    expect((await app.callAs({ role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, commit: true, text: 'select * from request_delete_data($1)', params: [deleted.requestID] })).code).toBeNull();
+    const forget = async (hmac: string, requestID: string) => app.callAs({
+      role: 'pfp_app', apiKeyHMAC: hmac, commit: true, text: `select request_object_removed($1, 'stamped/forget-me')`, params: [requestID],
+    });
+    expect((await forget(world.b.testKey.hmac, deleted.requestID)).code).toBe('ERR_NOT_FOUND');
+    expect(await app.sql('select stamped_object_key from requests where id = $1', [deleted.requestID])).toEqual([{ stamped_object_key: 'stamped/forget-me' }]);
+    expect((await forget(world.a.testKey.hmac, world.requestA)).code).toBe('ERR_NOT_FOUND');
+    expect((await forget(world.a.testKey.hmac, deleted.requestID)).code).toBeNull();
+    expect(await app.sql('select stamped_object_key from requests where id = $1', [deleted.requestID])).toEqual([{ stamped_object_key: null }]);
   });
 
   it('matches a metadata filter only within the account that computed it', async () => {

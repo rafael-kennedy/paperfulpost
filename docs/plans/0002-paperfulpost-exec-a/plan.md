@@ -668,7 +668,7 @@ at step 6.
 | `zxing-wasm` | intake-dev Worker (crop decode), tests, plan B | QR decode | None |
 | `pdfjs-dist` (>= 4.2.67) | intake page (sandboxed iframe), scan simulator | Render scans and stamped pages in the browser, `isEvalSupported: false` | None |
 | `unpdf` (bundled pdfjs >= 4.2.67), `pdfjs-dist` only as fallback | api | Tags, anchors, content bounds; `unpdf` already runs on Workers in OnlyHuman | None |
-| `@hono/zod-openapi` | api | Spec from routes | None |
+| `@hono/zod-openapi` | api | Spec from routes; added in unit 2 | None |
 | `openapi-typescript` | dev | TS types | None |
 | `@modelcontextprotocol/sdk` | mcp | MCP server | None |
 | `vitepress` | docs (dev) | Docs site | esbuild, already allowlisted in OnlyHuman |
@@ -677,6 +677,8 @@ at step 6.
 | `pg` | scripts, concurrency tests | Local Postgres driver for setup, seed and the concurrency suite (OnlyHuman's stack); added in unit 1 (V2-4) | None |
 | `@electric-sql/pglite` | tests (dev) | In-process Postgres for the integration harness (OnlyHuman's stack, named under Tests); added in unit 1 (V2-4) | None |
 | `@types/pg` | dev | Types for `pg`; added in unit 1 (V2-4) | None |
+| `pako` | api | Bounded inflate scan of PDF streams before `pdf-lib` parses them (flate bomb guard from the unit 0 spike); already a dependency of `pdf-lib`, now direct; added in unit 2 | None |
+| `@types/pako` | dev | Types for `pako`; added in unit 2 | None |
 
 No `keytar`. Playwright is already in OnlyHuman's tooling.
 
@@ -995,6 +997,9 @@ _None yet._
 
 ## Deviations
 
+- Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
+  lost response carries `secret: null`; the caller deletes and recreates
+  the endpoint. Unit 16's docs say so in the `secret` description.
 - Unit 0 verification minors (verify-01.md), left as recorded here.
   V1-1: OnlyHuman's README saying the live copies moved was added on its
   plan branch after unit 0; this copy's Request links and copy path were
@@ -1055,11 +1060,13 @@ _None yet._
   an error status rather than a stream that fails after a 200.
 - Webhook routing (corrected after verify-02, V2-1). `outbox_targets`
   returns every non-deleted endpoint of the event's account and mode whose
-  `enabled_events` includes the event type (empty means all), narrowed to
+  `enabled_events` holds `*` or includes the event type, narrowed to
   the request's `webhook_endpoint_id` when one is set. This matches api.md
   and plan 0006's per-request `webhook_endpoint`, so it is not a deviation
   in substance; it is kept here because the earlier text misdescribed it.
   The delivery test covers fan-out to two endpoints and the narrowing.
+  After verify-03 (V3-5), "every type" is stored as `{*}` rather than an
+  empty list; see the unit 2 `enabled_events` entry.
 - Page code HMACs in the seed use the signer link pepper; unit 5p picks
   its own key for page codes and may change this.
 - Unit 0's knip temporary ignores are gone. Copied files with no caller
@@ -1086,6 +1093,149 @@ _None yet._
   that hold a `wrangler.jsonc` (`workers/api` has only a local `.dev.vars`
   until unit 2).
 
+- Unit 2 choices, each the smallest sound reading of the plan.
+  - Fetch guard file. The plan's `src/fetch/safe-fetch.ts` is
+    `src/fetch/fetch-contract.ts`, the fetch feature's contract, because
+    files and webhooks are other features and may import only a
+    contract (conventions rule 12). The relay guard is
+    `src/fetch/relay-guard.ts` with an injected resolver and connector;
+    the Node connector that pins the checked address with the original
+    Host and SNI is unit 4's, which wires the relay into delivery.
+  - File URL cap. File-by-URL reads at most 10 MB (the working PDF cap),
+    not the plan's 20 MB, since a larger body is refused anyway. The
+    256 KB webhook response cap is unit 4's.
+  - Migration `0001_api`. `events.snapshot_sealed` is nullable, because
+    `delete_data` removes the request copy in each event (R3-2); its
+    generator `generateEventWithDeletedSnapshot` is in the same commit.
+    `requests.file_id` has a partial unique index, so one uploaded file
+    backs at most one request. The down migration restores both.
+  - `delete_data` is the security definer function `request_delete_data`
+    (granted to `pfp_app`), so the request row, files, metadata index,
+    event snapshots, webhook payloads, saved idempotent responses and the
+    custody entry change in one transaction. After verify-03 (V3-4) the
+    same transaction also drops each file's wrapped data key and sealed
+    metadata (`files.data_key_wrapped` is nullable, migration
+    `0002_api_fixes`), so a stored document can no longer be opened from
+    the commit on (crypto-shredding). `files.object_key` and
+    `requests.stamped_object_key` stay set until the object is removed:
+    the function returns every key still stored, also on a repeat call,
+    and the route removes each and then calls `request_object_removed`
+    (granted to `pfp_app`) to forget it. If a remove fails the call fails,
+    and a retry removes what is left before it answers 200. The stamped
+    document (unit 3) is sealed under the request key, which delete_data
+    keeps, so it relies on that retry; `requests_deleted_data` no longer
+    requires `stamped_object_key` to be null. After deletion the request
+    reads `data_deleted: true` and `metadata: {}`.
+  - Idempotency. Saved responses for requests are sealed under the
+    request key with the field `idempotency_response:<row ID>`. After
+    verify-03 (V3-6) a file or endpoint response that holds metadata is
+    sealed the same way under that object's key (`request_id` then names
+    the file or endpoint); other responses (endpoints with the secret
+    removed and no metadata, files without metadata, deleted requests)
+    are stored plain with a `json.` prefix. A replay of a request whose
+    data was deleted, or of a file whose key delete_data dropped, renders
+    the current object. Keys are claimed with an insert, so a concurrent
+    duplicate gets `idempotency_key_in_use`. After verify-04 (V4-1,
+    V4-2) a route whose work must not run twice (request, file and
+    endpoint creates, cancel, `signer_link`) binds the claim to its object
+    (`request_id`) inside its commit transaction, and rolls back if the
+    claim is no longer its own. A bound claim is never taken over or
+    deleted: a retry that finds it without a saved response renders the
+    object as it is now, without one-time links or secret, saves that and
+    answers it as a replay. A claim with neither a response nor an object
+    answers `idempotency_key_in_use` and is a 60 second lease (V3-10):
+    after it, a retry takes the key over, and a slow first attempt then
+    fails at its bind (409 `idempotency_key_in_use`) instead of
+    committing a duplicate. `delete_data`, metadata updates and endpoint
+    updates are not bound, since running them again is harmless and
+    `delete_data` must run again to finish a failed object remove
+    (V3-4). A create removes its new PDF only when its write transaction
+    failed.
+  - Pagination order. Requests, endpoints and request logs list newest
+    first; events list oldest first, so polling with `starting_after`
+    reads forward (api.md, Webhooks). Events list the last 30 days and
+    request logs the last 7.
+  - Not yet available, by design: `POST /v1/events/{id}/resend` (unit 4),
+    `extend_original` and `release_original` (plan B) and anchor fields
+    (unit 2b) check ownership first and then return
+    `not_available_yet`. Rectangle fields are checked against the page
+    count only; bounds and `signature_field_not_found` arrive with 2b.
+    Text tags in the PDF are ignored until 2b.
+  - Seams for later units. Stamping, `stamped_object_key` and serving
+    `pdf_url` are unit 3; the `signature_request.created` and `.canceled`
+    events and their outbox rows are unit 4 (`sealEventSnapshot` is ready
+    for it); `status_detail` is `printing` for mail and `delivered`
+    otherwise until unit 4's advance helpers move it.
+  - Prices. Only the `pages` (with its minimum) and `unbranded` lines are
+    charged, because postage, attestation and hold have no `price_list`
+    row until decision 12 and plan C. `available` in the balance is 0 in
+    test mode; `refundable` and `settled` come from the charge lines.
+  - Metadata. Plan 0006 caps metadata at 4 KB and 5 levels; plan A adds
+    Stripe's 50 keys of up to 40 characters, which also bound the index
+    HMACs per call. **These two caps narrow the contract Rafael approved
+    ("any JSON object up to 4 KB") and need his acknowledgement
+    (verify-03, V3-7); they stay until he decides.** The keys
+    `__proto__`, `constructor` and `prototype` are refused (V3-1); a
+    `__proto__` key in a JSON body is dropped by the schema library
+    before it is seen. Only top-level string values are filterable. A
+    metadata update merges, and a key set to null is removed.
+  - Metadata on every object (verify-03, V3-6). `file` and
+    `webhook_endpoint` take `metadata` at create (and an endpoint at
+    update, merged as for requests), sealed under the object's own data
+    key: a file has one already; an endpoint gets one (new nullable
+    columns `data_key_wrapped`, `key_version`, `metadata_sealed`) the
+    first time it has metadata. `quote` echoes the body's metadata, since
+    a quote stores nothing. Metadata is not filterable on these objects.
+  - `enabled_events` (verify-03, V3-5). `["*"]` subscribes to every event
+    type, as in Stripe, and is the default when the field is omitted; it
+    is stored as `{*}`. An empty list, or `*` mixed with types, is
+    refused with `parameter_invalid`, so an empty list can never read as
+    "all". api.md only says "`enabled_events` filter", so this follows
+    the Stripe convention it copies. Migration `0002_api_fixes` turns
+    stored empty lists into `{*}` and adds a table check.
+  - Cancel is allowed from `awaiting_signer` and `requires_action` only;
+    it revokes the links and refunds the refundable charges.
+  - Embed origins are parsed with a strict pattern (scheme, lowercase
+    host, optional port) rather than `new URL()`, because `new URL()`
+    accepts and rewrites inputs such as a trailing slash, which the
+    plan forbids. After verify-03 (V3-11) a default port (`:443`, `:80`)
+    is dropped so the stored origin equals the browser's serialized
+    origin, and a port must be 1 to 65535 with no leading zero; the
+    table refuses the unnormalized forms. The admin functions `admin_add_embed_origin`,
+    `admin_remove_embed_origin` and `admin_set_support_contact`
+    (`pfp_admin_dev`) refuse the same values again, as do the table
+    checks. Endpoints have no admin function, since the API creates
+    them. `pnpm admin` (`scripts/admin.ts`) connects as
+    `pfp_admin_dev_login` to the local database only.
+  - Errors. 37 public codes. The API uses `4XX` and `5XX` response keys
+    for the Error schema on every operation. The OpenAPI emit
+    (`pnpm openapi:emit`, committed `openapi.json`, checked by
+    `src/server/openapi.test.ts`) is pulled forward from unit 16 so that
+    `check-codes.mjs` can hold every public code to the spec; the
+    anchors live in `docs/api/errors.md`.
+  - The PDF inflate guard (`pako`) from the unit 0 spike is in
+    `src/files/inspect-pdf.ts`: 64 MB per stream and 200 MB in total
+    inflated, counted and dropped, before `pdf-lib` parses the file.
+  - Restored from unit 0's commit: `src/blobs/blobs-contract.ts` and the
+    test client (rewritten for bearer keys). `rate-limits-contract.ts` is
+    rewritten with the three API rules; Workers rate limit bindings allow
+    only 10 or 60 second periods, so the per key rule is 250 per 10
+    seconds. The worker config test now checks the API Worker (no route
+    or workers.dev URL before plan B) and that its bindings match
+    `RATE_LIMIT_RULES`.
+  - Multipart bodies without a Content-Length are read whole by
+    `formData()` before the per-file cap applies; the Workers request
+    body limit bounds them. Field names are built into a tree of Maps,
+    and a path segment `__proto__`, `constructor` or `prototype` is
+    refused with `parameter_invalid` (verify-03, V3-1).
+  - Cursor pagination compares against the cursor row's
+    `(created_at, id)` inside SQL, because a JS `Date` drops the
+    microseconds Postgres keeps (verify-03, V3-3).
+  - The relay guard refuses every IANA special-purpose IPv6 range that is
+    not globally reachable (2001::/23 as a whole, 3fff::/20, 5f00::/16,
+    100:0:0:1::/64 and local-use NAT64 64:ff9b:1::/48 added) and checks
+    IPv4-translated `::ffff:0:0:0/96` by its IPv4 address (verify-03,
+    V3-9).
 - From plan 0006: test-mode document access (A4); webhook retries 3 days
   (api.md) instead of the parent's 24 hours; two routes added to api.md
   (`POST /v1/events/{id}/resend`, `GET /v1/request_logs`);
@@ -1223,6 +1373,7 @@ recorded separately. See `docs/process/planning.md`.
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
 | 1 | Schema, identity functions, roles, vault, audit, generators, test harness | 400k | not measured | not measured | not measured | subagent, no counter available |
+| 2 | Public API, fetch guard, relay guard | 380k | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 

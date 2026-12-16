@@ -1,13 +1,16 @@
 // The integration harness (testing.md): a real database with every role,
-// policy and function, and the real vault app. Unit 2 adds the API app,
-// unit 3 the signer and files apps, unit 4 the queue consumer.
+// policy and function, the real vault app and the API app (unit 2). Unit 3
+// adds the signer and files apps, unit 4 the queue consumer.
 import { afterAll, beforeAll, beforeEach, inject } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
+import { createMemoryBlobStore } from '@/blobs/blobs-contract';
 import { createTestClock } from '@/clock/clock-contract';
 import { computeHMAC, encodeBase64URL } from '@/crypto/crypto-contract';
 import { runInTransaction, type AppDatabase, type AppTransaction, type DBRole } from '@/database/database-contract';
+import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { ScenarioDeps } from '@/seed/scenarios/scenario-builders';
+import { createAPIApp } from '@/server/create-api-app';
 import { openSnapshot, seedBaseline } from '@/test-utils/test-database';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
@@ -37,6 +40,27 @@ export async function importTestVaultKeys(fills: { document: number; account: nu
   };
 }
 
+// The API's own origins in tests. Caller file URLs and endpoints in tests
+// use other hosts, answered by the fake fetcher below.
+export const TEST_ORIGINS = { app: 'https://app.paperfulpost.test', files: 'https://files.paperfulpost.test' } as const;
+
+// Outbound fetches for caller URLs: a handler per URL, set by each test.
+// An unregistered URL fails as an unreachable host would.
+function createFakeFetcher() {
+  const handlers = new Map<string, (request: Request) => Response | Promise<Response>>();
+  const requests: Request[] = [];
+  return {
+    handlers,
+    requests,
+    fetch: async (request: Request): Promise<Response> => {
+      requests.push(request);
+      const handler = handlers.get(request.url);
+      if (handler === undefined) throw new TypeError(`fake fetcher: no handler for ${request.url}`);
+      return handler(request);
+    },
+  };
+}
+
 export type CallOutcome = { readonly code: string | null; readonly rows: Record<string, unknown>[] };
 
 export type TestApp = Awaited<ReturnType<typeof setupApp>>;
@@ -47,8 +71,22 @@ export async function setupApp() {
   const clock = createTestClock(TEST_START);
   const vaultKeys = await importTestVaultKeys({ document: 1, account: 2, webhook: 3 });
   const vaultApp = createVaultApp({ resolveKeys: async () => vaultKeys });
-  const vault = createVaultClient(async (request) => vaultApp.fetch(request));
+  // Runs before each vault call, so a test can fail or hold one (by path).
+  let interceptVault: ((pathname: string) => Promise<void>) | null = null;
+  const vault = createVaultClient(async (request) => {
+    if (interceptVault !== null) await interceptVault(new URL(request.url).pathname);
+    return vaultApp.fetch(request);
+  });
   const tables = await listTables(pg);
+  const blobs = createMemoryBlobStore();
+  const rateLimiter = createMemoryRateLimiter(() => clock.now());
+  const fetcher = createFakeFetcher();
+  const api = createAPIApp({
+    resolveDeps: () => ({
+      database: db, vault, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
+      secrets: { apiKeyPepper: TEST_SECRETS.apiKeyPepper, signerLinkPepper: TEST_SECRETS.signerLinkPepper },
+    }),
+  });
   const sql = async <Row,>(text: string, params: unknown[] = []): Promise<Row[]> => (await pg.query<Row>(text, params)).rows;
   const hashAPIKey = async (rawKey: string): Promise<string> => computeHMAC(TEST_SECRETS.apiKeyPepper, rawKey);
   const hashLinkToken = async (token: string): Promise<string> => computeHMAC(TEST_SECRETS.signerLinkPepper, token);
@@ -58,6 +96,15 @@ export async function setupApp() {
     db,
     clock,
     vault,
+    // Sets or clears the hook run before every vault call; reset clears it.
+    setVaultInterceptor: (intercept: ((pathname: string) => Promise<void>) | null): void => {
+      interceptVault = intercept;
+    },
+    // The public API app and what it reaches beyond the database.
+    api,
+    blobs,
+    rateLimiter,
+    fetcher,
     // Superuser access for arranging state and asserting on it. Never used
     // to exercise behavior under test.
     sql,
@@ -91,6 +138,11 @@ export async function setupApp() {
       await pg.exec(`truncate ${tables.join(', ')} restart identity cascade`);
       await seedBaseline(pg);
       clock.set(TEST_START);
+      interceptVault = null;
+      blobs.objects.clear();
+      rateLimiter.reset();
+      fetcher.handlers.clear();
+      fetcher.requests.length = 0;
     },
     close: async (): Promise<void> => {
       await pg.close();
