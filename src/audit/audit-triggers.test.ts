@@ -51,6 +51,17 @@ describe('audit rows', () => {
     expect(live.code).toBe('ERR_LIVE_MODE_UNAVAILABLE');
   });
 
+  it('records the admin login role as the local admin, with or without SET ROLE to pfp_admin_dev', async () => {
+    const context = startScenario(app, 24);
+    const account = await seedAccount(context);
+    const since = await auditIDs();
+    const created = await app.callAs({
+      role: 'pfp_admin_dev_login', commit: true, text: `select admin_create_api_key($1, 'test', 'CLI', 'hmac-login', 'c3d4') as id`, params: [account.accountID],
+    });
+    expect(created.code).toBeNull();
+    expect((await auditSince(since)).map((row) => [row.action, row.actor_kind])).toEqual([[AUDIT_API_KEY_CREATED, 'admin_dev']]);
+  });
+
   it("records endpoint, link, data and setting changes made under an API key, as that key", async () => {
     const context = startScenario(app, 22);
     const account = await seedAccount(context);

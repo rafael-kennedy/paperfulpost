@@ -47,19 +47,26 @@ $$;
 
 -- R1-16: one audit call. The actor is derived, never passed: the current
 -- API key, else the local admin role, else the system (a trigger or a
--- queue function). Rows hold IDs only.
+-- queue function). Rows hold IDs only. The admin test looks at the caller
+-- outside this definer function: the SET ROLE target, else the login
+-- (session_user), so pfp_admin_dev_login counts with or without SET ROLE.
+-- Superusers are members of every role, so they are never the admin.
 create or replace function app_audit(
   p_action text, p_subject_type text, p_subject_id text, p_account_id text, p_mode text, p_related jsonb
 ) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_key text := app_current_api_key_id();
-  v_kind text := case
-    when v_key is not null then 'api_key'
-    when current_setting('role', true) = 'pfp_admin_dev' then 'admin_dev'
-    else 'system'
-  end;
+  v_caller text := coalesce(nullif(current_setting('role', true), 'none'), session_user);
+  v_kind text := 'system';
 begin
+  if v_key is not null then
+    v_kind := 'api_key';
+  elsif exists (
+    select 1 from pg_roles r where r.rolname = v_caller and not r.rolsuper and pg_has_role(r.oid, 'pfp_admin_dev', 'member')
+  ) then
+    v_kind := 'admin_dev';
+  end if;
   insert into audit_events (actor_kind, actor_id, account_id, mode, action, subject_type, subject_id, related_ids, at)
   values (v_kind, v_key, p_account_id, p_mode, p_action, p_subject_type, p_subject_id, coalesce(p_related, '{}'::jsonb), app_now());
 end

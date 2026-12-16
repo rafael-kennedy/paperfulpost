@@ -71,8 +71,9 @@ export async function setupApp() {
       runInTransaction(db, { ...options, clockOverride: clock.now() }, work),
     // Raw SQL as a role with pfp.api_key set to any value (a real HMAC, a
     // forged one or a signer token's), rolled back unless told to commit.
-    // Returns the ERR code the database raised, or the rows.
-    callAs: async (call: { role: DBRole; apiKeyHMAC?: string | null; commit?: boolean; text: string; params?: unknown[] }): Promise<CallOutcome> => {
+    // Returns the ERR code the database raised, or the rows. The admin
+    // login role is accepted too, as the local admin command connects.
+    callAs: async (call: { role: DBRole | 'pfp_admin_dev_login'; apiKeyHMAC?: string | null; commit?: boolean; text: string; params?: unknown[] }): Promise<CallOutcome> => {
       await pg.exec('begin');
       try {
         await pg.query(`select set_config('pfp.api_key', $1, true), set_config('pfp.now', $2, true)`, [call.apiKeyHMAC ?? '', clock.now().toISOString()]);

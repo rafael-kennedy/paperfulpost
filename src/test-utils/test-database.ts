@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { applyDatabase } from '@/database/apply-database';
 import type { SQLRunner } from '@/database/sql-runner';
+import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';
+import { platformSettingsTable } from '@/platform-settings/platform-settings-schema';
+import { createRng } from '@/seed/create-rng';
+import { insertGeneratedRow } from '@/seed/insert-generated-row';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -52,7 +56,9 @@ export async function buildSnapshot(): Promise<string> {
     // Not cached yet.
   }
   const pg = new PGlite();
-  await applyDatabase(createPGliteRunner(pg), { local: false });
+  // Local roles too, so tests can act as pfp_admin_dev_login the way
+  // `pnpm admin` connects.
+  await applyDatabase(createPGliteRunner(pg), { local: true });
   await seedBaseline(pg);
   const dump = await pg.dumpDataDir('gzip');
   await mkdir(cacheDirectory, { recursive: true });
@@ -69,5 +75,6 @@ export async function openSnapshot(file: string): Promise<PGlite> {
 // What every test starts from: the settings row, with the test clock
 // allowed and live mode off, as in every plan A database.
 export async function seedBaseline(pg: PGlite): Promise<void> {
-  await pg.exec('insert into platform_settings (id, clock_override_allowed, live_mode_enabled) values (1, true, false)');
+  const row = generatePlatformSettings({ clockOverrideAllowed: true }, createRng(1));
+  await insertGeneratedRow(async <Row,>(text: string, params?: unknown[]) => (await pg.query<Row>(text, params)).rows, platformSettingsTable, row);
 }
