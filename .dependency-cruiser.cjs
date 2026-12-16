@@ -1,0 +1,71 @@
+// Rules 11, 12 and 31 of docs/architecture/conventions.md. Config files use
+// the tool's required CommonJS shape.
+const FEATURE = '^src/([^/]+)/';
+// Not features (no contract): the browser shell, the HTTP shell that mounts
+// every feature's routes, seed and test utilities.
+const NOT_FEATURES = '^src/(ui|web|server|seed|test-utils)/';
+// Named exceptions, each recorded in the plan's Deviations: the one error
+// constructor (rule 22 names it), and Drizzle schemas, which must reference
+// each other's tables for foreign keys.
+const SHARED_INFRASTRUCTURE = ['^src/errors/app-error\\.ts$', '^src/database/classification\\.ts$'];
+
+module.exports = {
+  forbidden: [
+    {
+      name: 'no-cycles',
+      comment: 'Rule 11: features do not import each other in a loop.',
+      severity: 'error',
+      from: {},
+      to: { circular: true, dependencyTypesNot: ['type-only'] },
+    },
+    {
+      name: 'one-door-per-feature',
+      comment: 'Rule 12 and 31: another feature is reached only through its -contract.ts or -shared.ts. src/web composes screens and may import any feature\'s browser code.',
+      severity: 'error',
+      from: { path: FEATURE, pathNot: [NOT_FEATURES, '\\.test\\.tsx?$', '/generate-[^/]+\\.ts$', '-schema\\.ts$'] },
+      to: {
+        path: '^src/([^/]+)/',
+        pathNot: ['^src/$1/', '-contract\\.ts$', '-shared\\.ts$', NOT_FEATURES, '^src/[^/]+/[^/]+\\.json$', ...SHARED_INFRASTRUCTURE],
+        dependencyTypesNot: ['type-only'],
+      },
+    },
+    {
+      name: 'schemas-reference-schemas',
+      comment: 'Drizzle schemas reference other features\' tables for foreign keys, and nothing else.',
+      severity: 'error',
+      from: { path: '-schema\\.ts$' },
+      to: { path: '^src/', pathNot: ['-schema\\.ts$', ...SHARED_INFRASTRUCTURE] },
+    },
+    {
+      name: 'browser-never-reaches-server',
+      comment: 'Rule 31: browser code imports server modules only with import type.',
+      severity: 'error',
+      from: { path: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/'] },
+      to: {
+        path: '^src/',
+        pathNot: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', '-shared\\.ts$', '^src/copy/copy-drafts\\.json$', '^src/errors/app-error\\.ts$'],
+        dependencyTypesNot: ['type-only'],
+      },
+    },
+    {
+      name: 'no-generators-in-production',
+      comment: 'Rule 12: only tests, seed and test-utils import generators and test utilities.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: ['\\.test\\.tsx?$', '^src/seed/', '^src/test-utils/', '/generate-[^/]+\\.ts$'] },
+      to: { path: ['/generate-[^/]+\\.ts$', '^src/test-utils/', '^src/seed/'] },
+    },
+    {
+      name: 'radix-only-in-ui',
+      comment: 'Rule 30: Radix is imported only inside src/ui/.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: '^src/ui/' },
+      to: { path: 'node_modules/(radix-ui|@radix-ui)/' },
+    },
+  ],
+  options: {
+    doNotFollow: { path: 'node_modules' },
+    tsConfig: { fileName: 'tsconfig.json' },
+    tsPreCompilationDeps: true,
+    enhancedResolveOptions: { exportsFields: ['exports'], conditionNames: ['import', 'require', 'node', 'default', 'types'] },
+  },
+};

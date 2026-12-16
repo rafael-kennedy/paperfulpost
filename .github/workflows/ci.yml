@@ -1,0 +1,61 @@
+# Plan A12 and the Enforcement table. Free minutes only; the account's
+# Actions spending limit is $0. No secrets: every provider is a local fake.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      LOCAL_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Trailers
+        run: node scripts/check-trailers.mjs "origin/${{ github.base_ref || 'main' }}..HEAD"
+        if: github.event_name == 'pull_request'
+      - name: Secrets scan
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks git --redact --no-banner
+      - name: Dependency audit
+        run: pnpm audit --audit-level high
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm test:concurrency
+      - name: Duplication report (not a gate)
+        run: pnpm -s report:duplication || true
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Critical path
+        run: pnpm test:e2e --grep @critical
