@@ -56,14 +56,23 @@ async function arrangeTwoAccounts() {
   return { context, a, b, liveKeyA, requestA, requestB };
 }
 
+// Tables with an account_id that pfp_app can see no column of. Any other
+// account_id table is checked below, so none is skipped silently.
+const UNREADABLE_BY_APP = ['audit_events'];
+
+// Every account_id table pfp_app can read at least one column of, column
+// grants included (api_keys and webhook_endpoints have only those).
 async function listScopedTables(): Promise<string[]> {
-  const rows = await app.sql<{ name: string }>(`
-    select c.table_name as name from information_schema.columns c
-    where c.table_schema = 'public' and c.column_name = 'account_id'
-      and has_table_privilege('pfp_app', format('public.%I', c.table_name), 'select') order by 1`);
-  return rows.map((row) => row.name);
+  const rows = await app.sql<{ name: string; readable: boolean }>(`
+    select c.table_name as name, has_any_column_privilege('pfp_app', format('public.%I', c.table_name), 'select') as readable
+    from information_schema.columns c
+    where c.table_schema = 'public' and c.column_name = 'account_id' order by 1`);
+  expect(rows.filter((row) => !row.readable).map((row) => row.name)).toEqual(UNREADABLE_BY_APP);
+  return rows.filter((row) => row.readable).map((row) => row.name);
 }
 
+// count(*) needs select on any one column, so column-granted tables count
+// too. A permission error is -1, which every caller treats as a failure.
 async function countVisible(apiKeyHMAC: string, table: string, where = 'true'): Promise<number> {
   const outcome = await app.callAs({ role: 'pfp_app', apiKeyHMAC, text: `select count(*)::int as n from ${table} where ${where}` });
   if (outcome.code !== null) return -1;
@@ -74,7 +83,7 @@ describe('identity and account isolation', () => {
   it('shows a test key only its own account and test mode in every table pfp_app can read', async () => {
     const world = await arrangeTwoAccounts();
     const tables = await listScopedTables();
-    expect(tables.length).toBeGreaterThan(12);
+    expect(tables).toEqual(expect.arrayContaining(['api_keys', 'webhook_endpoints', 'requests']));
     const leaks: string[] = [];
     for (const table of tables) {
       const ownKey = table === 'accounts' ? 'id' : 'account_id';

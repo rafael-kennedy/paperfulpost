@@ -138,11 +138,11 @@ describe('database catalog', () => {
     expect([...tableWrites, ...columnWrites].map((row) => row.grant).sort()).toEqual([...DIRECT_WRITE_ALLOWLIST].sort());
   });
 
-  it('never lets a request role read an API key HMAC or a wrapped endpoint secret', async () => {
+  it('never lets a request role read an API key HMAC, a signer or PDF token HMAC, or a wrapped endpoint secret', async () => {
     const readable = await app.sql<{ grant: string }>(`
       select r.role || ' ' || c.table_name || '.' || c.column_name as grant
       from information_schema.columns c cross join (values ('pfp_app'), ('pfp_public'), ('pfp_queue_webhooks')) r(role)
-      where c.table_schema = 'public' and c.column_name in ('key_hmac', 'secret_wrapped')
+      where c.table_schema = 'public' and c.column_name in ('key_hmac', 'signer_token_hmac', 'pdf_token_hmac', 'secret_wrapped')
         and has_column_privilege(r.role, format('public.%I', c.table_name), c.column_name, 'select')`);
     expect(readable).toEqual([]);
   });
