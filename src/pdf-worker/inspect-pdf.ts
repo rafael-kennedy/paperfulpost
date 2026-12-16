@@ -6,6 +6,8 @@
 // becomes gigabytes; the bounded inflate below runs first and refuses any
 // file whose streams would inflate past the caps. Stamping (unit 3) copies
 // pages into a fresh document, which drops scripts, actions and attachments.
+// It runs only in the pdf Worker (pdf-worker-contract.ts), so what the
+// caps still miss ends that Worker's call, not an API request.
 import { Inflate } from 'pako';
 import {
   EncryptedPDFError, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObjectStreamParser, PDFParser, PDFRawStream, type PDFContext, type PDFObject, type PDFStream,
@@ -13,8 +15,9 @@ import {
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import { createParamError } from '@/errors/app-error';
 import { MAX_PDF_BYTES, MAX_PDF_PAGES } from '@/files/files-shared';
-import { buildAnalysisCopy, type AnalysisCopy } from '@/files/build-analysis-copy';
-import { decodeStreamBounded, isRefusedInflate, STREAM_REFUSED } from '@/files/decode-stream-bounded';
+import { buildAnalysisCopy, type AnalysisCopy } from '@/pdf-worker/build-analysis-copy';
+import type { InspectedPDF } from '@/pdf-worker/pdf-worker-contract';
+import { decodeStreamBounded, isRefusedInflate, STREAM_REFUSED } from '@/pdf-worker/decode-stream-bounded';
 
 // From the spike: 64 MB a stream and 200 MB in all cut a bomb off in about
 // 300 ms while leaving room for large scanned pages.
@@ -24,8 +27,6 @@ const MAX_INFLATED_TOTAL_BYTES = 200 * 1024 * 1024;
 // end is read and counted against the input budget.
 const INFLATE_INPUT_SLICE = 1024;
 const MAX_INFLATE_SLACK_BYTES = 16 * 1024 * 1024;
-
-export type InspectedPDF = { readonly pageCount: number; readonly sha256: string; readonly byteSize: number };
 
 export type CheckedPDF = { readonly inspected: InspectedPDF; readonly analysisCopy: AnalysisCopy };
 

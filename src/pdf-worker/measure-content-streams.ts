@@ -17,9 +17,9 @@
 // Since verify-08 this runs on the analysis copy (build-analysis-copy.ts),
 // the bytes pdfjs reads, not on the caller's file.
 import { PDFArray, PDFDict, PDFName, PDFRawStream, type PDFContext, type PDFDocument, type PDFObject } from 'pdf-lib';
-import { MAX_STRING_BYTES } from '@/files/canonicalize-content';
-import { decodeStreamBounded } from '@/files/decode-stream-bounded';
-import { LINE_FEED, readContentToken, skipWhitespace, type ContentToken } from '@/files/read-content-token';
+import { MAX_STRING_BYTES } from '@/pdf-worker/canonicalize-content';
+import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
+import { LINE_FEED, readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worker/read-content-token';
 
 // text: the bytes of the string operands, decoded (verify-09, Follow-up).
 type Charge = { readonly bytes: number; readonly strings: number; readonly text: number };

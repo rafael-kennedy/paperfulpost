@@ -4,27 +4,18 @@
 // to a rectangle on the displayed page (see build-page-layout.ts), which
 // the response shows so the caller can check it. Anything that cannot be
 // placed fails the create before it stores or charges anything.
+// It runs in the pdf Worker (pdf-worker-contract.ts), beside the layout it
+// reads, so the API never holds a page's text runs.
 import { createParamError } from '@/errors/app-error';
-import type { PDFLayout } from '@/files/files-contract';
-import type { SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
-import type { CreateRequestInput } from '@/requests/signature-request-schemas';
+import type { PageLayout } from '@/pdf-worker/build-page-layout';
+import type { RequestedField, ResolvedField } from '@/pdf-worker/pdf-worker-contract';
+import type { PDFLayout } from '@/pdf-worker/read-pdf-layout';
+import type { SIGNATURE_FIELD_KINDS } from '@/requests/requests-shared';
 
 type FieldKind = (typeof SIGNATURE_FIELD_KINDS)[number];
-type FieldInput = NonNullable<CreateRequestInput['signature_fields']>[number];
+type FieldInput = RequestedField;
 type Rect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
-type PageLayout = PDFLayout['pages'][number];
 type Size = { readonly width: number; readonly height: number };
-
-export type ResolvedField = Rect & {
-  readonly source: (typeof SIGNATURE_FIELD_SOURCES)[number];
-  readonly kind: FieldKind;
-  readonly label: string | null;
-  readonly anchorText: string | null;
-  readonly page: number;
-  // The displayed boxes of the tag text itself, one per line it spans,
-  // which unit 3 whites out.
-  readonly tagBoxes: readonly Rect[];
-};
 
 // Room for a handwritten signature or date when a tag or anchor gives only
 // a position.

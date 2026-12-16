@@ -1,6 +1,7 @@
 // The API Worker (workers/api/wrangler.jsonc): /v1/* only in unit 2. The
 // signer page and its assets arrive with unit 3. It reaches the database
-// through Hyperdrive as pfp_app and the vault through a service binding.
+// through Hyperdrive as pfp_app, and the vault and the pdf Worker through
+// service bindings.
 import { systemClock } from '@/clock/clock-contract';
 import { openPostgresDatabase } from '@/database/database-contract';
 import { createR2BlobStore } from '@/blobs/blobs-contract';
@@ -10,6 +11,7 @@ import {
 import { readRateLimitBindings } from '@/rate-limits/rate-limits-contract';
 import type { APIDeps } from '@/server/api-context';
 import { createAPIApp } from '@/server/create-api-app';
+import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { createVaultClient } from '@/vault/vault-contract';
 
 type Fetcher = { fetch: (request: Request) => Promise<Response> };
@@ -19,9 +21,11 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
   const database = openPostgresDatabase(readHyperdriveURL(env, 'DB_APP'));
   onClose(database.close);
   const vault = readBinding<Fetcher>(env, 'VAULT', hasMethods('fetch'));
+  const pdf = readBinding<Fetcher>(env, 'PDF', hasMethods('fetch'));
   return {
     database: database.database,
     vault: createVaultClient(async (request) => vault.fetch(request)),
+    pdf: createPDFWorkerClient(async (request) => pdf.fetch(request)),
     blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list'))),
     clock: systemClock,
     rateLimiter: readRateLimitBindings(env, ['RL_API_CONNECTION', 'RL_API_KEY', 'RL_API_POLLING']),

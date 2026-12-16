@@ -48,6 +48,54 @@ describe('file metadata', () => {
   });
 });
 
+// Every read of a caller's PDF runs in the pdf Worker (Deviations, "PDF
+// analysis in its own Worker"). When that Worker dies, passes its limits
+// or its call is cut off, the API answers pdf_unprocessable, not a 5xx,
+// and stores and charges nothing.
+describe('pdf Worker failure', () => {
+  it('yields pdf_unprocessable with nothing stored or charged, for an upload and for a create, and the next call works', async () => {
+    const context = startScenario(app, 96);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    const failures: Readonly<Record<string, (forward: () => Promise<Response>) => Promise<Response>>> = {
+      // The binding's fetch throws when the isolate dies or passes its CPU
+      // or memory limit.
+      thrown: async () => Promise.reject(new TypeError('Worker exceeded resource limits')),
+      aborted: async () => Promise.reject(new DOMException('The operation was aborted.', 'AbortError')),
+      // The answer starts, then its connection is cut.
+      cutOff: async (forward) => {
+        const answer = await forward();
+        const reader = answer.body?.getReader();
+        const first = await reader?.read();
+        return new Response(new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            if (first !== undefined && !first.done) controller.enqueue(first.value.subarray(0, 8));
+            controller.error(new DOMException('The operation was aborted.', 'AbortError'));
+          },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+      // An uncoded error status, as from a crashed handler.
+      failedStatus: async () => new Response('', { status: 503 }),
+    };
+    for (const [name, fail] of Object.entries(failures)) {
+      app.setPDFInterceptor(async (_pathname, forward) => fail(forward));
+      const uploaded = await upload(client, makePlainPDF(1));
+      const form = new FormData();
+      form.set('file', pdfBlob(makePlainPDF(1)));
+      form.set('signer[name]', 'Test Signer');
+      const created = await client.post('/v1/signature_requests', { form });
+      for (const [index, response] of [uploaded, created].entries()) {
+        expect([response.status, errorCode(response), response.body['error']], `${name} ${String(index)}`).toMatchObject([400, 'pdf_unprocessable', { param: 'file' }]);
+      }
+    }
+    const counts = 'select (select count(*) from files)::int as files, (select count(*) from requests)::int as requests, (select count(*) from request_charges)::int as charges';
+    expect([await app.sql(counts), app.blobs.objects.size]).toEqual([[{ files: 0, requests: 0, charges: 0 }], 0]);
+
+    app.setPDFInterceptor(null);
+    expect((await upload(client, makePlainPDF(1))).status).toBe(201);
+  });
+});
+
 // Short runs, each at its own place on the page, as the verifier's probe.
 function scatterRuns(count: number, text: string): SyntheticText[] {
   return Array.from({ length: count }, (_, index) => ({ text, x: (index * 7) % 600, y: 1 + ((index * 3) % 780), size: 1 }));

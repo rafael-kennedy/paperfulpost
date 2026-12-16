@@ -32,11 +32,11 @@
 // the request then fails with a 5xx, and nothing is stored or charged.
 import { PDFArray, PDFBool, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFContext, type PDFObject } from 'pdf-lib';
 import { createParamError } from '@/errors/app-error';
-import { canonicalizeContent, CANONICAL_UNBOUNDED } from '@/files/canonicalize-content';
-import { LINE_FEED } from '@/files/read-content-token';
-import { decodeStreamBounded } from '@/files/decode-stream-bounded';
-import { chargeDocument, MAX_PAGE_CONTENT_BYTES, MAX_TYPE3_PROCEDURE_BYTES } from '@/files/measure-content-streams';
-import { rewriteCMap, type CodeBudget } from '@/files/rewrite-cmap';
+import { canonicalizeContent, CANONICAL_UNBOUNDED } from '@/pdf-worker/canonicalize-content';
+import { LINE_FEED } from '@/pdf-worker/read-content-token';
+import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
+import { chargeDocument, MAX_PAGE_CONTENT_BYTES, MAX_TYPE3_PROCEDURE_BYTES } from '@/pdf-worker/measure-content-streams';
+import { rewriteCMap, type CodeBudget } from '@/pdf-worker/rewrite-cmap';
 
 // What readPDFLayout (and unit 3's operator list pass) may be given: only
 // this module builds one.

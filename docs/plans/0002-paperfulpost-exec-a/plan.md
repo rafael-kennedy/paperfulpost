@@ -1523,8 +1523,10 @@ _None yet._
     slices so a real stream overruns its end by at most that. What
     remains unmodelled: anything pdfjs does on these structures that we
     have not counted. The Worker's CPU and memory limits stay the final
-    backstop: such a request fails with a 5xx, nothing is stored or
-    charged, and its cost is bounded by the CPU limit. Measured after the
+    backstop: such a request fails, nothing is stored or charged, and its
+    cost is bounded by the CPU limit. Since verify-10 that Worker is the
+    pdf Worker, and the caller gets `pdf_unprocessable`, not a 5xx (see
+    "PDF analysis in its own Worker" below). Measured after the
     change: the dense 30-page contract inspects in 0.36 to 0.45 s, as
     before.
     Seam for unit 3: its operator list pass must also run on the
@@ -1734,6 +1736,94 @@ _None yet._
     shapes and six object streams of 4 MiB (V10-3), and "font data caps"
     refuses the two V10-2 files in under 1 s and 80 MB; on `2260a6e` all
     five are accepted.
+  - PDF analysis in its own Worker (after verify-10, orchestrator's
+    decision). Five verification rounds each found another way a hostile
+    PDF costs pdf-lib or pdfjs more than our model of them, and each
+    such file ended an API request, in an isolate other tenants' API
+    requests share, at the CPU or memory limit with an uncoded 5xx. The
+    caps stay; this is the structural backstop for what they still miss.
+    Design as built:
+    - A third Worker, `pfp-pdf` (`workers/pdf/wrangler.jsonc`, code in
+      `src/pdf-worker/`): no route, no custom domain, `workers_dev` and
+      `preview_urls` off in every environment, no secrets and no
+      bindings, `nodejs_compat`, `cpu_ms` 30,000 like the API. The API
+      Worker reaches it only through the service binding `PDF`, as it
+      reaches the vault. `src/env/worker-config.test.ts` checks both
+      Workers have no route and that the API binds exactly `VAULT` and
+      `PDF`.
+    - Moved into it, unchanged apart from imports: `inspect-pdf.ts` (the
+      inflate guard and the bounded parse), `build-analysis-copy.ts`,
+      `canonicalize-content.ts`, `decode-stream-bounded.ts`,
+      `measure-content-streams.ts`, `read-content-token.ts`,
+      `rewrite-cmap.ts`, `build-page-layout.ts`, `readPDFLayout`
+      (now `read-pdf-layout.ts`) and `resolve-signature-fields.ts` with
+      its test. Its door is `pdf-worker-contract.ts`
+      (`createPDFWorkerClient`, as `createVaultClient`); its routes are
+      `create-pdf-app.ts`. Two routes: `/inspect` (upload, quote: the
+      checks and the inspection result) and `/fields` (create: the same,
+      then pdfjs's text of the analysis copy, the page count check
+      against pdf-lib's, and the signature fields resolved, in one call).
+      The API's bundle no longer holds pdf-lib, unpdf or pdfjs: 1.5 MB
+      against the pdf Worker's 4.0 MB (`wrangler deploy --dry-run`).
+    - One step past the brief, which had the pdf Worker send back the
+      layout: field resolution runs there too, and the API sends the
+      validated `signature_fields` (JSON in the `x-pdf-fields` header)
+      and gets back at most 100 resolved fields. Measured: the layout of
+      295,000 one-letter runs on 5 pages, which the content caps accept,
+      is a 10.2 MB answer, and parsing and validating it cost the API
+      isolate 107 MB of live heap, so the API would again hold per-run
+      data a hostile file controls. The dense 30-page contract's layout
+      is only 0.25 MB (pdfjs joins a line's glyphs), but the bound is
+      what matters. A fields answer is read up to 1 MiB.
+    - Failure mapping (`callPDFWorker`): a refusal (a 4xx naming one of
+      the PDF codes or a field error, with its param) reaches the caller
+      as that error, the PDF's param replaced by the caller's. Anything
+      else (the binding's fetch throwing, as it does when the callee's
+      isolate dies or passes its CPU or memory limit; an aborted call; a
+      body cut off partway; a 5xx; an answer over 1 MiB, not JSON or not
+      matching its schema; 60 s of wall time) is `pdf_unprocessable` on
+      the caller's param, logged as `ERR_PDF_UNPROCESSABLE` with the
+      route path (the pdf Worker's own logs hold the cause). Every pdf
+      Worker call comes before the vault seals, the blob is stored and
+      any row or charge is written, so nothing is stored or charged.
+    - Isolation, and what it does not give: other tenants' API requests
+      never run in the pdf Worker's isolate, so a hostile file can no
+      longer cost them their request. Cloudflare may run several pdf
+      Worker requests in one isolate at once, so an isolate a hostile
+      file kills can also fail other PDF analyses in flight there at
+      that moment; they get `pdf_unprocessable` (a retry works) and are
+      neither 5xx nor charged.
+    - Cost: calls through a service binding carry no request fee (only
+      CPU time is billed, and the analysis's CPU time simply moves from
+      the API Worker to this one), and a Worker that is not called costs
+      nothing, so idle cost stays $0, within the allowed list. Per
+      Cloudflare's Workers pricing page, as the brief states; not
+      re-checked from this container.
+    - Local development and tests follow the vault: `pnpm dev` runs api,
+      vault and pdf in one `wrangler dev` session (`scripts/run-dev.mjs`);
+      checked by uploading a PDF, a non-PDF, and creating requests with a
+      tag, a found anchor and a missing one through `localhost:8787`.
+      `run-dev.mjs` now starts intake-dev only once its config exists
+      (unit 5p): before, its failed start stopped the whole stack. Tests
+      call `createPDFApp()` in process through the same client
+      (`src/test-utils/setup-app.ts`, and the metadata race test), with
+      `setPDFInterceptor` to make a call throw, abort, be cut off or
+      fail. `files-routes.test.ts`, "pdf Worker failure", checks all four
+      give `pdf_unprocessable` on `file` for an upload and a create, with
+      no file, request, charge or blob, and that the next upload works;
+      it fails if the mapping answers `ERR_INTERNAL`. Since tests run the
+      app in process, the memory checks in "memory caps" still measure
+      the analysis.
+    - Not verified here: how a real CPU or memory limit kill of a
+      deployed pdf Worker surfaces to the caller (local workerd does not
+      enforce `cpu_ms` as production does). It is a thrown fetch or an
+      error status, and both are mapped; plan B's first deploy checks it.
+    - Seam for unit 3: stamping joins the pdf Worker as another route in
+      `create-pdf-app.ts`, loading the caller's original through
+      `inspect-pdf.ts`'s bounded loader, so it runs in the same isolation
+      and pdf-lib's inflater never runs in the API; its answer (the
+      stamped PDF) needs its own size cap in place of the 1 MiB one. The
+      operator list pass runs there on the `AnalysisCopy`, as before.
   - Signature field text after `delete_data` (verify-06, V6-3).
     `request_delete_data` sets `label` and `anchor_text` to null and
     `data_deleted_at` on the request's `signature_fields`, so the API

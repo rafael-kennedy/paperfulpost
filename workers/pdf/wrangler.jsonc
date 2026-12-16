@@ -1,0 +1,33 @@
+// PDF analysis: the inflate guard, the bounded parse, the analysis copy and
+// pdfjs's text, for every caller PDF (plan 0002, Deviations, "PDF analysis
+// in its own Worker"). No route, no custom domain and workers_dev off: the
+// API Worker reaches it only through a service binding named PDF. It holds
+// no secrets and no bindings. A hostile PDF that passes its CPU or memory
+// limit ends this isolate's call, and the API answers pdf_unprocessable.
+// APP_ENV is never set at top level: env.production sets it for deploys.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "pfp-pdf",
+  "main": "../../src/pdf-worker/pdf-worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true
+  },
+  "limits": {
+    "cpu_ms": 30000
+  },
+  "env": {
+    "production": {
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "APP_ENV": "production"
+      }
+    }
+  }
+}

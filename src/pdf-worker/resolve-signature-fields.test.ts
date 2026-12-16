@@ -9,8 +9,9 @@ import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
-import { createAnalysisCopy, readPDFLayout } from '@/files/files-contract';
-import { resolveSignatureFields } from '@/requests/resolve-signature-fields';
+import { inspectPDF } from '@/pdf-worker/inspect-pdf';
+import { readPDFLayout } from '@/pdf-worker/read-pdf-layout';
+import { resolveSignatureFields } from '@/pdf-worker/resolve-signature-fields';
 import { makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
 import { makeFontPDF } from '@/test-utils/make-font-pdf';
 
@@ -189,7 +190,7 @@ describe('signature fields', () => {
     // The verifier's page of 32,000 tags took 18 s in our code before the
     // cap was checked as fields are found. The near-miss after them would
     // fail differently if the scan went on past the 101st.
-    const layout = await readPDFLayout(await createAnalysisCopy(makePDF([{ texts: [...tags(32_000), { text: '{{Sign}}', x: 300, y: 400 }] }]), 'file'), 'file');
+    const layout = await readPDFLayout((await inspectPDF(makePDF([{ texts: [...tags(32_000), { text: '{{Sign}}', x: 300, y: 400 }] }]), 'file')).analysisCopy, 'file');
     const started = performance.now();
     expect(() => resolveSignatureFields(layout, [])).toThrow(expect.objectContaining({ code: 'ERR_INVALID_REQUEST', param: 'signature_fields' }));
     expect(performance.now() - started).toBeLessThan(250);

@@ -9,6 +9,8 @@ import { systemClock } from '@/clock/clock-contract';
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import { seedAccount, seedRequest } from '@/seed/scenarios/scenario-builders';
 import { createAPIApp } from '@/server/create-api-app';
+import { createPDFApp } from '@/pdf-worker/create-pdf-app';
+import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { openRaceDatabase, type RaceDatabase } from '@/test-utils/concurrency-database';
 import { importTestVaultKeys, TEST_ORIGINS, TEST_SECRETS } from '@/test-utils/setup-app';
 import { createVaultApp } from '@/vault/create-vault-app';
@@ -60,9 +62,10 @@ describe('metadata update racing delete_data', () => {
     const account = await seedAccount(race.context);
     const request = await seedRequest(race.context, account, { status: 'completed', metadata: { ref: 'race-me' } });
     const gated = await createGatedVault();
+    const pdfApp = createPDFApp();
     const api = createAPIApp({
       resolveDeps: () => ({
-        database: race.openDatabase('pfp_app_login'), vault: gated.vault, blobs: createMemoryBlobStore(), clock: systemClock,
+        database: race.openDatabase('pfp_app_login'), vault: gated.vault, pdf: createPDFWorkerClient(async (pdfRequest) => pdfApp.fetch(pdfRequest)), blobs: createMemoryBlobStore(), clock: systemClock,
         rateLimiter: createMemoryRateLimiter(() => new Date()), fetcher: async () => Promise.reject(new TypeError('no network')), origins: TEST_ORIGINS,
         secrets: { apiKeyPepper: TEST_SECRETS.apiKeyPepper, signerLinkPepper: TEST_SECRETS.signerLinkPepper },
       }),

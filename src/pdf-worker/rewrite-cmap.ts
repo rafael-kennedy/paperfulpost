@@ -7,8 +7,8 @@
 // mapping covers to the document. pdfjs parses only what we wrote, so a
 // place where its lexer and ours would read the caller's bytes
 // differently cannot hide codes from the charge.
-import { CANONICAL_UNBOUNDED, decodeHexString, decodeLiteralString, decodeName } from '@/files/canonicalize-content';
-import { readContentToken, skipWhitespace, type ContentToken } from '@/files/read-content-token';
+import { CANONICAL_UNBOUNDED, decodeHexString, decodeLiteralString, decodeName } from '@/pdf-worker/canonicalize-content';
+import { readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worker/read-content-token';
 
 // Codes mapped so far in the document, and the most it may map.
 export type CodeBudget = { used: number; readonly cap: number };

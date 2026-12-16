@@ -8,7 +8,7 @@
 // does not use them, and their end is found by heuristics that differ
 // between readers. A run of regular bytes that pdfjs could split into an
 // inline image operator ("qBI") cannot be bounded, so it is refused.
-import { isRegularByte, isWhitespaceByte, readContentToken, skipWhitespace, type ContentToken } from '@/files/read-content-token';
+import { isRegularByte, isWhitespaceByte, readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worker/read-content-token';
 
 export const CANONICAL_UNBOUNDED = Symbol('canonical-unbounded');
 
