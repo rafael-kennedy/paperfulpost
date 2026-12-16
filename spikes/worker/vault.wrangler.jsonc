@@ -1,1 +1,0 @@
-{ "name": "spike-vault", "main": "vault.mjs", "compatibility_date": "2026-12-01", "limits": { "cpu_ms": 30000 } }
