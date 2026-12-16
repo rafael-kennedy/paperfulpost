@@ -995,6 +995,60 @@ _None yet._
   This keeps a document's crypto memory to one chunk.
 - PDF upload cap 10 MB pending Rafael's decision on the size card;
   unit 3 measures on a deployed Worker before any raise.
+- Unit 1 choices, each the smallest sound reading of the plan.
+  Queue functions: `outbox_pending`, `outbox_targets`, `delivery_record`
+  and `outbox_mark_dispatched` are complete, not stubs, because the plan
+  names them as unit 1 roles' grants and the cross-account delivery test
+  is in unit 1's Tests; unit 4 adds attempt recording and the consumer.
+  Endpoint and setting admin functions wait for unit 2, which has their
+  first caller; unit 1 has `admin_create_account`, `admin_create_api_key`
+  (test keys only) and `admin_revoke_api_key`. `pfp_admin_dev` is created
+  in every database but has a login role only locally
+  (`create-local-roles.sql`); the seed itself runs as the owner, as
+  OnlyHuman's does. Audit rows are written by triggers on `api_keys`,
+  `embed_origins`, `accounts`, `requests` and `webhook_endpoints`, so no
+  write path can skip one; the actor is the key, else `admin_dev` when
+  the role is `pfp_admin_dev`, else `system`.
+- Live identity. A live key resolves to no identity unless
+  `platform_settings.live_mode_enabled` is true, and
+  `admin_create_api_key` refuses live keys with
+  `ERR_LIVE_MODE_UNAVAILABLE`; plan A creates no live key. Closed accounts
+  and revoked keys also resolve to none.
+- Vault subjects. The vault's associated data names a `subjectID`, which
+  is the request ID for request data; an uploaded file uses its file ID
+  until it is attached. Vault failures are 500 (`ERR_VAULT_OPEN_FAILED`),
+  not 4xx, because only our own Workers can call it. The open route
+  decrypts the first chunk before answering, so a wrong subject or key is
+  an error status rather than a stream that fails after a 200.
+- Webhook routing. `outbox_targets` returns the request's own
+  `webhook_endpoint_id` only (filtered to the event's account and mode),
+  not every enabled endpoint of the account; unit 4 may widen it to
+  `enabled_events` if api.md asks.
+- Page code HMACs in the seed use the signer link pepper; unit 5p picks
+  its own key for page codes and may change this.
+- Unit 0's knip temporary ignores are gone. Copied files with no caller
+  in unit 1 were deleted rather than kept behind an ignore:
+  `src/blobs/blobs-contract.ts`, `src/queues/queues-contract.ts`,
+  `src/rate-limits/rate-limits-contract.ts`,
+  `src/test-utils/read-link-token.ts`, `src/test-utils/test-client.ts` and
+  `src/ui/*.tsx` (with `react`, `react-dom`, `class-variance-authority`,
+  `clsx`, `tailwind-merge` and their types). Unused exports were trimmed
+  from the copied `crypto-contract.ts` (passwords, TOTP, recovery and
+  numeric codes, `sealText`), `env-contract.ts` and `clock-contract.ts`
+  (`systemClock`, `DAY`). Units 2, 3 and 4 restore what they use from
+  unit 0's commit or from OnlyHuman at the pinned commit.
+  `src/ui/tokens.css` stays.
+- CI and config. `.gitleaksignore` held OnlyHuman's fingerprints for a
+  file that differs here; it now holds only a comment, since gitleaks
+  finds nothing in the tracked tree. `ci.yml` drops the Playwright install
+  and the `@critical` step until unit 3 adds `e2e/` and `test:e2e`;
+  `test:concurrency` runs against the CI Postgres service.
+- Test names. The plan's "Tenant and identity" tests live in
+  `src/database/cross-account-access.test.ts` and
+  `src/database/database-catalog.test.ts`, because the glossary check
+  forbids that word in `src/`. The worker config test checks only folders
+  that hold a `wrangler.jsonc` (`workers/api` has only a local `.dev.vars`
+  until unit 2).
 
 - From plan 0006: test-mode document access (A4); webhook retries 3 days
   (api.md) instead of the parent's 24 hours; two routes added to api.md
