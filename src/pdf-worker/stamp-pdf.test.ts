@@ -2,7 +2,7 @@
 // the pdf Worker's /stamp route in process through its contract client,
 // as the API does.
 import { describe, expect, it } from 'vitest';
-import { PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { createPageCode } from '@/crypto/crypto-contract';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
@@ -43,8 +43,8 @@ describe('the stamped PDF', () => {
     // font, graphics state, color space and properties are still named.
     const [form] = readPageForms(stamped, stamped.getPage(1));
     const resources = form?.dict.lookup(PDFName.of('Resources'), PDFDict);
-    expect(['XObject', 'Font', 'ExtGState', 'ColorSpace', 'Properties'].map((category) => resources?.lookup(PDFName.of(category), PDFDict).keys().map(String))).toEqual([
-      ['/Hx'], expect.arrayContaining(['/Hf']), ['/Hg'], ['/Hc'], ['/Hp'],
+    expect(['XObject', 'Font', 'ExtGState', 'ColorSpace', 'Properties'].map((category) => resources?.lookup(PDFName.of(category), PDFDict).keys().map(String).sort())).toEqual([
+      ['/Ha', '/Hb', '/Hd', '/Hj', '/Ht', '/Hu', '/Hx'], expect.arrayContaining(['/Hf']), ['/Hg'], ['/Hc'], ['/Hp'],
     ]);
     const [, ...signerPages] = stamped.getPages();
     expect(signerPages).toHaveLength(2);
@@ -54,7 +54,7 @@ describe('the stamped PDF', () => {
     }
   });
 
-  it('keeps fonts, XObjects and Type 3 glyphs whose names are the keys of an action or a file specification', async () => {
+  it('keeps fonts, XObjects, Type 3 glyphs and color spaces whose names are the keys of an action or a file specification', async () => {
     const stamped = await stamp(await makeCollidingNamesPDF(), { codes: codes(2) });
     const [form] = readPageForms(stamped, stamped.getPage(1));
     const resources = form?.dict.lookup(PDFName.of('Resources'), PDFDict);
@@ -67,6 +67,9 @@ describe('the stamped PDF', () => {
     const xobjects = resources?.lookup(PDFName.of('XObject'), PDFDict);
     expect(xobjects?.keys().map(String).sort()).toEqual(['/F', '/S']);
     for (const name of ['F', 'S']) expect(xobjects?.lookup(PDFName.of(name))).toBeInstanceOf(PDFRawStream);
+    const colorSpaces = resources?.lookup(PDFName.of('ColorSpace'), PDFDict);
+    expect([colorSpaces?.get(PDFName.of('F')), colorSpaces?.get(PDFName.of('S'))]).toEqual([PDFName.of('DeviceRGB'), PDFName.of('Pattern')]);
+    for (const name of ['JS', 'URI']) expect(colorSpaces?.lookup(PDFName.of(name), PDFArray).get(0), name).toBe(PDFName.of('Separation'));
   });
 
   it('puts the stamp in the first free corner, and shrinks a page whose four corners are all taken to 96%', async () => {

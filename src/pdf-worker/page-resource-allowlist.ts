@@ -7,22 +7,28 @@
 // later PDF version adds never reach the signer. A dict that names an
 // action or a file, or an XObject that is neither a form nor an image, is
 // dropped whole (isHostileObject). A name map is not judged that way, since
-// its keys are resource or glyph names; its values are (verify-14, V14-1).
+// its keys are resource or glyph names; its values are (verify-14, V14-1),
+// and each must be a dict or a stream, or for a color space an array or a
+// device name (verify-15, V15-1).
 import { PDFDict, PDFName } from 'pdf-lib';
 
 // keys: each allowed key and the schema its value is copied with (an array
 // value is copied element by element with the same schema). entries: a
 // name map whose every key is a resource name, such as /Font's. A schema
-// with neither copies only names, numbers, booleans and strings.
+// with neither copies only names, numbers, booleans and strings. A name
+// map's value may be a dict or a stream, an array only where entryArrays
+// is set, and a name only from entryNames; any other value is dropped.
 export type ResourceSchema = {
   readonly label: string;
   readonly keys: Map<PDFName, ResourceSchema>;
   entries: ResourceSchema | null;
+  entryArrays: boolean;
+  entryNames: ReadonlySet<PDFName>;
   accept: ((dict: PDFDict) => boolean) | null;
 };
 
 function createSchema(label: string): ResourceSchema {
-  return { label, keys: new Map(), entries: null, accept: null };
+  return { label, keys: new Map(), entries: null, entryArrays: false, entryNames: new Set(), accept: null };
 }
 
 function allowKeys(schema: ResourceSchema, keys: readonly string[], child: ResourceSchema): void {
@@ -67,6 +73,14 @@ function nameMap(label: string, entries: ResourceSchema): ResourceSchema {
   return schema;
 }
 
+// A color space is often an array, and may be a device family by name.
+function colorSpaceMap(label: string, names: readonly string[]): ResourceSchema {
+  const schema = nameMap(label, COLOR_SPACE);
+  schema.entryArrays = true;
+  schema.entryNames = new Set(names.map((name) => PDFName.of(name)));
+  return schema;
+}
+
 allowKeys(DECODE_PARMS, ['Predictor', 'Colors', 'BitsPerComponent', 'Columns', 'EarlyChange', 'K', 'EndOfLine', 'EncodedByteAlign', 'Rows', 'EndOfBlock',
   'BlackIs1', 'DamagedRowsBeforeError', 'ColorTransform'], PLAIN_VALUE);
 allowKeys(DECODE_PARMS, ['JBIG2Globals'], STREAM_DATA);
@@ -81,7 +95,7 @@ allowStream(FUNCTION);
 // schema is their union.
 allowKeys(COLOR_SPACE, ['WhitePoint', 'BlackPoint', 'Gamma', 'Matrix', 'Range', 'N', 'Subtype'], PLAIN_VALUE);
 allowKeys(COLOR_SPACE, ['Alternate'], COLOR_SPACE);
-allowKeys(COLOR_SPACE, ['Colorants'], nameMap('colorants', COLOR_SPACE));
+allowKeys(COLOR_SPACE, ['Colorants'], colorSpaceMap('colorants', []));
 allowKeys(COLOR_SPACE, ['Process'], COLORANT_PROCESS);
 for (const [key, child] of FUNCTION.keys) COLOR_SPACE.keys.set(key, child);
 allowKeys(COLORANT_PROCESS, ['ColorSpace'], COLOR_SPACE);
@@ -159,7 +173,7 @@ allowKeys(OPTIONAL_CONTENT, ['OCGs'], OPTIONAL_CONTENT);
 allowKeys(PAGE_RESOURCES, ['Font'], nameMap('fonts', FONT));
 allowKeys(PAGE_RESOURCES, ['XObject'], nameMap('XObjects', XOBJECT));
 allowKeys(PAGE_RESOURCES, ['ExtGState'], nameMap('graphics states', EXT_G_STATE));
-allowKeys(PAGE_RESOURCES, ['ColorSpace'], nameMap('color spaces', COLOR_SPACE));
+allowKeys(PAGE_RESOURCES, ['ColorSpace'], colorSpaceMap('color spaces', ['DeviceGray', 'DeviceRGB', 'DeviceCMYK', 'Pattern']));
 allowKeys(PAGE_RESOURCES, ['Pattern'], nameMap('patterns', PATTERN));
 allowKeys(PAGE_RESOURCES, ['Shading'], nameMap('shadings', SHADING));
 allowKeys(PAGE_RESOURCES, ['Properties'], nameMap('properties', OPTIONAL_CONTENT));

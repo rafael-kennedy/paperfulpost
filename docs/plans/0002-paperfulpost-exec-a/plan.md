@@ -1054,8 +1054,14 @@ _None yet._
   dict that names an action or a file specification, or an XObject that
   is neither a form nor an image, is dropped whole. A name map (`/Font`,
   `/XObject`, `/CharProcs` and the like) is not judged that way, since
-  its keys are resource or glyph names such as `/F` or `/S`; each of its
-  values is (verify-14 V14-1). Nothing of the
+  its keys are resource or glyph names such as `/F` or `/S` (verify-14
+  V14-1); each of its values must be a dict or a stream, judged as
+  above, or in a color space map an array or one of `/DeviceGray`,
+  `/DeviceRGB`, `/DeviceCMYK` and `/Pattern`. Any other value (a plain
+  name, string, number, boolean or array) and any value judged hostile
+  is dropped with its entry, an array where a name map goes is dropped
+  whole, and a stream is kept only where its kind is a stream (verify-15
+  V15-1). Nothing of the
   catalog or the page dict is copied, so annotations, attachments, forms
   and open actions never reach the signer either.
 - Unit 3, the stamp is a vector QR (`qrcode`'s `create()`, version 2, EC

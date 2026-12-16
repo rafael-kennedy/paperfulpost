@@ -117,8 +117,10 @@ export function pdfBlob(bytes: Uint8Array): Blob {
 // V13-1): a form XObject with a reference XObject, /OPI, /Alternates,
 // external stream data and action dicts, a nested form inside its own
 // resources, a font, a graphics state, a color space and marked content
-// properties, and two objects only the hostile check catches (verify-14). Built with pdf-lib, since hand-writing these parts adds
-// nothing. Every URL is on the reserved example domain.
+// properties, and two objects only the hostile check catches (verify-14);
+// and forms whose resources put an action or a file spec where a name map
+// goes, or a script stream or action where a font goes (verify-15, V15-1).
+// Built with pdf-lib, since hand-writing these parts adds nothing. Every URL is on the reserved example domain.
 export const HOSTILE_STRINGS = ['tracker.example', 'synthetic-launch', 'synthetic-script'] as const;
 
 function addHostileResources(document: PDFDocument, page: PDFPage): void {
@@ -156,6 +158,22 @@ function addHostileResources(document: PDFDocument, page: PDFPage): void {
   const separation = [PDFName.of('Separation'), PDFName.of('Spot'), PDFName.of('DeviceGray'),
     context.obj({ FunctionType: 2, Domain: [0, 1], C0: [0], C1: [1], N: 1, Next: action('JavaScript') })];
   const properties = context.obj({ Type: 'OCG', Name: PDFString.of('Synthetic layer'), A: action('Launch'), Usage: context.obj({ Extra: action('URI') }) });
+  // Each a form whose own resources hold one name map in a hostile shape.
+  const plainForm = (resources: Record<string, unknown>) => context.register(context.stream('0 0 m 1 1 l S', {
+    Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10], Resources: context.obj(resources as never),
+  }));
+  const scriptStream = context.register(context.stream('app.alert("synthetic-script")', {}));
+  const mapShapes = {
+    Ha: plainForm({ Font: context.obj({ S: 'JavaScript', JS: PDFString.of('synthetic-script') }) }),
+    Hb: plainForm({ Font: [context.obj({ S: 'JavaScript', JS: PDFString.of('synthetic-script') }), PDFString.of('https://tracker.example/array')] }),
+    Hu: plainForm({ XObject: context.obj({ S: 'URI', URI: PDFString.of('https://tracker.example/map') }) }),
+    Ht: plainForm({ Font: context.obj({ T3: context.obj({
+      Type: 'Font', Subtype: 'Type3', FontBBox: [0, 0, 1, 1], FontMatrix: [0.001, 0, 0, 0.001, 0, 0],
+      CharProcs: context.obj({ S: 'Launch', F: PDFString.of('synthetic-launch.exe') }),
+    }) }) }),
+    Hd: plainForm({ Font: context.obj({ Type: 'Filespec', F: PDFString.of('synthetic-launch.exe') }) }),
+    Hj: plainForm({ Font: context.obj({ JS: scriptStream, URI: action('URI') }) }),
+  };
   const resources = page.node.Resources() ?? context.obj({});
   const addResource = (category: string, name: string, value: PDFObject) => {
     const existing = resources.lookup(PDFName.of(category));
@@ -164,6 +182,7 @@ function addHostileResources(document: PDFDocument, page: PDFPage): void {
     resources.set(PDFName.of(category), map);
   };
   addResource('XObject', 'Hx', outer);
+  for (const [name, shape] of Object.entries(mapShapes)) addResource('XObject', name, shape);
   addResource('Font', 'Hf', font);
   addResource('ExtGState', 'Hg', context.register(graphics));
   addResource('ColorSpace', 'Hc', context.obj(separation));
@@ -191,7 +210,9 @@ export async function makeHostilePDF(): Promise<Uint8Array> {
 // A benign page whose resource and glyph names are the keys the hostile
 // check looks for (verify-14, V14-1): Helvetica fonts named /F, /S, /JS,
 // /URI, /FS, /EF and /UF, form XObjects named /F and /S, and a Type 3 font
-// /T3 whose glyphs are named /S and /F. The content draws with each.
+// /T3 whose glyphs are named /S and /F, and color spaces named /F, /S, /JS
+// and /URI given as a device name, the pattern family, a direct array and a
+// referenced array (verify-15, V15-1). The content draws with each.
 export const COLLIDING_NAMES = ['F', 'S', 'JS', 'URI', 'FS', 'EF', 'UF'] as const;
 
 export async function makeCollidingNamesPDF(): Promise<Uint8Array> {
@@ -211,9 +232,12 @@ export async function makeCollidingNamesPDF(): Promise<Uint8Array> {
   for (const name of ['F', 'S']) {
     xobjects.set(PDFName.of(name), context.register(context.stream('0 0 m 10 10 l S', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10] })));
   }
-  page.node.set(PDFName.of('Resources'), context.obj({ Font: fonts, XObject: xobjects }));
+  const separation = () => [PDFName.of('Separation'), PDFName.of('Spot'), PDFName.of('DeviceGray'), context.obj({ FunctionType: 2, Domain: [0, 1], C0: [0], C1: [1], N: 1 })];
+  const colorSpaces = context.obj({ F: PDFName.of('DeviceRGB'), S: PDFName.of('Pattern'), JS: context.obj(separation()), URI: context.register(context.obj(separation())) });
+  page.node.set(PDFName.of('Resources'), context.obj({ Font: fonts, XObject: xobjects, ColorSpace: colorSpaces }));
   const runs = COLLIDING_NAMES.map((name, index) => `BT /${name} 12 Tf 72 ${700 - index * 20} Td (Synthetic ${name}) Tj ET`);
-  const content = [...runs, 'BT /T3 12 Tf 300 700 Td (SF) Tj ET', 'q 1 0 0 1 300 600 cm /F Do Q', 'q 1 0 0 1 300 560 cm /S Do Q'].join('\n');
+  const content = [...runs, 'BT /T3 12 Tf 300 700 Td (SF) Tj ET', 'q 1 0 0 1 300 600 cm /F Do Q', 'q 1 0 0 1 300 560 cm /S Do Q',
+    '/F cs 0 0 1 sc 300 500 10 10 re f', '/JS cs 1 sc 320 500 10 10 re f', '/URI cs 1 sc 340 500 10 10 re f'].join('\n');
   page.node.set(PDFName.of('Contents'), context.register(context.stream(content, {})));
   return document.save({ useObjectStreams: false });
 }

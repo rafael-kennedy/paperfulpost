@@ -20,6 +20,7 @@ import type { PageFrame } from '@/pdf-worker/page-frame';
 import { CONTENT_FILTER_SCHEMA, isHostileObject, PAGE_RESOURCES, PLAIN_VALUE, type ResourceSchema } from '@/pdf-worker/page-resource-allowlist';
 
 const LINE_FEED = new Uint8Array([0x0a]);
+const LENGTH = PDFName.of('Length');
 
 // refs: each source object already copied, by the schema it was copied
 // with, since one object may be reached as two kinds.
@@ -29,19 +30,42 @@ export function createPageCopier(source: PDFDocument, target: PDFDocument): Page
   return { source: source.context, target: target.context, refs: new Map() };
 }
 
-// The dict's allowed keys, or its every entry for a name map. null drops
+// The dict's allowed keys, or a name map's allowed entries. null drops
 // the dict: plain values allow none, and a hostile or unaccepted one goes
-// whole. A name map's keys are resource or glyph names (a font named /F, a
-// Type 3 glyph named /S), not dict keys, so the map itself is never judged
-// hostile; each of its values is, through its entries schema (verify-14,
-// V14-1).
+// whole.
 function copyDict(copier: PageCopier, dict: PDFDict, schema: ResourceSchema): PDFDict | null {
   if (schema === PLAIN_VALUE) return null;
-  if (schema.entries === null && (isHostileObject(dict) || (schema.accept !== null && !schema.accept(dict)))) return null;
+  if (schema.entries !== null) return copyNameMap(copier, dict, schema);
+  if (isHostileObject(dict) || (schema.accept !== null && !schema.accept(dict))) return null;
   const copied = copier.target.obj({});
   for (const [key, value] of dict.entries()) {
-    const child = schema.entries ?? schema.keys.get(key);
+    const child = schema.keys.get(key);
     if (child !== undefined) copied.set(key, copyObject(copier, value, child));
+  }
+  return copied;
+}
+
+// A name map's keys are resource or glyph names (a font named /F, a Type 3
+// glyph named /S), not dict keys, so the map itself is never judged
+// (verify-14, V14-1). Its values are: each must be a dict or a stream,
+// copied and judged through the entries schema, or, for a color space, an
+// array or one of the map's allowed names. Any other value, and any value
+// the entries schema drops, leaves no entry, so an action or a file spec
+// given as the map itself keeps none of its keys (verify-15, V15-1).
+function isNameMapValue(schema: ResourceSchema, resolved: PDFObject | undefined): boolean {
+  if (resolved instanceof PDFDict || resolved instanceof PDFRawStream) return true;
+  if (resolved instanceof PDFArray) return schema.entryArrays;
+  return resolved instanceof PDFName && schema.entryNames.has(resolved);
+}
+
+function copyNameMap(copier: PageCopier, dict: PDFDict, schema: ResourceSchema): PDFDict {
+  const entries = schema.entries ?? PLAIN_VALUE;
+  const copied = copier.target.obj({});
+  for (const [key, value] of dict.entries()) {
+    if (!isNameMapValue(schema, copier.source.lookup(value))) continue;
+    const child = copyObject(copier, value, entries);
+    // A reference still being copied (a cycle) has no value yet and stays.
+    if ((child instanceof PDFRef ? copier.target.lookup(child) : child) !== PDFNull) copied.set(key, child);
   }
   return copied;
 }
@@ -50,12 +74,16 @@ function isPlainValue(value: PDFObject | undefined): boolean {
   return value instanceof PDFName || value instanceof PDFNumber || value instanceof PDFBool || value instanceof PDFString || value instanceof PDFHexString;
 }
 
+// Under a name map's schema only a dict is copied; a stream only under a
+// schema that reads stream bytes, so a script's text cannot ride as a
+// font or a graphics state.
 function copyDirect(copier: PageCopier, value: PDFObject | undefined, schema: ResourceSchema): PDFObject {
   if (value instanceof PDFRawStream) {
-    const dict = schema.entries === null ? copyDict(copier, value.dict, schema) : null;
+    const dict = schema.keys.has(LENGTH) ? copyDict(copier, value.dict, schema) : null;
     return dict === null ? PDFNull : PDFRawStream.of(dict, value.getContents());
   }
   if (value instanceof PDFDict) return copyDict(copier, value, schema) ?? PDFNull;
+  if (schema.entries !== null) return PDFNull;
   if (value instanceof PDFArray) return copier.target.obj(value.asArray().map((element) => copyObject(copier, element, schema)));
   return value !== undefined && isPlainValue(value) ? value : PDFNull;
 }
