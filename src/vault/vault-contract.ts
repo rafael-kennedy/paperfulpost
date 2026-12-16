@@ -14,6 +14,12 @@ import { MODES, type Mode } from '@/accounts/accounts-shared';
 // its request exists uses its own file ID as the subject.
 export type SealingSubject = { readonly accountID: string; readonly mode: Mode; readonly subjectID: string };
 export type SealingContext = SealingSubject & { readonly dataKeyWrapped: string; readonly keyVersion: number };
+// Which stored object a sealed document is (verification V2-7): its kind
+// and the ID of its row or object key, so two documents sealed under one
+// request key cannot be swapped in storage and still open.
+export const DOCUMENT_KINDS = ['original', 'stamped', 'result_scan', 'letter'] as const;
+export type DocumentRef = { readonly kind: (typeof DOCUMENT_KINDS)[number]; readonly objectID: string };
+export type DocumentSealingContext = SealingContext & { readonly document: DocumentRef };
 export type AccountIndexKey = { readonly accountID: string; readonly indexKeyWrapped: string; readonly keyVersion: number };
 
 // R2-10: the label's first element names its use.
@@ -21,6 +27,9 @@ export type IndexLabel = readonly ['metadata', string, string] | readonly ['name
 
 export const sealingSubjectSchema = z.object({ accountID: z.string().min(1), mode: z.enum(MODES), subjectID: z.string().min(1) });
 export const sealingContextSchema = sealingSubjectSchema.extend({ dataKeyWrapped: z.string().min(1), keyVersion: z.number().int() });
+const documentSealingContextSchema = sealingContextSchema.extend({
+  document: z.object({ kind: z.enum(DOCUMENT_KINDS), objectID: z.string().min(1).max(256) }),
+});
 export const accountIndexKeySchema = z.object({ accountID: z.string().min(1), indexKeyWrapped: z.string().min(1), keyVersion: z.number().int() });
 export const indexLabelSchema = z.union([
   z.tuple([z.literal('metadata'), z.string(), z.string()]),
@@ -34,24 +43,25 @@ export const fieldMapSchema = z.record(z.string().min(1).max(64), z.string().max
 export const VAULT_CONTEXT_HEADER = 'x-vault-context';
 
 // The sealing context travels as JSON in one header, beside a streamed body.
-export function readSealingContextHeader(text: string): SealingContext {
+export function readDocumentContextHeader(text: string): DocumentSealingContext {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
     throw createAppError('ERR_INVALID_REQUEST');
   }
-  const parsed = sealingContextSchema.safeParse(raw);
+  const parsed = documentSealingContextSchema.safeParse(raw);
   if (!parsed.success) throw createAppError('ERR_INVALID_REQUEST');
   return parsed.data;
 }
 
 export type VaultClient = {
   readonly createDataKey: (subject: SealingSubject) => Promise<{ dataKeyWrapped: string; keyVersion: number }>;
-  readonly sealDocument: (context: SealingContext, document: ReadableStream<Uint8Array>) => Promise<ReadableStream<Uint8Array>>;
+  readonly sealDocument: (context: DocumentSealingContext, document: ReadableStream<Uint8Array>) => Promise<ReadableStream<Uint8Array>>;
   // The stream errors if the document was tampered with, truncated or
-  // sealed for another subject; use its bytes only once it ends cleanly.
-  readonly openDocument: (context: SealingContext, sealed: ReadableStream<Uint8Array>) => Promise<ReadableStream<Uint8Array>>;
+  // sealed for another subject or object; use its bytes only once it ends
+  // cleanly.
+  readonly openDocument: (context: DocumentSealingContext, sealed: ReadableStream<Uint8Array>) => Promise<ReadableStream<Uint8Array>>;
   readonly sealFields: (context: SealingContext, fields: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
   readonly openFields: (context: SealingContext, sealed: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
   readonly createAccountIndexKey: (accountID: string) => Promise<{ indexKeyWrapped: string; keyVersion: number }>;
@@ -87,7 +97,7 @@ export function createVaultClient(fetcher: (request: Request) => Promise<Respons
     }));
     return readJSON(response, schema);
   };
-  const postStream = async (path: string, context: SealingContext, body: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> => {
+  const postStream = async (path: string, context: DocumentSealingContext, body: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> => {
     // Node's fetch needs duplex for a streamed body; Workers ignore it.
     const init: RequestInit & { duplex: 'half' } = { method: 'POST', headers: { [VAULT_CONTEXT_HEADER]: JSON.stringify(context) }, body, duplex: 'half' };
     const response = await fetcher(new Request(`https://vault.internal${path}`, init));

@@ -3,12 +3,14 @@
 // no data key, index key or webhook secret leaves it unwrapped.
 import { decodeBase64URL, encodeBase64URL } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
-import type { IndexLabel, SealingContext, SealingSubject } from '@/vault/vault-contract';
+import type { DocumentSealingContext, IndexLabel, SealingContext, SealingSubject } from '@/vault/vault-contract';
 
 // WebCrypto AES-GCM does not stream, so documents are sealed in 64 KB
 // chunks, each with its index and a final flag in the associated data:
 // chunks cannot be reordered, dropped or truncated, and the vault holds one
 // chunk of a document at a time (plan 0002, Deviations, vault sealing).
+// The associated data also names the document's kind and object ID, so two
+// documents of one request cannot be swapped (verification V2-7).
 export const DOCUMENT_CHUNK_BYTES = 64 * 1024;
 const TAG_BYTES = 16;
 const IV_BYTES = 12;
@@ -92,8 +94,8 @@ async function unwrapDataKey(keys: VaultKeys, context: SealingContext): Promise<
   return unwrapAESKey(keys.documentKEK, context.dataKeyWrapped, associatedData(['pfp-data-key-v1', ...subjectParts(context)]));
 }
 
-function chunkAAD(context: SealingContext, index: number, final: boolean): Uint8Array<ArrayBuffer> {
-  return associatedData(['pfp-document-v1', ...subjectParts(context), index, final]);
+function chunkAAD(context: DocumentSealingContext, index: number, final: boolean): Uint8Array<ArrayBuffer> {
+  return associatedData(['pfp-document-v1', ...subjectParts(context), context.document.kind, context.document.objectID, index, final]);
 }
 
 function concatBytes(left: Uint8Array, right: Uint8Array): Uint8Array {
@@ -115,7 +117,7 @@ async function sealRecord(key: CryptoKey, plaintext: Uint8Array, aad: Uint8Array
 // Plaintext in, sealed records out. A chunk is sealed only once more bytes
 // are known to follow it, so the last one carries the final flag; an empty
 // document is one empty final chunk.
-export async function createSealTransform(keys: VaultKeys, context: SealingContext): Promise<TransformStream<Uint8Array, Uint8Array>> {
+export async function createSealTransform(keys: VaultKeys, context: DocumentSealingContext): Promise<TransformStream<Uint8Array, Uint8Array>> {
   const key = await unwrapDataKey(keys, context);
   let pending: Uint8Array = new Uint8Array(0);
   let index = 0;
@@ -171,7 +173,7 @@ function createRecordReader(): RecordReader {
 // Sealed records in, plaintext out. A record is opened as not final once
 // another record follows it, and the last one must open as final, so a
 // stream cut at a chunk boundary fails instead of returning a short file.
-export async function createOpenTransform(keys: VaultKeys, context: SealingContext): Promise<TransformStream<Uint8Array, Uint8Array>> {
+export async function createOpenTransform(keys: VaultKeys, context: DocumentSealingContext): Promise<TransformStream<Uint8Array, Uint8Array>> {
   const key = await unwrapDataKey(keys, context);
   const reader = createRecordReader();
   let held: Uint8Array | null = null;

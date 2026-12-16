@@ -4,7 +4,7 @@
 // bound to their name; index HMACs under a per-account key.
 import { describe, expect, it } from 'vitest';
 import { createVaultApp } from '@/vault/create-vault-app';
-import { createVaultClient, type SealingContext } from '@/vault/vault-contract';
+import { createVaultClient, type DocumentSealingContext } from '@/vault/vault-contract';
 import { DOCUMENT_CHUNK_BYTES } from '@/vault/vault-crypto';
 import { importTestVaultKeys, useTestApp } from '@/test-utils/setup-app';
 
@@ -37,15 +37,17 @@ function makeDocument(length: number): Uint8Array {
   return Uint8Array.from({ length }, (_value, index) => marker[index % marker.length] ?? 0);
 }
 
-async function contextFor(subject: { accountID: string; mode: 'test' | 'live'; subjectID: string }): Promise<SealingContext> {
-  return { ...subject, ...(await app.vault.createDataKey(subject)) };
+// Each context names the request's original upload; tests that need
+// another object override document.
+async function contextFor(subject: { accountID: string; mode: 'test' | 'live'; subjectID: string }): Promise<DocumentSealingContext> {
+  return { ...subject, ...(await app.vault.createDataKey(subject)), document: { kind: 'original', objectID: 'file_one' } };
 }
 
-async function seal(context: SealingContext, document: Uint8Array): Promise<Uint8Array> {
+async function seal(context: DocumentSealingContext, document: Uint8Array): Promise<Uint8Array> {
   return readAll(await app.vault.sealDocument(context, streamOf(document)));
 }
 
-async function openToBytes(context: SealingContext, sealed: Uint8Array): Promise<Uint8Array | string> {
+async function openToBytes(context: DocumentSealingContext, sealed: Uint8Array): Promise<Uint8Array | string> {
   try {
     return await readAll(await app.vault.openDocument(context, streamOf(sealed, 7_777)));
   } catch (error) {
@@ -106,6 +108,19 @@ describe('vault', () => {
     const otherVaultApp = createVaultApp({ resolveKeys: async () => otherKEK });
     const otherVault = createVaultClient(async (request) => otherVaultApp.fetch(request));
     await expect(otherVault.openDocument(context, streamOf(sealed))).rejects.toThrow('ERR_VAULT_OPEN_FAILED');
+  });
+
+  it("refuses to open one request's document as another of the same request", async () => {
+    const original = await contextFor({ accountID: 'acct_A', mode: 'test', subjectID: 'sr_one' });
+    const stamped: DocumentSealingContext = { ...original, document: { kind: 'stamped', objectID: 'stamped/obj_one' } };
+    const sealedOriginal = await seal(original, makeDocument(100_000));
+    const sealedStamped = await seal(stamped, makeDocument(70_000));
+    // Swapped in storage: each opened where the other was expected.
+    expect(await openToBytes(stamped, sealedOriginal)).toBe('ERR_VAULT_OPEN_FAILED');
+    expect(await openToBytes(original, sealedStamped)).toBe('ERR_VAULT_OPEN_FAILED');
+    // Same kind, another object of the request.
+    const otherFile: DocumentSealingContext = { ...original, document: { kind: 'original', objectID: 'file_two' } };
+    expect(await openToBytes(otherFile, sealedOriginal)).toBe('ERR_VAULT_OPEN_FAILED');
   });
 
   it('refuses reordered, dropped, truncated or altered chunks', async () => {

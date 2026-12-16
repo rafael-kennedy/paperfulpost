@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
 import { respondToError, validateRequest } from '@/server/http-security';
 import {
-  accountIndexKeySchema, fieldMapSchema, indexLabelSchema, sealingContextSchema, sealingSubjectSchema, readSealingContextHeader,
+  accountIndexKeySchema, fieldMapSchema, indexLabelSchema, sealingContextSchema, sealingSubjectSchema, readDocumentContextHeader,
   VAULT_CONTEXT_HEADER,
 } from '@/vault/vault-contract';
 import {
@@ -52,12 +52,12 @@ export function createVaultApp(options: { readonly resolveKeys: () => Promise<Va
     c.json(await createDataKey(await options.resolveKeys(), c.req.valid('json'))));
 
   app.post('/documents/seal', validateRequest('header', contextHeaderSchema), async (c) => {
-    const transform = await createSealTransform(await options.resolveKeys(), readSealingContextHeader(c.req.valid('header')[VAULT_CONTEXT_HEADER]));
+    const transform = await createSealTransform(await options.resolveKeys(), readDocumentContextHeader(c.req.valid('header')[VAULT_CONTEXT_HEADER]));
     return respondWithStream(requireBody(c.req.raw).pipeThrough(transform));
   });
 
   app.post('/documents/open', validateRequest('header', contextHeaderSchema), async (c) => {
-    const transform = await createOpenTransform(await options.resolveKeys(), readSealingContextHeader(c.req.valid('header')[VAULT_CONTEXT_HEADER]));
+    const transform = await createOpenTransform(await options.resolveKeys(), readDocumentContextHeader(c.req.valid('header')[VAULT_CONTEXT_HEADER]));
     return respondWithStream(requireBody(c.req.raw).pipeThrough(transform));
   });
 
