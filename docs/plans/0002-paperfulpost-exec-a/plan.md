@@ -1019,6 +1019,9 @@ _None yet._
 
 ## Deviations
 
+- Unit 2b verify-12 minors V12-1 to V12-3 (appended field exact match,
+  every requested anchor present, node egress modules in the pdf Worker)
+  are fixed at the start of unit 3.
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.
