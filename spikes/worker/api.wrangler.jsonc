@@ -1,0 +1,6 @@
+{
+  "name": "spike-api", "main": "api.mjs", "compatibility_date": "2026-12-01", "compatibility_flags": ["nodejs_compat"],
+  "limits": { "cpu_ms": 30000 },
+  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
+  "services": [{ "binding": "VAULT", "service": "spike-vault" }]
+}
