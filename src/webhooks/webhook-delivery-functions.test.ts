@@ -19,8 +19,9 @@ async function queue(text: string, params: unknown[] = []) {
   return app.callAs({ role: 'pfp_queue_webhooks', text, params, commit: true });
 }
 
-async function seedOutbox(context: ScenarioContext, account: SeededAccount, options: { mode: Mode; enqueuedAt?: Date }): Promise<string> {
-  const request = await seedRequest(context, account, { status: 'awaiting_signer', mode: options.mode });
+async function seedOutbox(context: ScenarioContext, account: SeededAccount, options: { mode: Mode; enqueuedAt?: Date; webhookEndpointID?: string }): Promise<string> {
+  const overrides = { webhookEndpointID: options.webhookEndpointID ?? null };
+  const request = await seedRequest(context, account, { status: 'awaiting_signer', mode: options.mode, overrides });
   const event = generateEvent({ accountID: account.accountID, mode: options.mode, requestID: request.requestID, type: 'signature_request.updated' }, context.rng);
   await insertGeneratedRow(context.sql, eventsTable, event);
   const enqueuedAt = options.enqueuedAt ?? context.now;
@@ -53,6 +54,18 @@ describe('webhook delivery functions', () => {
     expect(second.rows).toEqual([{ id: null }]);
     const rows = await app.sql<{ account_id: string; endpoint_id: string }>('select account_id, endpoint_id from webhook_deliveries');
     expect(rows).toEqual([{ account_id: a.accountID, endpoint_id: endpoints.aTest.endpointID }]);
+  });
+
+  it("fans out to every matching endpoint, and only to the request's named endpoint when it has one", async () => {
+    const context = startScenario(app, 7);
+    const a = await seedAccount(context);
+    const first = await seedWebhookEndpoint(context, { accountID: a.accountID, mode: 'test' });
+    const second = await seedWebhookEndpoint(context, { accountID: a.accountID, mode: 'test' });
+    const both = [first.endpointID, second.endpointID].sort().map((id) => ({ endpoint_id: id }));
+    const unnamed = await seedOutbox(context, a, { mode: 'test' });
+    expect((await queue('select endpoint_id from outbox_targets($1)', [unnamed])).rows).toEqual(both);
+    const named = await seedOutbox(context, a, { mode: 'test', webhookEndpointID: second.endpointID });
+    expect((await queue('select endpoint_id from outbox_targets($1)', [named])).rows).toEqual([{ endpoint_id: second.endpointID }]);
   });
 
   it('re-enqueues undispatched rows older than 5 minutes, oldest first, 500 at most, and never a fresh or dispatched one', async () => {
