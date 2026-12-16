@@ -32,7 +32,8 @@ const CALLS: readonly Call[] = [
   { name: 'update endpoint', method: 'post', path: (o) => `/v1/webhook_endpoints/${o.endpoint}`, json: () => ({ enabled_events: ['signature_request.completed'] }), ownerStatus: 200 },
   { name: 'delete endpoint', method: 'delete', path: (o) => `/v1/webhook_endpoints/${o.endpoint}`, ownerStatus: 200 },
   { name: 'retrieve event', method: 'get', path: (o) => `/v1/events/${o.event}`, ownerStatus: 200 },
-  { name: 'resend event', method: 'post', path: (o) => `/v1/events/${o.event}/resend`, ownerStatus: 400 },
+  { name: 'resend event', method: 'post', path: (o) => `/v1/events/${o.event}/resend`, ownerStatus: 202 },
+  { name: 'advance request', method: 'post', path: (o) => `/v1/test_helpers/signature_requests/${o.open}/advance`, json: () => ({ status: 'processing' }), ownerStatus: 200 },
 ];
 
 async function arrange(): Promise<{ owner: TestClient; other: TestClient; objects: Objects; requestRows: () => Promise<unknown[]> }> {

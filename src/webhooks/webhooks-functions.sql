@@ -25,9 +25,27 @@ $$;
 create trigger webhook_endpoints_audit after insert or update on webhook_endpoints
   for each row execute function app_audit_webhook_endpoint_change();
 
+-- static_ip is not settable through the API until the add-on exists
+-- (R1-25, unit 4): the API role can neither create an endpoint with it nor
+-- change it. Invoker rights, so current_user is the role that wrote.
+create or replace function app_guard_webhook_static_ip() returns trigger
+language plpgsql volatile set search_path = public, pg_temp as $$
+begin
+  if current_user = 'pfp_app' and new.static_ip is distinct from (case when tg_op = 'INSERT' then false else old.static_ip end) then
+    -- Raised inline: the writing role may not execute app_raise.
+    raise exception using message = 'ERR_INVALID_REQUEST', errcode = 'P0001';
+  end if;
+  return new;
+end
+$$;
+
+create trigger webhook_endpoints_static_ip before insert or update on webhook_endpoints
+  for each row execute function app_guard_webhook_static_ip();
+
 -- pfp_queue_webhooks has no table grants: the consumer and the sweeper
--- (unit 4) work only through these four functions (R2-6), which never
--- return request content beyond sealed payloads.
+-- (unit 4) work only through these functions (R2-6), which never return
+-- request content beyond sealed snapshots, and the keys only the vault
+-- can unwrap.
 
 -- Undispatched rows enqueued more than 5 minutes ago, oldest first, at most
 -- 500 a run; each returned row's enqueued_at is moved to now, so a row that
@@ -60,6 +78,9 @@ language sql stable security definer set search_path = public, pg_temp as $$
     and ('*' = any(w.enabled_events) or e.type = any(w.enabled_events))
     and (r.webhook_endpoint_id is null or w.id = r.webhook_endpoint_id)
   order by w.id
+  -- The 16-endpoint cap per account and mode (R2-5) bounds the fan-out of
+  -- one event even if a row slipped past it.
+  limit 16
 $$;
 
 -- Records one delivery before its message is sent. Returns the delivery ID,
@@ -95,5 +116,154 @@ language sql volatile security definer set search_path = public, pg_temp as $$
   update event_outbox set dispatched_at = app_now() where id = p_outbox_id and dispatched_at is null
 $$;
 
-grant execute on function outbox_pending(integer), outbox_targets(uuid), delivery_record(uuid, text), outbox_mark_dispatched(uuid)
+-- Deliveries of this outbox row that were recorded at least a minute ago
+-- and never attempted: their first message was lost (the consumer died
+-- between recording them and sending it), so a second pass of the outbox
+-- row sends them again. Two copies of one message an instant apart find
+-- nothing here, and delivery_claim lets one attempt through either way.
+create or replace function outbox_unsent_deliveries(p_outbox_id uuid) returns setof uuid
+language sql stable security definer set search_path = public, pg_temp as $$
+  select d.id from webhook_deliveries d
+  where d.outbox_id = p_outbox_id and d.status = 'pending' and d.attempts = 0 and d.claimed_at is null
+    and d.created_at <= app_now() - interval '1 minute'
+  order by d.endpoint_id
+$$;
+
+-- Takes attempt p_attempt of one delivery, or returns no row when this
+-- attempt was already taken (a duplicate or late queue message), the
+-- delivery is finished, or its endpoint is gone (then it is marked
+-- failed). An attempt claimed more than 2 minutes ago and never finished
+-- was a crashed Worker and may be taken again. Returns what the consumer
+-- needs to build, sign and send the body: the event, its sealed snapshot
+-- with the request key it is sealed under, and the endpoint, all of the
+-- delivery's own account and mode.
+create or replace function delivery_claim(p_delivery_id uuid, p_attempt integer)
+returns table (
+  event_id text, event_type text, mode text, account_id text, object_id text, request_id text, api_version text,
+  event_created_at timestamptz, snapshot_sealed text, request_data_key_wrapped text, request_key_version integer,
+  endpoint_id text, url text, payload_style text, static_ip boolean, secret_wrapped text, secret_key_version integer
+)
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare
+  v_delivery webhook_deliveries;
+begin
+  select d.* into v_delivery from webhook_deliveries d where d.id = p_delivery_id for update;
+  if v_delivery.id is null or v_delivery.status <> 'pending' then
+    return;
+  end if;
+  if not exists (
+    select 1 from webhook_endpoints w
+    where w.id = v_delivery.endpoint_id and w.account_id = v_delivery.account_id and w.mode = v_delivery.mode and w.deleted_at is null
+  ) then
+    update webhook_deliveries set status = 'failed', claimed_at = null, next_attempt_at = null, updated_at = app_now() where id = v_delivery.id;
+    return;
+  end if;
+  if not (
+    (v_delivery.attempts = p_attempt - 1 and v_delivery.claimed_at is null)
+    or (v_delivery.attempts = p_attempt and v_delivery.claimed_at is not null and v_delivery.claimed_at <= app_now() - interval '2 minutes')
+  ) then
+    return;
+  end if;
+  update webhook_deliveries set attempts = p_attempt, claimed_at = app_now(), next_attempt_at = null, updated_at = app_now()
+  where id = v_delivery.id;
+  return query
+    select e.id, e.type, e.mode, e.account_id, e.object_id, e.request_id, e.api_version, e.created_at, e.snapshot_sealed,
+      r.data_key_wrapped, r.key_version, w.id, w.url, w.payload_style, w.static_ip, w.secret_wrapped, w.secret_key_version
+    from events e
+    join webhook_endpoints w on w.id = v_delivery.endpoint_id and w.account_id = e.account_id and w.mode = e.mode
+    left join requests r on r.id = e.request_id and r.account_id = e.account_id and r.mode = e.mode
+    where e.id = v_delivery.event_id and e.account_id = v_delivery.account_id and e.mode = v_delivery.mode;
+end
+$$;
+
+-- Ends a claimed attempt: succeeded, failed for good (no next attempt), or
+-- pending until p_next_attempt_at. Returns false when the claim is no
+-- longer this attempt's, so the caller schedules nothing.
+create or replace function delivery_finish(p_delivery_id uuid, p_attempt integer, p_status_code integer, p_succeeded boolean, p_next_attempt_at timestamptz)
+returns boolean
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  update webhook_deliveries set
+    status = case when p_succeeded then 'succeeded' when p_next_attempt_at is null then 'failed' else 'pending' end,
+    claimed_at = null,
+    next_attempt_at = case when p_succeeded then null else p_next_attempt_at end,
+    last_status_code = p_status_code,
+    updated_at = app_now()
+  where id = p_delivery_id and attempts = p_attempt and claimed_at is not null and status = 'pending';
+  return found;
+end
+$$;
+
+-- A delivery message that crashed the consumer on every try (Queues gave
+-- up after max_retries and moved it to the dead-letter queue, verify-17
+-- V17-4): the delivery is failed and its claim released, so it is neither
+-- left pending forever nor taken again. Only the attempt the message
+-- named (claimed or not yet claimed) is touched; a delivery that finished
+-- or moved on to a later attempt is left alone. Returns whether it failed
+-- the delivery.
+create or replace function delivery_dead_letter(p_delivery_id uuid, p_attempt integer) returns boolean
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  update webhook_deliveries set status = 'failed', claimed_at = null, next_attempt_at = null, updated_at = app_now()
+  where id = p_delivery_id and status = 'pending' and attempts in (p_attempt - 1, p_attempt);
+  return found;
+end
+$$;
+
+grant execute on function outbox_pending(integer), outbox_targets(uuid), delivery_record(uuid, text), outbox_mark_dispatched(uuid),
+  outbox_unsent_deliveries(uuid), delivery_claim(uuid, integer), delivery_finish(uuid, integer, integer, boolean, timestamptz),
+  delivery_dead_letter(uuid, integer)
   to pfp_queue_webhooks;
+
+-- POST /v1/events/{id}/resend (api.md; plan 0002, unit 4), as the
+-- caller's key. Sends the event again to its endpoints as they are now:
+-- a delivery that finished (succeeded or failed) starts over at attempt 1,
+-- an endpoint with no delivery yet gets one, one never attempted is sent
+-- again, and a delivery between attempts is left to its own schedule. Returns the deliveries to send now. The
+-- event must be this key's own, and at most 30 days old. When there is
+-- anything to send, the outbox row goes back to undispatched with
+-- enqueued_at now, so if the caller's send after commit fails, the
+-- sweeper re-enqueues the row about 5 minutes later and the consumer's
+-- next pass sends the deliveries never attempted (verify-17 V17-4); when
+-- the send works, that pass finds nothing left and marks it dispatched.
+create or replace function event_resend(p_event_id text) returns setof uuid
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare
+  v_outbox event_outbox;
+  v_target record;
+  v_id uuid;
+  v_any boolean := false;
+begin
+  select o.* into v_outbox from event_outbox o join events e on e.id = o.event_id
+  where e.id = p_event_id and e.account_id = app_current_account_id() and e.mode = app_current_mode()
+    and o.account_id = e.account_id and o.mode = e.mode and e.created_at >= app_now() - interval '30 days';
+  if v_outbox.id is null then
+    perform app_raise('ERR_NOT_FOUND');
+  end if;
+  for v_target in select t.endpoint_id from outbox_targets(v_outbox.id) t loop
+    v_id := delivery_record(v_outbox.id, v_target.endpoint_id);
+    if v_id is null then
+      update webhook_deliveries set status = 'pending', attempts = 0, claimed_at = null, next_attempt_at = app_now(),
+        last_status_code = null, updated_at = app_now()
+      where outbox_id = v_outbox.id and endpoint_id = v_target.endpoint_id and status in ('succeeded', 'failed')
+      returning id into v_id;
+    end if;
+    if v_id is null then
+      -- Never attempted: its first message may have been lost (a resend
+      -- whose send failed), so send it again; delivery_claim lets one
+      -- attempt through.
+      select d.id into v_id from webhook_deliveries d
+      where d.outbox_id = v_outbox.id and d.endpoint_id = v_target.endpoint_id and d.status = 'pending' and d.attempts = 0 and d.claimed_at is null;
+    end if;
+    if v_id is not null then
+      v_any := true;
+      return next v_id;
+    end if;
+  end loop;
+  if v_any then
+    update event_outbox set dispatched_at = null, enqueued_at = app_now() where id = v_outbox.id;
+  end if;
+end
+$$;
+
+grant execute on function event_resend(text) to pfp_app;

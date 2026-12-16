@@ -7,6 +7,14 @@
 // (e2e/embed-example.html) on 5173. Ctrl-C stops them all. Run pnpm build
 // again, or restart, after changing the signer page.
 //
+// Webhooks (unit 4): the local receiver (scripts/webhook-receiver.ts)
+// listens on 8790, and a fourth wrangler dev runs the webhooks Worker on
+// 8791 with its own vault copy, consuming the pfp-webhooks queue the API
+// sends to (wrangler's dev registry connects the two sessions' queue) and
+// sharing the KV state. Cron triggers do not fire in wrangler dev, so this
+// script runs the sweeper every minute through the session's
+// /cdn-cgi/local/scheduled, as the production cron would.
+//
 // The files session runs its own copy of the vault Worker (stateless: its
 // keys come from workers/vault/.dev.vars), so its VAULT binding resolves
 // inside its own session and never through wrangler's dev registry, whose
@@ -16,6 +24,7 @@
 // once every origin answers.
 import { existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
+import { clearInterval, setInterval } from 'node:timers';
 
 // No telemetry from local development.
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
@@ -30,8 +39,10 @@ const quiet = ['--show-interactive-dev-session=false'];
 const hasIntakeDev = existsSync('workers/intake-dev/wrangler.jsonc');
 const children = [];
 let stopping = false;
+let cron;
 const stopAll = () => {
   stopping = true;
+  clearInterval(cron);
   for (const child of children) child.kill('SIGINT');
 };
 process.on('SIGINT', stopAll);
@@ -69,6 +80,15 @@ if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['api'
 if (!stopping) await waitFor('http://localhost:8787/');
 if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['files', 'vault']), ...sharedState, ...quiet, '--inspector-port', '9231'], { stdio: 'inherit', env }));
 if (!stopping) await waitFor('http://localhost:8789/');
+if (!stopping) start(spawn('pnpm', ['-s', 'webhooks:receive'], { stdio: 'inherit', env }));
+if (!stopping) await waitFor('http://localhost:8790/received');
+if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['webhooks', 'vault']), ...sharedState, ...quiet, '--port', '8791', '--inspector-port', '9232'], { stdio: 'inherit', env }));
+if (!stopping) await waitFor('http://localhost:8791/');
+// The every-minute cron, by hand; a failed tick is logged and the next
+// one runs anyway.
+if (!stopping) cron = setInterval(() => {
+  fetch('http://localhost:8791/cdn-cgi/local/scheduled?cron=*+*+*+*+*').catch((error) => console.error(`run-dev: sweeper tick failed: ${String(error)}`));
+}, 60_000);
 if (hasIntakeDev && !stopping) {
   start(spawn('pnpm', ['exec', 'wrangler', 'dev', '-c', 'workers/intake-dev/wrangler.jsonc', ...quiet, '--inspector-port', '9230'], { stdio: 'inherit', env }));
   await waitFor('http://localhost:8788/');

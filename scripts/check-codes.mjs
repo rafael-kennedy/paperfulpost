@@ -77,6 +77,28 @@ for (const [path, operations] of Object.entries(spec.paths ?? {})) {
   }
 }
 
+// One event writer (plan 0002, unit 4, R3-8): only recordEvent in
+// src/events/events-contract.ts inserts into events or event_outbox, so no
+// later writer can skip the outbox:last_write marker the idle sweeper
+// reads. Tests, generators, seed and test utilities arrange rows directly.
+const EVENT_WRITER = 'src/events/events-contract.ts';
+// Any schema-qualified or quoted form counts (public.events,
+// "public"."event_outbox", a Drizzle table interpolated into raw SQL), so
+// a later writer cannot pass by spelling the name differently (verify-17
+// V17-5).
+const EVENT_TABLE_NAME = String.raw`(?:"?[a-z_][a-z0-9_$]*"?\s*\.\s*)?"?(?:events|event_outbox)"?(?![a-z0-9_$])`;
+const EVENT_TABLE_REF = String.raw`\$\{\s*(?:eventsTable|eventOutboxTable)\s*\}`;
+const EVENT_INSERT = new RegExp(
+  String.raw`insert\s+into\s+(?:${EVENT_TABLE_NAME}|${EVENT_TABLE_REF})|\.insert\(\s*(?:eventsTable|eventOutboxTable)\b|insertGeneratedRow\([^)]*\b(?:eventsTable|eventOutboxTable)\b`,
+  'iu',
+);
+const ARRANGES_ROWS = (path) => /\.test\.tsx?$|\/generate-[^/]+\.ts$|^src\/(seed|test-utils)\//u.test(path.replaceAll('\\', '/'));
+for (const file of [...files, ...listFiles('scripts')].filter((path) => /\.(tsx?|sql|mjs)$/u.test(path))) {
+  const path = file.replaceAll('\\', '/');
+  if (path === EVENT_WRITER || ARRANGES_ROWS(path) || path === 'scripts/check-codes.mjs') continue;
+  if (EVENT_INSERT.test(readFileSync(file, 'utf8'))) failures.push(`${path}: inserts into events or event_outbox; write events only through recordEvent in ${EVENT_WRITER}`);
+}
+
 if (failures.length > 0) {
   console.error(`${failures.join('\n')}\nSee docs/architecture/conventions.md#greppability rule 9.`);
   process.exit(1);

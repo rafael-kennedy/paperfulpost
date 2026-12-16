@@ -18,7 +18,7 @@ export const ERR_API_KEY_INVALID = 'ERR_API_KEY_INVALID';
 export const ERR_API_VERSION_INVALID = 'ERR_API_VERSION_INVALID';
 export const ERR_IDEMPOTENCY_KEY_REUSED = 'ERR_IDEMPOTENCY_KEY_REUSED';
 export const ERR_IDEMPOTENCY_KEY_IN_USE = 'ERR_IDEMPOTENCY_KEY_IN_USE';
-// Plan B (extend_original, release_original) and unit 4 (event resend).
+// Plan B (extend_original, release_original).
 export const ERR_NOT_AVAILABLE_YET = 'ERR_NOT_AVAILABLE_YET';
 export const ERR_FEATURE_UNAVAILABLE = 'ERR_FEATURE_UNAVAILABLE';
 export const ERR_TEST_MODE_DAILY_LIMIT = 'ERR_TEST_MODE_DAILY_LIMIT';
@@ -28,6 +28,9 @@ export const ERR_SETTING_INVALID = 'ERR_SETTING_INVALID';
 export const ERR_ADDRESS_UNDELIVERABLE = 'ERR_ADDRESS_UNDELIVERABLE';
 export const ERR_REQUEST_OPEN = 'ERR_REQUEST_OPEN';
 export const ERR_REQUEST_NOT_CANCELABLE = 'ERR_REQUEST_NOT_CANCELABLE';
+// A test helper advance to a status the request cannot reach from its
+// current one (unit 4).
+export const ERR_TRANSITION_INVALID = 'ERR_TRANSITION_INVALID';
 export const ERR_REQUEST_DATA_DELETED = 'ERR_REQUEST_DATA_DELETED';
 export const ERR_LINKS_UNAVAILABLE = 'ERR_LINKS_UNAVAILABLE';
 export const ERR_FILE_NOT_PDF = 'ERR_FILE_NOT_PDF';
@@ -76,6 +79,7 @@ export const PUBLIC_ERROR_CODES = {
   ERR_ADDRESS_UNDELIVERABLE: { status: 400, type: 'invalid_request_error', code: 'address_undeliverable', message: 'USPS cannot deliver to signer.address. Check line1 and postal_code.' },
   ERR_REQUEST_OPEN: { status: 409, type: 'invalid_request_error', code: 'request_open', message: 'The signature request is still open. Cancel it, or wait until it is completed or expired, before deleting its data.' },
   ERR_REQUEST_NOT_CANCELABLE: { status: 409, type: 'invalid_request_error', code: 'request_not_cancelable', message: 'Only a request awaiting its signer or needing action can be canceled.' },
+  ERR_TRANSITION_INVALID: { status: 409, type: 'invalid_request_error', code: 'transition_invalid', message: 'The request cannot move to that status from its current one. Retrieve it and choose a later status.' },
   ERR_REQUEST_DATA_DELETED: { status: 409, type: 'invalid_request_error', code: 'request_data_deleted', message: 'The data of this request was deleted, so it cannot be changed.' },
   ERR_LINKS_UNAVAILABLE: { status: 409, type: 'invalid_request_error', code: 'links_unavailable', message: 'Signer links exist only while a request waits on its signer. This request has moved on.' },
   ERR_FILE_NOT_PDF: { status: 400, type: 'invalid_request_error', code: 'file_not_pdf', message: 'The file is not a PDF. Upload a PDF document.' },

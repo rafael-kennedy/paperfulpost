@@ -1,7 +1,7 @@
 // All document and field crypto (plan 0006, Document encryption; plan 0002,
 // unit 1). Runs only inside the vault Worker, which alone holds the KEKs, so
 // no data key, index key or webhook secret leaves it unwrapped.
-import { decodeBase64URL, encodeBase64URL } from '@/crypto/crypto-contract';
+import { decodeBase64URL, encodeBase64URL, signStandardWebhook } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
 import type { DocumentSealingContext, IndexLabel, SealingContext, SealingSubject } from '@/vault/vault-contract';
 
@@ -269,8 +269,8 @@ export async function computeIndexHMACs(
 }
 
 // A Standard Webhooks secret, shown once to the account and stored only
-// wrapped by WEBHOOK_SECRET_KEK, bound to its endpoint. Unit 4 adds signing
-// inside the vault.
+// wrapped by WEBHOOK_SECRET_KEK, bound to its endpoint; signWebhook below
+// signs with it inside the vault.
 export async function issueWebhookSecret(
   keys: VaultKeys,
   endpoint: SealingSubject,
@@ -279,4 +279,16 @@ export async function issueWebhookSecret(
   const secret = `whsec_${btoa(String.fromCharCode(...raw))}`;
   const wrapped = await encryptBytes(keys.webhookSecretKEK, encoder.encode(secret), associatedData(['pfp-webhook-secret-v1', ...subjectParts(endpoint)]));
   return { secret, secretWrapped: encodeBase64URL(wrapped), keyVersion: 1 };
+}
+
+// Signs one webhook delivery with its endpoint's secret (plan 0002, unit
+// 4), so the secret is unwrapped only here and never leaves the vault.
+export async function signWebhook(
+  keys: VaultKeys,
+  request: { readonly endpoint: SealingSubject; readonly secretWrapped: string; readonly keyVersion: number; readonly message: { readonly id: string; readonly timestamp: number; readonly body: string } },
+): Promise<string> {
+  requireKeyVersion(request.keyVersion);
+  const raw = await decryptBytes(keys.webhookSecretKEK, decodeBase64URL(request.secretWrapped), associatedData(['pfp-webhook-secret-v1', ...subjectParts(request.endpoint)]));
+  const { id, timestamp, body } = request.message;
+  return signStandardWebhook(decoder.decode(raw), { id, timestamp, body: encoder.encode(body) });
 }

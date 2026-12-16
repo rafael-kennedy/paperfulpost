@@ -67,8 +67,6 @@ describe('delete_data', () => {
     const fieldText = 'select label, anchor_text from signature_fields where request_id = $1 order by position';
     expect(await app.sql(fieldText, [id])).toEqual([{ label: 'Synthetic Witness', anchor_text: null }, { label: 'Synthetic Lessee', anchor_text: 'Signature:' }]);
     expect((await client.post(`/v1/signature_requests/${id}/cancel`)).status).toBe(200);
-    await app.sql(`insert into events (id, account_id, mode, type, request_id, object_id, snapshot_sealed, api_version, created_at)
-      select 'evt_delete_data', account_id, mode, 'signature_request.canceled', id, id, 'v1.sealed', '2027-01-15', now() from requests where id = $1`, [id]);
     const custodyBefore = await app.sql<{ type: string }>('select type from custody_events where request_id = $1 order by seq', [id]);
 
     const response = await client.post(`/v1/signature_requests/${id}/delete_data`);
@@ -81,7 +79,10 @@ describe('delete_data', () => {
     }]);
     expect(await app.sql('select object_key from files where deleted_at is null or object_key is not null')).toEqual([]);
     expect(await app.sql('select * from metadata_index where request_id = $1', [id])).toEqual([]);
-    expect(await app.sql('select snapshot_sealed from events')).toEqual([{ snapshot_sealed: null }]);
+    // The created and canceled events stay; their copies of the request go.
+    expect(await app.sql('select type, snapshot_sealed from events order by created_at')).toEqual([
+      { type: 'signature_request.created', snapshot_sealed: null }, { type: 'signature_request.canceled', snapshot_sealed: null },
+    ]);
     expect(await app.sql<{ type: string }>('select type from custody_events where request_id = $1 order by seq', [id]))
       .toEqual([...custodyBefore, { type: 'request.data_deleted' }]);
     expect(await app.sql(`select action from audit_events where subject_id = $1 and action = 'AUDIT_REQUEST_DATA_DELETED'`, [id])).toHaveLength(1);

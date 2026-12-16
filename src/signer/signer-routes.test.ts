@@ -157,9 +157,9 @@ describe('signer links', () => {
     ['test-mode expiry after 24 hours', async () => {
       app.clock.advance(24 * 60 * 60 * 1000 + 1);
     }],
-    // Unit 4's advance helper reaches completed through the API.
-    ['completion', async (_client, created) => {
-      await app.sql(`update requests set status = 'completed', status_detail = null, outcome = 'signed' where id = $1`, [created.id]);
+    // The advance helper reaches completed through the shared transition.
+    ['completion', async (client, created) => {
+      expect((await client.post(`/v1/test_helpers/signature_requests/${created.id}/advance`, { json: { status: 'completed' } })).status).toBe(200);
     }],
   ];
 

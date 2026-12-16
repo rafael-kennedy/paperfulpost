@@ -1,7 +1,8 @@
 // The integration harness (testing.md): a real database with every role,
 // policy and function, the real vault and pdf apps, the API app (unit 2)
-// with the signer routes and the files app (unit 3). Unit 4 adds the queue
-// consumer.
+// with the signer routes, the files app (unit 3), and the webhooks
+// Worker's queue consumer and sweeper (unit 4) over a timed queue and an
+// in-memory KV.
 import { afterAll, beforeAll, beforeEach, inject } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -19,6 +20,13 @@ import { openSnapshot, seedBaseline } from '@/test-utils/test-database';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 import { importAESKey, type VaultKeys } from '@/vault/vault-crypto';
+import { createMemoryMarkerStore } from '@/events/events-contract';
+import { createTimedQueue, type TimedMessage } from '@/test-utils/timed-queue';
+import { handleDeadLetter } from '@/webhooks/handle-dead-letter';
+import { handleWebhookMessage } from '@/webhooks/handle-webhook-message';
+import { sweepOutbox } from '@/webhooks/sweep-outbox';
+import type { WebhookDeps } from '@/webhooks/webhook-deps';
+import { WEBHOOK_MAX_CRASH_RETRIES, type WebhookMessage } from '@/webhooks/webhooks-contract';
 
 export const TEST_START = new Date('2026-01-05T15:00:00Z');
 
@@ -116,12 +124,48 @@ export async function setupApp() {
   const blobs = createMemoryBlobStore();
   const rateLimiter = createMemoryRateLimiter(() => clock.now());
   const fetcher = createFakeFetcher();
+  const queue = createTimedQueue<WebhookMessage>(clock);
+  const outboxMarker = createMemoryMarkerStore();
   const api = createAPIApp({
     resolveDeps: () => ({
       database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
-      secrets: TEST_API_SECRETS,
+      queue, outboxMarker, secrets: TEST_API_SECRETS,
     }),
   });
+  // The webhooks Worker's database, counting every query it sends, so a
+  // test can show an idle sweep sends none.
+  const webhookQueries = { count: 0 };
+  const webhookDatabase: AppDatabase = drizzle({ client: pg, logger: { logQuery: () => { webhookQueries.count += 1; } } });
+  const webhookDeps: WebhookDeps = {
+    openDatabase: () => webhookDatabase, vault, queue, outboxMarker, clock, fetcher: fetcher.fetch,
+    ownHosts: [new URL(TEST_ORIGINS.app).hostname, new URL(TEST_ORIGINS.files).hostname], relay: null,
+  };
+  // Runs every queue message that is due by the test clock, as the
+  // Worker's queue handler would, until none is left; a message whose
+  // handling throws goes back with the Worker's 150-second retry delay,
+  // and after WEBHOOK_MAX_CRASH_RETRIES retries goes to the dead-letter
+  // consumer, as Queues moves it (wrangler.jsonc).
+  const deadLetters: WebhookMessage[] = [];
+  const consume = async (message: TimedMessage<WebhookMessage>): Promise<void> => {
+    try {
+      await handleWebhookMessage(webhookDeps, message.body);
+    } catch {
+      if (message.retries < WEBHOOK_MAX_CRASH_RETRIES) {
+        queue.retry(message, 150);
+        return;
+      }
+      deadLetters.push(message.body);
+      await handleDeadLetter(webhookDeps, message.body);
+    }
+  };
+  const drainWebhooks = async (): Promise<void> => {
+    for (let round = 0; round < 200; round += 1) {
+      const due = queue.takeDue();
+      if (due.length === 0) return;
+      for (const message of due) await consume(message);
+    }
+    throw new TypeError('drainWebhooks: the queue never emptied');
+  };
   const files = createFilesApp({
     resolveDeps: () => ({ database: db, vault, blobs, clock, rateLimiter, secrets: { signerLinkPepper: TEST_SECRETS.signerLinkPepper, filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey },
       appOrigin: TEST_ORIGINS.app }),
@@ -157,6 +201,18 @@ export async function setupApp() {
     hashLinkToken,
     // What seed scenarios need: the test vault and the test peppers.
     scenarioDeps: { vault, hashAPIKey, hashLinkToken } satisfies ScenarioDeps,
+    // The webhooks Worker (unit 4): its deps, the queue and KV it shares
+    // with the API, a query count of its own database, and its two
+    // handlers driven by the test.
+    webhooks: {
+      deps: webhookDeps,
+      queue,
+      outboxMarker,
+      queries: webhookQueries,
+      deadLetters,
+      drain: drainWebhooks,
+      sweep: async (): Promise<number | null> => sweepOutbox(webhookDeps),
+    },
     // The Workers' own path: runInTransaction as a role, with the key HMAC
     // and the test clock set the way every Worker sets them.
     transact: async <T,>(options: { role: DBRole; apiKeyHMAC: string | null }, work: (tx: AppTransaction) => Promise<T>): Promise<T> =>
@@ -189,6 +245,13 @@ export async function setupApp() {
       rateLimiter.reset();
       fetcher.handlers.clear();
       fetcher.requests.length = 0;
+      queue.reset();
+      deadLetters.length = 0;
+      outboxMarker.values.clear();
+      outboxMarker.counts.reads = 0;
+      outboxMarker.counts.writes = 0;
+      outboxMarker.refuseWrites = false;
+      webhookQueries.count = 0;
     },
     close: async (): Promise<void> => {
       await pg.close();

@@ -81,6 +81,9 @@ export type StoredFile = {
   readonly keyVersion: number;
   readonly inspected: PDFFacts;
   readonly metadataSealed?: string | null;
+  // document (an upload) unless set; scan for a returned scan (unit 4's
+  // fixture, unit 5p's intake result).
+  readonly purpose?: 'document' | 'scan';
 };
 
 async function collectStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
@@ -100,9 +103,22 @@ export async function sealAndStorePDF(deps: APIDeps, owner: { readonly accountID
   return { fileID, objectKey, ...key, inspected: document.inspected };
 }
 
+// A scan file (purpose scan) under its own key, its sealing bound to kind
+// result_scan and its file ID. The caller inserts the row, as for an
+// upload.
+export async function sealAndStoreScan(deps: Pick<APIDeps, 'vault' | 'blobs'>, owner: { readonly accountID: string; readonly mode: Mode }, document: PreparedPDF): Promise<StoredFile> {
+  const fileID = createPublicID('file');
+  const key = await deps.vault.createDataKey({ ...owner, subjectID: fileID });
+  const context: DocumentSealingContext = { ...owner, subjectID: fileID, ...key, document: { kind: 'result_scan', objectID: fileID } };
+  const sealed = await collectStream(await deps.vault.sealDocument(context, new Response(new Uint8Array(document.bytes)).body ?? new ReadableStream()));
+  const objectKey = `documents/${owner.mode}/${owner.accountID}/${fileID}`;
+  await deps.blobs.put(objectKey, sealed, 'application/octet-stream');
+  return { fileID, objectKey, ...key, inspected: document.inspected, purpose: 'scan' };
+}
+
 export async function insertStoredFile(tx: AppTransaction, stored: StoredFile, owner: { readonly accountID: string; readonly mode: Mode; readonly now: Date }): Promise<void> {
   await tx.insert(filesTable).values({
-    id: stored.fileID, accountID: owner.accountID, mode: owner.mode, purpose: 'document', objectKey: stored.objectKey,
+    id: stored.fileID, accountID: owner.accountID, mode: owner.mode, purpose: stored.purpose ?? 'document', objectKey: stored.objectKey,
     sha256: stored.inspected.sha256, pageCount: stored.inspected.pageCount, byteSize: stored.inspected.byteSize,
     dataKeyWrapped: stored.dataKeyWrapped, keyVersion: stored.keyVersion, metadataSealed: stored.metadataSealed ?? null, createdAt: owner.now,
   });

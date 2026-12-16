@@ -502,14 +502,21 @@ create with `signature_field_not_found`, nothing stored or charged.
   retries still write the database at their scheduled times for up to 3
   days, which is traffic-driven and bounded by the retry schedule (R3-8). Cost when idle: one KV read a minute, about 43,000 a
   month, inside the Workers Paid plan's 10 million included reads.
-- **Paid operations per event** (principles rule 2). Queues bills write,
-  read and delete per message. One event is 3 operations for the outbox
-  message, plus for each endpoint (at most 16) 1 write, up to 11 reads
-  (one per attempt) and 1 delete: at most 3 + 16 x 13 = 211 Queues
-  operations and 176 outbound fetches, typically 6 operations and 1 fetch
-  for one healthy endpoint. Each state change adds at most one KV write
-  (usually none, since each Worker isolate writes the key at most once a
-  minute), and each delivery attempt one database write.
+- **Paid operations per event** (principles rule 2), as built (verify-17
+  V17-6; the derivation is under Deviations, "Paid operations per event,
+  as built"). Queues bills write, read and delete per message, and each
+  delivery attempt is its own message. A message costs 3 operations, or
+  up to 8 when the consumer crashes on it (5 crash retries, so 6 reads),
+  or up to 16 when it then goes to the dead-letter queue. One event: the
+  outbox message and up to 3 sweeper re-sends at 11 each (44), plus for
+  each endpoint (at most 16) 11 attempts at 8, one of which may be
+  dead-lettered and then retried for about 4 hours (10 x 8 + 111 = 191):
+  at most 44 + 16 x 191 = 3,100 Queues operations and 16 x 11 x 6 =
+  1,056 outbound fetches. The dead-letter retries only happen during an
+  outage (verify-18 V18-1). Each resend adds at most the same 3,100. Typically 6 operations and 1 fetch for one
+  healthy endpoint. Each state change adds one KV read and at most one
+  KV write (at most once a minute), and each delivery attempt one
+  database write.
 - **Delivery.** Standard Webhooks signing (hand-written: HMAC-SHA256 over
   `id.timestamp.body`, tested against the spec's vectors), rich or
   doorbell payloads (both with `metadata`), the fetch guard, retries with
@@ -686,6 +693,9 @@ at step 6.
 | `@types/pako` | dev | Types for `pako`; added in unit 2 | None |
 
 No `keytar`. Playwright is already in OnlyHuman's tooling.
+
+Unit 4 adds no package. Its relay connector test calls the system
+`openssl` for a throwaway certificate (knip's `ignoreBinaries`).
 
 ## Work units
 
@@ -1138,8 +1148,8 @@ _None yet._
   not a Hono typed client (rule 29 is pending). It is held to the browser
   rule in dependency-cruiser. No webfonts are bundled; the token font
   stacks fall back to Georgia.
-- Unit 3, the route test reaches `completed` with SQL until unit 4's
-  `advance` helper exists; unit 4 should switch it.
+- Unit 3, the route test reached `completed` with SQL until unit 4's
+  `advance` helper existed; unit 4 switched it to `advance`.
 - Unit 3, `pnpm db:seed` writes the synthetic test key to
   `tmp/local-seed.json` (gitignored) for the Playwright smoke, which
   creates its own request each run. The 10 MB cap was not re-measured for
@@ -1155,6 +1165,132 @@ _None yet._
   Holdings Test Co" and the like) after verify-13 V13-5 found one a
   suffix away from a real brand; they keep an ampersand, a hyphen,
   diacritics and an apostrophe.
+- Unit 4 choices, each the smallest sound reading of the plan.
+  - `recordEvent` lives in `src/events/events-contract.ts`, not its own
+    `record-event.ts`: requests, cancel and the test helper call it from
+    other features, and conventions rule 12 allows that only through the
+    feature's contract. `check-codes.mjs` fails on any insert into
+    `events` or `event_outbox` outside that file (tests, generators, seed
+    and test utilities excepted).
+  - The KV marker is read on every state change (inside the event
+    transaction, before the inserts) and written when it is absent or 60
+    seconds old; there is no per-isolate memory of the last write, since
+    module state is not trusted across requests (conventions rule 19). A
+    failed read or write is logged and ignored. So each state change
+    costs one KV read and, at most once a minute, one write.
+  - Paid operations per event, as built. Each attempt is its own queue
+    message (the next one is sent with its delay inside the transaction
+    that records the failed attempt), so the attempt number travels in
+    the message and `delivery_claim` can refuse a duplicate or late copy.
+    The plan's 211 assumed `message.retry()`; that redelivers the same
+    body and cannot carry the attempt. Derivation, with crash retries
+    (verify-17 V17-4) and resends counted:
+    - One message handled on its first read: 1 write, 1 read, 1 delete,
+      so 3 operations.
+    - A message the consumer crashes on is retried 150 seconds later, at
+      most 5 times (`max_retries: 5`), then moved to the dead-letter queue
+      `pfp-webhooks-dlq`: up to 1 write, 6 reads and 1 delete (8).
+    - A dead-lettered delivery attempt: its consumer fails the delivery
+      and releases the claim (`delivery_dead_letter`), which ends the
+      chain. That needs the database, and a database outage is the
+      likeliest cause of the crashes, so the dead-letter consumer retries
+      every 150 seconds up to 100 times, about 4 hours (verify-18 V18-1):
+      1 write, up to 101 reads and 1 delete (103), so 8 + 103 = 111 in
+      all. A dead-lettered outbox message is only logged (3), so at most
+      8 + 3 = 11.
+    - The outbox message: at most 11. The sweeper re-sends an
+      undispatched row at most every 5 minutes while its 15-minute window
+      is open, so at most 3 more after the last state change: 4 x 11 = 44.
+    - Per endpoint, up to 11 attempt messages, each at most 8, and at
+      most one of them dead-lettered: 10 x 8 + 111 = 191.
+    - One event, at most 16 endpoints: 44 + 16 x 191 = 3,100 Queues
+      operations. Outbound fetches: each read of an attempt message after
+      a crash may take the 2-minute-old claim and send again, so 6 sends
+      per attempt at most: 16 x 11 x 6 = 1,056.
+    - Each resend repeats the event's bound (its deliveries restart at
+      attempt 1, and its outbox row goes back to the sweeper): at most
+      3,100 operations more. Typically 3 per endpoint plus 3 for the
+      sweeper's pass over the outbox row.
+    - Typical event: 6 operations and 1 fetch for one healthy endpoint.
+      Plus one KV read per state change and per resend, and at most one
+      KV write a minute.
+  - `webhook_deliveries` gains `claimed_at` (migration
+    `0005_webhook_delivery_claims` with its down file, generator updated
+    in the same commit). An attempt is claimed before it is sent; a claim
+    older than 2 minutes that never finished (a crashed Worker) may be
+    taken again by the redelivered message, which the Worker retries
+    after 150 seconds, at most 5 times; then the dead-letter consumer
+    fails the delivery and releases its claim (verify-17 V17-4).
+  - Retries: 1 m, 5 m, 30 m, 2 h, 6 h, then 12 h five times: 11 attempts
+    over about 2.9 days, then `failed`. Deliveries follow no redirect (a
+    3xx is a failed attempt), on the Worker path and through the static
+    IP relay alike (`relayFetch` with `redirects: 'refuse'`, verify-17
+    V17-2), so a signed body never reaches a host the account did not
+    register. The relay ends the whole exchange at 10 seconds across hops
+    and the Worker's call to it at 15 seconds (V17-3). The answer is read
+    to 256 KB and the rest cancelled; a 2xx with a longer body still
+    succeeds.
+  - `webhook-id` is the event ID, so a resend carries the same ID and a
+    receiver deduplicating on it sees one event. Resend sends the event
+    to its endpoints as they are now: a finished delivery starts over at
+    attempt 1, an endpoint with no delivery gets one, and a delivery
+    between attempts keeps its schedule (`event_resend`, as `pfp_app`).
+    Resend touches the KV marker and puts the outbox row back to
+    undispatched, so if its send fails after commit the sweeper
+    re-enqueues the row and the consumer sends the deliveries never
+    attempted; the failed send is logged and the answer is still 202
+    (verify-17 V17-4).
+  - The transition is shared: `transitionSignatureRequest` in the
+    requests contract locks the row, checks the step, updates it, settles
+    charges on `received`, refunds open lines on `canceled`, and on
+    `expired` settles the base lines (`pages`, `unbranded`) and refunds
+    only the rest (attestation, once priced), per the parent's Billing
+    table (verify-17 V17-1),
+    appends a custody entry of type `status.changed` (body: source,
+    status, status detail, outcome) and calls `recordEvent`. Cancel now
+    uses it, so its custody entry is `status.changed` with source
+    `caller` instead of `request.canceled`. Unit 5p's intake calls the
+    same function (R4-5).
+  - `advance` takes the steps the real path cannot skip: a mailed
+    request goes through `in_mail` and `delivered`; anything after the
+    mail goes through `processing` / `received`, so a walk to `completed`
+    fires `updated` then `completed`. Optional stops (`return_in_mail`,
+    `checking`, `attesting`) appear only as a target. A target that is
+    not ahead is `409 transition_invalid` (a new public code, in
+    `docs/api/errors.md`). The magic postal code `00001` on a mailed test
+    request stops the walk at `requires_action` / `undeliverable`. A live
+    key on any `/v1/test_helpers/` path gets `404 route_not_found` before
+    the live-mode refusal (which still answers 401 everywhere else); a
+    live request is 404 to a test key.
+  - The fixture scan (a one-page PDF built in code) is sealed under its
+    own file key as `purpose: scan`, like an upload; unit 5p's intake
+    stores real scans and may seal them differently.
+  - Created and canceled events seal their snapshot with vault calls
+    inside the write transaction, so the event and its request commit
+    together.
+  - `static_ip` is guarded by a trigger: `pfp_app` can neither insert
+    `true` nor change it (the trigger raises inline, since `pfp_app` may
+    not run `app_raise`). Column grants were tried first and break
+    Drizzle's inserts, which name every column.
+  - The relay guard moved from `src/fetch/relay-guard.ts` to
+    `src/relay/relay-guard.ts`, next to its Node connector and server,
+    so the relay is one feature (dependency-cruiser's one-door rule).
+    `containers/relay/Dockerfile` is written but not built here (no
+    Docker in this environment); the server was run under Node.
+  - Local development: wrangler dev does not fire cron triggers, so
+    `pnpm dev` runs the webhooks Worker in its own session on 8791 and
+    calls its `/cdn-cgi/local/scheduled` every minute. Queue messages
+    cross sessions through wrangler's dev registry. Every local delivery
+    is sent to `pnpm webhooks:receive` on 8790 (the webhooks Worker's
+    `.dev.vars` sets `DEV_WEBHOOK_RECEIVER_ORIGIN`; a deployed Worker
+    refuses it), after the fetch guard has checked the endpoint's own URL.
+    The receiver lists deliveries at `GET /received` for unit 5p.
+  - Queues message retention (4 days) is set when the queue is created,
+    in plan B's first-deploy runbook; wrangler config cannot set it.
+  - Two bugs found by the unit 4 tests and fixed: `delivery_claim` let a
+    duplicate attempt message through after a failed attempt (a null
+    `claimed_at` made its guard null), and the `static_ip` trigger could
+    not raise as `pfp_app`.
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.
@@ -2156,6 +2292,7 @@ recorded separately. See `docs/process/planning.md`.
 | 2 | Public API, fetch guard, relay guard | 380k | not measured | not measured | not measured | subagent, no counter available |
 | 2b | Signature fields | 150k | not measured | not measured | not measured | subagent, no counter available |
 | 3 | Stamping, signer page, PDF link, embedding | 190k | not measured | not measured | not measured | subagent, no counter available |
+| 4 | Events, outbox, webhooks, polling, test helpers | 230k | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 
