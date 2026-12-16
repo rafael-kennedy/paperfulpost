@@ -429,6 +429,7 @@
                   "pdf_encrypted",
                   "pdf_too_many_pages",
                   "pdf_unprocessable",
+                  "signature_field_not_found",
                   "url_refused",
                   "url_fetch_failed",
                   "custody_body_invalid",
@@ -657,136 +658,15 @@
             "items": {
               "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "page": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+$/u"
-                        }
-                      ]
-                    },
-                    "x": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ]
-                    },
-                    "y": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ]
-                    },
-                    "width": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ]
-                    },
-                    "height": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ]
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "sign",
-                        "date"
-                      ],
-                      "default": "sign"
-                    },
-                    "label": {
-                      "type": "string",
-                      "maxLength": 100
-                    }
-                  },
-                  "required": [
-                    "page",
-                    "x",
-                    "y",
-                    "width",
-                    "height"
-                  ]
+                  "$ref": "#/components/schemas/SignatureFieldRect"
                 },
                 {
-                  "type": "object",
-                  "properties": {
-                    "anchor": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 200
-                    },
-                    "offset_x": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ],
-                      "default": 0
-                    },
-                    "offset_y": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ],
-                      "default": 0
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "sign",
-                        "date"
-                      ],
-                      "default": "sign"
-                    },
-                    "label": {
-                      "type": "string",
-                      "maxLength": 100
-                    }
-                  },
-                  "required": [
-                    "anchor"
-                  ]
+                  "$ref": "#/components/schemas/SignatureFieldAnchor"
                 }
               ]
             },
-            "maxItems": 20
+            "maxItems": 20,
+            "description": "Where the signer signs, beside the text tags {{sign}}, {{sign:Label}} and {{date}} found in the PDF. With no tags and no fields, a signature page is appended."
           },
           "webhook_endpoint": {
             "type": "string",
@@ -799,6 +679,136 @@
         "required": [
           "signer"
         ]
+      },
+      "SignatureFieldRect": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+$/u"
+              }
+            ]
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+              }
+            ]
+          },
+          "y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+              }
+            ]
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+              }
+            ]
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+              }
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sign",
+              "date"
+            ],
+            "default": "sign"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "page",
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "description": "A rectangle in PDF points on the page as displayed: x and y from the lower left corner of its CropBox, after its /Rotate. It must lie on the page."
+      },
+      "SignatureFieldAnchor": {
+        "type": "object",
+        "properties": {
+          "anchor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "offset_x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+              }
+            ],
+            "default": 0
+          },
+          "offset_y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+              }
+            ],
+            "default": 0
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sign",
+              "date"
+            ],
+            "default": "sign"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "anchor"
+        ],
+        "description": "Text to find in the PDF. Every occurrence gets a field (180 by 36 points to sign, 108 by 24 for a date) that starts at the end of the text on its baseline, moved by offset_x and offset_y and kept on the page. Text not found fails with signature_field_not_found."
       },
       "Metadata": {
         "type": "object",
@@ -1048,136 +1058,15 @@
             "items": {
               "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "page": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+$/u"
-                        }
-                      ]
-                    },
-                    "x": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ]
-                    },
-                    "y": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ]
-                    },
-                    "width": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ]
-                    },
-                    "height": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ]
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "sign",
-                        "date"
-                      ],
-                      "default": "sign"
-                    },
-                    "label": {
-                      "type": "string",
-                      "maxLength": 100
-                    }
-                  },
-                  "required": [
-                    "page",
-                    "x",
-                    "y",
-                    "width",
-                    "height"
-                  ]
+                  "$ref": "#/components/schemas/SignatureFieldRect"
                 },
                 {
-                  "type": "object",
-                  "properties": {
-                    "anchor": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 200
-                    },
-                    "offset_x": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ],
-                      "default": 0
-                    },
-                    "offset_y": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "pattern": "^-?\\d+(\\.\\d+)?$/u"
-                        }
-                      ],
-                      "default": 0
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "sign",
-                        "date"
-                      ],
-                      "default": "sign"
-                    },
-                    "label": {
-                      "type": "string",
-                      "maxLength": 100
-                    }
-                  },
-                  "required": [
-                    "anchor"
-                  ]
+                  "$ref": "#/components/schemas/SignatureFieldAnchor"
                 }
               ]
             },
-            "maxItems": 20
+            "maxItems": 20,
+            "description": "Where the signer signs, beside the text tags {{sign}}, {{sign:Label}} and {{date}} found in the PDF. With no tags and no fields, a signature page is appended."
           },
           "webhook_endpoint": {
             "type": "string",

@@ -6,7 +6,7 @@ import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode } from '@/test-utils/test-client';
-import { buildTestPDF, pdfBlob } from '@/test-utils/test-pdf';
+import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
 
 const app = useTestApp();
 
@@ -37,7 +37,7 @@ describe('multipart field names', () => {
     await seedPriceList(context);
     const attacker = createTestClient(app, (await seedAccount(context)).testKey.raw);
     const victim = createTestClient(app, (await seedAccount(context)).testKey.raw);
-    const pdf = await buildTestPDF(1);
+    const pdf = makePlainPDF(1);
 
     const outcomes: unknown[] = [];
     for (const route of ['/v1/quotes', '/v1/signature_requests', '/v1/files']) {

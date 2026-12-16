@@ -148,6 +148,12 @@ Types: `invalid_request_error` (400, 404, 409, 415), `authentication_error` (401
 
 400, `invalid_request_error`. The PDF could not be read. Save it again from its source application and retry.
 
+<a id="signature_field_not_found"></a>
+
+## signature_field_not_found
+
+400, `invalid_request_error`. A signature field could not be placed: an anchor is not in the text of the PDF, or a text tag is malformed. Check the value named in param, or give a rectangle. Text tags are `{{sign}}`, `{{sign:Label}}` and `{{date}}`, written exactly so; text such as `{{ sign }}` or `{{Sign}}` is refused rather than ignored, so a misspelled tag never falls back to an appended signature page. Nothing is stored or charged.
+
 <a id="url_refused"></a>
 
 ## url_refused

@@ -6,7 +6,7 @@ import { seedAccount, seedAPIKey, seedPriceList, seedRequest, type SeededAccount
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
-import { buildTestPDF, pdfBlob } from '@/test-utils/test-pdf';
+import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
 
 const app = useTestApp();
 
@@ -15,7 +15,7 @@ async function arrange(seed: number): Promise<{ account: SeededAccount; other: S
   await seedPriceList(context);
   const account = await seedAccount(context);
   const other = await seedAccount(context);
-  return { account, other, client: createTestClient(app, account.testKey.raw), pdf: await buildTestPDF(2) };
+  return { account, other, client: createTestClient(app, account.testKey.raw), pdf: makePlainPDF(2) };
 }
 
 async function create(client: TestClient, pdf: Uint8Array, metadata: Readonly<Record<string, string>>) {

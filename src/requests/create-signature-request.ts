@@ -2,9 +2,11 @@
 // everything that can refuse the request (options, the daily test cap, the
 // endpoint, the file, the address) runs before anything is stored or
 // charged, and the rows are written in one transaction that re-checks the
-// cap under a lock. Units fill these seams: 2b resolves text tags and
-// anchors into signature_fields, 3 stamps the PDF and sets
-// stamped_object_key, 4 records signature_request.created.
+// cap under a lock. Signature fields (unit 2b) are resolved from the PDF
+// before anything is stored, so a tag or anchor that cannot be placed
+// costs nothing. Units fill these seams: 3 stamps the PDF (with each tag's
+// white-out from ResolvedField.tagBox) and sets stamped_object_key, 4
+// records signature_request.created.
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
@@ -13,11 +15,12 @@ import { createPublicID } from '@/crypto/crypto-contract';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { createAppError, createParamError } from '@/errors/app-error';
 import {
-  findAttachableFile, insertStoredFile, preparePDF, readPDFSource, removeStoredObjects, rethrowFileAlreadyUsed, sealAndStorePDF,
-  type PDFSource, type PreparedPDF, type StoredFile,
+  findAttachableFile, insertStoredFile, loadStoredPDF, preparePDF, readPDFLayout, readPDFSource, removeStoredObjects, rethrowFileAlreadyUsed,
+  sealAndStorePDF, type AttachableFile, type PDFSource, type PreparedPDF, type StoredFile,
 } from '@/files/files-contract';
 import { issueSignerLinks, type IssuedLinkColumns } from '@/requests/issue-signer-links';
 import { metadataIndexTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
+import { resolveSignatureFields, type ResolvedField } from '@/requests/resolve-signature-fields';
 import { checkRequestOptions, sealSignerAndMetadata, type SealedSigner } from '@/requests/seal-signer-and-metadata';
 import { readRequestChildren, selectRequestRecords, serializeSignatureRequest } from '@/requests/serialize-signature-request';
 import type { CreateRequestInput, SignatureRequestObject } from '@/requests/signature-request-schemas';
@@ -52,7 +55,7 @@ type Preflight = {
   readonly indexKey: AccountIndexKey;
   readonly features: readonly string[];
   readonly priceList: ReadonlyMap<string, number>;
-  readonly attachFile: { readonly fileID: string; readonly pageCount: number } | null;
+  readonly attachFile: AttachableFile | null;
 };
 
 async function readPreflight(tx: AppTransaction, key: { readonly accountID: string; readonly mode: Mode }, input: { readonly source: PDFSource; readonly webhookEndpoint: string | undefined }): Promise<Preflight> {
@@ -69,25 +72,10 @@ async function assertFileUnused(tx: AppTransaction, fileID: string): Promise<voi
   if (users.length > 0) throw createParamError('ERR_FILE_ALREADY_USED', 'file');
 }
 
-// Rectangles must sit on a page of the document. Anchors and text tags are
-// unit 2b's (signature_field_not_found arrives with it).
-function checkFieldPages(input: CreateRequestInput, pageCount: number): void {
-  for (const [index, field] of (input.signature_fields ?? []).entries()) {
-    if ('anchor' in field) throw createParamError('ERR_NOT_AVAILABLE_YET', `signature_fields.${String(index)}.anchor`);
-    if (field.page > pageCount) throw createParamError('ERR_INVALID_REQUEST', `signature_fields.${String(index)}.page`);
-  }
-}
-
-// Without fields, the signer signs on a page appended after the document
-// (api.md, Signature placement); unit 3 draws that page.
-function buildFieldRows(input: CreateRequestInput, owner: { readonly requestID: string; readonly accountID: string; readonly mode: Mode; readonly now: Date }, pageCount: number) {
-  const base = { requestID: owner.requestID, accountID: owner.accountID, mode: owner.mode, createdAt: owner.now };
-  const rects = (input.signature_fields ?? []).flatMap((field) => ('anchor' in field ? [] : [field]));
-  if (rects.length === 0) {
-    return [{ ...base, position: 1, source: 'appended', kind: 'sign', label: null, page: pageCount + 1, x: 72, y: 576, width: 288, height: 72 }];
-  }
-  return rects.map((field, index) => ({
-    ...base, position: index + 1, source: 'rect', kind: field.kind, label: field.label ?? null,
+function buildFieldRows(fields: readonly ResolvedField[], owner: { readonly requestID: string; readonly accountID: string; readonly mode: Mode; readonly now: Date }) {
+  return fields.map((field, index) => ({
+    requestID: owner.requestID, accountID: owner.accountID, mode: owner.mode, createdAt: owner.now, position: index + 1,
+    source: field.source, kind: field.kind, label: field.label, anchorText: field.anchorText,
     page: field.page, x: field.x, y: field.y, width: field.width, height: field.height,
   }));
 }
@@ -100,6 +88,7 @@ type Written = {
   readonly links: IssuedLinkColumns;
   readonly price: Price;
   readonly pageCount: number;
+  readonly fields: readonly ResolvedField[];
   readonly fileID: string;
   readonly newFile: StoredFile | null;
 };
@@ -123,7 +112,7 @@ async function insertRequestRows(tx: AppTransaction, deps: APIDeps, written: Wri
     ...written.links, ...written.signer.columns, apiVersion: API_VERSION,
     expiresAt: new Date(now.getTime() + input.expires_in_days * DAY_MS), createdAt: now, updatedAt: now,
   });
-  await tx.insert(signatureFieldsTable).values(buildFieldRows(input, owner, written.pageCount));
+  await tx.insert(signatureFieldsTable).values(buildFieldRows(written.fields, owner));
   if (written.signer.metadataHMACs.length > 0) {
     await tx.insert(metadataIndexTable).values(written.signer.metadataHMACs.map((entryHMAC) => ({ requestID: written.requestID, accountID, mode, entryHMAC })));
   }
@@ -153,11 +142,25 @@ async function writeRequest(c: APIContext, written: Written, bind: BindClaim) {
   }
 }
 
-async function resolveDocument(deps: APIDeps, source: PDFSource, preflight: Preflight): Promise<{ readonly pageCount: number; readonly prepared: PreparedPDF | null }> {
-  if (preflight.attachFile !== null) return { pageCount: preflight.attachFile.pageCount, prepared: null };
+type ResolvedDocument = { readonly pageCount: number; readonly prepared: PreparedPDF | null; readonly bytes: Uint8Array };
+
+// A new PDF passes inspectPDF (the inflate guard first) in preparePDF; an
+// attached file passed it at upload.
+async function resolveDocument(deps: APIDeps, owner: { readonly accountID: string; readonly mode: Mode }, input: { readonly source: PDFSource; readonly preflight: Preflight }): Promise<ResolvedDocument> {
+  const { source, preflight } = input;
+  if (preflight.attachFile !== null) {
+    return { pageCount: preflight.attachFile.pageCount, prepared: null, bytes: await loadStoredPDF(deps, owner, preflight.attachFile) };
+  }
   if ('fileID' in source) throw createAppError('ERR_INTERNAL');
   const prepared = await preparePDF(deps, source, 'file');
-  return { pageCount: prepared.inspected.pageCount, prepared };
+  return { pageCount: prepared.inspected.pageCount, prepared, bytes: prepared.bytes };
+}
+
+async function resolveFields(document: ResolvedDocument, input: CreateRequestInput): Promise<ResolvedField[]> {
+  const layout = await readPDFLayout(document.bytes, 'file');
+  // pdf-lib counted the pages that are priced; pdfjs must see the same.
+  if (layout.pages.length !== document.pageCount) throw createParamError('ERR_PDF_UNPROCESSABLE', 'file');
+  return resolveSignatureFields(layout, input.signature_fields ?? []);
 }
 
 export async function createSignatureRequest(
@@ -169,8 +172,8 @@ export async function createSignatureRequest(
   const source = readPDFSource(input.file, body.upload, 'file');
   const preflight = await runAccountTransaction(c, async (tx) => readPreflight(tx, key, { source, webhookEndpoint: input.webhook_endpoint }));
   checkRequestOptions(input, { mode: key.mode, features: preflight.features });
-  const document = await resolveDocument(deps, source, preflight);
-  checkFieldPages(input, document.pageCount);
+  const document = await resolveDocument(deps, key, { source, preflight });
+  const fields = await resolveFields(document, input);
   const price = priceRequest(preflight.priceList, { pageCount: document.pageCount, branding: input.branding });
   const requestID = createPublicID('sr');
   const subject = { accountID: key.accountID, mode: key.mode, subjectID: requestID };
@@ -180,7 +183,7 @@ export async function createSignatureRequest(
   const newFile = document.prepared === null ? null : await sealAndStorePDF(deps, key, document.prepared);
   const fileID = newFile?.fileID ?? preflight.attachFile?.fileID;
   if (fileID === undefined) throw createAppError('ERR_INTERNAL');
-  const written: Written = { requestID, input, sealing, signer, links: issued.columns, price, pageCount: document.pageCount, fileID, newFile };
+  const written: Written = { requestID, input, sealing, signer, links: issued.columns, price, pageCount: document.pageCount, fields, fileID, newFile };
   const loaded = await writeRequest(c, written, bind);
   const record = loaded.records[0];
   if (record === undefined) throw createAppError('ERR_INTERNAL');

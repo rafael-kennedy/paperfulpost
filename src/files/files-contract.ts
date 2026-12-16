@@ -4,11 +4,13 @@
 // the file ID, and is stored only sealed (R1-3, R1-4). A file belongs to
 // at most one request.
 import { and, eq, isNull } from 'drizzle-orm';
+import { getDocumentProxy } from 'unpdf';
 import type { Mode } from '@/accounts/accounts-shared';
 import { createPublicID } from '@/crypto/crypto-contract';
-import { AppError, createParamError } from '@/errors/app-error';
+import { AppError, createAppError, createParamError } from '@/errors/app-error';
 import { isUniqueViolation, type AppTransaction } from '@/database/database-contract';
 import { safeFetch } from '@/fetch/fetch-contract';
+import { buildPageLayout, type PageLayout, type TextRun } from '@/files/build-page-layout';
 import { filesTable } from '@/files/files-schema';
 import { MAX_PDF_BYTES } from '@/files/files-shared';
 import { inspectPDF, type InspectedPDF } from '@/files/inspect-pdf';
@@ -88,15 +90,75 @@ export async function insertStoredFile(tx: AppTransaction, stored: StoredFile, o
   });
 }
 
+export type AttachableFile = {
+  readonly fileID: string;
+  readonly pageCount: number;
+  readonly objectKey: string;
+  readonly dataKeyWrapped: string;
+  readonly keyVersion: number;
+};
+
 // An uploaded document file of this key's account and mode that no
 // request uses yet. RLS hides every other account's files, so another
 // account's file_ ID is simply not found.
-export async function findAttachableFile(tx: AppTransaction, fileID: string, param: string): Promise<{ readonly fileID: string; readonly pageCount: number }> {
-  const rows = await tx.select({ id: filesTable.id, pageCount: filesTable.pageCount }).from(filesTable)
-    .where(and(eq(filesTable.id, fileID), eq(filesTable.purpose, 'document'), isNull(filesTable.deletedAt)));
+export async function findAttachableFile(tx: AppTransaction, fileID: string, param: string): Promise<AttachableFile> {
+  const rows = await tx.select({
+    id: filesTable.id, pageCount: filesTable.pageCount, objectKey: filesTable.objectKey, dataKeyWrapped: filesTable.dataKeyWrapped, keyVersion: filesTable.keyVersion,
+  }).from(filesTable).where(and(eq(filesTable.id, fileID), eq(filesTable.purpose, 'document'), isNull(filesTable.deletedAt)));
   const row = rows[0];
   if (row === undefined) throw createParamError('ERR_NOT_FOUND', param);
-  return { fileID: row.id, pageCount: row.pageCount };
+  // A live file always has both (files_live_has_key; uploads store the object).
+  if (row.objectKey === null || row.dataKeyWrapped === null) throw createAppError('ERR_INTERNAL');
+  return { fileID: row.id, pageCount: row.pageCount, objectKey: row.objectKey, dataKeyWrapped: row.dataKeyWrapped, keyVersion: row.keyVersion };
+}
+
+// The plaintext of a stored original. It passed inspectPDF, the inflate
+// guard included, when it was uploaded, and the vault refuses any object
+// that was changed since.
+export async function loadStoredPDF(deps: APIDeps, owner: { readonly accountID: string; readonly mode: Mode }, file: AttachableFile): Promise<Uint8Array> {
+  const stored = await deps.blobs.get(file.objectKey);
+  if (stored === null) throw createAppError('ERR_VAULT_OPEN_FAILED');
+  const context: DocumentSealingContext = {
+    ...owner, subjectID: file.fileID, dataKeyWrapped: file.dataKeyWrapped, keyVersion: file.keyVersion, document: { kind: 'original', objectID: file.fileID },
+  };
+  const sealed = new Response(new Uint8Array(stored.bytes)).body ?? new ReadableStream();
+  return collectStream(await deps.vault.openDocument(context, sealed));
+}
+
+export type PDFLayout = { readonly pages: readonly PageLayout[] };
+
+type PDFDocumentProxy = Awaited<ReturnType<typeof getDocumentProxy>>;
+type PDFTextItems = Awaited<ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['getTextContent']>>['items'];
+
+// pdfjs types a run's transform as any[]; Number makes it a number list.
+function readTextRuns(items: PDFTextItems): TextRun[] {
+  return items.flatMap((run) => ('str' in run ? [{ str: run.str, transform: run.transform.map(Number), width: run.width, height: run.height, hasEOL: run.hasEOL }] : []));
+}
+
+// Each page's text and displayed geometry, read with pdfjs (through
+// unpdf) for text tags and anchors. Call only on bytes that passed
+// inspectPDF: pdfjs inflates without a cap (unit 0 spike). pdfjs detaches
+// the buffer it is given, so it gets its own copy.
+export async function readPDFLayout(bytes: Uint8Array, param: string): Promise<PDFLayout> {
+  let document: PDFDocumentProxy;
+  try {
+    document = await getDocumentProxy(bytes.slice(), { verbosity: 0, disableFontFace: true, useSystemFonts: false, stopAtErrors: true });
+  } catch {
+    throw createParamError('ERR_PDF_UNPROCESSABLE', param);
+  }
+  try {
+    const pages: PageLayout[] = [];
+    for (let number = 1; number <= document.numPages; number += 1) {
+      const page = await document.getPage(number);
+      const content = await page.getTextContent();
+      pages.push(buildPageLayout({ view: page.view, rotate: page.rotate }, readTextRuns(content.items)));
+    }
+    return { pages };
+  } catch {
+    throw createParamError('ERR_PDF_UNPROCESSABLE', param);
+  } finally {
+    await document.loadingTask.destroy();
+  }
 }
 
 // The unique index on requests.file_id is the backstop for two creates

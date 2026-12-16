@@ -8,7 +8,7 @@ import { seedAccount } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode } from '@/test-utils/test-client';
-import { buildTestPDF } from '@/test-utils/test-pdf';
+import { makePlainPDF } from '@/test-utils/make-documents';
 
 const app = useTestApp();
 
@@ -48,7 +48,7 @@ describe('fetch guard', () => {
   });
 
   it('follows a redirect to a public https host, with manual redirects', async () => {
-    const pdf = await buildTestPDF(1);
+    const pdf = makePlainPDF(1);
     app.fetcher.handlers.set(START, () => new Response(null, { status: 301, headers: { location: '/moved.pdf' } }));
     app.fetcher.handlers.set('https://docs.caller-fixture.net/moved.pdf', () => new Response(new Uint8Array(pdf)));
     const response = await postFileURL(START);

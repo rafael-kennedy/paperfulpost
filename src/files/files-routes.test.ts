@@ -6,7 +6,7 @@ import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient } from '@/test-utils/test-client';
-import { buildTestPDF, pdfBlob } from '@/test-utils/test-pdf';
+import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
 
 const app = useTestApp();
 
@@ -15,7 +15,7 @@ describe('file metadata', () => {
     const context = startScenario(app, 91);
     await seedPriceList(context);
     const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
-    const pdf = await buildTestPDF(1);
+    const pdf = makePlainPDF(1);
     const upload = () => {
       const form = new FormData();
       form.set('file', pdfBlob(pdf));
