@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
+import { MAX_TAIL_BYTES } from '@/pdf-worker/pdf-worker-contract';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
 import { deflate, Deflate } from 'pako';
@@ -214,7 +215,7 @@ describe('pdf Worker answers', () => {
     // A clean file is stamped by a tail (/skeleton/stamp), a file with a
     // script by the full rewrite (/stamp).
     const stamps = [
-      { pdf: makePlainPDF(1), path: '/skeleton/stamp', type: 'application/x-pfp-tail', start: '\n', end: '%%EOF\n', cap: 4 * 1024 * 1024 },
+      { pdf: makePlainPDF(1), path: '/skeleton/stamp', type: 'application/x-pfp-tail', start: '\n', end: '%%EOF\n', cap: MAX_TAIL_BYTES },
       { pdf: await makeHostilePDF(), path: '/stamp', type: 'application/pdf', start: '%PDF-1.7\n', end: '', cap: 30 * 1024 * 1024 },
     ];
     for (const stamp of stamps) {
@@ -851,5 +852,42 @@ describe('streaming upload', () => {
     spy.mockRestore();
     expect(response.status).toBe(201);
     expect(events).toEqual(['stored original', 'body ended', 'stored skeleton']);
+  }, 60_000);
+
+  // verify-24, V24-6: the regrouping where it is wired in. A body that
+  // arrives 1 KB at a time reaches the fan-out's consumers (here the
+  // vault's seal of the original) in 64 KB chunks.
+  it('hands an upload that arrives in small chunks to the survey and the vault in 64 KB chunks', async () => {
+    const context = startScenario(app, 102);
+    await seedPriceList(context);
+    const account = await seedAccount(context);
+    const pdf = makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [grayImage(1024 * 1024)]);
+    const sizes: number[] = [];
+    const sealDocument = app.vault.sealDocument;
+    const spy = vi.spyOn(app.vault, 'sealDocument').mockImplementation(async (sealing, document) => {
+      if (sealing.document.kind !== 'original') return sealDocument(sealing, document);
+      return sealDocument(sealing, document.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform: (chunk, controller) => {
+          sizes.push(chunk.length);
+          controller.enqueue(chunk);
+        },
+      })));
+    });
+    const boundary = 'synthetic-boundary';
+    const whole = new Uint8Array([...encodeLatin1(`--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="document.pdf"\r\ncontent-type: application/pdf\r\n\r\n`), ...pdf, ...encodeLatin1(`\r\n--${boundary}--\r\n`)]);
+    let at = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull: (controller) => {
+        if (at >= whole.length) controller.close();
+        else controller.enqueue(whole.slice(at, (at += 1024)));
+      },
+    });
+    const init: RequestInit & { duplex: 'half' } = {
+      method: 'POST', body, duplex: 'half', headers: { authorization: `Bearer ${account.testKey.raw}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
+    };
+    const response = await app.api.request('https://api.paperfulpost.test/v1/files', init);
+    spy.mockRestore();
+    expect(response.status).toBe(201);
+    expect([sizes.slice(0, -1).every((size) => size === 64 * 1024), sizes.reduce((sum, size) => sum + size, 0)]).toEqual([true, pdf.length]);
   }, 60_000);
 });

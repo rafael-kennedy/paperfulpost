@@ -2461,8 +2461,9 @@ about 100 ms per 20 MB.
    create. The stamp route rebuilds the analysis from the skeleton,
    chooses corners, and returns the **tail**: the bytes to append to the
    original (new objects, page overrides, a new page tree and catalog,
-   and one cross-reference section with `/Prev`). The tail is capped at 4
-   MiB. The API seals the tail (kind `stamped`, under the request key, at
+   and one cross-reference section with `/Prev`). The tail carries each
+   caller page's content in a wrapper form (Security analysis, item 4),
+   at most 12 MiB of it in all, and is capped at 16 MiB. The API seals the tail (kind `stamped`, under the request key, at
    `requests.stamped_object_key`, as today) and sets
    `requests.stamped_layout = 'incremental'`.
 5. **Download** (`pdf_url` and the 5-minute link, files Worker).
@@ -2519,14 +2520,17 @@ Rewrite reasons, each logged by the pdf Worker with its code:
   is also a catalog; `/UserUnit` other than 1; any cross-reference
   key or unresolved reference that the fail-closed rules under Security
   analysis refuse.
-- **Content the stamp cannot safely follow**: a page whose content leaves
-  a text object open (`BT` without `ET`), or pops more than 24 graphics
-  states it did not push (Acrobat's nesting limit is 28).
+- **Content the stamp cannot safely follow** (`content_unbalanced`): a
+  page whose content, with every form and Type 3 glyph in the skeleton,
+  may pop more than 24 graphics states it did not push, counted so that
+  the count is never below pdf.js's (Security analysis, item 4;
+  Acrobat's nesting limit is 28).
 - **Too large to survey**: past any survey cap (500,000 objects, 1 MiB
   for one object, 16 MiB of dictionaries and object streams, 32 MiB of
   kept stream data, 8 MiB for one kept stream, 4 MiB for one decoded
   object stream, 16 MB of decoded cross-reference data, 15 MB of
-  skeleton), or a stream the skeleton needs that was not kept.
+  skeleton, 12 MiB of page content for the tail's wrapper forms), or a
+  stream the skeleton needs that was not kept.
 
 A URI link annotation, an AcroForm without scripts, comments and other
 annotations are not rewrite reasons: as in the full rewrite, the signer's
@@ -2544,17 +2548,20 @@ page has no annotations or form, since the page and catalog are replaced.
   matrix.
 - Each caller page is overridden in the tail under its own object number
   and generation: `/Type /Page`, `/Parent` our page tree, its resolved
-  `/MediaBox`, `/CropBox` and `/Rotate`, `/Group` if present, its own
-  resources (by reference, values unchanged) with one name added to
-  `/XObject`, and `/Contents` an array: a new stream with one `q`, the
-  96% shrink `cm` when no corner is free, then `q` repeated S times (so a
-  surplus `Q` restores a state that still holds the shrink), the caller's
-  own content streams by reference, a new stream with `Q` repeated O + 1
-  times, and the stamp's `q ... /PfpStamp Do Q`. S is the most graphics
-  states the page's content pops beyond its own pushes at any point, and
-  O = D + S, where D is the content's net depth at its end (pushes less
-  pops), counted on the decoded content with the same tokenizer as the
-  analysis copy. Every other page
+  `/MediaBox`, `/CropBox` and `/Rotate`, `/Group` if present, resources
+  of two names only (`/PfpPage` and `/PfpStamp`), and `/Contents` one new
+  stream: `q`, the 96% shrink `cm` when no corner is free, `q` repeated S
+  times, `/PfpPage Do`, `Q` repeated S + 1 times, then the stamp's
+  `q ... /PfpStamp Do Q`. `/PfpPage` is a new form XObject holding the
+  caller's page content (since verify-24; Security analysis, item 4):
+  `/BBox` the visible area (the CropBox clipped to the MediaBox, as the
+  full rewrite), `/Matrix` identity, `/Resources` the page's effective
+  (inherited) resources written back as the survey read them (the
+  caller's objects by reference), and as stream the page's one content
+  stream as sent, its `/Filter` and `/DecodeParms` copied, or, for a page
+  of several streams, their decoded join (a line feed between, as the
+  full rewrite joins them) compressed with Flate. S is the surplus count
+  below. Every other page
   key (`/Annots`, `/AA`, `/Thumb`, `/B`, `/AF`, `/Metadata`,
   `/PieceInfo` and the rest) is gone.
 - The catalog is `<< /Type /Catalog /Pages ... >>` and nothing else, and
@@ -2637,21 +2644,62 @@ What changes, and why it is acceptable:
      viewers draw in their own graphics state, are walked into the
      skeleton with the resources they reach, kept whole by the survey (8
      MiB a stream) or the file goes to the rewrite, and decoded under
-     page content's caps: 4 MiB each and 16 MiB in all, Flate only.
-     The stamp guard does not count them, since they cannot move the
-     page's state. Shadings are walked as plain values.
+     page content's caps: 4 MiB each and 16 MiB in all, Flate only. Since
+     verify-24 (V24-3) so is every form and Type 3 glyph first reached
+     through a pattern's or soft mask's resources, which page-content
+     analysis does not measure. Shadings are walked as plain values.
    - **What is not walked.** `/ColorSpace`, `/Properties` and
      `/ProcSet` resources, and the non-drawing keys of fonts, forms and
      graphics states (functions, halftones, transfer functions, form
      `/Group` and `/OC`, image masks). None is drawn as content; they
      reach the signer's viewer as the caller sent them, as the full
      rewrite copies them by allowlist.
-4. **The stamp's placement depends on our q/Q count.** If our tokenizer
-   undercounted, the stamp could be drawn under the caller's transform:
-   a correctness risk (a misplaced QR goes to `requires_action` at
-   intake), not a disclosure. The guard test with unbalanced pages runs
-   against the new stamper, in pdf.js. Content with an open text object
-   or more than 24 surplus pops goes to the rewrite.
+4. **The caller's content runs in a form; the stamp does not.** Since
+   verify-24 the tail wraps each caller page's content in a form XObject
+   (`/PfpPage`, built from the skeleton's copy of the content streams,
+   `read-form-content.ts`) and draws the stamp after it in the page's own
+   content, which is ours alone. Verify-21 to verify-24 found three
+   rounds of caller content leaking state into a stamp drawn after it on
+   the same page: unbalanced `q`/`Q`, then strings, inline images,
+   arrays and dictionaries left open at the end (which swallowed our
+   operators), then marked and optional content left open (PDFium hid
+   the stamp). A form ends all of them at its end, per ISO 32000-1, 8.10:
+   its content is a separate stream, so no token, string, inline image,
+   array or dictionary continues past it, and viewers end the text
+   object, marked content and graphics states it leaves open. So the
+   guard no longer counts `BT`/`ET`, depth at the end, or marked content.
+   Checked in pdf.js 6.5.438, PDFium (pypdfium2) and poppler 24.02 on
+   every verify-24 probe and on the 15 real-shaped incremental files
+   (Execution, "Verify-24 fixes").
+   One gap remains, in pdf.js alone: it closes the `q` a form leaves
+   open, but sends each surplus `Q` to its canvas, where it pops states
+   saved outside the form (the full rewrite had the same gap). So the
+   survey still counts one number per page, S, the states the content
+   may pop beyond its pushes (`count-surplus-restores.ts`), and the tail
+   pushes S states, all holding the page's own state (and the shrink),
+   before the form. S is counted so that it is never below pdf.js's: a
+   `Q` byte counts as a pop wherever pdf.js could read one (pdf.js splits
+   `QQQ` and `1Q` into commands, and may end an inline image earlier or
+   later than we do), a `q` only as a whole word outside arrays and
+   dictionaries and before the first inline image, and every form, Type
+   3 glyph and soft mask group in the skeleton adds its own surplus to
+   every page, since a surplus `Q` in a nested form pops the page's
+   states too. Over 24 the page goes to the rewrite (`content_unbalanced`).
+   A count that is too high costs only `q`/`Q` pairs; one too low would
+   misplace the stamp in pdf.js, a correctness risk (a misplaced QR goes
+   to `requires_action` at intake), not a disclosure. The full rewrite
+   now pushes the same S (held at 24) before its page form.
+   What can still reach the stamp from outside the form, and why it
+   cannot hide it: the page's `/Group` is kept (it sets how the page is
+   blended, and our stamp is drawn last, opaque, in it; knockout and a
+   CMYK blending space were probed); `/Annots` (and any `/AP` drawn over
+   the content) are not in the override; `/UserUnit` other than 1 is a
+   rewrite reason and is not written; the tail's catalog has no
+   `/OCProperties`, so a caller's default configuration (`/D /OFF`,
+   `/BaseState /OFF`) is not in force, and the stamp uses no optional
+   content itself (no `/OC` on its form, no marked content in our page
+   content). Optional content inside the caller's form is evaluated as
+   before, by each viewer's defaults with no configuration.
 5. **Fonts and images** reach the viewer as the caller sent them, as
    they do today (the full rewrite also copies them by allowlist without
    re-encoding). No change in exposure.
@@ -2690,8 +2738,8 @@ the streamed chunks made it measure the collector, not the code.
 - `survey-pdf-stream.test.ts`: a clean file surveys `incremental` with
   the right page count; each active-content name (also `#xx`-escaped and
   inside an object stream), external stream data, a signature, a broken
-  xref offset, a wrong indirect `/Length`, junk between objects, a hybrid
-  file and an open text object each survey `rewrite`; an encrypted file
+  xref offset, a wrong indirect `/Length`, junk between objects and a
+  hybrid file each survey `rewrite`; an encrypted file
   is `pdf_encrypted`. Alarms on a file with scripts reaching the
   incremental path, and on a broken file whose objects we would misread.
 - `stamp-pdf.test.ts` (existing, run against the new stamper too): the
@@ -2884,6 +2932,30 @@ with an indirect `/Length` was compared without its end of line, so
 every LibreOffice file and matplotlib file with images went to the
 rewrite as `broken_structure`; the byte queue now reports the last two
 bytes of dropped data.
+
+**Verify-24 fixes (2026-12-16).** Verification 24 failed the branch on
+two majors (V24-1, V24-2: caller content left open at its end, a string,
+inline image or optional content, swallowed or hid the stamp) and four
+minors; the fixes are listed in `verify-24.md`, "Response". The tail
+now wraps each caller page's content in a form XObject and draws the
+stamp after it (Security analysis, item 4), so the stamp guard no
+longer models the caller's syntax; one count remains, for pdf.js's
+surplus `Q`, made conservative. The full rewrite gained the same count,
+since it had the same pdf.js gap. The survey also reads the skeleton's
+text as create will (V24-4), charges forms and glyphs reached through
+patterns and soft masks (V24-3), and finds `endstream` with a Horspool
+search that no longer joins a marker's length at a time (V24-5).
+`@napi-rs/canvas` 1.2.1, already installed as unpdf's peer, is now a
+direct dev dependency: tests render pages with pdf.js's canvas, since
+pdf.js's text layer keeps its own graphics state and does not show a
+state its canvas leaks.
+
+**Measured again** (`pnpm measure:pdf`, after the verify-24 fixes, 30
+pages, the tail now carrying the caller's content in wrapper forms):
+create at 100 MB +4 and +10 MB, 0.27 and 0.26 s CPU (target at most 64
+MB and 1 s), tail 93 KB; at 20 MB +6 and +1 MB, 0.28 and 0.25 s. Upload
+at 100 MB +0 and +30 MB, 3.74 and 4.15 s; download +89, +16 and +18 MB,
+4.1 to 4.6 s, as before (open question III).
 
 ## Token actuals
 

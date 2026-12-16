@@ -256,3 +256,197 @@ those families. But the stamp guard models only `q`/`Q` and `BT`/`ET`, so
 a page whose content ends inside a string, an inline image or optional
 content is accepted, and real viewers then draw the caller's page with no
 page code (V24-1 in all three viewers, V24-2 in PDFium).
+
+## Response
+
+By the orchestrator's brief: stop counting guards against the caller's
+syntax and isolate the caller's content structurally, as the full
+rewrite does. Plan updated: Caps (rewrite reasons), Incremental stamp
+(the tail), Security analysis items 3 and 4, Execution ("Verify-24
+fixes").
+
+### V24-1, V24-2 (and V24-4): the caller's content in a form
+
+- `src/pdf-worker/stamp-incremental.ts`: each caller page's `/Contents`
+  is now one stream of ours: `q`, the shrink when no corner is free,
+  `q` repeated S times, `/PfpPage Do`, `Q` repeated S + 1 times, then
+  `q ... /PfpStamp Do Q`. The page's resources hold only those two
+  names. `/PfpPage` is a new form XObject: `/BBox` the visible area (as
+  the full rewrite), `/Matrix` identity, `/Resources` the page's
+  effective resources as the page map holds them (the caller's objects
+  by reference, written inline, so no object is shared between the page
+  and the form and the skeleton's roles are unchanged), and the content
+  from the skeleton (`src/pdf-worker/read-form-content.ts`): one stream
+  copied as sent with its `/Filter` and `/DecodeParms`, several decoded
+  and joined with a line feed (as the full rewrite, and as viewers end a
+  token at a stream's end) and compressed with Flate. The tail cap is
+  now 16 MiB, and the survey sends a file whose wrapper content would
+  pass 12 MiB to the rewrite (`too_complex`).
+- `count-content-guards.ts` is gone: no `BT`/`ET`, end depth or marked
+  content counting. One count stays, because pdf.js alone sends a
+  surplus `Q` inside a form to its canvas, where it pops states saved
+  outside the form (checked in its source: `paintFormXObjectEnd`
+  restores once, and `restore` with an empty stack is ignored). Without
+  it the form alone left pdf.js with no stamp after `Q Q Q`.
+  `src/pdf-worker/count-surplus-restores.ts` counts it so it is never
+  below pdf.js's: any `Q` byte outside strings, names and comments is a
+  pop (pdf.js splits `QQQ` and `1Q`), any `Q` byte in inline image data
+  is a pop, a `q` counts only as a whole word outside arrays and
+  dictionaries and before the first inline image, and every form, Type 3
+  glyph and soft mask group in the skeleton adds its surplus to every
+  page (a nested form's surplus `Q` pops the page's states too; found on
+  the spike's stamped file, where the old tail lost the stamp in pdf.js
+  as well). Over 24: `content_unbalanced`.
+- The full rewrite (`stamp-pdf.ts`) had the same pdf.js gap: its page
+  form followed by `Q Q Q` lost the stamp in pdf.js's canvas, while the
+  existing test, which reads pdf.js's text layer, stayed green. It now
+  pushes the same count (held at 24, since the rewrite refuses nothing
+  for it).
+- V24-4: the survey now runs the same pdf.js text read of the skeleton
+  that `/skeleton/fields` and `/skeleton/stamp` run, so content ending
+  in `[ 1 2` or `<< /A 1` is refused at upload (`ERR_PDF_UNPROCESSABLE`)
+  instead of at create. It is not sent to the rewrite: the rewrite runs
+  the same read and would fail at create the same way.
+
+Rendering, all three viewers (pdf.js 6.5.438 with `@napi-rs/canvas`,
+PDFium 156 through pypdfium2, poppler 24.02 `pdftoppm`; 72 dpi; dark
+pixels in the 100 pt square / in the stamp corner on the caller's page;
+the control is 10000/493, 10000/459, 10000/465):
+
+| Probe | Old tail (pdf.js / PDFium / poppler stamp) | New tail (pdf.js / PDFium / poppler stamp) |
+|---|---|---|
+| `(abc`, `(abc\)`, `(abc` in a second stream, `<41` | 0 / 0 / 0 | 493 / 459 / 465 |
+| `BI ... ID x` (no `EI`), with and without `/F /Fl` | 0 / 0 / 465 | 493 / 459 / 465 |
+| `q .25 cm q BI ... ID X EI Q Q <binary> EI` | 0 / 459 / 465 | 493 / 459 / 465 |
+| open `/OC /oc1 BDC`, OCMD `/VE [/Not ocg]` or `/P /AllOff` | 493 / **0** / 465 | 493 / 459 / 465 |
+| open `/OC` with the caller's `/OCProperties /D /OFF` or `/BaseState /OFF` | not probed | 493 / 459 / 465 |
+| `Q Q Q cm`, `Q Q Q` then a clip, `QQQ cm`, `1Q 2Q 3Q cm`, `<< /A q q q >>` or `[ q q q ]` then `Q Q Q cm` | not probed | 493 / 459 / 465 |
+| inline image ended early by pdf.js (`xxxEI Q Q Q cm`) or late (`EI <binary> q q q EI Q Q Q cm`) | not probed | 493 / 459 / 465 |
+| open `BT` with `7 Tr` or `3 Tr`, `/Span BMC`, `EMC EMC EMC`, `BX`, `q q cm`, `q cm q`, `/GS1 gs` with `/ca 0` | not probed | 493 / 459 / 465 |
+| an annotation whose `/AP` covers the stamp corner | not probed | 493 / 459 / 465 (annotations are not in the override) |
+| page `/Group` knockout, or isolated knockout in `/DeviceCMYK` | 493 / 459 / 465 | 493 / 459 / 465 |
+| `[ 1 2`, `<< /A 1` | create fails | refused at upload |
+
+Two cells are measurement artifacts, the same on old and new: on the
+partial-CropBox probe `pdftoppm` renders the MediaBox (the stamp sits
+at the crop's corner), and pypdfium2 refuses to render the disjoint
+CropBox probe at all.
+
+Real-shaped files: the 15 incremental files from verify-23's run
+(`/tmp/stream-spike` outputs, reportlab x2, matplotlib x3, Chrome print
+x2, LibreOffice x3 without `/OpenAction`, the spike's dense and
+unbalanced files) are all still `incremental`, and each was stamped with
+the old and the new tail, the same page codes, live mode, and rendered
+in the three viewers. Pixel for pixel identical old to new on every page
+of Chrome x2, LibreOffice x3, reportlab contract, dense-30 x2 and the
+spike's form and unbalanced files, in all three viewers. The differences:
+
+- Pages shrunk to 96% (no free corner): content that paints past the
+  page (reportlab's full-page shading, matplotlib's background) is now
+  clipped to the shrunk page, and tiling patterns (matplotlib's hatching)
+  are anchored to the shrunk content instead of the page. Both are what
+  the full rewrite draws; up to 38,000 pixels on reportlab's shading
+  page, a few hundred to 5,400 on matplotlib's.
+- The spike's earlier stamped file (`unbalanced.current`), page 2, in
+  pdf.js only: its own content draws a form with a surplus `Q Q Q`,
+  which in the original pops everything and scales the rest of the page
+  in pdf.js (not in PDFium or poppler). The new tail's pushed states
+  absorb those pops, so pdf.js now draws the rest of that page unscaled,
+  as PDFium and poppler do, and draws our stamp, which the old tail lost.
+
+Annotations, links and form fields are not rendered on the caller's
+pages in either tail: the override has never carried `/Annots`, and the
+tail's catalog has no `/AcroForm` (plan, Caps: "the signer's page has
+no annotations or form", as in the full rewrite). Rotation: a probe
+page at `/Rotate` 90, 180 and 270 renders the square whole and the
+stamp in the displayed bottom-right corner in all three viewers (493,
+459 and 465 dark pixels, as the control).
+
+Tests (each run red on the old tail, by checking out the old
+`stamp-incremental.ts`, `survey-pdf.ts`, `build-skeleton.ts`, contract
+and guard counter under the new tests):
+
+- `stamp-incremental.test.ts`, "paints the stamp after content that
+  ends inside a string, an inline image, optional content or after
+  surplus restores": 13 probes, each stamped and rendered with pdf.js's
+  canvas (`src/test-utils/count-dark-pixels.ts`), asserting the stamp is
+  painted, the page counter is where the control's is, and it is inside
+  no marked content (pdf.js's `includeMarkedContent`; the old tail put
+  it inside the open `/OC`, which is how PDFium hid it). Old tail: red on
+  12 of 13 (all but the plain `Q Q Q` probe, which is the old guard's
+  own case). With the form but without the pushed states: red on the six
+  surplus probes (plain, glued, after an array, in a form, and the two
+  inline images pdf.js ends elsewhere). With each counting rule reverted
+  alone (`Q` bytes in words, the array rule, `Q` bytes in image data, no
+  `q` after an image, forms' surplus): red each time, on its probe.
+- "refuses at upload a page whose content ends inside an array or a
+  dictionary": red on the old survey (incremental).
+- "carries a page split over several content streams, and one
+  compressed stream byte for byte": red on the old tail (no wrapper).
+- `stamp-pdf.test.ts`, the unbalanced-page test now also renders with
+  pdf.js's canvas: red on the old full rewrite (no stamp after `Q Q Q`).
+- The existing unbalanced and shrink tests of both stampers pass
+  unchanged.
+
+### V24-3: side content reached through patterns and soft masks
+
+`build-skeleton.ts`: a queued object remembers whether it was first
+reached from a pattern or a soft mask group (or from what they reach),
+and every stream written in that case is charged under the side caps,
+forms and Type 3 glyphs included. New case in the pattern test: a
+tiling pattern whose cell draws a form of 5 MiB decoded is `too_complex`
+(was `incremental`); red when the charge is reverted to the two roles.
+The verifier's `pattern_form_bomb` probe is now `too_complex`.
+
+### V24-5: endstream search
+
+The 14.9 s was mostly not the comparison. When the head chunk had fewer
+bytes left than the marker, `readUntil` joined it with a marker's
+length of the next chunk and then consumed only 10 bytes, so a 64 KB
+chunk was walked 10 bytes at a time with an allocation each step. Now
+the boundary is searched in a small window and the head consumed whole
+(`findAcrossBoundary`), and `findMarker` is Horspool with a shift table
+and no closure. `readUntil` over 95 MB of `e`: 9.2 s before, 0.23 s
+after. New test: 95 MB of `e` and 95 MB of `endstrea` repeated, each a
+dropped image with an indirect `/Length`, in 64 KB chunks: 1.0 s for
+both (24.3 s on the old queue, red against its 4 s bound).
+
+### V24-6: two checks no test pinned
+
+(a) New case in the role test: an XObject that is a dict, not a stream,
+which only the shape check refuses; red with `acceptsShape` returning
+true for every role. (b) New `files-routes.test.ts` case: a multipart
+body sent 1 KB at a time through `POST /v1/files`, and the chunks the
+fan-out hands the vault's seal of the original are 64 KB but the last;
+red when `regroupStream` is removed from `readDocument`.
+
+### Runs
+
+On the fixed tree: `pnpm typecheck` exit 0; `pnpm lint` exit 0;
+`pnpm test` exit 0, 47 files, 346 tests (341 before: new are the
+probe, upload-refusal and split-content cases in
+`stamp-incremental.test.ts`, the 95 MB search case, and the regrouping
+case in `files-routes.test.ts`; the role, pattern and rewrite cases were
+extended in place), 44 s; `pnpm test:concurrency` 5 of 5;
+`pnpm test:e2e --trace off` (headless shell 1243) 6 of 6, including the
+full prototype loop. `pnpm measure:pdf` once: create at 100 MB +4 and
++10 MB, 0.27 and 0.26 s CPU (target 64 MB and 1 s), 20 MB +6 and +1 MB,
+0.28 and 0.25 s; upload and download as before (plan, Execution). No
+wrangler, workerd, webhook-receiver or vite process was left running.
+Probe files and render scripts were throwaway files under `/tmp/v25`.
+
+### Left open
+
+- The surplus count is deliberately high. A page with inline images
+  counts every `Q` byte in their data, and a form or glyph anywhere in
+  the skeleton adds its surplus to every page, so a file with large
+  inline images or many unbalanced forms can go to the rewrite (and
+  over 15 MB be refused) although no viewer would misplace the stamp.
+  None of the 15 real-shaped files is affected.
+- PDFium and poppler are not in `pnpm test` (no npm build of either);
+  their results above come from the throwaway scripts.
+- The full rewrite holds the pushed states at 24 and refuses nothing
+  for it, so a rewrite page that pops more than 24 states it did not
+  push can still lose the stamp in pdf.js.
+- Optional content inside the caller's own form is still evaluated with
+  no `/OCProperties` (each viewer's defaults), as before this change.

@@ -45,10 +45,32 @@ function concatParts(parts: readonly Uint8Array[], length: number): Uint8Array {
   return joined;
 }
 
+// Horspool's search (verify-24, V24-5): the byte under the marker's last
+// position says how far the marker can move, so a run of bytes that
+// repeat its start (95 MB of "e") costs one comparison a byte, not a
+// call per byte.
+const SHIFTS = new WeakMap<Uint8Array, Uint32Array>();
+
+function readShifts(marker: Uint8Array): Uint32Array {
+  const known = SHIFTS.get(marker);
+  if (known !== undefined) return known;
+  const shifts = new Uint32Array(256).fill(marker.length);
+  for (let index = 0; index < marker.length - 1; index += 1) shifts[marker[index] ?? 0] = marker.length - 1 - index;
+  SHIFTS.set(marker, shifts);
+  return shifts;
+}
+
+function matchesAt(bytes: Uint8Array, marker: Uint8Array, at: number): boolean {
+  for (let index = marker.length - 1; index >= 0; index -= 1) if (bytes[at + index] !== marker[index]) return false;
+  return true;
+}
+
 function findMarker(bytes: Uint8Array, marker: Uint8Array): number {
-  const first = marker[0] ?? 0;
-  for (let at = bytes.indexOf(first); at !== -1 && at + marker.length <= bytes.length; at = bytes.indexOf(first, at + 1)) {
-    if (marker.every((byte, index) => bytes[at + index] === byte)) return at;
+  if (marker.length === 0) return 0;
+  const shifts = readShifts(marker);
+  const last = marker.length - 1;
+  for (let at = 0; at + marker.length <= bytes.length; at += shifts[bytes[at + last] ?? 0] ?? marker.length) {
+    if (matchesAt(bytes, marker, at)) return at;
   }
   return -1;
 }
@@ -104,6 +126,49 @@ function joinHead(chunks: Chunks, count: number): void {
   chunks.buffered += count;
 }
 
+// What readUntil has passed so far: its length, its bytes while they fit
+// in the limit, and its last two bytes.
+type Found = { parts: Uint8Array[]; length: number; keep: boolean; end: Uint8Array; readonly limit: number };
+
+function createFound(limit: number): Found {
+  return { parts: [], length: 0, keep: limit > 0, end: EMPTY, limit };
+}
+
+function addPiece(found: Found, piece: Uint8Array): void {
+  if (found.keep) found.parts.push(piece.slice());
+  found.end = piece.length >= 2 ? piece.slice(-2) : Uint8Array.of(...found.end, ...piece).slice(-2);
+  found.length += piece.length;
+  if (found.keep && found.length > found.limit) {
+    found.keep = false;
+    found.parts = [];
+  }
+}
+
+function finishFound(found: Found): { readonly length: number; readonly bytes: Uint8Array | null; readonly end: Uint8Array } {
+  return { length: found.length, bytes: found.keep ? concatParts(found.parts, found.length) : null, end: found.end };
+}
+
+// The marker may start in the head's last bytes and end in the next
+// chunk. When that chunk holds the rest of a marker, the boundary is
+// searched in a small window: the marker's index in the head, or -1 when
+// none starts there, so the head can be consumed whole. Joining the head
+// with a marker's length of what follows instead consumed only that much
+// at a time (verify-24, V24-5). null: no next chunk, a head long enough
+// to search, or a next chunk too short, which the caller joins.
+function findAcrossBoundary(chunks: Chunks, marker: Uint8Array): number | null {
+  const next = chunks.list[chunks.first + 1];
+  const rest = headOf(chunks);
+  if (next === undefined || rest.length >= marker.length || next.length < marker.length - 1) return null;
+  const at = findMarker(concatParts([rest, next.subarray(0, marker.length - 1)], rest.length + marker.length - 1), marker);
+  return at < rest.length ? at : -1;
+}
+
+// A head shorter than the marker, before chunks too short for
+// findAcrossBoundary, is joined with enough of what follows to hold one.
+function joinShortHead(chunks: Chunks, marker: Uint8Array): void {
+  if (chunkCount(chunks) > 1 && headOf(chunks).length < marker.length) joinHead(chunks, Math.min(chunks.buffered, marker.length * 2));
+}
+
 export function createByteQueue(reader: ReadableStreamDefaultReader<Uint8Array>, maxBytes: number): ByteQueue {
   const chunks: Chunks = { list: [], first: 0, headAt: 0, buffered: 0 };
   let consumed = 0;
@@ -145,29 +210,25 @@ export function createByteQueue(reader: ReadableStreamDefaultReader<Uint8Array>,
     return count - left;
   };
   const readUntil = async (marker: Uint8Array, keepLimit: number) => {
-    let parts: Uint8Array[] = [];
-    let length = 0;
-    let keep = keepLimit > 0;
-    let end = EMPTY;
+    const found = createFound(keepLimit);
     const keepPiece = (piece: Uint8Array): void => {
-      if (keep) parts.push(piece.slice());
-      end = piece.length >= 2 ? piece.slice(-2) : Uint8Array.of(...end, ...piece).slice(-2);
-      length += piece.length;
+      addPiece(found, piece);
       advance(piece.length);
-      if (keep && length > keepLimit) {
-        keep = false;
-        parts = [];
-      }
     };
     for (;;) {
-      // The marker may start in one chunk and end in the next: the head
-      // is joined with enough of what follows to hold a whole marker.
-      if (chunkCount(chunks) > 1 && headOf(chunks).length < marker.length) joinHead(chunks, Math.min(chunks.buffered, marker.length * 2));
+      const across = findAcrossBoundary(chunks, marker);
+      if (across !== null) {
+        const rest = headOf(chunks);
+        keepPiece(across === -1 ? rest : rest.subarray(0, across));
+        if (across !== -1) return finishFound(found);
+        continue;
+      }
+      joinShortHead(chunks, marker);
       const head = headOf(chunks);
       const at = findMarker(head, marker);
       if (at !== -1) {
         keepPiece(head.subarray(0, at));
-        return { length, bytes: keep ? concatParts(parts, length) : null, end };
+        return finishFound(found);
       }
       // Keep back a marker's length less one, which may be its start.
       const safe = Math.max(0, head.length - (marker.length - 1));

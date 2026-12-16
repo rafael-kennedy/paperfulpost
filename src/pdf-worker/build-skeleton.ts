@@ -48,8 +48,8 @@ function isRefusal(error: unknown): error is Refusal {
 
 const MAX_TREE_DEPTH = 32;
 // Content a viewer draws that analysis does not read (tiling pattern
-// cells and soft mask groups, which run in their own graphics state, so
-// the stamp guard does not depend on them), charged as page content is:
+// cells and soft mask groups, which run in their own graphics state, and
+// the forms and glyphs they reach), charged as page content is:
 // at most this much decoded in one, and the document cap in all.
 const MAX_SIDE_CONTENT_BYTES = MAX_PAGE_CONTENT_BYTES;
 const MAX_SIDE_CONTENT_TOTAL_BYTES = 4 * MAX_PAGE_CONTENT_BYTES;
@@ -186,8 +186,10 @@ function readPages(claims: Claims): SurveyPage[] {
 
 // Each object is written once, in its one role (assign-skeleton-roles.ts).
 // Only an XObject that says it is an image is stubbed; every other stream
-// the skeleton needs must have been kept whole by the survey.
-type Queued = { readonly ref: PDFRefValue; readonly role: SkeletonRole };
+// the skeleton needs must have been kept whole by the survey. side: first
+// reached from a tiling pattern or a soft mask group, or from what they
+// reach, which page-content analysis does not measure.
+type Queued = { readonly ref: PDFRefValue; readonly role: SkeletonRole; readonly side: boolean };
 type Writer = {
   readonly claims: Claims;
   readonly parts: Uint8Array[];
@@ -196,6 +198,8 @@ type Writer = {
   readonly numbers: Map<number, number>;
   readonly queue: Queued[];
   sideContent: number;
+  // Whether the object being written is side content.
+  side: boolean;
   next: number;
 };
 
@@ -213,7 +217,7 @@ function renumber(writer: Writer, ref: PDFRefValue, role: SkeletonRole): PDFRefV
     num = writer.next;
     writer.next += 1;
     writer.numbers.set(ref.num, num);
-    writer.queue.push({ ref, role: claimed.role });
+    writer.queue.push({ ref, role: claimed.role, side: writer.side });
   }
   return { kind: 'ref', num, gen: 0 };
 }
@@ -243,7 +247,8 @@ function rewriteValue(writer: Writer, value: PDFValue, role: SkeletonRole): PDFV
 
 const IMAGE_STUB = '<</Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1>>\nstream\n\x80\nendstream';
 
-// A tiling pattern's cell or a soft mask's group: decoded under the side
+// A tiling pattern's cell or a soft mask's group, and any form or Type 3
+// glyph first reached from one (verify-24, V24-3): decoded under the side
 // content caps. Only Flate (or no filter) is decoded here; anything else
 // goes to the rewrite.
 function chargeSideContent(writer: Writer, stream: SurveyStream & { readonly data: Uint8Array }): void {
@@ -275,7 +280,7 @@ function writeStream(writer: Writer, queued: Queued, stream: SurveyStream): void
   }
   const { data } = stream;
   if (data === null) return refuse('too_complex');
-  if (role === 'pattern' || role === 'mask_group') chargeSideContent(writer, { ...stream, data });
+  if (writer.side) chargeSideContent(writer, { ...stream, data });
   const dict = rewriteDict(writer, stream.dict, role);
   dict.entries.set('Length', data.length);
   put(writer, `${formatPDFValue(dict)}\nstream\n`);
@@ -286,6 +291,7 @@ function writeStream(writer: Writer, queued: Queued, stream: SurveyStream): void
 function writeQueued(writer: Writer, queued: Queued): void {
   const num = writer.numbers.get(queued.ref.num) ?? 0;
   const resolved = resolveRef(writer.claims, queued.ref);
+  writer.side = queued.side || queued.role === 'pattern' || queued.role === 'mask_group';
   writer.offsets.set(num, writer.size);
   put(writer, `${num} 0 obj\n`);
   if (resolved.stream === null) {
@@ -316,7 +322,7 @@ function joinParts(parts: readonly Uint8Array[], size: number): Uint8Array {
 }
 
 function writeSkeleton(claims: Claims, pages: readonly SurveyPage[]): Uint8Array {
-  const writer: Writer = { claims, parts: [], size: 0, offsets: new Map(), numbers: new Map(), queue: [], sideContent: 0, next: 3 + pages.length };
+  const writer: Writer = { claims, parts: [], size: 0, offsets: new Map(), numbers: new Map(), queue: [], sideContent: 0, side: false, next: 3 + pages.length };
   put(writer, '%PDF-1.7\n');
   const pageDicts = pages.map((page) => writePageDict(writer, page));
   pageDicts.forEach((dict, index) => {
@@ -373,7 +379,7 @@ function toPageMapEntry(claims: Claims, page: SurveyPage): SkeletonPage {
     ref: [page.ref.num, page.ref.gen], mediaBox: page.mediaBox, cropBox: page.cropBox, rotate: page.rotate,
     group: group === undefined ? null : formatPDFValue(group),
     resources: formatEntries(resources, 'XObject'), xobjects: formatEntries(xobjects, null), stampName: pickStampName(xobjects),
-    contents: readContents(claims, page), guards: { surplus: 0, open: 0 },
+    contents: readContents(claims, page), surplus: 0,
   };
 }
 

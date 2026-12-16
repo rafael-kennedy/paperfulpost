@@ -2,12 +2,15 @@
 // incremental stamping): the tail appended to the caller's original. New
 // objects are drawn with pdf-lib, by the same code as the full rewrite,
 // in a scratch document whose object numbers start at the original's next
-// free number; each caller page is overridden under its own number with
-// its own resources and content by reference, guarded by q and Q, and the
-// stamp drawn after them as one form XObject. The catalog holds only the
+// free number; each caller page is overridden under its own number, its
+// content wrapped in one form XObject with the page's own resources
+// (read-form-content.ts), so every state the content leaves open ends at
+// the form's end, and the stamp drawn after it as a second form XObject.
+// The page's own content is ours alone. The catalog holds only the
 // page tree and is written under every root number the original's
 // trailers name. Nothing of the original is read here but its skeleton
-// and page map: the caller's 100 MB never reach this code.
+// (whose content streams are the caller's bytes) and page map: the
+// caller's 100 MB never reach this code.
 import { PDFArray, PDFDict, PDFName, PDFRawStream, PDFContentStream, PDFRef, PDFStream, decodePDFRawStream, type PDFContext, type PDFImage, type PDFObject, type PDFPage } from 'pdf-lib';
 import { createAppError, createParamError } from '@/errors/app-error';
 import { PDF_PARAM, type SkeletonPage, type SkeletonPageMap } from '@/pdf-worker/pdf-worker-contract';
@@ -19,6 +22,8 @@ import {
 } from '@/pdf-worker/stamp-pdf';
 import { addAppendedSignaturePage, addCoverSheet, addReturnSheet, readFirstWords } from '@/pdf-worker/stamp-sheets';
 import { LOGO_BLACK_PNG_BASE64 } from '@/pdf-worker/stamp-logos';
+import { readFormContent } from '@/pdf-worker/read-form-content';
+import { deflate } from 'pako';
 
 export type IncrementalSource = StampSource & { readonly pageMap: SkeletonPageMap };
 
@@ -52,9 +57,36 @@ function toForm(context: PDFContext, page: PDFPage, frame: PageFrame): PDFRef {
 
 type Override = { readonly page: SkeletonPage; readonly text: string };
 
+// The wrapper form around the caller's content: its dict as PDF text, with
+// the caller's own resources by reference, and its stream bytes.
+type Wrapper = { readonly num: number; readonly head: string; readonly body: Uint8Array };
+
 type CallerPage = { readonly index: number; readonly frame: PageFrame; readonly corner: StampCorner | null; readonly source: IncrementalSource };
 
-function drawCallerPage(stamping: Stamping, at: CallerPage): { readonly override: Override; readonly refs: PDFRef[] } {
+// The name our page content draws the caller's page by. The page's own
+// resources hold only it and the stamp, so no caller name can collide.
+const WRAPPER_NAME = 'PfpPage';
+
+function formatBox(box: readonly number[]): string {
+  return `[${box.map(formatNumber).join(' ')}]`;
+}
+
+// The caller's page as one form XObject: the visible area as /BBox, which
+// clips it as a viewer clips the page, the identity /Matrix, and the
+// page's effective (inherited) resources, as the full rewrite builds it.
+function wrapCallerContent(context: PDFContext, at: CallerPage & { readonly page: SkeletonPage }): Wrapper {
+  const skeletonPage = at.source.checked.document.getPages()[at.index];
+  if (skeletonPage === undefined) throw createAppError('ERR_INTERNAL');
+  const content = readFormContent(at.source.checked.document.context, skeletonPage);
+  const body = content.joined ? deflate(content.bytes) : content.bytes;
+  const filters = content.joined ? ' /Filter /FlateDecode' : content.filters;
+  const { x, y, width, height } = at.frame.view;
+  const resources = `<<${at.page.resources} /XObject <<${at.page.xobjects}>>>>`;
+  const head = `<</Type /XObject /Subtype /Form /BBox ${formatBox([x, y, x + width, y + height])} /Matrix [1 0 0 1 0 0] /Resources ${resources}${filters} /Length ${String(body.length)}>>`;
+  return { num: context.nextRef().objectNumber, head, body };
+}
+
+function drawCallerPage(stamping: Stamping, at: CallerPage): { readonly override: Override; readonly wrapper: Wrapper; readonly refs: PDFRef[] } {
   const { document } = stamping;
   const { context } = document;
   const { frame, index } = at;
@@ -68,19 +100,22 @@ function drawCallerPage(stamping: Stamping, at: CallerPage): { readonly override
   if (whiteOut.length > 0) addRawContent(document, canvas, `q ${formatMatrix(shrink)} cm 1 g\n${whiteOut.join('\n')}\nf\nQ\n`);
   finishPage(stamping, canvas, { corner: at.corner ?? 'bottom_right', number: index + 1 });
   const form = toForm(context, canvas, frame);
+  const wrapper = wrapCallerContent(context, { ...at, page });
   const toUser = invertMatrix(frame.matrix);
   const userShrink = multiplyMatrices(multiplyMatrices(frame.matrix, shrink), toUser);
-  // The shrink is set before the surplus q, so a surplus Q in the
-  // caller's content restores a state that still holds it.
-  const pre = context.register(context.stream(`q ${shrunk ? `${formatMatrix(userShrink)} cm ` : ''}${'q '.repeat(page.guards.surplus)}\n`, {}));
-  const post = context.register(context.stream(`\n${'Q '.repeat(page.guards.open + 1)}\n`, {}));
-  const draw = context.register(context.stream(`q ${formatMatrix(toUser)} cm /${page.stampName} Do Q\n`, {}));
-  const contents = [pre.toString(), ...page.contents.map(([num, gen]) => `${num} ${gen} R`), post.toString(), draw.toString()];
-  return { override: { page, text: `/Resources <<${page.resources} /XObject <<${page.xobjects} /${page.stampName} ${form.toString()}>>>> /Contents [${contents.join(' ')}]` }, refs: [form, pre, post, draw] };
-}
-
-function formatBox(box: readonly number[]): string {
-  return `[${box.map(formatNumber).join(' ')}]`;
+  // The caller's content runs inside its form, so whatever state it leaves
+  // open ends there; the stamp is drawn after it, in the page's own state.
+  // pdf.js alone lets a surplus Q pop states saved outside the form
+  // (count-surplus-restores.ts): the shrink is set before the surplus q,
+  // so such a Q restores a state that still holds it, and pdf.js ignores
+  // the Q that then find no state to pop.
+  const surplus = 'q '.repeat(page.surplus);
+  const restores = 'Q '.repeat(page.surplus + 1);
+  const draw = context.register(context.stream(
+    `q ${shrunk ? `${formatMatrix(userShrink)} cm ` : ''}${surplus}/${WRAPPER_NAME} Do ${restores}\nq ${formatMatrix(toUser)} cm /${page.stampName} Do Q\n`, {},
+  ));
+  const text = `/Resources <</XObject <</${WRAPPER_NAME} ${String(wrapper.num)} 0 R /${page.stampName} ${form.toString()}>>>> /Contents ${draw.toString()}`;
+  return { override: { page, text }, wrapper, refs: [form, draw] };
 }
 
 function writeOverride(override: Override, pagesRef: PDFRef): string {
@@ -156,6 +191,13 @@ function writeObject(writer: TailWriter, ref: { readonly num: number; readonly g
   writeBytes(writer, '\nendobj\n');
 }
 
+function writeStreamObject(writer: TailWriter, wrapper: Wrapper): void {
+  writer.rows.set(wrapper.num, { offset: writer.base + writer.size, gen: 0 });
+  writeBytes(writer, `${String(wrapper.num)} 0 obj\n${wrapper.head}\nstream\n`);
+  writeBytes(writer, wrapper.body);
+  writeBytes(writer, '\nendstream\nendobj\n');
+}
+
 function groupRows(rows: ReadonlyMap<number, { readonly offset: number; readonly gen: number }>): (readonly [number, number])[] {
   const numbers = [...rows.keys()].sort((left, right) => left - right);
   const runs: [number, number][] = [];
@@ -216,7 +258,9 @@ function addSheets(stamping: Stamping, { source, total, blackLogo }: Sheets): { 
   return { first, last };
 }
 
-type Drawn = { readonly context: PDFContext; readonly pagesRef: PDFRef; readonly objects: Map<number, PDFObject>; readonly overrides: readonly Override[] };
+type Drawn = {
+  readonly context: PDFContext; readonly pagesRef: PDFRef; readonly objects: Map<number, PDFObject>; readonly overrides: readonly Override[]; readonly wrappers: readonly Wrapper[];
+};
 
 // Draws every new object in the scratch document and links our page tree:
 // cover sheet, the caller's pages under their own numbers, then any
@@ -237,7 +281,7 @@ async function drawTail(source: IncrementalSource): Promise<Drawn> {
   const kids = [...sheets.first.map((page) => page.ref), ...pageMap.pages.map((page) => PDFRef.of(page.ref[0], page.ref[1])), ...sheets.last.map((page) => page.ref)];
   context.assign(pagesRef, context.obj({ Type: 'Pages', Kids: kids, Count: kids.length }));
   const objects = collectObjects(context, [pagesRef, ...drawn.flatMap((page) => page.refs)], pageMap.nextObject);
-  return { context, pagesRef, objects, overrides: drawn.map((page) => page.override) };
+  return { context, pagesRef, objects, overrides: drawn.map((page) => page.override), wrappers: drawn.map((page) => page.wrapper) };
 }
 
 function joinTail(writer: TailWriter): Uint8Array {
@@ -256,10 +300,11 @@ export async function stampIncremental(source: IncrementalSource): Promise<Uint8
   if (source.checked.inspected.pageCount !== pageMap.pages.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   const [root] = pageMap.roots;
   if (root === undefined) throw createAppError('ERR_INTERNAL');
-  const { context, pagesRef, objects, overrides } = await drawTail(source);
+  const { context, pagesRef, objects, overrides, wrappers } = await drawTail(source);
   const writer: TailWriter = { base: pageMap.size, parts: [], size: 0, rows: new Map() };
   writeBytes(writer, '\n');
   for (const [num, object] of [...objects].sort(([left], [right]) => left - right)) writeObject(writer, { num, gen: 0 }, object);
+  for (const wrapper of wrappers) writeStreamObject(writer, wrapper);
   for (const override of overrides) writeObject(writer, { num: override.page.ref[0], gen: override.page.ref[1] }, writeOverride(override, pagesRef));
   for (const [num, gen] of pageMap.roots) if (!writer.rows.has(num)) writeObject(writer, { num, gen }, `<</Type /Catalog /Pages ${pagesRef.toString()}>>`);
   const xrefNum = context.nextRef().objectNumber;

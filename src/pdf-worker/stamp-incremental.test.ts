@@ -4,12 +4,14 @@
 // caller's original, unchanged, with the tail appended.
 import { describe, expect, it } from 'vitest';
 import { PDFDict, PDFDocument, PDFName, PDFRef, StandardFonts } from 'pdf-lib';
+import { deflate } from 'pako';
 import { getDocumentProxy } from 'unpdf';
 import { createPageCode } from '@/crypto/crypto-contract';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient, type StampInstructions, type SurveyAnswer } from '@/pdf-worker/pdf-worker-contract';
 import { makeHostilePDF, makePDF, makePlainPDF } from '@/test-utils/make-documents';
 import { makeRawPDF } from '@/test-utils/make-font-pdf';
+import { countDarkPixels } from '@/test-utils/count-dark-pixels';
 
 const latin1 = new TextDecoder('latin1');
 const encodeLatin1 = (text: string): Uint8Array => Uint8Array.from(text, (character) => character.charCodeAt(0) & 0xff);
@@ -62,6 +64,68 @@ async function readCounters(bytes: Uint8Array, pages: readonly number[]): Promis
   return counters;
 }
 
+// The verifier's probes (verify-24): a page that draws a 100 pt square at
+// (100, 400), then content that leaves something open at its end.
+const HELVETICA = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+const SQUARE = '0 g 100 400 100 100 re f\n';
+const SHRINK = ' 0.25 0 0 0.25 0 0 cm';
+const latin1Bytes = (...parts: (string | Uint8Array)[]): Uint8Array => {
+  const bytes = parts.map((part) => (typeof part === 'string' ? encodeLatin1(part) : part));
+  const joined = new Uint8Array(bytes.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of bytes) {
+    joined.set(part, at);
+    at += part.length;
+  }
+  return joined;
+};
+function probePDF(content: Uint8Array, extra: { readonly optional?: string; readonly form?: string } = {}): Uint8Array {
+  const properties = extra.optional === undefined ? '' : ' /Properties << /oc1 7 0 R >>';
+  const forms = extra.form === undefined ? '' : ' /XObject << /Fm1 8 0 R >>';
+  return makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >>${properties}${forms} >> /Contents 4 0 R >>`,
+    { dictionary: '', data: latin1Bytes(SQUARE, content) }, HELVETICA, '<< /Type /OCG /Name (Synthetic) >>', extra.optional ?? '<< >>',
+    { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1(extra.form ?? '') }]);
+}
+const BINARY = Uint8Array.from({ length: 10 }, (_, index) => 0xf0 + index);
+const PROBES: Readonly<Record<string, Uint8Array>> = {
+  control: probePDF(latin1Bytes('')),
+  literalString: probePDF(latin1Bytes('(abc')),
+  hexString: probePDF(latin1Bytes('<41')),
+  inlineImageWithoutEnd: probePDF(latin1Bytes('BI /W 1 /H 1 /CS /G /BPC 8 ID x')),
+  // pdf.js rejects the first EI, followed by binary, and reads on.
+  inlineImageEndThenBinary: probePDF(latin1Bytes('q .25 0 0 .25 0 0 cm q BI /W 1 /H 1 /CS /G /BPC 8 ID X EI Q Q ', BINARY, ' EI')),
+  // pdf.js ends this image at the first EI, with no separator before it,
+  // and then reads the restores; we read them as image data.
+  inlineImageEarlyEnd: probePDF(latin1Bytes(`BI /W 4 /H 1 /CS /G /BPC 8 ID xxxEI Q Q Q${SHRINK}\nEI`)),
+  // pdf.js rejects the first EI and reads the pushes as image data.
+  inlineImageLateEnd: probePDF(latin1Bytes('BI /W 1 /H 1 /CS /G /BPC 8 ID x EI ', BINARY, BINARY, ` q q q EI Q Q Q${SHRINK}`)),
+  optionalNotOn: probePDF(latin1Bytes('/OC /oc1 BDC'), { optional: '<< /Type /OCMD /OCGs [6 0 R] /VE [/Not 6 0 R] >>' }),
+  optionalAllOff: probePDF(latin1Bytes('/OC /oc1 BDC'), { optional: '<< /Type /OCMD /OCGs [6 0 R] /P /AllOff >>' }),
+  // pdf.js sends a surplus Q to its canvas, past the form's own save.
+  surplusRestores: probePDF(latin1Bytes(`Q Q Q${SHRINK}`)),
+  gluedRestores: probePDF(latin1Bytes(`QQQ${SHRINK}`)),
+  // A form's surplus Q pops the page's states too, in pdf.js.
+  restoresInForm: probePDF(latin1Bytes('q /Fm1 Do Q'), { form: `Q Q Q Q Q${SHRINK}` }),
+  restoresAfterArray: probePDF(latin1Bytes(`[ q q q ] pop Q Q Q${SHRINK}`)),
+};
+// Where the stamp is drawn on a letter page with a free bottom right.
+const STAMP_BOX = { x: 462, y: 0, width: 150, height: 80 };
+
+// The hint's page counter as pdfjs reads it, and how many marked-content
+// sections it is inside.
+async function readCounterNesting(bytes: Uint8Array): Promise<{ readonly at: string; readonly depth: number }> {
+  const viewer = await getDocumentProxy(bytes.slice(), { verbosity: 0 });
+  const items = (await (await viewer.getPage(2)).getTextContent({ includeMarkedContent: true })).items;
+  await viewer.loadingTask.destroy();
+  let depth = 0;
+  for (const run of items) {
+    if ('type' in run) depth += run.type === 'endMarkedContent' ? -1 : 1;
+    else if (/^\d\/\d$/u.test(run.str)) return { at: run.transform.map((value: number) => Math.round(value)).join(' '), depth };
+  }
+  return { at: 'missing', depth };
+}
+
 describe('the incremental stamp', () => {
   it('appends a tail that pdf-lib and pdfjs read as cover sheet, caller pages and signature page, the original bytes unchanged before it', async () => {
     const original = makePlainPDF(2);
@@ -103,6 +167,51 @@ describe('the incremental stamp', () => {
     const counters = await readCounters(await stampAppended(bytes, { codes: codes(5) }), [2, 3, 4, 5]);
     expect(counters[0]).toMatch(/^6 0 0 6 5\d\d [23]\d$/u);
     expect(counters).toEqual([counters[0], counters[0], counters[0], counters[0]]);
+  });
+
+  // verify-24, V24-1 and V24-2: the caller's content runs in a form, so a
+  // string, inline image or optional content it leaves open ends with
+  // the form, and the stamp after it is painted (pdf.js canvas), at its
+  // place and outside any marked content (PDFium hid it in an open /OC).
+  it('paints the stamp after content that ends inside a string, an inline image, optional content or after surplus restores', async () => {
+    const results = Object.fromEntries(await Promise.all(Object.entries(PROBES).map(async ([name, bytes]) => {
+      const whole = await stampAppended(bytes, { codes: codes(2) });
+      const counter = await readCounterNesting(whole);
+      return [name, { stamp: (await countDarkPixels(whole, 2, STAMP_BOX)) > 300, ...counter }] as const;
+    })));
+    const control = results.control;
+    expect(control?.at).toMatch(/^6 0 0 6 5\d\d [23]\d$/u);
+    for (const [name, result] of Object.entries(results)) expect(result, name).toEqual({ stamp: true, at: control?.at, depth: 0 });
+  });
+
+  // verify-24, V24-4: content pdf.js cannot read to its end is refused at
+  // upload, not at create.
+  it('refuses at upload a page whose content ends inside an array or a dictionary', async () => {
+    const refusals = await Promise.all(['[ 1 2', '<< /A 1'].map(async (content) => survey(probePDF(latin1Bytes(content))).then(
+      (answer) => answer.verdict,
+      (error: unknown) => (error as { code?: string }).code,
+    )));
+    expect(refusals).toEqual(['ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE']);
+  });
+
+  it('carries a page split over several content streams, and one compressed stream byte for byte', async () => {
+    const page = (contents: string, streams: { readonly dictionary: string; readonly data: Uint8Array }[]) => makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents ${contents} >>`,
+      streams[0] ?? '<< >>', HELVETICA, ...streams.slice(1)]);
+    const second = deflate('BT /F1 12 Tf 72 700 Td (Synthetic second) Tj ET');
+    const split = page('[4 0 R 6 0 R]', [{ dictionary: '', data: encodeLatin1('BT /F1 12 Tf 72 720 Td (Synthetic first) Tj ET') }, { dictionary: '/Filter /FlateDecode', data: second }]);
+    const single = page('4 0 R', [{ dictionary: '/Filter /FlateDecode', data: second }]);
+    const stamped = await Promise.all([split, single].map(async (bytes) => stampAppended(bytes, { codes: codes(2) })));
+    const texts = await Promise.all(stamped.map(async (whole) => {
+      const viewer = await getDocumentProxy(whole.slice(), { verbosity: 0 });
+      const text = (await (await viewer.getPage(2)).getTextContent()).items.map((run) => ('str' in run ? run.str : '')).join(' ');
+      await viewer.loadingTask.destroy();
+      return text;
+    }));
+    expect(texts[0]).toMatch(/Synthetic first.*Synthetic second/u);
+    expect(texts[1]).toContain('Synthetic second');
+    const tail = latin1.decode((stamped[1] ?? new Uint8Array(0)).subarray(single.length));
+    expect(tail).toContain(`/Filter /FlateDecode /Length ${String(second.length)}>>\nstream\n${latin1.decode(second)}\nendstream`);
   });
 
   it('keeps the 96% shrink on a full page whose content pops more states than it pushed', async () => {

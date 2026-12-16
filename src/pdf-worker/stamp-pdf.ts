@@ -15,7 +15,8 @@ import { createPageCopier, embedOriginalPage } from '@/pdf-worker/embed-original
 import { findDrawnCorners } from '@/pdf-worker/find-drawn-corners';
 import type { CheckedPDF } from '@/pdf-worker/inspect-pdf';
 import { boxesOverlap, IDENTITY, multiplyMatrices, type Box, type Matrix } from '@/pdf-worker/page-frame';
-import { PDF_PARAM, type ResolvedField, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
+import { MAX_SURPLUS_RESTORES, PDF_PARAM, type ResolvedField, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
+import { countPageSurplus } from '@/pdf-worker/count-surplus-restores';
 import type { PDFLayout } from '@/pdf-worker/read-pdf-layout';
 import {
   chooseStampCorner, drawQRCode, formatHint, formatNumber, formatQRText, HINT_SIZE, listStampRegions, placeStamp, SHRINK_SCALE, type StampCorner,
@@ -127,6 +128,11 @@ export async function stampPDF(source: StampSource): Promise<Uint8Array> {
   const blackLogo = branded ? await document.embedPng(decodeBase64(LOGO_BLACK_PNG_BASE64)) : null;
   finishPage(stamping, addCoverSheet(document, { fonts: stamping.fonts, logo: blackLogo }), null);
   const copier = createPageCopier(original, document);
+  // pdf.js lets a surplus Q in the caller's page pop states saved outside
+  // its form (count-surplus-restores.ts). Here no file is refused for it:
+  // past Acrobat's nesting limit the count is held at the incremental
+  // path's limit.
+  const surplus = countPageSurplus(original).map((count) => Math.min(count, MAX_SURPLUS_RESTORES));
   original.getPages().forEach((sourcePage, index) => {
     const placed = corners[index];
     if (placed === undefined) throw createAppError('ERR_INTERNAL');
@@ -137,7 +143,8 @@ export async function stampPDF(source: StampSource): Promise<Uint8Array> {
     const whiteOut = readTagBoxes(source.fields, index + 1)
       .map((box) => `${formatNumber(box.x - TAG_PAD)} ${formatNumber(box.y - TAG_PAD)} ${formatNumber(box.width + 2 * TAG_PAD)} ${formatNumber(box.height + 2 * TAG_PAD)} re`);
     const whiteOutText = whiteOut.length === 0 ? '' : `q ${formatMatrix(shrink)} cm 1 g\n${whiteOut.join('\n')}\nf\nQ\n`;
-    addRawContent(document, page, `q ${formatMatrix(multiplyMatrices(frame.matrix, shrink))} cm ${name.toString()} Do Q\n${whiteOutText}`);
+    const pushes = surplus[index] ?? 0;
+    addRawContent(document, page, `q ${formatMatrix(multiplyMatrices(frame.matrix, shrink))} cm ${'q '.repeat(pushes)}${name.toString()} Do ${'Q '.repeat(pushes + 1)}\n${whiteOutText}`);
     finishPage(stamping, page, { corner: placed.corner ?? 'bottom_right', number: index + 1 });
   });
   if (appended) finishPage(stamping, addAppendedSignaturePage(document, stamping.fonts), { corner: 'bottom_right', number: total });

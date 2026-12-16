@@ -153,8 +153,9 @@ export const REWRITE_REASONS = [
 export type RewriteReason = (typeof REWRITE_REASONS)[number];
 
 // The most graphics states a page's content may pop beyond its own pushes
-// before the stamp's guard goes past Acrobat's nesting limit of 28.
-export const MAX_GUARD_DEPTH = 24;
+// (count-surplus-restores.ts) before the states the tail pushes for it go
+// past Acrobat's nesting limit of 28.
+export const MAX_SURPLUS_RESTORES = 24;
 const objectRefSchema = z.tuple([z.number().int().min(1).max(10_000_000), z.number().int().min(0).max(65_535)]);
 const boxSchema = z.array(z.number()).length(4);
 // One caller page as the tail writer overrides it: its own objects by
@@ -169,7 +170,7 @@ const skeletonPageSchema = z.object({
   xobjects: z.string().max(256 * 1024),
   stampName: z.string().regex(/^PfpStamp\d{0,4}$/u),
   contents: z.array(objectRefSchema).max(4096),
-  guards: z.object({ surplus: z.number().int().min(0).max(MAX_GUARD_DEPTH), open: z.number().int().min(0).max(100_000) }),
+  surplus: z.number().int().min(0).max(MAX_SURPLUS_RESTORES),
 });
 export type SkeletonPage = z.infer<typeof skeletonPageSchema>;
 const skeletonPageMapSchema = z.object({
@@ -261,9 +262,14 @@ export function encodeSurveyAnswer(verdict: SurveyVerdict, bundle: Uint8Array): 
 // A survey answer holds the skeleton (at most the rewrite cap) and the
 // page map.
 const MAX_SURVEY_ANSWER_BYTES = MAX_REWRITE_PDF_BYTES + 2 * 1024 * 1024;
-// The tail: new objects, page overrides and one xref section; a QR code,
-// logo and watermark a page, three sheets, and the fonts.
-export const MAX_TAIL_BYTES = 4 * 1024 * 1024;
+// The caller's content the tail carries in its wrapper forms, in all (a
+// larger file goes to the rewrite). Real content is far smaller: 2 to 520
+// KB in the files the survey was tried on.
+export const MAX_TAIL_CONTENT_BYTES = 12 * 1024 * 1024;
+// The tail: that content, new objects, page overrides and one xref
+// section; a QR code, logo and watermark a page, three sheets, and the
+// fonts.
+export const MAX_TAIL_BYTES = MAX_TAIL_CONTENT_BYTES + 4 * 1024 * 1024;
 export const SURVEY_ANSWER_TYPE = 'application/x-pfp-survey';
 export const TAIL_TYPE = 'application/x-pfp-tail';
 

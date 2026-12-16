@@ -146,7 +146,7 @@ describe('the survey', () => {
     expect(await Promise.all(files.map(async (bytes) => verdictOf(bytes)))).toEqual(['active_content', 'active_content', 'active_content']);
   });
 
-  it('sends external data, a signature, a hybrid file, an open text object and a damaged structure to the rewrite, and reports encryption first', async () => {
+  it('sends external data, a signature, a hybrid file and a damaged structure to the rewrite, and reports encryption first', async () => {
     const base = clean([{ dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 1 1]', data: encodeLatin1('0 0 m') }]);
     const text = latin1.decode(base);
     const xrefAt = text.indexOf('xref\n');
@@ -154,7 +154,6 @@ describe('the survey', () => {
       external: swap(base, '/BBox [0 0 1 1]', '/F (xxxxxxxxx) '),
       signature: clean(['<< /Type /Sig /ByteRange [0 1 2 3] >>']),
       hybrid: inTrailer(base, '/XRefStm 0'),
-      openText: makeOneFontPDF(HELVETICA, 'BT /F1 12 Tf 72 720 Td (x) Tj'),
       // The first object's offset moved by one byte.
       offset: swap(base, '0000000009 00000 n', '0000000010 00000 n'),
       // Text between two objects that is not a comment.
@@ -166,7 +165,7 @@ describe('the survey', () => {
     };
     const verdicts = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([name, bytes]) => [name, await verdictOf(bytes)] as const)));
     expect(verdicts).toEqual({
-      external: 'external_data', signature: 'signature', hybrid: 'hybrid_xref', openText: 'content_unbalanced',
+      external: 'external_data', signature: 'signature', hybrid: 'hybrid_xref',
       offset: 'broken_structure', junk: 'broken_structure', length: 'broken_structure', encrypted: 'encrypted',
     });
   });
@@ -231,8 +230,12 @@ describe('the survey', () => {
       swap(clean(), '/Font << /F1 5 0 R >>', '/Font [ /F1 5 0 R   ]'),
       writeNumberedPDF([...onePage(1, { dictionary: '', data: encodeLatin1('/X1 Do') }).map(([num, body]): Numbered => [num, num === 3 && typeof body === 'string' ? body.replace('>> >>', '>> /XObject << /X1 6 0 R >> >>') : body]),
         [6, { dictionary: form, data: encodeLatin1('0 0 m') }]], { first: 0 }),
+      // verify-24, V24-6: an XObject that is a dict, not a stream, which
+      // only the shape check refuses.
+      writeNumberedPDF([...onePage(1, { dictionary: '', data: encodeLatin1('/X1 Do') }).map(([num, body]): Numbered => [num, num === 3 && typeof body === 'string' ? body.replace('>> >>', '>> /XObject << /X1 6 0 R >> >>') : body]),
+        [6, `<< ${form} /Subtype /Form >>`]], { first: 0 }),
     ];
-    expect(await Promise.all(files.map(async (bytes) => verdictOf(bytes)))).toEqual(['too_complex', 'too_complex', 'broken_structure', 'too_complex']);
+    expect(await Promise.all(files.map(async (bytes) => verdictOf(bytes)))).toEqual(['too_complex', 'too_complex', 'broken_structure', 'too_complex', 'broken_structure']);
   });
 
   // verify-23, V23-2 and V23-5: a cross-reference key some viewer reads
@@ -282,12 +285,20 @@ describe('the survey', () => {
       { dictionary: '', data: encodeLatin1('/Pattern cs /P1 scn 0 0 612 792 re f') },
       { dictionary: `/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>${filter}`, data: cell }]);
     const spaces = (bytes: number) => new Uint8Array(bytes).fill(0x20);
+    // verify-24, V24-3: a form drawn only by the pattern's cell, 5 MiB
+    // decoded, is side content too.
+    const throughCell = makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Pattern << /P1 5 0 R >> >> /Contents 4 0 R >>',
+      { dictionary: '', data: encodeLatin1('/Pattern cs /P1 scn 0 0 612 792 re f') },
+      { dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << /XObject << /Fm1 6 0 R >> >>', data: encodeLatin1('/Fm1 Do') },
+      { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Filter /FlateDecode', data: deflate(spaces(5 * 1024 * 1024)) }]);
     const verdicts = [
       await verdictOf(withPattern(encodeLatin1('0 0 5 5 re f'))),
       await verdictOf(withPattern(spaces(20 * 1024 * 1024)), 64 * 1024),
       await verdictOf(withPattern(deflate(spaces(5 * 1024 * 1024)), ' /Filter /FlateDecode')),
+      await verdictOf(throughCell),
     ];
-    expect(verdicts).toEqual(['incremental 1', 'too_complex', 'too_complex']);
+    expect(verdicts).toEqual(['incremental 1', 'too_complex', 'too_complex', 'too_complex']);
   });
 
   // verify-23, V23-5: two tables no startxref names, of 250,001 rows
@@ -328,6 +339,52 @@ describe('the survey', () => {
     expect(probes[0]?.length).toBeLessThan(250);
     expect(elapsed).toBeLessThan(2000);
     expect(process.memoryUsage().rss - rss).toBeLessThan(256 * 1024 * 1024);
+  });
+
+  // verify-24, V24-5: a dropped stream of indirect /Length is read up to
+  // its endstream; data that repeats the marker's start cost about 150 ns
+  // a byte (14.9 s for 95 MB) before the search skipped by the marker.
+  it('finds endstream after 95 MB of data that keeps almost matching it, in under a few seconds', async () => {
+    const withImage = (imageBytes: Uint8Array) => {
+      const head = encodeLatin1('%PDF-1.7\n');
+      const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>', '<< /Length 5 >>\nstream\n0 0 m\nendstream'];
+      const parts: Uint8Array[] = [head];
+      const offsets: number[] = [];
+      let size = head.length;
+      const add = (part: Uint8Array) => {
+        parts.push(part);
+        size += part.length;
+      };
+      objects.forEach((body, index) => {
+        offsets.push(size);
+        add(encodeLatin1(`${String(index + 1)} 0 obj\n${body}\nendobj\n`));
+      });
+      offsets.push(size);
+      add(encodeLatin1('5 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 6 0 R >>\nstream\n'));
+      add(imageBytes);
+      add(encodeLatin1('\nendstream\nendobj\n'));
+      offsets.push(size);
+      add(encodeLatin1(`6 0 obj\n${String(imageBytes.length)}\nendobj\n`));
+      const rows = offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('');
+      add(encodeLatin1(`xref\n0 7\n0000000000 65535 f \n${rows}trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${String(size)}\n%%EOF\n`));
+      const whole = new Uint8Array(size);
+      let at = 0;
+      for (const part of parts) {
+        whole.set(part, at);
+        at += part.length;
+      }
+      return whole;
+    };
+    const length = 95 * 1024 * 1024;
+    const almost = encodeLatin1('endstrea');
+    const repeated = new Uint8Array(length);
+    for (let at = 0; at < length; at += almost.length) repeated.set(almost.subarray(0, Math.min(almost.length, length - at)), at);
+    const started = performance.now();
+    const verdicts = [await verdictOf(withImage(new Uint8Array(length).fill(0x65)), 64 * 1024), await verdictOf(withImage(repeated), 64 * 1024)];
+    const elapsed = performance.now() - started;
+    expect(verdicts).toEqual(['incremental 1', 'incremental 1']);
+    expect(elapsed).toBeLessThan(4000);
   });
 
   it('refuses a file that is not a PDF, and one of 31 pages', async () => {

@@ -9,6 +9,7 @@ import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
 import { formatReference } from '@/pdf-worker/stamp-sheets';
 import { COLLIDING_NAMES, HOSTILE_STRINGS, makeCollidingNamesPDF, makeCornerPDF, makeHostilePDF, makePDF, makePlainPDF } from '@/test-utils/make-documents';
+import { countDarkPixels } from '@/test-utils/count-dark-pixels';
 import { decodePageQRCodes, hasWatermark, readPageContents, readPageForms } from '@/test-utils/read-stamped-pdf';
 
 const pdfApp = createPDFApp();
@@ -117,6 +118,10 @@ describe('the stamped PDF', () => {
     await viewer.loadingTask.destroy();
     expect(counters[0]).toMatch(/^6 0 0 6 5\d\d [23]\d$/u);
     expect(counters).toEqual([counters[0], counters[0], counters[0]]);
+    // pdf.js's text layer keeps its own state; its canvas let the surplus
+    // Q pop the states saved outside the page's form (verify-24).
+    const painted = await Promise.all([2, 3, 4].map(async (number) => (await countDarkPixels(stamped, number, { x: 462, y: 0, width: 150, height: 80 })) > 300));
+    expect(painted).toEqual([true, true, true]);
   });
 
   it('carries the test watermark on every page in test mode, and none in live mode', async () => {
