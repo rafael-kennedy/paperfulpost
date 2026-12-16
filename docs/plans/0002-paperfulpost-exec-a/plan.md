@@ -668,7 +668,7 @@ at step 6.
 | `zxing-wasm` | intake-dev Worker (crop decode), tests, plan B | QR decode | None |
 | `pdfjs-dist` (>= 4.2.67) | intake page (sandboxed iframe), scan simulator | Render scans and stamped pages in the browser, `isEvalSupported: false` | None |
 | `unpdf` (bundled pdfjs >= 4.2.67), `pdfjs-dist` only as fallback | api | Tags, anchors, content bounds; `unpdf` already runs on Workers in OnlyHuman | None |
-| `@hono/zod-openapi` | api | Spec from routes | None |
+| `@hono/zod-openapi` | api | Spec from routes; added in unit 2 | None |
 | `openapi-typescript` | dev | TS types | None |
 | `@modelcontextprotocol/sdk` | mcp | MCP server | None |
 | `vitepress` | docs (dev) | Docs site | esbuild, already allowlisted in OnlyHuman |
@@ -677,6 +677,8 @@ at step 6.
 | `pg` | scripts, concurrency tests | Local Postgres driver for setup, seed and the concurrency suite (OnlyHuman's stack); added in unit 1 (V2-4) | None |
 | `@electric-sql/pglite` | tests (dev) | In-process Postgres for the integration harness (OnlyHuman's stack, named under Tests); added in unit 1 (V2-4) | None |
 | `@types/pg` | dev | Types for `pg`; added in unit 1 (V2-4) | None |
+| `pako` | api | Bounded inflate scan of PDF streams before `pdf-lib` parses them (flate bomb guard from the unit 0 spike); already a dependency of `pdf-lib`, now direct; added in unit 2 | None |
+| `@types/pako` | dev | Types for `pako`; added in unit 2 | None |
 
 No `keytar`. Playwright is already in OnlyHuman's tooling.
 
@@ -1086,6 +1088,92 @@ _None yet._
   that hold a `wrangler.jsonc` (`workers/api` has only a local `.dev.vars`
   until unit 2).
 
+- Unit 2 choices, each the smallest sound reading of the plan.
+  - Fetch guard file. The plan's `src/fetch/safe-fetch.ts` is
+    `src/fetch/fetch-contract.ts`, the fetch feature's contract, because
+    files and webhooks are other features and may import only a
+    contract (conventions rule 12). The relay guard is
+    `src/fetch/relay-guard.ts` with an injected resolver and connector;
+    the Node connector that pins the checked address with the original
+    Host and SNI is unit 4's, which wires the relay into delivery.
+  - File URL cap. File-by-URL reads at most 10 MB (the working PDF cap),
+    not the plan's 20 MB, since a larger body is refused anyway. The
+    256 KB webhook response cap is unit 4's.
+  - Migration `0001_api`. `events.snapshot_sealed` is nullable, because
+    `delete_data` removes the request copy in each event (R3-2); its
+    generator `generateEventWithDeletedSnapshot` is in the same commit.
+    `requests.file_id` has a partial unique index, so one uploaded file
+    backs at most one request. The down migration restores both.
+  - `delete_data` is the security definer function `request_delete_data`
+    (granted to `pfp_app`), so the request row, files, metadata index,
+    event snapshots, webhook payloads, saved idempotent responses and the
+    custody entry change in one transaction. It returns the object keys;
+    the route deletes them after the commit and before answering. If an
+    object delete fails, the call fails and the files rows already say
+    deleted. Plan B's retention purge (`pfp_purge`) must sweep objects
+    whose files row is deleted (the key is derived from the file ID);
+    until then such an object stays sealed in R2. After deletion the
+    request reads `data_deleted: true` and `metadata: {}`.
+  - Idempotency. Saved responses for requests are sealed under the
+    request key with the field `idempotency_response:<row ID>`; other
+    responses (files, endpoints with the secret removed, quotes, deleted
+    requests) are stored plain with a `json.` prefix, because they hold
+    no personal data. A replay of a request whose data was deleted
+    renders the current object. Keys are claimed with an insert, so a
+    concurrent duplicate gets `idempotency_key_in_use`.
+  - Pagination order. Requests, endpoints and request logs list newest
+    first; events list oldest first, so polling with `starting_after`
+    reads forward (api.md, Webhooks). Events list the last 30 days and
+    request logs the last 7.
+  - Not yet available, by design: `POST /v1/events/{id}/resend` (unit 4),
+    `extend_original` and `release_original` (plan B) and anchor fields
+    (unit 2b) check ownership first and then return
+    `not_available_yet`. Rectangle fields are checked against the page
+    count only; bounds and `signature_field_not_found` arrive with 2b.
+    Text tags in the PDF are ignored until 2b.
+  - Seams for later units. Stamping, `stamped_object_key` and serving
+    `pdf_url` are unit 3; the `signature_request.created` and `.canceled`
+    events and their outbox rows are unit 4 (`sealEventSnapshot` is ready
+    for it); `status_detail` is `printing` for mail and `delivered`
+    otherwise until unit 4's advance helpers move it.
+  - Prices. Only the `pages` (with its minimum) and `unbranded` lines are
+    charged, because postage, attestation and hold have no `price_list`
+    row until decision 12 and plan C. `available` in the balance is 0 in
+    test mode; `refundable` and `settled` come from the charge lines.
+  - Metadata. Plan 0006 caps metadata at 4 KB and 5 levels; plan A adds
+    Stripe's 50 keys of up to 40 characters, which also bound the index
+    HMACs per call. Only top-level string values are filterable. A
+    metadata update merges, and a key set to null is removed.
+  - Cancel is allowed from `awaiting_signer` and `requires_action` only;
+    it revokes the links and refunds the refundable charges.
+  - Embed origins are parsed with a strict pattern (scheme, lowercase
+    host, optional port) rather than `new URL()`, because `new URL()`
+    accepts and rewrites inputs such as a trailing slash, which the
+    plan forbids. The admin functions `admin_add_embed_origin`,
+    `admin_remove_embed_origin` and `admin_set_support_contact`
+    (`pfp_admin_dev`) refuse the same values again, as do the table
+    checks. Endpoints have no admin function, since the API creates
+    them. `pnpm admin` (`scripts/admin.ts`) connects as
+    `pfp_admin_dev_login` to the local database only.
+  - Errors. 37 public codes. The API uses `4XX` and `5XX` response keys
+    for the Error schema on every operation. The OpenAPI emit
+    (`pnpm openapi:emit`, committed `openapi.json`, checked by
+    `src/server/openapi.test.ts`) is pulled forward from unit 16 so that
+    `check-codes.mjs` can hold every public code to the spec; the
+    anchors live in `docs/api/errors.md`.
+  - The PDF inflate guard (`pako`) from the unit 0 spike is in
+    `src/files/inspect-pdf.ts`: 64 MB per stream and 200 MB in total
+    inflated, counted and dropped, before `pdf-lib` parses the file.
+  - Restored from unit 0's commit: `src/blobs/blobs-contract.ts` and the
+    test client (rewritten for bearer keys). `rate-limits-contract.ts` is
+    rewritten with the three API rules; Workers rate limit bindings allow
+    only 10 or 60 second periods, so the per key rule is 250 per 10
+    seconds. The worker config test now checks the API Worker (no route
+    or workers.dev URL before plan B) and that its bindings match
+    `RATE_LIMIT_RULES`.
+  - Multipart bodies without a Content-Length are read whole by
+    `formData()` before the per-file cap applies; the Workers request
+    body limit bounds them.
 - From plan 0006: test-mode document access (A4); webhook retries 3 days
   (api.md) instead of the parent's 24 hours; two routes added to api.md
   (`POST /v1/events/{id}/resend`, `GET /v1/request_logs`);
@@ -1223,6 +1311,7 @@ recorded separately. See `docs/process/planning.md`.
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
 | 1 | Schema, identity functions, roles, vault, audit, generators, test harness | 400k | not measured | not measured | not measured | subagent, no counter available |
+| 2 | Public API, fetch guard, relay guard | 380k | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 
