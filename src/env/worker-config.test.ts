@@ -1,8 +1,11 @@
 // Breakage alarms for the Worker configs (plan 0002: the vault and pdf
 // and webhooks Workers have no route; APP_ENV is set only by .dev.vars locally and env.production at
-// deploy). The API Worker has no route before plan B; unit 5p adds the
-// intake-dev checks.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+// deploy). The API Worker has no route before plan B. Unit 5p: the
+// intake-dev Worker is local only (R4-1).
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
@@ -15,7 +18,8 @@ const configSchema = z.object({
   preview_urls: z.boolean().optional(),
   route: z.unknown().optional(),
   routes: z.unknown().optional(),
-  assets: z.unknown().optional(),
+  assets: z.object({ directory: z.string() }).optional(),
+  hyperdrive: z.array(z.object({ binding: z.string(), localConnectionString: z.string() })).optional(),
   observability: z.unknown().optional(),
   services: z.array(z.object({ binding: z.string(), service: z.string() })).optional(),
   ratelimits: z.array(z.object({ name: z.string(), simple: z.object({ limit: z.number(), period: z.number() }) })).optional(),
@@ -119,5 +123,72 @@ describe('worker configs', () => {
       expect.objectContaining({ queue: WEBHOOK_DEAD_LETTER_QUEUE_NAME, max_retries: WEBHOOK_DEAD_LETTER_MAX_RETRIES }),
     ]);
     expect(consumers[1]?.dead_letter_queue).toBeUndefined();
+  });
+
+  // R4-1: the dev intake can never deploy. Its config has no environment
+  // at all (so no env.production), no route or URL, connects only through
+  // the local-only intake login, and serves only dist-intake/. No other
+  // Worker's config names it, its role, its login or its assets.
+  it('keeps the intake-dev Worker local: no environments, no route, its own login and assets, named by no other config', () => {
+    const intake = configs.find(({ folder }) => folder === 'intake-dev')?.config;
+    expect(intake?.main).toBe('../../src/intake/intake-dev-worker.ts');
+    expect([intake?.env, intake?.route, intake?.routes, intake?.workers_dev, intake?.preview_urls]).toEqual([undefined, undefined, undefined, false, false]);
+    expect(intake?.hyperdrive?.map((binding) => binding.localConnectionString)).toEqual(['postgres://pfp_intake_dev_login:local@localhost:5432/paperfulpost']);
+    expect(intake?.assets?.directory).toBe('../../dist-intake');
+    // Its own origin, local only: the one Origin and Host it answers (V20-6).
+    expect(intake?.vars).toEqual({ INTAKE_ORIGIN: 'http://localhost:8788' });
+    for (const { folder } of configs.filter((entry) => entry.folder !== 'intake-dev')) {
+      const text = readFileSync(new URL(`${folder}/wrangler.jsonc`, workersRoot), 'utf8');
+      expect(text, folder).not.toMatch(/intake|dist-intake/u);
+    }
+  });
+
+  // verify-20, V20-7: dependency-cruiser's dev-intake-never-deployed rule
+  // covers every Worker that has a config, read from the configs, not a
+  // list kept by hand.
+  it('derives the deployable Worker entries of the dev intake rule from every config but the dev intake\'s', () => {
+    const require = createRequire(import.meta.url);
+    const helper: unknown = require('../../scripts/list-deployed-workers.cjs');
+    const cruiser: unknown = require('../../.dependency-cruiser.cjs');
+    const rule = z.object({ forbidden: z.array(z.object({ name: z.string(), from: z.object({ path: z.unknown().optional() }) })) }).parse(cruiser).forbidden
+      .find((entry) => entry.name === 'dev-intake-never-deployed');
+    if (typeof helper !== 'object' || helper === null || !('listDeployedWorkerPattern' in helper) || typeof helper.listDeployedWorkerPattern !== 'function') {
+      throw new TypeError('scripts/list-deployed-workers.cjs exports listDeployedWorkerPattern');
+    }
+    const listWorkers = helper.listDeployedWorkerPattern as (workersRoot: string, repoRoot: string) => unknown;
+    const listPattern = (workersRoot: string, repoRoot: string): string => z.string().parse(listWorkers(workersRoot, repoRoot));
+    const repoRoot = new URL('../../', import.meta.url).pathname;
+    expect(rule?.from.path).toBe(listPattern(new URL('../../workers/', import.meta.url).pathname, repoRoot));
+    // A Worker added later is covered without editing the rule.
+    const scratch = mkdtempSync(join(tmpdir(), 'pfp-workers-'));
+    try {
+      for (const [folder, main] of [['api', '../../src/server/api-worker.ts'], ['added', '../../src/added/added-worker.ts'], ['intake-dev', '../../src/intake/intake-dev-worker.ts']]) {
+        mkdirSync(join(scratch, 'workers', folder ?? ''), { recursive: true });
+        writeFileSync(join(scratch, 'workers', folder ?? '', 'wrangler.jsonc'), `// comment\n${JSON.stringify({ name: folder, main })}\n`);
+      }
+      const pattern = new RegExp(listPattern(join(scratch, 'workers'), scratch), 'u');
+      expect(['src/server/api-worker.ts', 'src/added/added-worker.ts', 'src/intake/intake-dev-worker.ts'].map((path) => pattern.test(path))).toEqual([true, true, false]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  // verify-20, V20-10: pnpm manual points every Worker's database at the
+  // manual run's own database, the one pnpm manual:wipe drops, so no
+  // manual request is left in the database agents use.
+  it('gives a manual run its own database for every Hyperdrive binding, and the wipe drops exactly that database', async () => {
+    const helper = z.object({ MANUAL_DATABASE_NAME: z.literal('paperfulpost_manual'), listManualConnectionOverrides: z.unknown(), dropManualDatabase: z.unknown() })
+      .parse(createRequire(import.meta.url)('../../scripts/manual-database.cjs'));
+    const listOverrides = helper.listManualConnectionOverrides as (workersRoot: string) => unknown;
+    const overrides = z.record(z.string(), z.string()).parse(listOverrides(new URL('../../workers/', import.meta.url).pathname));
+    const bindings = configs.flatMap(({ config }) => config.hyperdrive ?? []);
+    expect(bindings.length).toBeGreaterThan(3);
+    expect(overrides).toEqual(Object.fromEntries(bindings.map((binding) => [
+      `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_${binding.binding}`, binding.localConnectionString.replace(/\/paperfulpost$/u, '/paperfulpost_manual'),
+    ])));
+    const sent: string[] = [];
+    const dropDatabase = helper.dropManualDatabase as (client: { query: (text: string) => Promise<unknown> }) => Promise<void>;
+    await dropDatabase({ query: async (text) => sent.push(text) });
+    expect(sent).toEqual(['drop database if exists paperfulpost_manual with (force)']);
   });
 });

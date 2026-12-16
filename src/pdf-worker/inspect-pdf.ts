@@ -13,7 +13,7 @@ import {
   EncryptedPDFError, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObjectStreamParser, PDFParser, PDFRawStream, type PDFContext, type PDFObject, type PDFStream,
 } from 'pdf-lib';
 import { createParamError } from '@/errors/app-error';
-import { MAX_PDF_PAGES, MAX_REWRITE_PDF_BYTES } from '@/files/files-shared';
+import { MAX_PDF_PAGES, MAX_REWRITE_PDF_BYTES, MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
 import { buildAnalysisCopy, type AnalysisCopy } from '@/pdf-worker/build-analysis-copy';
 import type { InspectedPDF } from '@/pdf-worker/pdf-worker-contract';
 import { decodeStreamBounded, isRefusedInflate, STREAM_REFUSED } from '@/pdf-worker/decode-stream-bounded';
@@ -318,6 +318,20 @@ async function loadDocument(bytes: Uint8Array, param: string): Promise<PDFDocume
     if (error instanceof EncryptedPDFError) throw createParamError('ERR_PDF_ENCRYPTED', param);
     throw createParamError('ERR_PDF_UNPROCESSABLE', param);
   }
+}
+
+// A returned scan (unit 5p's intake): the same guard and bounded parse,
+// for up to MAX_SCAN_PAGES pages and MAX_SCAN_BYTES. Nothing reads its
+// text, so no analysis copy is built.
+export async function loadScanPDF(bytes: Uint8Array, param: string): Promise<PDFDocument> {
+  if (bytes.length > MAX_SCAN_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', param);
+  if (!hasPDFHeader(bytes)) throw createParamError('ERR_FILE_NOT_PDF', param);
+  checkInflatedSize(bytes, param);
+  const document = await loadDocument(bytes, param);
+  const pageCount = document.getPageCount();
+  if (pageCount < 1) throw createParamError('ERR_PDF_UNPROCESSABLE', param);
+  if (pageCount > MAX_SCAN_PAGES) throw createParamError('ERR_PDF_TOO_MANY_PAGES', param);
+  return document;
 }
 
 // param names the request field the PDF came from, for the error.

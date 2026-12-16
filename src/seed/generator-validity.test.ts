@@ -28,7 +28,9 @@ import { generateRequestLog } from '@/request-logs/generate-request-log';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
 import { generatePageCode } from '@/requests/generate-page-code';
-import { generateRequest, generateRequestIncremental, generateRequestWithDeletedData } from '@/requests/generate-request';
+import { generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestWithDeletedData } from '@/requests/generate-request';
+import { intakePagesTable, intakesTable } from '@/intake/intake-schema';
+import { generateClosedIntake, generateIntake, generateIntakePage } from '@/intake/generate-intake';
 import { generateSignatureField, generateSignatureFieldWithDeletedData } from '@/requests/generate-signature-field';
 import { webhookDeliveriesTable, webhookEndpointsTable } from '@/webhooks/webhooks-schema';
 import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
@@ -42,7 +44,7 @@ const SEEDS = 300;
 
 type Parents = {
   readonly accountID: string; readonly apiKeyID: string; readonly apiKeyHMAC: string; readonly requestID: string;
-  readonly endpointID: string; readonly eventID: string; readonly outboxID: string;
+  readonly endpointID: string; readonly eventID: string; readonly outboxID: string; readonly intakeID: string;
   // An event with no outbox row yet (event_id is unique in the outbox).
   readonly spareEventID: string;
   // A document file no request uses, for an incremental request.
@@ -61,6 +63,10 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateEmbedOrigin', table: embedOriginsTable, build: (p, rng) => generateEmbedOrigin({ accountID: p.accountID }, rng) },
   { name: 'generateRequest', table: requestsTable, build: (p, rng) => generateRequest({ accountID: p.accountID }, rng) },
   { name: 'generateRequestIncremental', table: requestsTable, build: (p, rng) => generateRequestIncremental({ accountID: p.accountID, fileID: p.fileID }, rng) },
+  { name: 'generateRequestInMail', table: requestsTable, build: (p, rng) => generateRequestInMail({ accountID: p.accountID }, rng) },
+  { name: 'generateIntake', table: intakesTable, build: (_p, rng) => generateIntake({}, rng) },
+  { name: 'generateClosedIntake', table: intakesTable, build: (p, rng) => generateClosedIntake({ requestID: p.requestID }, rng) },
+  { name: 'generateIntakePage', table: intakePagesTable, build: (p, rng) => generateIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
   { name: 'generateRequestWithDeletedData', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID }, rng) },
   { name: 'generateSignatureField', table: signatureFieldsTable, build: (p, rng) => generateSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
   { name: 'generateSignatureFieldWithDeletedData', table: signatureFieldsTable, build: (p, rng) => generateSignatureFieldWithDeletedData({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
@@ -96,11 +102,13 @@ async function arrangeParents(): Promise<Parents> {
   await insertGeneratedRow(context.sql, eventOutboxTable, outbox);
   const spare = generateEvent({ accountID: account.accountID, requestID: request.requestID }, context.rng);
   await insertGeneratedRow(context.sql, eventsTable, spare);
+  const intake = generateIntake({ requestID: request.requestID }, context.rng);
+  await insertGeneratedRow(context.sql, intakesTable, intake);
   const file = generateFile({ accountID: account.accountID, purpose: 'document' }, context.rng);
   await insertGeneratedRow(context.sql, filesTable, file);
   return {
     accountID: account.accountID, apiKeyID: account.testKey.id, apiKeyHMAC: account.testKey.hmac, requestID: request.requestID,
-    endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id, fileID: file.id,
+    endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id, intakeID: intake.id, fileID: file.id,
   };
 }
 

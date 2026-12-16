@@ -135,7 +135,7 @@ describe('signer links', () => {
       expect(served.subarray(0, original.length)).toEqual(original);
       const document = await PDFDocument.load(served);
       const codes = await Promise.all(document.getPages().slice(1).map(async (page) => (await decodePageQRCodes(readPageContents(document, page))).texts[0] ?? ''));
-      const hmacs = await Promise.all(codes.map(async (text) => app.hashLinkToken(text.slice(2))));
+      const hmacs = await Promise.all(codes.map(async (text) => app.hashPageCode(text.slice(2))));
       const rows = await app.sql<{ request_id: string }>('select request_id from page_codes where code_hmac = any($1)', [hmacs]);
       expect(rows.map((row) => row.request_id)).toEqual(hmacs.map(() => created.id));
     }

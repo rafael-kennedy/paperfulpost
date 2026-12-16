@@ -15,14 +15,40 @@
 // stores itself.
 import { z } from 'zod';
 import { createAppError, createParamError } from '@/errors/app-error';
-import { MAX_PDF_PAGES, MAX_REWRITE_PDF_BYTES } from '@/files/files-shared';
+import { MAX_PDF_PAGES, MAX_REWRITE_PDF_BYTES, MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
 import { MODES } from '@/accounts/accounts-shared';
 import { BRANDING_STYLES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
 import { logEvent } from '@/server/log-event';
 
 export const PDF_WORKER_PATHS = {
   inspect: '/inspect', fields: '/fields', stamp: '/stamp', survey: '/survey', skeletonFields: '/skeleton/fields', skeletonStamp: '/skeleton/stamp',
+  scanInspect: '/scan/inspect', scanResult: '/scan/result',
 } as const;
+// A returned scan's files and the pages to build its result from (unit
+// 5p): the files travel as one body, in order, and this header says how
+// long each is and what it is.
+export const PDF_SCAN_HEADER = 'x-pdf-scan';
+export const SCAN_KINDS = ['pdf', 'jpeg', 'png'] as const;
+export type ScanKind = (typeof SCAN_KINDS)[number];
+const scanInstructionsSchema = z.object({
+  sources: z.array(z.object({ kind: z.enum(SCAN_KINDS), length: z.number().int().min(1).max(MAX_SCAN_BYTES) })).min(1).max(MAX_SCAN_PAGES),
+  pages: z.array(z.object({ source: z.number().int().min(0).max(MAX_SCAN_PAGES - 1), page: z.number().int().min(1).max(MAX_SCAN_PAGES) })).min(1).max(MAX_SCAN_PAGES),
+});
+export type ScanInstructions = z.infer<typeof scanInstructionsSchema>;
+
+export function readScanHeader(text: string | undefined): ScanInstructions {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text ?? '');
+  } catch {
+    throw createAppError('ERR_INVALID_REQUEST');
+  }
+  const parsed = scanInstructionsSchema.safeParse(raw);
+  if (!parsed.success) throw createAppError('ERR_INVALID_REQUEST');
+  // The files together are held to the upload cap (verify-20, V20-3).
+  if (parsed.data.sources.reduce((sum, source) => sum + source.length, 0) > MAX_SCAN_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
+  return parsed.data;
+}
 // The signature fields asked for travel as JSON in one header, beside the
 // PDF as the body; so do the stamp's instructions.
 export const PDF_FIELDS_HEADER = 'x-pdf-fields';
@@ -34,7 +60,7 @@ export const PDF_PARAM = 'file';
 // The codes the pdf Worker refuses with. Field errors name their own
 // signature_fields param.
 const PDF_REFUSAL_CODES = [
-  'ERR_FILE_TOO_LARGE', 'ERR_FILE_NOT_PDF', 'ERR_PDF_ENCRYPTED', 'ERR_PDF_TOO_MANY_PAGES', 'ERR_PDF_UNPROCESSABLE', 'ERR_INVALID_REQUEST', 'ERR_SIGNATURE_FIELD_NOT_FOUND',
+  'ERR_FILE_TOO_LARGE', 'ERR_FILE_NOT_PDF', 'ERR_PDF_ENCRYPTED', 'ERR_PDF_TOO_MANY_PAGES', 'ERR_PDF_UNPROCESSABLE', 'ERR_UNSUPPORTED_MEDIA_TYPE', 'ERR_INVALID_REQUEST', 'ERR_SIGNATURE_FIELD_NOT_FOUND',
 ] as const;
 const refusalSchema = z.object({ error: z.enum(PDF_REFUSAL_CODES), param: z.string().regex(/^(?:file|signature_fields(?:\.\d{1,2}(?:\.[a-z_]{1,16})?)?)$/u) });
 
@@ -45,6 +71,8 @@ const MAX_ANSWER_BYTES = 1024 * 1024;
 // well under a megabyte. Twice the upload cap leaves room for a page
 // split over several streams, which is joined and compressed again.
 const MAX_STAMPED_BYTES = 2 * MAX_REWRITE_PDF_BYTES;
+// A result file holds at most the scan's pages again.
+const MAX_SCAN_RESULT_BYTES = 2 * MAX_SCAN_BYTES;
 // Wall time the API waits. The pdf Worker's own CPU limit ends a costly
 // parse sooner; this ends a call that hangs for any other reason.
 const PDF_WORKER_TIMEOUT_MS = 60_000;
@@ -54,6 +82,8 @@ const PDF_SURVEY_TIMEOUT_MS = 300_000;
 
 // Only what parsing finds. The API computes the hash and size of the
 // bytes it stores itself (verify-11, V11-1).
+const scanAnswerSchema = z.object({ pageCount: z.number().int().min(1).max(MAX_SCAN_PAGES) });
+
 const inspectedPDFSchema = z.object({ pageCount: z.number().int().min(1).max(MAX_PDF_PAGES) });
 export type InspectedPDF = z.infer<typeof inspectedPDFSchema>;
 
@@ -258,6 +288,12 @@ export type PDFWorkerClient = {
   // original, which the API never parses either.
   readonly resolveSkeletonFields: (bundle: Uint8Array, call: { readonly requested: readonly RequestedField[]; readonly param: string }) => Promise<PDFFieldsAnswer>;
   readonly stampSkeleton: (bundle: Uint8Array, call: { readonly instructions: StampInstructions; readonly param: string }) => Promise<Uint8Array>;
+  // A scanned PDF's page count, through the same guard and bounded parse
+  // (unit 5p's intake upload).
+  readonly countScanPages: (bytes: Uint8Array, param: string) => Promise<number>;
+  // The result file regenerated from the matched scan pages (unit 5p,
+  // Intake sequence step 6).
+  readonly buildScanResult: (sources: readonly { readonly kind: ScanKind; readonly bytes: Uint8Array }[], pages: ScanInstructions['pages']) => Promise<Uint8Array>;
 };
 
 const TOO_LARGE = Symbol('too-large');
@@ -350,6 +386,7 @@ const TAIL_END = '%%EOF\n';
 const TAIL_ANSWER: BinaryAnswer = {
   type: TAIL_TYPE, maxBytes: MAX_TAIL_BYTES, accept: (bytes) => bytes[0] === 0x0a && new TextDecoder().decode(bytes.subarray(bytes.length - TAIL_END.length)) === TAIL_END,
 };
+const SCAN_RESULT_ANSWER: BinaryAnswer = { ...STAMPED_ANSWER, maxBytes: MAX_SCAN_RESULT_BYTES };
 const SURVEY_ANSWER: BinaryAnswer = { type: SURVEY_ANSWER_TYPE, maxBytes: MAX_SURVEY_ANSWER_BYTES, accept: () => true };
 
 function readSurveyAnswer(framed: Uint8Array, call: Call): SurveyAnswer {
@@ -477,5 +514,16 @@ export function createPDFWorkerClient(fetcher: (request: Request) => Promise<Res
     stampSkeleton: async (bundle, { instructions, param }) => fetchBinary(fetcher, {
       path: PDF_WORKER_PATHS.skeletonStamp, bytes: bundle, headers: { [PDF_STAMP_HEADER]: JSON.stringify(instructions) }, param,
     }, TAIL_ANSWER),
+    countScanPages: async (bytes, param) => (await callPDFWorker(fetcher, { path: PDF_WORKER_PATHS.scanInspect, bytes, headers: {}, param }, scanAnswerSchema)).pageCount,
+    buildScanResult: async (sources, pages) => {
+      const body = new Uint8Array(sources.reduce((sum, source) => sum + source.bytes.length, 0));
+      let offset = 0;
+      for (const source of sources) {
+        body.set(source.bytes, offset);
+        offset += source.bytes.length;
+      }
+      const instructions: ScanInstructions = { sources: sources.map((source) => ({ kind: source.kind, length: source.bytes.length })), pages: [...pages] };
+      return fetchBinary(fetcher, { path: PDF_WORKER_PATHS.scanResult, bytes: body, headers: { [PDF_SCAN_HEADER]: JSON.stringify(instructions) }, param: PDF_PARAM }, SCAN_RESULT_ANSWER);
+    },
   };
 }

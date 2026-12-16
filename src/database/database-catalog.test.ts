@@ -9,7 +9,7 @@ import { DEFINITION_FILES } from '@/database/definitions-registry';
 
 const app = useTestApp();
 
-const REQUEST_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_purge'];
+const REQUEST_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_intake_dev', 'pfp_purge'];
 const ROLES_PARAM = `{${REQUEST_ROLES.join(',')}}`;
 
 const ISOLATION = '((account_id = app_current_account_id()) AND (mode = app_current_mode()))';
@@ -24,6 +24,12 @@ const DIRECT_WRITE_ALLOWLIST = [
   'pfp_app UPDATE files', 'pfp_app UPDATE idempotency_keys', 'pfp_app UPDATE request_charges', 'pfp_app UPDATE requests',
   'pfp_app UPDATE webhook_endpoints',
   'pfp_purge DELETE audit_events', 'pfp_purge DELETE custody_events',
+  // The dev intake (unit 5p), held by its policies to the one test request
+  // its current intake matched: the shared transition's writes and the
+  // result file.
+  'pfp_intake_dev INSERT event_outbox', 'pfp_intake_dev INSERT events', 'pfp_intake_dev INSERT files', 'pfp_intake_dev UPDATE request_charges',
+  ...['canceled_at', 'completed_at', 'outcome', 'pdf_token_hmac', 'received_at', 'result_scan_file_id', 'signer_link_hmac', 'signer_token_hmac',
+    'status', 'status_detail', 'updated_at'].map((column) => `pfp_intake_dev UPDATE requests.${column}`),
 ];
 
 // app_ helpers a request role may call directly: the identity reads its
@@ -31,8 +37,11 @@ const DIRECT_WRITE_ALLOWLIST = [
 const HELPER_GRANTS: Record<string, string> = {
   app_current_account_id: 'pfp_app',
   app_current_api_key_id: 'pfp_app',
+  app_current_intake_account_id: 'pfp_intake_dev',
+  app_current_intake_id: 'pfp_intake_dev',
+  app_current_open_intake_request_id: 'pfp_intake_dev',
   app_current_mode: 'pfp_app',
-  app_now: 'pfp_app',
+  app_now: 'pfp_app,pfp_intake_dev',
 };
 
 describe('database catalog', () => {
@@ -141,7 +150,7 @@ describe('database catalog', () => {
   it('never lets a request role read an API key HMAC, a signer or PDF token HMAC, or a wrapped endpoint secret', async () => {
     const readable = await app.sql<{ grant: string }>(`
       select r.role || ' ' || c.table_name || '.' || c.column_name as grant
-      from information_schema.columns c cross join (values ('pfp_app'), ('pfp_public'), ('pfp_queue_webhooks')) r(role)
+      from information_schema.columns c cross join (values ('pfp_app'), ('pfp_public'), ('pfp_queue_webhooks'), ('pfp_intake_dev')) r(role)
       where c.table_schema = 'public' and c.column_name in ('key_hmac', 'signer_token_hmac', 'signer_link_hmac', 'pdf_token_hmac', 'secret_wrapped')
         and has_column_privilege(r.role, format('public.%I', c.table_name), c.column_name, 'select')`);
     expect(readable).toEqual([]);

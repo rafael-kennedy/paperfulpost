@@ -11,10 +11,16 @@ import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 const require = createRequire(import.meta.url);
 let zxingReady = false;
 
+// The reader's wasm as Node reads it (the intake-dev Worker imports it
+// as a compiled module instead).
+export function readReaderWasm(): ArrayBuffer {
+  const wasm = readFileSync(require.resolve('zxing-wasm/reader/zxing_reader.wasm'));
+  return wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength);
+}
+
 async function prepareZXing(): Promise<void> {
   if (zxingReady) return;
-  const wasm = readFileSync(require.resolve('zxing-wasm/reader/zxing_reader.wasm'));
-  await prepareZXingModule({ overrides: { wasmBinary: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) }, fireImmediately: true });
+  await prepareZXingModule({ overrides: { wasmBinary: readReaderWasm() }, fireImmediately: true });
   zxingReady = true;
 }
 

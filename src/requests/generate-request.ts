@@ -69,6 +69,8 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
     addressHMAC: mailed ? generateOpaqueText(rng) : null,
     metadataSealed: rng.chance(0.7) ? `v1.${generateOpaqueText(rng, 90)}` : null,
     resultScanFileID: null,
+    letterObjectKey: null,
+    mailTrackingID: null,
     apiVersion: '2027-01-15',
     expiresAt: new Date(createdAt.getTime() + rng.integer(7, 180) * SEED_DAY_MS),
     ...pickTimeline(status, rng),
@@ -94,6 +96,18 @@ export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & 
     stampedObjectKey: null, signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null,
     signerNameSealed: null, signerAddressSealed: null, nameHMAC: null, addressHMAC: null, metadataSealed: null,
     dataDeletedAt: daysAfterSeed(0),
+    ...overrides,
+  }, rng);
+}
+
+// A mailed test request whose letter the fake mail provider (unit 5p)
+// stored: the sealed letter's object key and its fake tracking ID.
+export function generateRequestInMail(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
+  const id = overrides.id ?? generateTypedID(rng, 'sr');
+  return generateRequest({
+    id, status: 'awaiting_signer', statusDetail: 'in_mail', delivery: rng.pick(['mail', 'mail_with_return_envelope'] as const),
+    signerAddressSealed: `v1.${generateOpaqueText(rng, 140)}`, addressHMAC: generateOpaqueText(rng),
+    letterObjectKey: `documents/test/${overrides.accountID}/${id}/letter`, mailTrackingID: `trk_test_${generateOpaqueText(rng, 20)}`,
     ...overrides,
   }, rng);
 }

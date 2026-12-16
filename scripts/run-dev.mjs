@@ -1,11 +1,12 @@
-// pnpm dev: builds the signer page into dist/, then wrangler dev runs plan
-// A's Workers (api, vault and pdf) in one local workerd session on port
-// 8787 (the app origin, which serves the built page); a second wrangler dev
-// runs the files Worker on 8789 (the files origin), sharing the first one's
-// local R2 state; a third runs the local-only intake-dev Worker (unit 5p)
-// on 8788 once it exists. Vite serves the stand-in embedder
-// (e2e/embed-example.html) on 5173. Ctrl-C stops them all. Run pnpm build
-// again, or restart, after changing the signer page.
+// pnpm dev: builds the signer page into dist/ and the dev intake page
+// into dist-intake/, then wrangler dev runs plan A's Workers (api, vault
+// and pdf) in one local workerd session on port 8787 (the app origin,
+// which serves the built page); a second wrangler dev runs the files
+// Worker on 8789 (the files origin), sharing the first one's local R2
+// state; the local-only intake-dev Worker (unit 5p) runs on 8788 in its
+// own session with its own vault and pdf copies, sharing the same state.
+// Vite serves the stand-in embedder (e2e/embed-example.html) on 5173.
+// Ctrl-C stops them all. Restart after changing either page.
 //
 // Webhooks (unit 4): the local receiver (scripts/webhook-receiver.ts)
 // listens on 8790, and a fourth wrangler dev runs the webhooks Worker on
@@ -22,21 +23,38 @@
 // V13-6). The sessions start in order, each once the one before answers,
 // and Vite starts last: the Playwright wait is on Vite, so tests begin only
 // once every origin answers.
-import { existsSync } from 'node:fs';
+//
+// pnpm manual (--manual) runs the same stack with its local R2 and KV
+// state in .wrangler/manual/ instead (plan 0002, unit 5p, R4-7), and on
+// its own database, paperfulpost_manual, set up and seeded fresh at each
+// start (verify-20, V20-10), so a scan of a real signature and its
+// signer's details never sit in the state agents use; pnpm manual:wipe
+// deletes both.
 import { spawn, spawnSync } from 'node:child_process';
 import { clearInterval, setInterval } from 'node:timers';
+import manualDatabase from './manual-database.cjs';
 
-// No telemetry from local development.
-const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
-const build = spawnSync('pnpm', ['exec', 'vite', 'build', '--logLevel', 'warn'], { stdio: 'inherit', env });
-if (build.status !== 0) process.exit(build.status ?? 1);
+const manual = process.argv.includes('--manual');
+// No telemetry from local development. A manual run points every
+// Hyperdrive binding at its own database.
+const env = {
+  ...process.env, WRANGLER_SEND_METRICS: 'false',
+  ...(manual ? { PFP_MANUAL: '1', ...manualDatabase.listManualConnectionOverrides('workers') } : {}),
+};
+if (manual) {
+  for (const script of ['setup:local', 'db:seed']) {
+    const run = spawnSync('pnpm', ['-s', script], { stdio: 'inherit', env });
+    if (run.status !== 0) process.exit(run.status ?? 1);
+  }
+}
+for (const config of ['vite.config.ts', 'vite.intake.config.ts']) {
+  const build = spawnSync('pnpm', ['exec', 'vite', 'build', '-c', config, '--logLevel', 'warn'], { stdio: 'inherit', env });
+  if (build.status !== 0) process.exit(build.status ?? 1);
+}
 
 const configs = (names) => names.flatMap((name) => ['-c', `workers/${name}/wrangler.jsonc`]);
-const sharedState = ['--persist-to', 'workers/api/.wrangler/state'];
+const sharedState = ['--persist-to', manual ? '.wrangler/manual' : 'workers/api/.wrangler/state'];
 const quiet = ['--show-interactive-dev-session=false'];
-// intake-dev arrives with unit 5p; until then its wrangler dev would exit
-// at once and stop the others with it.
-const hasIntakeDev = existsSync('workers/intake-dev/wrangler.jsonc');
 const children = [];
 let stopping = false;
 let cron;
@@ -89,8 +107,6 @@ if (!stopping) await waitFor('http://localhost:8791/');
 if (!stopping) cron = setInterval(() => {
   fetch('http://localhost:8791/cdn-cgi/local/scheduled?cron=*+*+*+*+*').catch((error) => console.error(`run-dev: sweeper tick failed: ${String(error)}`));
 }, 60_000);
-if (hasIntakeDev && !stopping) {
-  start(spawn('pnpm', ['exec', 'wrangler', 'dev', '-c', 'workers/intake-dev/wrangler.jsonc', ...quiet, '--inspector-port', '9230'], { stdio: 'inherit', env }));
-  await waitFor('http://localhost:8788/');
-}
+if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['intake-dev', 'vault', 'pdf']), ...sharedState, ...quiet, '--inspector-port', '9230'], { stdio: 'inherit', env }));
+if (!stopping) await waitFor('http://localhost:8788/');
 if (!stopping) start(spawn('pnpm', ['exec', 'vite'], { stdio: 'inherit', env }));

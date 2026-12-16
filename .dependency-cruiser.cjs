@@ -1,5 +1,8 @@
 // Rules 11, 12 and 31 of docs/architecture/conventions.md. Config files use
 // the tool's required CommonJS shape.
+const path = require('node:path');
+const { listDeployedWorkerPattern } = require('./scripts/list-deployed-workers.cjs');
+
 const FEATURE = '^src/([^/]+)/';
 // Not features (no contract): the browser shell, the HTTP shell that mounts
 // every feature's routes, seed and test utilities.
@@ -13,6 +16,16 @@ const PDF_PARSERS = 'node_modules/(pdf-lib|@pdf-lib|unpdf|pdfjs-dist|pako)/';
 // The signer page's one fetch boundary (plan 0002, unit 3, R3-3): browser
 // code, held to the same rule as .tsx files.
 const SIGNER_API_CLIENT = '^src/signer/signer-api-client\\.ts$';
+// The dev intake page's fetch boundary (plan 0002, unit 5p, R4-1), the
+// second recorded rule 29 exception, held to the same rule.
+const INTAKE_API_CLIENT = '^src/intake/intake-api-client\\.ts$';
+// The dev intake's sandboxed renderer (unit 5p, R4-4): browser code that
+// runs pdfjs-dist on a scan inside a sandboxed frame, never in a Worker.
+const INTAKE_RENDERER = '^src/intake/render-scan-browser\\.ts$';
+// Every deployable Worker entry: the main of each workers/*/wrangler.jsonc
+// but the dev intake's, read from the configs so a new Worker is covered
+// as soon as it has a config (verify-20, V20-7).
+const DEPLOYED_WORKERS = listDeployedWorkerPattern(path.join(__dirname, 'workers'), __dirname);
 const PDF_WORKER_CONTRACT = '^src/pdf-worker/pdf-worker-contract\\.ts$';
 
 module.exports = {
@@ -46,10 +59,10 @@ module.exports = {
       name: 'browser-never-reaches-server',
       comment: 'Rule 31: browser code imports server modules only with import type.',
       severity: 'error',
-      from: { path: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT] },
+      from: { path: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, INTAKE_API_CLIENT] },
       to: {
         path: '^src/',
-        pathNot: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, '-shared\\.ts$', '^src/copy/copy-drafts\\.json$', '^src/errors/app-error\\.ts$'],
+        pathNot: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, INTAKE_API_CLIENT, '-shared\\.ts$', '^src/copy/copy-drafts\\.json$', '^src/errors/app-error\\.ts$'],
         dependencyTypesNot: ['type-only'],
       },
     },
@@ -64,8 +77,22 @@ module.exports = {
       name: 'pdf-parsers-only-in-pdf-worker',
       comment: 'Plan 0002, Deviations, "PDF analysis in its own Worker" (verify-11, V11-3): pdf-lib, unpdf (pdfjs) and pako run only in the pdf Worker, so API code reaches src/pdf-worker/ only through pdf-worker-contract.ts. Tests and test-utils may call the pdf app in process.',
       severity: 'error',
-      from: { path: '^src/', pathNot: ['^src/pdf-worker/', '^src/test-utils/', '\\.test\\.tsx?$'] },
+      from: { path: '^src/', pathNot: ['^src/pdf-worker/', '^src/test-utils/', '\\.test\\.tsx?$', INTAKE_RENDERER] },
       to: { path: [PDF_PARSERS, '^src/pdf-worker/'], pathNot: PDF_WORKER_CONTRACT },
+    },
+    {
+      name: 'intake-renderer-parses-in-the-browser-only',
+      comment: 'Plan 0002, unit 5p (R4-4): the sandboxed renderer may load pdfjs-dist, and only it; it reaches no pdf Worker module.',
+      severity: 'error',
+      from: { path: INTAKE_RENDERER },
+      to: { path: ['node_modules/(pdf-lib|@pdf-lib|unpdf|pako)/', '^src/pdf-worker/'] },
+    },
+    {
+      name: 'dev-intake-never-deployed',
+      comment: 'Plan 0002, unit 5p (R4-1): no module a deployable Worker bundles reaches src/intake/, the local-only dev intake.',
+      severity: 'error',
+      from: { path: DEPLOYED_WORKERS },
+      to: { path: '^src/intake/', reachable: true },
     },
     {
       name: 'pdf-worker-contract-stays-api-code',

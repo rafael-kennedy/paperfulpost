@@ -45,6 +45,13 @@
       "breakpoints": true
     },
     {
+      "idx": 6,
+      "version": "7",
+      "when": 1797428964481,
+      "tag": "0006_prototype_loop",
+        "breakpoints": true
+      },
+      {
       "idx": 7,
       "version": "7",
       "when": 1797432972897,
