@@ -1786,13 +1786,42 @@ _None yet._
       route path (the pdf Worker's own logs hold the cause). Every pdf
       Worker call comes before the vault seals, the blob is stored and
       any row or charge is written, so nothing is stored or charged.
+    - Trust in the answer (verify-11, V11-1 and V11-2): the API takes from
+      the pdf Worker only what parsing alone can find. It computes the
+      stored file's `sha256` and `byte_size` itself from the bytes it
+      seals (`preparePDF`, `preparePDFWithFields`); the answer carries
+      only the page count, which only parsing finds (bounded 1 to 30, and
+      for an attached file compared with the stored count). Each resolved
+      field is checked in `pdf-worker-contract.ts` against what the API
+      knows: its page within the page count, or the appended page's single
+      field on `pageCount + 1` only when no field was requested;
+      coordinates from 0 and sizes above 0, all at most 14,400 points
+      (the largest page side ISO 32000-1 Annex C allows); labels at most
+      100 characters; one `rect` field per requested rectangle, in order,
+      with its page, kind and label, within 0.02 points of the request
+      (the pdf Worker's fit moves it by at most its 0.01 edge tolerance,
+      then rounds to 0.01); an `anchor` field's text, kind and label equal
+      to one requested anchor's; tag boxes only on `tag` fields. Anything
+      else is `pdf_unprocessable`, logged as a pdf Worker failure.
+      `.dependency-cruiser.cjs` keeps pdf-lib, unpdf, pdfjs, pako and
+      every `src/pdf-worker/` module but the contract out of API code
+      (V11-3), checked with temporary violating imports.
     - Isolation, and what it does not give: other tenants' API requests
       never run in the pdf Worker's isolate, so a hostile file can no
       longer cost them their request. Cloudflare may run several pdf
       Worker requests in one isolate at once, so an isolate a hostile
       file kills can also fail other PDF analyses in flight there at
       that moment; they get `pdf_unprocessable` (a retry works) and are
-      neither 5xx nor charged.
+      neither 5xx nor charged. No bindings is not no egress (verify-11,
+      V11-5): a Worker's global `fetch` and `connect` reach the internet,
+      so parser code that was subverted could send out the PDFs in flight
+      in its isolate. As defence in depth, not a boundary,
+      `disable-egress.ts`, imported first by `pdf-worker.ts`, replaces
+      `fetch` with a function that throws before pdf-lib or pdfjs load,
+      and dependency-cruiser forbids `src/pdf-worker/` from importing
+      `cloudflare:sockets`, the only source of `connect`.
+      `pdf-worker.test.ts` loads the entry module and checks `fetch`
+      throws and a PDF is still inspected.
     - Cost: calls through a service binding carry no request fee (only
       CPU time is billed, and the analysis's CPU time simply moves from
       the API Worker to this one), and a Worker that is not called costs
@@ -1808,10 +1837,15 @@ _None yet._
       call `createPDFApp()` in process through the same client
       (`src/test-utils/setup-app.ts`, and the metadata race test), with
       `setPDFInterceptor` to make a call throw, abort, be cut off or
-      fail. `files-routes.test.ts`, "pdf Worker failure", checks all four
-      give `pdf_unprocessable` on `file` for an upload and a create, with
-      no file, request, charge or blob, and that the next upload works;
-      it fails if the mapping answers `ERR_INTERNAL`. Since tests run the
+      fail, or answer past 1 MiB, off its schema or with an unknown 4xx
+      code (V11-4). `files-routes.test.ts`, "pdf Worker failure", checks
+      all seven give `pdf_unprocessable` on `file` for an upload and a
+      create, with no file, request, charge or blob, and that the next
+      upload works; it fails if the mapping answers `ERR_INTERNAL`.
+      "pdf Worker answers" checks a rewritten hash and size are not
+      stored, and that each of 14 rewritten field answers, one per
+      check above, is `pdf_unprocessable` with nothing stored or
+      charged; with the checks removed all 14 are accepted. Since tests run the
       app in process, the memory checks in "memory caps" still measure
       the analysis.
     - Not verified here: how a real CPU or memory limit kill of a

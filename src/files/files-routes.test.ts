@@ -8,6 +8,7 @@
 // Follow-up). Strings, Type3 glyph procedures, object streams and parsed
 // objects are capped so that no accepted file costs a Worker's memory
 // (the same Follow-up).
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
@@ -76,6 +77,13 @@ describe('pdf Worker failure', () => {
       },
       // An uncoded error status, as from a crashed handler.
       failedStatus: async () => new Response('', { status: 503 }),
+      // A true answer padded past the 1 MiB cap by one byte (V11-4).
+      oversized: async (forward) => {
+        const answer = JSON.stringify({ ...(await readAnswer(forward)), pad: '' });
+        return jsonResponse(answer.replace('"pad":""', `"pad":"${'x'.repeat(MAX_ANSWER_BYTES + 1 - answer.length)}"`));
+      },
+      malformed: async () => jsonResponse('{"inspected":{}}'),
+      unknownRefusal: async () => jsonResponse('{"error":"ERR_INTERNAL","param":"file"}', 400),
     };
     for (const [name, fail] of Object.entries(failures)) {
       app.setPDFInterceptor(async (_pathname, forward) => fail(forward));
@@ -93,6 +101,99 @@ describe('pdf Worker failure', () => {
 
     app.setPDFInterceptor(null);
     expect((await upload(client, makePlainPDF(1))).status).toBe(201);
+  });
+});
+
+const MAX_ANSWER_BYTES = 1024 * 1024;
+type Answer = Record<string, unknown> & { inspected: Record<string, unknown>; fields: Array<Record<string, unknown>> };
+
+async function readAnswer(forward: () => Promise<Response>): Promise<Answer> {
+  return (await forward()).json<Answer>();
+}
+
+function jsonResponse(body: string, status = 200): Response {
+  return new Response(body, { status, headers: { 'content-type': 'application/json' } });
+}
+
+// The API trusts the pdf Worker's answer only as far as it must (verify-11).
+describe('pdf Worker answers', () => {
+  it('do not set the stored hash or size: the API computes both from the bytes it stores', async () => {
+    const context = startScenario(app, 97);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    app.setPDFInterceptor(async (_pathname, forward) => {
+      const answer = await readAnswer(forward);
+      return jsonResponse(JSON.stringify({ ...answer, inspected: { ...answer.inspected, sha256: 'f'.repeat(64), byteSize: 1 } }));
+    });
+    const pdf = makePlainPDF(1);
+    expect((await upload(client, pdf)).status).toBe(201);
+    const form = new FormData();
+    form.set('file', pdfBlob(pdf));
+    form.set('signer[name]', 'Test Signer');
+    expect((await client.post('/v1/signature_requests', { form })).status).toBe(201);
+    const truth = { sha256: createHash('sha256').update(pdf).digest('hex'), byte_size: pdf.length };
+    expect(await app.sql('select sha256, byte_size from files')).toEqual([truth, truth]);
+  });
+
+  it('are refused as pdf_unprocessable, with nothing stored or charged, when a field is not what the document and the request allow', async () => {
+    const context = startScenario(app, 98);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    // Two pages; the answer is [tag on page 1, rect on page 1, rect on
+    // page 2, anchor on page 2].
+    const pdf = makePDF([
+      { texts: [{ text: 'Synthetic agreement', x: 72, y: 720 }, { text: '{{sign}}', x: 100, y: 200 }] },
+      { texts: [{ text: 'Signature:', x: 72, y: 300 }] },
+    ]);
+    const requested = {
+      'signature_fields[0][page]': '1', 'signature_fields[0][x]': '300', 'signature_fields[0][y]': '100', 'signature_fields[0][width]': '120', 'signature_fields[0][height]': '30',
+      'signature_fields[1][page]': '2', 'signature_fields[1][x]': '300', 'signature_fields[1][y]': '400', 'signature_fields[1][width]': '120', 'signature_fields[1][height]': '30',
+      'signature_fields[2][anchor]': 'Signature:', 'signature_fields[2][label]': 'Signer',
+    };
+    const [tag, rect, , anchor] = [0, 1, 2, 3];
+    const appended = { x: 72, y: 576, width: 288, height: 72, source: 'appended', kind: 'sign', label: null, anchorText: null, page: 3, tagBoxes: [] };
+    type Rewrite = (fields: Answer['fields']) => Answer['fields'];
+    const at = (index: number, change: Record<string, unknown>): Rewrite => (fields) => fields.map((field, position) => (position === index ? { ...field, ...change } : field));
+    const cases: ReadonlyArray<{ readonly name: string; readonly pdf: Uint8Array; readonly requested: Readonly<Record<string, string>>; readonly rewrite: Rewrite }> = [
+      { name: 'page past the count', pdf, requested, rewrite: at(tag, { page: 3 }) },
+      { name: 'appended page not after the last', pdf: makePlainPDF(2), requested: {}, rewrite: at(0, { page: 2 }) },
+      { name: 'appended field with fields requested', pdf, requested, rewrite: () => [appended] },
+      { name: 'appended field beside another', pdf: makePlainPDF(2), requested: {}, rewrite: (fields) => [...fields, { ...appended, source: 'tag', page: 1 }] },
+      { name: 'coordinate past 14,400', pdf, requested, rewrite: at(tag, { x: 14_401 }) },
+      { name: 'label over 100 characters', pdf, requested, rewrite: at(tag, { label: 'L'.repeat(101) }) },
+      { name: 'rect moved', pdf, requested, rewrite: at(rect, { x: 305 }) },
+      { name: 'rect left out', pdf, requested, rewrite: (fields) => fields.filter((_field, index) => index !== rect) },
+      { name: 'rects out of order', pdf, requested, rewrite: (fields) => [fields[0], fields[2], fields[1], fields[3]].filter((field) => field !== undefined) },
+      { name: 'rect with an unrequested label', pdf, requested, rewrite: at(rect, { label: 'Witness' }) },
+      { name: 'anchor text not requested', pdf, requested, rewrite: at(anchor, { anchorText: 'Initials:' }) },
+      { name: 'anchor kind not requested', pdf, requested, rewrite: at(anchor, { kind: 'date' }) },
+      { name: 'anchor label not requested', pdf, requested, rewrite: at(anchor, { label: 'Witness' }) },
+      { name: 'tag boxes on a rect', pdf, requested, rewrite: (fields) => at(rect, { tagBoxes: fields[tag]?.['tagBoxes'] })(fields) },
+    ];
+    for (const { name, pdf: document, requested: fields, rewrite } of cases) {
+      app.setPDFInterceptor(async (_pathname, forward) => {
+        const answer = await readAnswer(forward);
+        return jsonResponse(JSON.stringify({ ...answer, fields: rewrite(answer.fields) }));
+      });
+      const form = new FormData();
+      form.set('file', pdfBlob(document));
+      form.set('signer[name]', 'Test Signer');
+      for (const [key, value] of Object.entries(fields)) form.set(key, value);
+      const created = await client.post('/v1/signature_requests', { form });
+      expect([created.status, errorCode(created), created.body['error']], name).toMatchObject([400, 'pdf_unprocessable', { param: 'file' }]);
+    }
+    const counts = 'select (select count(*) from files)::int as files, (select count(*) from requests)::int as requests, (select count(*) from request_charges)::int as charges';
+    expect([await app.sql(counts), app.blobs.objects.size]).toEqual([[{ files: 0, requests: 0, charges: 0 }], 0]);
+
+    // The same request, its answer untouched, is accepted.
+    app.setPDFInterceptor(null);
+    const form = new FormData();
+    form.set('file', pdfBlob(pdf));
+    form.set('signer[name]', 'Test Signer');
+    for (const [key, value] of Object.entries(requested)) form.set(key, value);
+    const accepted = await client.post('/v1/signature_requests', { form });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+    expect((accepted.body['signature_fields'] as Array<Record<string, unknown>>).map((field) => [field['source'], field['page']])).toEqual([['tag', 1], ['rect', 1], ['rect', 2], ['anchor', 2]]);
   });
 });
 

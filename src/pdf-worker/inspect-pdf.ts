@@ -12,7 +12,6 @@ import { Inflate } from 'pako';
 import {
   EncryptedPDFError, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObjectStreamParser, PDFParser, PDFRawStream, type PDFContext, type PDFObject, type PDFStream,
 } from 'pdf-lib';
-import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import { createParamError } from '@/errors/app-error';
 import { MAX_PDF_BYTES, MAX_PDF_PAGES } from '@/files/files-shared';
 import { buildAnalysisCopy, type AnalysisCopy } from '@/pdf-worker/build-analysis-copy';
@@ -328,5 +327,5 @@ export async function inspectPDF(bytes: Uint8Array, param: string): Promise<Chec
   if (pageCount < 1) throw createParamError('ERR_PDF_UNPROCESSABLE', param);
   if (pageCount > MAX_PDF_PAGES) throw createParamError('ERR_PDF_TOO_MANY_PAGES', param);
   const analysisCopy = await buildAnalysisCopy(document, param);
-  return { inspected: { pageCount, sha256: await computeSHA256Hex(bytes), byteSize: bytes.length }, analysisCopy };
+  return { inspected: { pageCount }, analysisCopy };
 }

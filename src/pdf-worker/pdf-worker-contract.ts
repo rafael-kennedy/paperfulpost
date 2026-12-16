@@ -8,7 +8,11 @@
 // for what they still miss. If the pdf Worker refuses the file or a field,
 // the caller gets that code; if it throws, passes its CPU or memory limit,
 // dies or answers with anything unexpected, the caller gets
-// pdf_unprocessable, before anything is stored or charged.
+// pdf_unprocessable, before anything is stored or charged. The API trusts
+// the answer only as far as it must (verify-11): the page count of a new
+// file, which only parsing finds, and the places of fields, each checked
+// against the pages and the request; it hashes and measures the bytes it
+// stores itself.
 import { z } from 'zod';
 import { createAppError, createParamError } from '@/errors/app-error';
 import { MAX_PDF_PAGES } from '@/files/files-shared';
@@ -36,7 +40,9 @@ const MAX_ANSWER_BYTES = 1024 * 1024;
 // parse sooner; this ends a call that hangs for any other reason.
 const PDF_WORKER_TIMEOUT_MS = 60_000;
 
-const inspectedPDFSchema = z.object({ pageCount: z.number().int().min(1).max(MAX_PDF_PAGES), sha256: z.string().regex(/^[0-9a-f]{64}$/u), byteSize: z.number().int().min(1) });
+// Only what parsing finds. The API computes the hash and size of the
+// bytes it stores itself (verify-11, V11-1).
+const inspectedPDFSchema = z.object({ pageCount: z.number().int().min(1).max(MAX_PDF_PAGES) });
 export type InspectedPDF = z.infer<typeof inspectedPDFSchema>;
 
 // A field as the API validated it from signature_fields (defaults
@@ -48,12 +54,18 @@ const requestedFieldSchema = z.union([
 const requestedFieldsSchema = z.array(requestedFieldSchema).max(20);
 export type RequestedField = z.infer<typeof requestedFieldSchema>;
 
-const rectSchema = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() });
+// The largest page side ISO 32000-1 Annex C allows, in points. Every
+// rectangle the pdf Worker returns lies on a page, so within it.
+const MAX_COORDINATE = 14_400;
+const coordinateSchema = z.number().min(0).max(MAX_COORDINATE);
+const sizeSchema = z.number().gt(0).max(MAX_COORDINATE);
+const rectSchema = z.object({ x: coordinateSchema, y: coordinateSchema, width: sizeSchema, height: sizeSchema });
 const resolvedFieldSchema = rectSchema.extend({
   source: z.enum(SIGNATURE_FIELD_SOURCES),
   kind: z.enum(SIGNATURE_FIELD_KINDS),
-  label: z.string().nullable(),
-  anchorText: z.string().nullable(),
+  label: z.string().max(100).nullable(),
+  // Equal to a requested anchor, so never longer than one.
+  anchorText: z.string().max(200).nullable(),
   page: z.number().int().min(1),
   // The displayed boxes of the tag text itself, one per line it spans,
   // which unit 3 whites out.
@@ -136,10 +148,65 @@ async function callPDFWorker<T>(fetcher: (request: Request) => Promise<Response>
     const refusal = refusalSchema.safeParse(answer.body);
     if (refusal.success) throw createParamError(refusal.data.error, refusal.data.param === PDF_PARAM ? call.param : refusal.data.param);
   }
-  // The pdf Worker failed rather than refused: its own logs say why. The
-  // caller sees the file as unprocessable, which it is, for us.
+  return failPDFWorker(call);
+}
+
+// The pdf Worker failed rather than refused: its own logs say why. The
+// caller sees the file as unprocessable, which it is, for us.
+function failPDFWorker(call: Call): never {
   logEvent({ level: 'error', code: 'ERR_PDF_UNPROCESSABLE', path: call.path });
   throw createParamError('ERR_PDF_UNPROCESSABLE', call.param);
+}
+
+type RequestedRect = Extract<RequestedField, { page: number }>;
+type RequestedAnchor = Extract<RequestedField, { anchor: string }>;
+
+// The pdf Worker fits a requested rectangle to its page, which moves it by
+// at most its 0.01 edge tolerance, then rounds to 0.01.
+const RECT_TOLERANCE = 0.02;
+const RECT_KEYS = ['x', 'y', 'width', 'height'] as const;
+
+function hasText(field: ResolvedField, expected: { readonly label: string | null; readonly anchorText: string | null }): boolean {
+  return field.label === expected.label && field.anchorText === expected.anchorText;
+}
+
+function matchesRect(field: ResolvedField, rect: RequestedRect | undefined): boolean {
+  if (rect === undefined || field.page !== rect.page || field.kind !== rect.kind) return false;
+  return hasText(field, { label: rect.label ?? null, anchorText: null }) && RECT_KEYS.every((key) => Math.abs(field[key] - rect[key]) <= RECT_TOLERANCE);
+}
+
+function matchesAnchorOrTag(field: ResolvedField, anchors: readonly RequestedAnchor[]): boolean {
+  if (field.source === 'tag') return field.anchorText === null;
+  return field.source === 'anchor' && anchors.some((anchor) => field.kind === anchor.kind && hasText(field, { label: anchor.label ?? null, anchorText: anchor.anchor }));
+}
+
+function isAppendedAlone({ fields: [first, ...others], inspected }: PDFFieldsAnswer, requested: readonly RequestedField[]): boolean {
+  if (first === undefined || others.length > 0 || requested.length > 0) return false;
+  return first.page === inspected.pageCount + 1 && hasText(first, { label: null, anchorText: null });
+}
+
+// The fields as the API can check them without parsing (verify-11, V11-2):
+// on the document's pages; each requested rectangle once, in order, as
+// asked; anchors and their kind and label as asked; tag boxes only on tags;
+// and the appended page's field only alone, with nothing requested.
+function checkFieldsAnswer(answer: PDFFieldsAnswer, requested: readonly RequestedField[]): boolean {
+  const { fields, inspected } = answer;
+  if (fields.some((field) => field.source !== 'tag' && field.tagBoxes.length > 0)) return false;
+  const [first] = fields;
+  if (first?.source === 'appended') return isAppendedAlone(answer, requested);
+  const rects = requested.filter((field) => 'page' in field);
+  const anchors = requested.filter((field) => 'anchor' in field);
+  let nextRect = 0;
+  for (const field of fields) {
+    if (field.page > inspected.pageCount) return false;
+    if (field.source !== 'rect') {
+      if (!matchesAnchorOrTag(field, anchors)) return false;
+      continue;
+    }
+    if (!matchesRect(field, rects[nextRect])) return false;
+    nextRect += 1;
+  }
+  return nextRect === rects.length;
 }
 
 // The fetcher is the service binding's fetch in a Worker, or the pdf app's
@@ -147,8 +214,10 @@ async function callPDFWorker<T>(fetcher: (request: Request) => Promise<Response>
 export function createPDFWorkerClient(fetcher: (request: Request) => Promise<Response>): PDFWorkerClient {
   return {
     inspectPDF: async (bytes, param) => (await callPDFWorker(fetcher, { path: PDF_WORKER_PATHS.inspect, bytes, headers: {}, param }, inspectAnswerSchema)).inspected,
-    resolvePDFFields: async (bytes, { requested, param }) => callPDFWorker(fetcher, {
-      path: PDF_WORKER_PATHS.fields, bytes, headers: { [PDF_FIELDS_HEADER]: JSON.stringify(requested) }, param,
-    }, fieldsAnswerSchema),
+    resolvePDFFields: async (bytes, { requested, param }) => {
+      const call = { path: PDF_WORKER_PATHS.fields, bytes, headers: { [PDF_FIELDS_HEADER]: JSON.stringify(requested) }, param };
+      const answer = await callPDFWorker(fetcher, call, fieldsAnswerSchema);
+      return checkFieldsAnswer(answer, requested) ? answer : failPDFWorker(call);
+    },
   };
 }
