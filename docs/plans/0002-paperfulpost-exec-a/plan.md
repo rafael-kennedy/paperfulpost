@@ -2312,7 +2312,7 @@ about 100 ms per 20 MB.
    the `file` part to the upload pipeline as a stream and buffers only the
    other fields (256 KB, as today); a URL is fetched through the same
    fetch guard as a stream (`safeFetchStream`). The pipeline
-   (`src/files/store-upload-stream.ts`) counts bytes (past 100 MB:
+   (in `src/files/files-contract.ts`, see Execution) counts bytes (past 100 MB:
    `file_too_large`), hashes them (SHA-256 with `node:crypto`, which the
    API Worker has through `nodejs_compat`), keeps a copy only while it is
    at most 15 MB, and feeds two consumers in lockstep, so neither branch
@@ -2435,13 +2435,15 @@ page has no annotations or form, since the page and catalog are replaced.
   and generation: `/Type /Page`, `/Parent` our page tree, its resolved
   `/MediaBox`, `/CropBox` and `/Rotate`, `/Group` if present, its own
   resources (by reference, values unchanged) with one name added to
-  `/XObject`, and `/Contents` an array: a new stream with `q` repeated
-  S + 1 times (and the 96% shrink `cm` when no corner is free), the
-  caller's own content streams by reference, a new stream with `Q`
-  repeated S + 1 + U times, and the stamp's `q ... /PfpStamp Do Q`. S is
-  the most graphics states the page's content pops beyond its own pushes
-  at any point and U the states it leaves open, counted on the decoded
-  content with the same tokenizer as the analysis copy. Every other page
+  `/XObject`, and `/Contents` an array: a new stream with one `q`, the
+  96% shrink `cm` when no corner is free, then `q` repeated S times (so a
+  surplus `Q` restores a state that still holds the shrink), the caller's
+  own content streams by reference, a new stream with `Q` repeated O + 1
+  times, and the stamp's `q ... /PfpStamp Do Q`. S is the most graphics
+  states the page's content pops beyond its own pushes at any point, and
+  O = D + S, where D is the content's net depth at its end (pushes less
+  pops), counted on the decoded content with the same tokenizer as the
+  analysis copy. Every other page
   key (`/Annots`, `/AA`, `/Thumb`, `/B`, `/AF`, `/Metadata`,
   `/PieceInfo` and the rest) is gone.
 - The catalog is `<< /Type /Catalog /Pages ... >>` and nothing else, and
@@ -2505,14 +2507,15 @@ What changes, and why it is acceptable:
 
 ### CPU and memory targets, and how they are tested
 
-`scripts/measure-pdf-memory.mjs` runs a measurement Worker
-(`scripts/measure-pdf/`) in `wrangler dev` with the real vault and pdf
-Workers and local R2, sends a generated 100 MB, 30-page synthetic image
-PDF (and 20 MB for the slope), and samples the summed RSS and CPU ticks
-of the workerd processes, as the spike did. It calls the API's own
-streaming upload pipeline, create-time skeleton calls and the files
-Worker's concatenating download. Not part of `pnpm test` (it takes about
-a minute and needs wrangler); run it with `pnpm measure:pdf`.
+`scripts/measure-pdf-memory.mjs` runs against the local stack (`pnpm
+dev`: api, vault and pdf Workers in one workerd session, the files
+Worker in another, local R2), starting it if nothing answers. It sends a
+generated 20 MB and 100 MB, 30-page synthetic image PDF through the
+public API (`POST /v1/files`, a create on that file, a download of
+`pdf_url`) and samples the summed RSS and CPU ticks of the workerd
+processes, as the spike did, after an unreported 5 MB warm-up run. Not
+part of `pnpm test` (it takes about a minute and needs wrangler); run it
+with `pnpm measure:pdf`.
 Targets (summed over all Workers, above a warmed baseline):
 
 | Step at 100 MB | Today (spike) | Target |
@@ -2521,10 +2524,13 @@ Targets (summed over all Workers, above a warmed baseline):
 | Create: fields, stamp, seal and store the tail | 1,510 MB, 6.5 s CPU | at most 64 MB and 1 s CPU |
 | Download: original then tail | not measured | at most 160 MB, and within 25% of the 20 MB run |
 
-In `pnpm test`, a breakage alarm (`store-upload-stream.test.ts`) streams
-a 40 MB generated PDF through the upload pipeline in process and fails
-if the heap grows by more than 40 MB, so a change that buffers the whole
-upload again goes red.
+In `pnpm test`, a breakage alarm (`files-routes.test.ts`, "seals and
+stores a 40 MB upload while it is still arriving") streams a 40 MB
+multipart body into `POST /v1/files` and fails unless the first sealed
+bytes reach the object store before the last byte of the body is read,
+so a change that buffers the whole upload again goes red (checked by
+mutation). A heap-size alarm was tried first and dropped: garbage from
+the streamed chunks made it measure the collector, not the code.
 
 ### Tests
 
@@ -2585,6 +2591,81 @@ No waiver expected. The survey reader uses plain functions and closures
 (multipart, fan-out, blobs, URL) 90k, files Worker, migration and SQL
 50k, tests 90k, measurement 50k, verification fixes 20k.
 
+### Execution (2026-12-16)
+
+Built on branch `claude/streaming-pdf`. What differs from the design above:
+
+- **The upload pipeline lives in `src/files/files-contract.ts`**, not in
+  its own `store-upload-stream.ts`: dependency-cruiser's
+  one-door-per-feature rule lets the requests feature reach files only
+  through its contract. The lockstep fan-out is `src/files/fan-out-stream.ts`.
+  When either consumer fails, the fan-out aborts the other, which would
+  otherwise wait for it forever.
+- **The survey does not resolve fields.** It answers the verdict, the
+  page count and the bundle; fields always come from `/skeleton/fields`
+  (or `/fields` for a whole file), so a multipart create whose fields
+  follow its file needs no second pass over the upload.
+- **The upload is stored before the Idempotency-Key is checked**, since
+  the key's fingerprint needs the upload's hash. A replay, a reused key
+  and any refusal before the work starts remove the stored objects
+  (`runWithUpload`); work that starts owns them and removes them unless
+  it commits. A multipart body whose fields are refused after the file
+  removes them too.
+- **The survey call's wall-time limit is 300 s** (other pdf Worker calls
+  keep 60 s), since it spans the caller's transfer of up to 100 MB.
+- **Survey hardening found in execution.** Names inside object streams
+  are now checked against the active-content list (the first version
+  checked only `/Encrypt` there; a test caught it). Added caps: 500,000
+  PDF values in all (as inspectPDF caps pdf-lib's objects) and 1 MiB for
+  one object even when the stream delivered more in one chunk, each a
+  rewrite reason, so the files the memory-cap tests build go to the
+  rewrite and are refused there as before. An object that no
+  cross-reference section names, under a number the view resolves
+  elsewhere (verify-08's shadowed content), is `broken_structure`, so
+  pdf-lib and a viewer never read different definitions.
+- **Font programs are no longer inflated at all on the incremental
+  path**: the survey skips them and the skeleton drops them. Two
+  files-routes cases that the inflate guard refused (70 MB of zeros in a
+  `/FontFile2`, nested zlib starts in one) are now accepted at once; they
+  cost our Workers nothing, and reach the signer's viewer as the caller
+  sent them, as other font programs do.
+- **The measurement runs through the public API on the local stack**
+  instead of a separate measurement Worker, so it measures the real
+  routes and service bindings.
+- **No conventions waiver was needed.**
+
+**Measured** (`pnpm measure:pdf`, 2026-12-16, local workerd; "step" is
+how far the step raised the summed RSS from its own start, "peak" its
+high point above the warmed baseline, which includes earlier steps since
+workerd keeps memory it has grown into):
+
+| Step | 20 MB: step / peak / CPU | 100 MB: step / peak / CPU | Today at 100 MB (spike) | Target at 100 MB |
+|---|---|---|---|---|
+| Upload | +118 / +116 MB / 1.24 s | +12 / +186 MB / 5.17 s | 727 MB, 3.3 s | at most 160 MB, within 25% of 20 MB |
+| Create | +8 / +124 MB / 0.27 s | +1 / +178 MB / 0.26 s | 1,510 MB, 6.5 s | at most 64 MB and 1 s |
+| Download | +50 / +174 MB / 0.93 s | +142 / +320 MB / 4.13 s | not measured | at most 160 MB, within 25% of 20 MB |
+
+Reading: create, the step Rafael's decision targets, meets its target
+by a wide margin (about 1 MB and 0.26 s against 1,510 MB and 6.5 s). The
+upload is flat in what each upload adds (+118 MB for the first, +12 MB
+for a 100 MB one after it) but its high point is 186 MB, 26 MB over the
+target; the first large upload grows workerd by about 120 MB that it
+keeps. The download is not flat: it adds about 1.4 MB per MB of file,
+so something on the download path holds the file. The files Worker's
+code only pipes R2's stream through the vault; the suspects are local
+R2's `get` (miniflare's simulator) and the service binding to the vault
+in the files session. Upload and download CPU (about 50 ms per MB) is
+mostly outside our code: in process, the survey of 100 MB takes 77 ms,
+the multipart reader 84 ms and SHA-256 79 ms; the rest is AES-GCM, the
+service bindings and local R2. Open question III below.
+
+**Open question III.** The download's memory grows with the file in
+local workerd, and the upload peak is 26 MB over its target. Default:
+ship, and measure both on a deployed preview (R2 and service bindings
+behave differently from the simulator), with a follow-up if the
+deployed download is not flat. Alternative: hold the merge until the
+download path is profiled locally.
+
 ## Token actuals
 
 Estimate and ratio use input (incl. cache writes) plus output. Cache reads are
@@ -2597,6 +2678,7 @@ recorded separately. See `docs/process/planning.md`.
 | 2b | Signature fields | 150k | not measured | not measured | not measured | subagent, no counter available |
 | 3 | Stamping, signer page, PDF link, embedding | 190k | not measured | not measured | not measured | subagent, no counter available |
 | 4 | Events, outbox, webhooks, polling, test helpers | 230k | not measured | not measured | not measured | subagent, no counter available |
+| R | Revision: streaming upload and incremental stamping | 600k | not measured | not measured | not measured | subagent, no counter available; one context reset, judged near the estimate |
 
 ## Retrospective
 
