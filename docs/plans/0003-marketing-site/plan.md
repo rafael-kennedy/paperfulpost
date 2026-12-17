@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR (revision 3) |
+| Status | In ASR (revision 4) |
 | Requested by | Rafael |
 | Author | Claude (Opus) |
 | Date | 2026-12-17 |
@@ -269,6 +269,43 @@ These supersede the text above where they differ.
 - R2-11: `/docs/*` answers `Accept: text/markdown` from the twins
   `build-docs.ts` already writes.
 
+## Revision 4 amendments (ASR round 3)
+
+These supersede the text above, including the revision 3 amendments, where
+they differ.
+
+- R3-1: `/docs/*` CSP is `default-src 'self'; script-src 'self'
+  'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
+  base-uri 'none'; form-action 'none'; frame-ancestors 'none'`. VitePress
+  always inlines two theme scripts and Shiki inlines styles. The docs are
+  static files built from the repo with no user input, so inline allowance
+  carries no injection path. `metaChunk` is not needed and the docs inline
+  script test is dropped. Marketing pages keep `script-src 'none'` and
+  `style-src 'self'`.
+- R3-2: `writeSite` takes `docsDirectory` as an option. The test passes a
+  small fixture docs directory it writes to its temp folder, so `pnpm test`
+  needs no docs build. Real docs links are checked by `writeSite` itself at
+  build time (it fails on an internal href with no file).
+- R3-3: `LIST_PRICES` is a list of `{ line, cents }` with one unique `line`
+  per row, the shape of `price_list`: `pages`, `minimum`, `unbranded`,
+  `attestation`, `outbound_mail`, `hold_first_year`, `hold_further_year`,
+  `release`. Release postage at cost is a placeholder label, not a line.
+  `TEST_PRICE_LINES` stays the three lines tests seed today, read from
+  `LIST_PRICES` by line name, so the unique index and 48 call sites are
+  unchanged.
+- R3-4: `LIST_PRICES` is the seed `price_list` gets in live mode (plan C),
+  so the site and charges start from one list. A price change is a new
+  `price_list` row plus the same edit to `LIST_PRICES` and a site rebuild,
+  inside the 30 days' notice the terms require. Plan C's seed test compares
+  the seeded table to `LIST_PRICES`; recorded here as a handoff.
+- R3-6: `.gitignore` adds `dist-site/`, `dist-site-preview/` and
+  `tmp/site-build/`. The write-site test asserts a preview leaves the
+  production directory untouched. The Worker test covers `/docs` Markdown.
+- R3-7: Runbook step 3 waits on the copy approval store (the plan 0002
+  unit 3 seam); until then the production build fails by design.
+- R3-8: Compliance impact cites price transparency in general consumer and
+  FTC terms, not checklist section 4's pay item.
+
 ## Open decisions for Rafael
 
 | # | Decision | Kind | Recommended default | Tradeoff | Gates units |
@@ -284,6 +321,7 @@ These supersede the text above where they differ.
 |---|---|---|
 | 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED (1 blocker, 8 major, 4 minor); all addressed in revision 2 |
 | 2 | [asr-02.md](asr-02.md) | CHANGES REQUIRED (0 blocker, 6 major, 5 minor); all addressed in revision 3 |
+| 3 | [asr-03.md](asr-03.md) | CHANGES REQUIRED (0 blocker, 4 major, 5 minor); all addressed in revision 4 |
 
 ### Rebuttals
 
