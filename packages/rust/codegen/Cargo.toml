@@ -1,0 +1,15 @@
+# Renders src/generated/api_types.rs from openapi.json with typify
+# (pnpm sdks:generate). A tool, never shipped.
+[package]
+name = "paperful-codegen"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[dependencies]
+prettyplease = "0.2"
+schemars = "0.8"
+serde_json = "1"
+syn = { version = "2", features = ["full"] }
+typify = "0.11"

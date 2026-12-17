@@ -171,6 +171,9 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
+# Rust SDK (plan 0002, Unit 16 addendum)
+packages/rust/target/
+
 # Docs site: generated pages (pnpm docs:build)
 docs-site/reference/
 docs-site/errors.md
