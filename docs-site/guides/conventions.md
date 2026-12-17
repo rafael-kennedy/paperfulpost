@@ -10,7 +10,7 @@ The path is `/v1`. Behavior is pinned by a dated version, `Paperful-Version: 202
 
 ## Idempotency
 
-`Idempotency-Key` is optional on the wire and always set by the SDKs, which generate one per call and reuse it on every retry. Keys last 24 hours and are scoped to account and mode. Replaying a key with a different body returns `409 idempotency_key_reused`; replaying while the first call still runs returns `409 idempotency_key_in_use`, which the SDKs retry. A replay never carries `signer_url` or `pdf_url`, and a replayed endpoint create carries `secret: null`. Once a request's data is deleted, its keys keep only the method and path they were first used on, not a fingerprint of the body: a replay with the same method and path returns the request as it is now, whatever the body, and a replay with another method or path returns `409 idempotency_key_reused`.
+`Idempotency-Key` is optional on the wire and always set by the SDKs, which generate one per call and reuse it on every retry. Keys last 24 hours and are scoped to account and mode. Replaying a key with a different body returns `409 idempotency_key_reused`; replaying while the first call still runs returns `409 idempotency_key_in_use`, which the SDKs retry. A replay never carries `signer_url` or `pdf_url`, and a replayed endpoint create carries `secret: null`. Once a request's data is deleted, its keys keep only the method and path they were first used on, not a fingerprint of the body: a replay with the same method and path returns the object it created or changed (the request, or the file for `POST /v1/files`) as it is now, whatever the body, and a replay with another method or path returns `409 idempotency_key_reused`.
 
 ## Signer address and coordinates
 

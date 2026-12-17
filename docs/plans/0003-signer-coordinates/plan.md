@@ -340,6 +340,7 @@ neither stored nor counted.
 | Round | File | Verdict |
 |---|---|---|
 | 1 | verify-01.md | FINDINGS; V1-1 to V1-3 fixed, V1-4 answered (see its Responses) |
+| 2 | verify-02.md | PASS; minors V2-1 and V2-2 fixed after |
 
 ## Concerns
 
