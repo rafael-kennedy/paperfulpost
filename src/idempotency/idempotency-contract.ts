@@ -16,7 +16,7 @@
 // its lease ends; a retry may then take it over, and the slow first
 // attempt then fails at its bind and rolls back instead of committing a
 // duplicate.
-import { and, eq, isNull, lte, or } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, lte, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
@@ -33,6 +33,14 @@ const KEY_TTL_MS = 24 * 60 * 60 * 1000;
 // set request_id.
 const CLAIM_LEASE_MS = 60 * 1000;
 const PLAIN_PREFIX = 'json.';
+// request_delete_data overwrites a request's fingerprints with this prefix
+// and the claim's route (plan 0003, R2-4, V1-2): the body hash covered the
+// signer's name and address, the route holds none. It can never equal a
+// real SHA-256 hex digest.
+const DELETED_PREFIX = 'deleted:';
+// Expired rows of the key's account and mode removed per claim (plan 0003,
+// R4-5): bounded, so a claim stays fast, and no cron is needed.
+const EXPIRED_CLEANUP_LIMIT = 20;
 
 export function readIdempotencyKey(header: string | undefined): string | null {
   if (header === undefined) return null;
@@ -60,6 +68,8 @@ export async function fingerprintRequest(parts: { readonly method: string; reado
 export type IdempotencyScope<Body> = {
   readonly key: string | null;
   readonly fingerprint: string;
+  // Method and path, for example 'POST /v1/signature_requests'.
+  readonly route: string;
   readonly owner: { readonly accountID: string; readonly mode: Mode; readonly now: Date };
   readonly transact: <T>(work: (tx: AppTransaction) => Promise<T>) => Promise<T>;
   readonly vault: VaultClient;
@@ -88,12 +98,18 @@ type SavedRow = { readonly id: string; readonly requestSHA256: string; readonly 
 async function claimKey<Body>(scope: IdempotencyScope<Body>, key: string): Promise<{ claimed: string } | { existing: SavedRow }> {
   return scope.transact(async (tx) => {
     const leaseStart = new Date(scope.owner.now.getTime() - CLAIM_LEASE_MS);
+    // RLS already holds the transaction to the key's account and mode; the
+    // explicit match lets the expiry index serve the lookup.
+    const expired = tx.select({ id: idempotencyKeysTable.id }).from(idempotencyKeysTable).where(and(
+      eq(idempotencyKeysTable.accountID, scope.owner.accountID), eq(idempotencyKeysTable.mode, scope.owner.mode), lt(idempotencyKeysTable.expiresAt, scope.owner.now),
+    )).limit(EXPIRED_CLEANUP_LIMIT);
+    await tx.delete(idempotencyKeysTable).where(inArray(idempotencyKeysTable.id, expired));
     await tx.delete(idempotencyKeysTable).where(and(eq(idempotencyKeysTable.key, key), or(
       lte(idempotencyKeysTable.expiresAt, scope.owner.now),
       and(isNull(idempotencyKeysTable.responseStatus), isNull(idempotencyKeysTable.requestID), lte(idempotencyKeysTable.createdAt, leaseStart)),
     )));
     const inserted = await tx.insert(idempotencyKeysTable).values({
-      accountID: scope.owner.accountID, mode: scope.owner.mode, key, requestSHA256: scope.fingerprint,
+      accountID: scope.owner.accountID, mode: scope.owner.mode, key, requestSHA256: scope.fingerprint, route: scope.route,
       createdAt: scope.owner.now, expiresAt: new Date(scope.owner.now.getTime() + KEY_TTL_MS),
     }).onConflictDoNothing().returning({ id: idempotencyKeysTable.id });
     const claimed = inserted[0]?.id;
@@ -125,7 +141,18 @@ async function replayBound<Body>(scope: IdempotencyScope<Body>, row: { readonly 
 }
 
 async function replay<Body>(scope: IdempotencyScope<Body>, row: SavedRow, status: number): Promise<Body> {
+  // The request's data was deleted, so its body fingerprint is gone: a
+  // retry with the key on the same method and path gets the current
+  // (deleted) object, whatever its body, and never creates a second
+  // request. On another route the sentinel differs, so the check below
+  // answers idempotency_key_reused as before deletion.
+  if (row.requestSHA256 === `${DELETED_PREFIX}${scope.route}` && row.requestID !== null) return (await scope.renderCurrent(row.requestID)).savedBody;
   if (row.requestSHA256 !== scope.fingerprint) throw createAppError('ERR_IDEMPOTENCY_KEY_REUSED');
+  return replaySame(scope, row, status);
+}
+
+// The same request as the first: its saved response, or the object.
+async function replaySame<Body>(scope: IdempotencyScope<Body>, row: SavedRow, status: number): Promise<Body> {
   if (row.responseStatus === null) {
     if (row.requestID === null) throw createAppError('ERR_IDEMPOTENCY_KEY_IN_USE');
     return replayBound(scope, { id: row.id, status, objectID: row.requestID });

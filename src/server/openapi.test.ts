@@ -19,7 +19,7 @@ describe('openapi.json', () => {
   it('has patterns that compile and accept a valid value', () => {
     const examples: Readonly<Record<string, string>> = {
       '^-?\\d+$': '-1',
-      '^-?\\d+(\\.\\d+)?$': '1.5',
+      '^-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?$': '5e-05',
       '^[A-Z]{2}$': 'CA',
       '^\\d{5}(-\\d{4})?$': '12345',
       '^evt_[A-Za-z0-9]{1,64}$': 'evt_abc',

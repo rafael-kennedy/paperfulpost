@@ -1,6 +1,7 @@
 import type { requestsTable } from '@/requests/requests-schema';
 import { BRANDING_STYLES, DELIVERY_METHODS, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUS_DETAILS, REQUEST_STATUSES, type RequestStatus } from '@/requests/requests-shared';
 import type { Rng } from '@/seed/create-rng';
+import { pickFakeAddress } from '@/seed/fake-people';
 import { generateOpaqueText, generateTypedID } from '@/seed/generate-random-text';
 import { daysAfterSeed, SEED_DAY_MS } from '@/seed/seed-instant';
 
@@ -44,7 +45,7 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
   const createdAt = daysAfterSeed(-rng.integer(0, 20));
   const linked = LINKED_STATUSES.includes(status);
   const mailed = rng.chance(0.4);
-  return {
+  const row: RequestRow = {
     id: generateTypedID(rng, 'sr'),
     mode: 'test',
     status,
@@ -79,6 +80,16 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
     updatedAt: createdAt,
     ...overrides,
   };
+  return { ...pickPlace(row, rng), ...row };
+}
+
+// City and state (plan 0003) are drawn after every other field, so the
+// other fields keep the values a seed gave them before. Live rows with an
+// address only, as the API stores them; an override wins.
+function pickPlace(row: RequestRow, rng: Rng): { signerCity: string | null; signerState: string | null } {
+  if (row.mode !== 'live' || row.signerAddressSealed == null || row.signerCity !== undefined) return { signerCity: null, signerState: null };
+  const place = pickFakeAddress(rng);
+  return { signerCity: place.city, signerState: place.state };
 }
 
 // After delete_data (R3-2): no documents, signer fields, metadata, links
@@ -94,7 +105,7 @@ export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & 
   return generateRequest({
     status: rng.pick(['completed', 'canceled', 'expired'] as const),
     stampedObjectKey: null, signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null,
-    signerNameSealed: null, signerAddressSealed: null, nameHMAC: null, addressHMAC: null, metadataSealed: null,
+    signerNameSealed: null, signerAddressSealed: null, nameHMAC: null, addressHMAC: null, signerCity: null, signerState: null, metadataSealed: null,
     dataDeletedAt: daysAfterSeed(0),
     ...overrides,
   }, rng);

@@ -15,6 +15,10 @@ const signerSchema = z.object({
     line1: z.string().min(1).max(200), line2: z.string().max(200).optional(), city: z.string().min(1).max(100),
     state: z.string().regex(/^[A-Z]{2}$/u).describe('Two-letter state code.'), postal_code: z.string().regex(/^\d{5}(-\d{4})?$/u),
   }).optional().describe('Needed only for mail delivery. Test mode: postal_code 00000 returns address_undeliverable.'),
+  coordinates: z.object({
+    latitude: z.number().min(-90).max(90).describe('Decimal degrees, -90 to 90.'),
+    longitude: z.number().min(-180).max(180).describe('Decimal degrees, -180 to 180.'),
+  }).optional().describe('Where the signer is, for routing the signed original to a nearby return box later. Does not replace address for mail delivery. Not stored yet: checked and discarded. Send only coordinates you already have; never ask the signer for their device location.'),
   email: z.email().max(254).optional(),
 });
 

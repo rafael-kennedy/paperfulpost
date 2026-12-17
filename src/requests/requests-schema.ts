@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, pgTable, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, char, check, index, integer, pgTable, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { classifyTable } from '@/database/classification';
 import { accountsTable } from '@/accounts/accounts-schema';
 import { filesTable } from '@/files/files-schema';
@@ -8,8 +8,10 @@ import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';
 const timestamps = { withTimezone: true } as const;
 
 // A signature request. Personal data (signer name and address, metadata) is
-// stored only sealed under the request's data key, which the vault alone
-// can unwrap (R1-4, R1-9). Links are stored only as token HMACs.
+// stored sealed under the request's data key, which the vault alone can
+// unwrap (R1-4, R1-9). The address's city and state are also kept in plain
+// columns for franchise planning (plan 0003), erased with the rest by
+// delete_data. Links are stored only as token HMACs.
 export const requestsTable = pgTable('requests', {
   id: text('id').primaryKey(),
   accountID: text('account_id').notNull().references(() => accountsTable.id),
@@ -50,6 +52,11 @@ export const requestsTable = pgTable('requests', {
   signerAddressSealed: text('signer_address_sealed'),
   nameHMAC: text('name_hmac'),
   addressHMAC: text('address_hmac'),
+  // The signer address's city (trimmed, as given) and state, plain so the
+  // owner can count requests by place (plan 0003). Live requests with an
+  // address only; never filled from coordinates, never in a response.
+  signerCity: text('signer_city'),
+  signerState: char('signer_state', { length: 2 }),
   metadataSealed: text('metadata_sealed'),
   resultScanFileID: text('result_scan_file_id').references(() => filesTable.id),
   // The mailed letter (unit 5p's fake mail in test mode, plan C's Lob
@@ -101,7 +108,8 @@ export const requestsTable = pgTable('requests', {
   check('requests_deleted_data', sql`${t.dataDeletedAt} is null or (
     ${t.signerNameSealed} is null and ${t.signerAddressSealed} is null and ${t.metadataSealed} is null
     and ${t.nameHMAC} is null and ${t.addressHMAC} is null and ${t.signerTokenHMAC} is null
-    and ${t.signerLinkHMAC} is null and ${t.pdfTokenHMAC} is null)`),
+    and ${t.signerLinkHMAC} is null and ${t.pdfTokenHMAC} is null
+    and ${t.signerCity} is null and ${t.signerState} is null)`),
 ]);
 
 export const requestsClassified = classifyTable(requestsTable, {
@@ -134,6 +142,8 @@ export const requestsClassified = classifyTable(requestsTable, {
   signerAddressSealed: { classification: 'confidential' },
   nameHMAC: { classification: 'internal' },
   addressHMAC: { classification: 'internal' },
+  signerCity: { classification: 'confidential' },
+  signerState: { classification: 'confidential' },
   metadataSealed: { classification: 'confidential' },
   resultScanFileID: { classification: 'internal' },
   letterObjectKey: { classification: 'internal' },

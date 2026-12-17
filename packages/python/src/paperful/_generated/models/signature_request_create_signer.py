@@ -13,6 +13,7 @@ from typing import cast
 
 if TYPE_CHECKING:
   from ..models.signature_request_create_signer_address import SignatureRequestCreateSignerAddress
+  from ..models.signer_coordinates import SignerCoordinates
 
 
 
@@ -27,12 +28,15 @@ class SignatureRequestCreateSigner:
     """ 
         Attributes:
             name (str):
-            address (SignatureRequestCreateSignerAddress | Unset):
+            address (SignatureRequestCreateSignerAddress | Unset): The postal address. Required for mail and
+                mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted.
+            coordinates (SignerCoordinates | Unset):
             email (str | Unset):
      """
 
     name: str
     address: SignatureRequestCreateSignerAddress | Unset = UNSET
+    coordinates: SignerCoordinates | Unset = UNSET
     email: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -42,11 +46,16 @@ class SignatureRequestCreateSigner:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.signature_request_create_signer_address import SignatureRequestCreateSignerAddress # noqa: PLC0415
+        from ..models.signer_coordinates import SignerCoordinates # noqa: PLC0415
         name = self.name
 
         address: dict[str, Any] | Unset = UNSET
         if not isinstance(self.address, Unset):
             address = self.address.to_dict()
+
+        coordinates: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.coordinates, Unset):
+            coordinates = self.coordinates.to_dict()
 
         email = self.email
 
@@ -58,6 +67,8 @@ class SignatureRequestCreateSigner:
         })
         if address is not UNSET:
             field_dict["address"] = address
+        if coordinates is not UNSET:
+            field_dict["coordinates"] = coordinates
         if email is not UNSET:
             field_dict["email"] = email
 
@@ -68,6 +79,7 @@ class SignatureRequestCreateSigner:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.signature_request_create_signer_address import SignatureRequestCreateSignerAddress # noqa: PLC0415
+        from ..models.signer_coordinates import SignerCoordinates # noqa: PLC0415
         d = dict(src_dict)
         name = d.pop("name")
 
@@ -81,11 +93,22 @@ class SignatureRequestCreateSigner:
 
 
 
+        _coordinates = d.pop("coordinates", UNSET)
+        coordinates: SignerCoordinates | Unset
+        if isinstance(_coordinates,  Unset):
+            coordinates = UNSET
+        else:
+            coordinates = SignerCoordinates.from_dict(_coordinates)
+
+
+
+
         email = d.pop("email", UNSET)
 
         signature_request_create_signer = cls(
             name=name,
             address=address,
+            coordinates=coordinates,
             email=email,
         )
 

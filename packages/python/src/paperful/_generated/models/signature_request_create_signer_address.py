@@ -21,7 +21,9 @@ T = TypeVar("T", bound="SignatureRequestCreateSignerAddress")
 
 @_attrs_define
 class SignatureRequestCreateSignerAddress:
-    """ 
+    """ The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the
+    request until its data is deleted.
+
         Attributes:
             line1 (str):
             city (str):

@@ -97,9 +97,10 @@ type RequestOptions = {
 
 async function sealSignerFields(context: ScenarioContext, sealing: SealingContext, metadata: Readonly<Record<string, string>>) {
   const name = pickFakeName(context.rng);
-  const address = JSON.stringify(pickFakeAddress(context.rng));
+  const place = pickFakeAddress(context.rng);
+  const address = JSON.stringify(place);
   const sealed = await context.deps.vault.sealFields(sealing, { signer_name: name, signer_address: address, metadata: JSON.stringify(metadata) });
-  return { sealed, name, address };
+  return { sealed, name, address, place };
 }
 
 async function computeRequestHMACs(context: ScenarioContext, indexKey: AccountIndexKey, signer: { name: string; address: string; metadata: Readonly<Record<string, string>> }) {
@@ -147,6 +148,9 @@ export async function seedRequest(context: ScenarioContext, account: SeededAccou
     dataKeyWrapped: sealing.dataKeyWrapped, keyVersion: sealing.keyVersion,
     signerNameSealed: signer.sealed['signer_name'] ?? null, signerAddressSealed: signer.sealed['signer_address'] ?? null,
     metadataSealed: signer.sealed['metadata'] ?? null, nameHMAC: hmacs.nameHMAC, addressHMAC: hmacs.addressHMAC,
+    // The sealed address's city and state in plain, as a live create keeps
+    // them (plan 0003).
+    signerCity: mode === 'live' ? signer.place.city : null, signerState: mode === 'live' ? signer.place.state : null,
     ...links.columns,
     createdAt: context.now, updatedAt: context.now, expiresAt: new Date(context.now.getTime() + 60 * 86_400_000),
     ...options.overrides,

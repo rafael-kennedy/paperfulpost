@@ -18,3 +18,4 @@ Rafael may change any of them. The public API's names already match.
 | **event** | Something that happened to a request, recorded for delivery. | |
 | **delivery** | One attempt set to one endpoint. | |
 | **outbox row** | A pending event delivery stored in the database. | |
+| **signer coordinates** | A signer's latitude and longitude (`signer.coordinates`), checked and not stored (plan 0003). | geo, latlng, position (for a signer's place only; "position" keeps its other meanings, such as a field's order or the event log position, so only geo and latlng are linted) |

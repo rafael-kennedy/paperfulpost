@@ -19,15 +19,17 @@ create trigger requests_audit after update on requests
 
 -- delete_data (plan 0002, unit 2, R3-2). Refuses an open request with
 -- ERR_REQUEST_OPEN and changes nothing. On a canceled or final request it
--- removes the signer fields, the signature fields' labels and anchor
--- texts (caller text that may name a person, V6-3), metadata and every
--- stored copy of it (event snapshots, delivery payloads, saved idempotent
--- responses of the request and its files), the request's metadata_index
--- rows and name and address HMACs, revokes both links, and marks its files
--- deleted. Each file's
--- wrapped data key and sealed metadata go in the same transaction, so its
--- stored document can no longer be opened (crypto-shredding, V3-4). The
--- custody chain stays and gains an entry.
+-- removes the signer fields (with the plain city and state, plan 0003),
+-- the signature fields' labels and anchor texts (caller text that may name
+-- a person, V6-3), metadata and every stored copy of it (event snapshots,
+-- delivery payloads, saved idempotent responses of the request and its
+-- files, whose body fingerprints become the sentinel 'deleted:' and the
+-- route the key was claimed on), the
+-- request's metadata_index rows and name and address HMACs, revokes both
+-- links, and marks its files deleted. Each file's wrapped data key and
+-- sealed metadata go in the same transaction, so its stored document can
+-- no longer be opened (crypto-shredding, V3-4). The custody chain stays
+-- and gains an entry.
 -- Returns the object keys still stored: the files' objects, an uploaded
 -- file's skeleton bundle, the stamped document and a mailed request's
 -- letter (unit 5p). object_key, skeleton_object_key, stamped_object_key
@@ -66,6 +68,7 @@ begin
     update requests set
       signer_name_sealed = null, signer_address_sealed = null, metadata_sealed = null,
       name_hmac = null, address_hmac = null, signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null,
+      signer_city = null, signer_state = null,
       data_deleted_at = app_now(), updated_at = app_now()
     where id = v_request.id;
     update signature_fields s set label = null, anchor_text = null, data_deleted_at = app_now()
@@ -78,7 +81,12 @@ begin
       and e.account_id = v_request.account_id and e.mode = v_request.mode and d.payload_sealed is not null;
     update events e set snapshot_sealed = null
     where e.request_id = v_request.id and e.account_id = v_request.account_id and e.mode = v_request.mode;
-    update idempotency_keys i set response_sealed = null
+    -- The fingerprint hashes the body, signer name and address included
+    -- (plan 0003, R2-4). The row stays, so a same-key retry on the same
+    -- route still replays this request instead of creating a second one;
+    -- the route, which holds no personal data, keeps a reuse on another
+    -- route or method answered idempotency_key_reused (V1-2).
+    update idempotency_keys i set response_sealed = null, request_sha256 = 'deleted:' || i.route
     where i.request_id in (v_request.id, v_request.file_id, v_request.result_scan_file_id)
       and i.account_id = v_request.account_id and i.mode = v_request.mode;
     -- A dev intake (unit 5p) still open on this request would keep its

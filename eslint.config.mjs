@@ -70,7 +70,7 @@ export default tseslint.config(
       // Glossary banned synonyms (docs/glossary.md, rule 4). "caller" is allowed in prose only.
       'id-denylist': ['error', 'customer', 'customers', 'caller', 'callers', 'tenant', 'tenants', 'recipient', 'recipients',
         'job', 'jobs', 'order', 'orders', 'hook', 'hooks', 'subscription', 'subscriptions',
-        'signatureBlock', 'signatureBlocks', 'signature_block', 'signature_blocks'],
+        'signatureBlock', 'signatureBlocks', 'signature_block', 'signature_blocks', 'geo', 'latlng', 'latLng'],
     },
   },
   {

@@ -27,6 +27,7 @@ export async function runIdempotentRoute<Body>(c: APIContext, route: IdempotentR
   const result = await runIdempotent({
     key: readIdempotencyKey(c.req.header('idempotency-key')),
     fingerprint: await fingerprintRequest({ method: c.req.method, path: c.req.path, body: route.body, uploadSHA256: route.uploadSHA256 ?? null }),
+    route: `${c.req.method} ${c.req.path}`,
     owner: { accountID: key.accountID, mode: key.mode, now: deps.clock.now() },
     transact: async (transaction) => runAccountTransaction(c, transaction),
     vault: deps.vault,

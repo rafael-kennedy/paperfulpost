@@ -121,3 +121,31 @@ describe('MCP file_path', () => {
     }
   });
 });
+
+// Plan 0003: signer coordinates reach the API as given, and the tool's own
+// schema holds the same bounds. Breaks when the MCP schema lags the API's.
+describe('MCP signer coordinates', () => {
+  it('passes coordinates through on create_quote, and refuses an out-of-range latitude before any request', async () => {
+    const bodies: string[] = [];
+    const client = createPaperful('pfp_test_example', {
+      baseURL: 'https://api.example.test', sleep: async () => undefined,
+      fetch: async (input, init) => {
+        bodies.push(await new Request(input, init).text());
+        return Response.json({ id: 'qt_1', object: 'quote' }, { status: 200 });
+      },
+    });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await createMCPServer(client, { filesDirectory: undefined }).connect(serverSide);
+    const mcp = new Client({ name: 'test-agent', version: '0.0.0' });
+    await mcp.connect(clientSide);
+    const quote = async (coordinates: Record<string, number>) => mcp.callTool({ name: 'create_quote', arguments: { page_count: 2, signer: { name: 'Example Signer', coordinates } } });
+
+    const accepted = await quote({ latitude: -48.8767, longitude: -123.3933 });
+    expect(accepted.isError === true).toBe(false);
+    expect(bodies).toHaveLength(1);
+    expect(JSON.parse(bodies[0] ?? '{}')).toMatchObject({ signer: { coordinates: { latitude: -48.8767, longitude: -123.3933 } } });
+    const refused = await quote({ latitude: 90.01, longitude: -123.3933 });
+    expect(refused.isError).toBe(true);
+    expect(bodies).toHaveLength(1);
+  });
+});
