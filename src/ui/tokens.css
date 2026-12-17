@@ -28,6 +28,9 @@
   --color-ide-string: #8fe3a8;
   --color-ide-value: #ffb86b;
   --color-ide-function: #7fb4ff;
+  --color-ide-variable: #f2a7b5;
+  --color-ide-property: #7fd8e6;
+  --color-ide-type: #f5d77a;
   /* Pen notes: a light tint behind the human step. */
   --color-pen-tint: #eaf1ff;
 

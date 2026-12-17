@@ -409,10 +409,13 @@ These supersede earlier text where they differ.
   applicant framing, all still unapproved.
 
 - **Syntax highlighting (2026-12-17).** At Rafael's request, code panels
-  are highlighted at render time with lowlight (highlight.js grammars for
-  bash, TypeScript, Python, JSON and Markdown) into class names that the
-  stylesheet colours from new `--color-ide-*` tokens. No script reaches
-  the browser and the CSP is unchanged.
+  are highlighted at render time with shiki (the TextMate grammars VS Code
+  uses, for shell, TypeScript, Python, JSON and Markdown). A marker theme
+  maps each scope to a role class (keyword, function, string, value,
+  variable, property, type, comment) that the stylesheet colours from
+  `--color-ide-*` tokens. Shiki replaced lowlight after Rafael asked for
+  variable names to be coloured, which highlight.js grammars cannot tell
+  apart. No script reaches the browser and the CSP is unchanged.
 
 ## Verification
 
