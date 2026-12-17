@@ -10,7 +10,11 @@ The path is `/v1`. Behavior is pinned by a dated version, `Paperful-Version: 202
 
 ## Idempotency
 
-`Idempotency-Key` is optional on the wire and always set by the SDKs, which generate one per call and reuse it on every retry. Keys last 24 hours and are scoped to account and mode. Replaying a key with a different body returns `409 idempotency_key_reused`; replaying while the first call still runs returns `409 idempotency_key_in_use`, which the SDKs retry. A replay never carries `signer_url` or `pdf_url`, and a replayed endpoint create carries `secret: null`.
+`Idempotency-Key` is optional on the wire and always set by the SDKs, which generate one per call and reuse it on every retry. Keys last 24 hours and are scoped to account and mode. Replaying a key with a different body returns `409 idempotency_key_reused`; replaying while the first call still runs returns `409 idempotency_key_in_use`, which the SDKs retry. A replay never carries `signer_url` or `pdf_url`, and a replayed endpoint create carries `secret: null`. Once a request's data is deleted, its keys no longer hold a fingerprint of the body: any replay of them returns the request as it is now.
+
+## Signer address and coordinates
+
+`signer.address` is a US postal address, required for `mail` and `mail_with_return_envelope` delivery. Its city and state are kept with the request until its data is deleted. `signer.coordinates` (`latitude` -90 to 90, `longitude` -180 to 180, in decimal degrees) may be sent beside it or alone. Coordinates never replace the address for mailed delivery: without `signer.address` those deliveries fail with `parameter_missing`. They are checked and not stored, until return boxes near the signer exist. Send coordinates only if you already hold them; never prompt a signer for device location for this field. In multipart, send `signer[coordinates][latitude]` and `signer[coordinates][longitude]`; exponent notation such as `5e-05` is accepted.
 
 ## Pagination
 
