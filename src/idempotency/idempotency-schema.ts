@@ -13,7 +13,6 @@ export const idempotencyKeysTable = pgTable('idempotency_keys', {
   accountID: text('account_id').notNull().references(() => accountsTable.id),
   mode: text('mode').notNull(),
   key: text('key').notNull(),
-  // SHA-256 of the method, path and body.
   // SHA-256 of the method, path and body; after delete_data, 'deleted:'
   // and the route (plan 0003, V1-2).
   requestSHA256: text('request_sha256').notNull(),

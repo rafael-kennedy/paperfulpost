@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Approved |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-17 |
@@ -380,5 +380,18 @@ neither stored nor counted.
 
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| 1-4 | Build (schema, columns, idempotency, SDKs, MCP, docs) | 260k | ~204k | n/a | 0.8 | subagent usage report |
+| 5 | ASR rounds 1 to 4 | 130k | ~540k | n/a | 4.2 | subagent usage reports |
+| 6 | Verification rounds 1 to 2 and fixes | 70k | ~360k | n/a | 5.1 | subagent usage reports |
+| | **Total** | 410k (estimate 220k before scope grew) | ~1.1M | | 2.7 | |
 
 ## Retrospective
+
+Over 1.5x, driven by review, not build. Four ASR rounds because the scope
+changed twice mid-review (D1 answer, then city and state) and an early
+privacy claim (rounding as CPRA-safe) was wrong; two verification rounds
+because a planned leak test could not fail and the idempotency sentinel
+dropped the route. Lessons: check legal claims in the first draft, not in
+review; write each leak test against the mode where the data exists.
+Subagent figures are totals including cache reads, so the ratio overstates
+billable tokens.
