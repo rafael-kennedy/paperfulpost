@@ -19,8 +19,9 @@ Rafael, 2026-12-17, project chat:
 > franchise is justified
 
 D1 answered on the decision card, 2026-12-17: "Accept, check, don't store".
-D2 (how city and state are stored) is pending; this plan assumes its
-recommended option.
+City and state: Rafael's message is the direction. Two cards proposing
+aggregate alternatives were withdrawn; the plan stores city and state on
+each request as he asked.
 
 ## Executive summary
 
@@ -33,10 +34,10 @@ checks them, and does not keep them. When local boxes ship, the router picks
 a box at creation time and only the box is stored. The API shape is final
 now, so callers and SDKs need no later change.
 
-To show where a local franchise would pay, each live request adds one to a
-monthly count for its signer's city and state (from the address), or for a
-roughly 50 km map square (from coordinates alone). Counts carry no link to
-any request or account. No vendor, no idle cost. Estimate: 380k tokens.
+To show where a local franchise would pay, each request with a postal
+address also keeps the signer's city and state in plain columns that can be
+queried directly. They are erased with the rest of the request's personal
+data. No vendor, no idle cost. Estimate: 360k tokens.
 
 ## Goals
 
@@ -46,14 +47,14 @@ any request or account. No vendor, no idle cost. Estimate: 380k tokens.
   that mailed delivery still requires `signer.address`.
 - Coordinates range-checked, then discarded. Nothing derived from them is
   stored, logged, returned or sent anywhere.
-- Live-mode request creation increments one anonymous monthly count by
-  place: city and state from `signer.address`, else a 0.5 degree grid cell
-  from `signer.coordinates`, else a `none` bucket as the denominator.
+- Each request with `signer.address` stores `signer_city` and
+  `signer_state` in plain columns, erased by `request_delete_data`.
+  Coordinates never fill them (D1).
 - The TS, Python and Rust SDKs, the MCP server and the docs site accept and
   document the field, including that it is not stored yet.
 - Close the idempotency fingerprint gap asr-02 found (R2-4), so "not
-  stored" is true: expired idempotency rows are swept, and deleting a
-  request's data deletes its idempotency row.
+  stored" holds: deleting a request's data overwrites its idempotency
+  fingerprint, and expired idempotency rows are cleaned up.
 
 ## Non-goals
 
@@ -62,8 +63,9 @@ any request or account. No vendor, no idle cost. Estimate: 380k tokens.
 - Reverse geocoding coordinates to a mailing address, or geocoding an
   address. Both need a vendor that receives personal data.
 - Storing coordinates in any form, rounded or sealed. See D1.
-- Reports, dashboards or exports of the place counts. Rafael reads them by
-  SQL for now; any export later applies a minimum count.
+- Reports or dashboards over city and state. Rafael queries by SQL.
+- City from coordinates (needs a geocoding vendor).
+- Returning city or state in API responses.
 - Counting quotes. A quote is not a request.
 - A CLI flag: the CLI has no create command (`login`, `listen`, `trigger`,
   `logs tail`, `events resend` only).
@@ -91,9 +93,10 @@ Engineering:
   accept exponent notation (`5e-05`), because Python's `str(float)` and
   JavaScript's `String(number)` write small values that way (R2-6). This
   also fixes the same latent bug for rectangle fields.
-- **Partial coordinates**: latitude without longitude gets the same error
-  code the API gives today for a missing `signer.address.city`, naming
-  the missing property; a test pins it (R2-7). Added to `signerSchema` as `coordinates: coordinatesSchema
+- **Partial coordinates**: latitude without longitude gets whatever the
+  existing error mapper returns for a missing nested property (today
+  `parameter_invalid`, naming the missing property). No mapper change, so
+  rectangle-field errors stay as they are; a test pins it (R2-7, R3-7). Added to `signerSchema` as `coordinates: coordinatesSchema
   .optional()`. Quotes share `signerSchema` through `requestOptionsShape`
   (confirmed in asr-01).
 - **Sibling fields, not a union.** A mailed request can send both: the
@@ -109,9 +112,18 @@ Engineering:
     included, as name and address already are) and the sealed response,
     which does not echo coordinates. Today expired rows are removed only
     when the same key is reused, and `request_delete_data` leaves the
-    fingerprint (R2-4). Fix: the existing webhooks cron sweeper deletes
-    expired idempotency rows in batches, and `request_delete_data` deletes
-    the request's idempotency row. No new schedule or cost.
+    fingerprint (R2-4). Fix, with no cron (R3-5):
+    - `request_delete_data` sets `request_sha256` to the fixed sentinel
+      `'deleted'` on its existing three-ID match, keeping the row so a
+      same-key retry still cannot create a second request (R3-3). A retry
+      then fails the fingerprint compare with `idempotency_key_reused`.
+    - Claiming a key also deletes up to 20 expired rows of the same
+      account, in the same statement path the claim already uses for its
+      own expired row. Cleanup runs only when the database is already
+      awake, so scale to zero holds. Bound: an account that stops sending
+      requests keeps its expired fingerprints until its next request or
+      account deletion; those requests still hold the sealed name and
+      address anyway.
   - Event snapshots and webhook payloads serialize the stored row, which
     has no coordinates.
   - Error responses name the parameter, never its value. A test pins this
@@ -121,39 +133,33 @@ Engineering:
   `parameter_missing` on `signer.address`, coordinates or not.
 - **Response**: no new field. A `has_coordinates` flag would need storage
   to answer on later reads.
-- **Place counts** (D2, recommended option). Table
-  `signer_place_counts (month date, place_kind text, place_key text,
-  count integer, primary key (month, place_kind, place_key))`, with
-  `place_kind in ('city', 'grid', 'none')`.
-  - `city`: key `STATE/CITY`, city uppercased with whitespace collapsed,
-    from `signer.address`. Address wins when both are given.
-  - `grid`: key `floor(lat * 2) / 2, floor(lon * 2) / 2`, a 0.5 degree cell
-    (about 55 by 40 km in the US), from coordinates alone. No reverse
-    geocoding, so no vendor.
-  - `none`: neither given.
-  - Incremented by `insert ... on conflict do update set count = count + 1`
-    in the same transaction that inserts the request, so an idempotent
-    replay never double counts and a failed create never counts.
-  - Live mode only; test-mode signers are fake by rule.
-  - No account ID, request ID or time finer than the month. Not tenant
-    data, so no RLS tenant policy: the api role may only call a
-    `security definer` function `count_signer_place(kind, key)` and has no
-    select on the table. Only the admin role reads it.
-  - Not personal data once aggregated without a link (CCPA 1798.140(m)
-    de-identified, given the public commitment in D3), so it is kept
-    indefinitely and is not touched by `request_delete_data`. Rejected:
-    per-request sealed or plaintext city and state (D2 options), and city
-    names from coordinates (needs a geocoding vendor or a large bundled
-    gazetteer).
+- **City and state** (Rafael, 2026-12-17).
+  - Columns `requests.signer_city text null` and `requests.signer_state
+    char(2) null`, filled from `signer.address.city` (trimmed, as given)
+    and `signer.address.state` when an address is sent, in both modes.
+    Rafael filters by `mode = 'live'` when querying.
+  - Classification `internal`: a city and state alone do not identify a
+    person, and the full address stays sealed. Tenant-scoped by the
+    existing `requests` RLS policy; not in responses, logs or events.
+  - Erasure: `request_delete_data` nulls both, and the
+    `requests_deleted_data` check requires both null once
+    `data_deleted_at` is set.
+  - Query: Rafael reads them from the Neon SQL console as the owner role,
+    for example counts by state and city over live requests.
+  - Rejected after review and withdrawn: aggregate counts by ZIP3 or a
+    coordinate grid (Rafael asked for city and state on requests).
 - **Forward path**: the PO box plan reads `signer.coordinates` at creation,
   picks a box, and stores the box. It then owns the compliance analysis for
   device-derived location (CPRA precise geolocation, Cal. Civ. Code
   1798.140(w), an area test of a 1,850 foot radius circle; asr-01 R1-1).
 - **SDKs**: regenerate from `openapi.json`: TS types, Python models, Rust
   typify types. `numberParam` is a number or numeric string, so the Rust
-  type is a union. Its variant names are set to match the rectangle
-  fields' `Number` and `String` through the generator's existing rename
-  config, not left as `Variant0`/`Variant1` (R2-2). SDK multipart encoders
+  type is a union. Its variant names match the rectangle fields' `Number`
+  and `String` through a change to the generator's
+  config, not left as `Variant0`/`Variant1` (R2-2). That config does not
+  exist (R3-6): the Rust codegen's `rewrite()` strips `minimum` and
+  `maximum` from number-or-string unions, so they generate as `Number` and
+  `String` like rectangle fields. SDK multipart encoders
   need no change once the API accepts exponent notation.
   The drift tests already fail if any SDK lags the spec.
 - **MCP**: the `create_signature_request` and `create_quote` input schemas
@@ -167,7 +173,7 @@ Engineering:
   conventions guide, gain the field, the mailed-delivery rule and the
   not-stored note. Reference prose is technical documentation, not product
   copy.
-- **Glossary**: "signer coordinates" and "place count" added to
+- **Glossary**: "signer coordinates" added to
   `docs/glossary.md`, with banned synonyms (`geo`, `latlng`, `position`)
   and matching cspell entries. "location" is not banned, because of the
   HTTP header (R2-8).
@@ -177,19 +183,20 @@ Engineering:
 | # | Unit | Model tier | Why this tier | Token estimate |
 |---|---|---|---|---|
 | 1 | Schema, OpenAPI bounds, exponent pattern, tests | Sonnet | Follows the address pattern | 50k |
-| 2 | Place counts: table, migration 0009, definer function, grant, generator, increment in create, tests | Opus | Migration and a privilege boundary | 90k |
-| 3 | Idempotency sweep and delete in `request_delete_data`, tests | Opus | Retention logic | 40k |
-| 4 | Regenerate TS, Python, Rust SDKs; MCP schemas; docs; glossary | Sonnet | Follows existing patterns | 60k |
-| 5 | ASR rounds (expect 2 more) | Opus | Review | 70k |
+| 2 | City and state: columns, migration 0009, check constraint, `request_delete_data`, generators, tests | Opus | Migration and erasure logic | 60k |
+| 3 | Idempotency sentinel in `request_delete_data`, expired-row cleanup on claim, tests | Opus | Retention and replay logic | 40k |
+| 4 | Regenerate TS, Python, Rust SDKs (codegen change); MCP schemas; docs; glossary | Sonnet | Follows existing patterns | 60k |
+| 5 | ASR rounds (3 done, expect 1 more) | Opus | Review | 80k |
 | 6 | Verification rounds (expect 1 to 2) | Opus | Review | 70k |
-| | **Total** | | | **380k** |
+| | **Total** | | | **360k** |
 
 ## Data model changes
 
 | Change | Generator change (same commit) | Migration and rollback |
 |---|---|---|
-| New table `signer_place_counts` and function `count_signer_place` | New `src/analytics/generate-place-counts.ts` producing rows with invented city names (from the fake-people word lists) and grid cells in open ocean | `0009_signer_place_counts.sql` creates both and grants execute to the api role; `down/0009` drops them. The function lives in the module's canonical `.sql` file, reapplied after migrations, like `requests-functions.sql` |
-| `request_delete_data` also deletes the request's idempotency row | None (no schema change) | Edited in `requests-functions.sql`, the canonical definition; no migration body |
+| `requests.signer_city text null`, `requests.signer_state char(2) null`; `requests_deleted_data` check gains both null | `src/requests/generate-request.ts` fills both from `pickFakeAddress(rng)` on rows with an address and nulls them on deleted rows; `src/seed/scenarios/scenario-builders.ts` stores the fake address's city and state | `0009_signer_city_state.sql` adds the columns and drops and re-adds the check; `down/0009` restores the old check and drops the columns. `request_delete_data` changes only in `requests-functions.sql`; rolling back 0009 means reverting the code commit too |
+| `request_delete_data` overwrites `request_sha256` with `'deleted'` | None (no schema change) | Edited in `requests-functions.sql`, the canonical definition |
+| Expired idempotency cleanup on claim | None | Code change in the idempotency claim path |
 
 Signer coordinates themselves: no table, column or sealed field.
 
@@ -205,16 +212,18 @@ All vitest integration tests, colocated.
   formatting refused again.
 - Partial coordinates refused with the pinned code naming the missing
   property.
-- Place counts: live create with an address increments `city`; with
-  coordinates only increments the right `grid` cell; with neither
-  increments `none`; an idempotent replay and a test-mode create do not
-  increment. Alarms on: double counting or test data in counts.
-- The api role cannot select from `signer_place_counts`. Alarms on: grant
-  widened.
-- Idempotency: expired rows are swept by the cron handler;
-  `request_delete_data` removes the request's idempotency row. Alarms on:
-  fingerprints outliving deletion.
-- Generator test: generated place-count rows satisfy the table's checks.
+- Create with an address stores its city and state; create with
+  coordinates only stores neither. Alarms on: columns not filled, or
+  filled from coordinates.
+- `request_delete_data` nulls both, and the database refuses a deleted
+  row that keeps either. Alarms on: city and state outliving erasure.
+- Generator test: generated rows satisfy every check constraint.
+- Idempotency: create with a key, cancel, delete data, retry the same
+  create with the same key and body: one request, one charge, and the
+  retry gets `idempotency_key_reused` (R3-3). The stored fingerprint is
+  the sentinel after deletion. A claim deletes expired rows of the same
+  account and leaves unexpired ones. Alarms on: fingerprints outliving
+  deletion, or duplicate creates.
 - Multipart create with string coordinates succeeds. Alarms on: multipart
   regression.
 - Latitude 90.01 and longitude -180.5 refused with `parameter_invalid`
@@ -236,8 +245,8 @@ No Playwright tests: no UI changes.
 
 | Data | Classification | Read by | Written by | Logged? | Retention |
 |---|---|---|---|---|---|
-| Signer coordinates (request body only) | confidential in transit | zod validation, place-count cell | Caller | No | None: discarded after validation |
-| Place counts (month, city and state or 0.5 degree cell, count) | internal, de-identified aggregate | Admin role | `count_signer_place` | No | Indefinite |
+| Signer coordinates (request body only) | confidential in transit | zod validation | Caller | No | None: discarded after validation |
+| Signer city and state | internal | Owner role (SQL console); tenant via RLS | API on create | No | Until the request's data is deleted |
 
 - New input: two numbers, range-checked by zod.
 - New privilege: api role gets execute on one definer function, no table
@@ -251,16 +260,12 @@ No Playwright tests: no UI changes.
   (asr-02 R2-1). Notice to signers is the account's duty as the business;
   the field docs tell callers to send coordinates only if they already
   hold them and not to prompt signers for device location.
-- Place counts: a service provider may use personal information to build
-  or improve its services (CCPA regs 7050(a)(3)), and de-identified data
-  needs a public commitment not to re-identify (1798.140(m)). Both need a
-  line in Rafael's terms or privacy notice (D3). Counts are not written to
-  production until that line exists; the code ships behind
-  `PLACE_COUNTS_ENABLED`, off by default.
-- Data inventory: one new de-identified table.
-- `docs/compliance/`: the data inventory entry for place counts is drafted
-  in this plan and committed only with an `Approved-by:` trailer.
-  `processors.md`: unchanged.
+- City and state: paperfulpost holds signer data as the account's service
+  provider. Using signer city and state for its own franchise planning
+  needs a line in Rafael's terms; flagged to him once, 2026-12-17.
+- Data inventory: no inventory file exists in `docs/compliance/` (R3-10);
+  this plan's Security and privacy table is the record. `processors.md`:
+  unchanged.
 
 ## Cost impact
 
@@ -272,8 +277,7 @@ No Playwright tests: no UI changes.
 | # | Decision | Kind | Recommended default | Tradeoff | Gates units |
 |---|---|---|---|---|---|
 | D1 | Store coordinates before local PO boxes exist | answered: accept, check, do not store | | | |
-| D2 | City and state per request or as anonymous counts | blocking | Anonymous monthly counts | Per-request sealed data drops out on deletion and needs the vault to analyze; plaintext breaks the sealing rule | 2 |
-| D3 | Terms or privacy notice line on place counts | default-proceeds | Flag stays off until Rafael writes the line | His wording; code can ship dark | turning the flag on |
+| D2 | Terms line covering use of signer city and state for planning | default-proceeds | Rafael writes it; storage proceeds now | His wording | none |
 
 "Local po boxes" has two readings: boxes near the signer for return mail
 (this plan's reading), or boxes near the caller. Coordinates on the signer
@@ -286,6 +290,7 @@ account, and D1's answer still holds.
 |---|---|---|
 | 1 | asr-01.md | CHANGES REQUIRED |
 | 2 | asr-02.md | CHANGES REQUIRED |
+| 3 | asr-03.md | CHANGES REQUIRED |
 
 ### Rebuttals
 
@@ -295,6 +300,13 @@ coordinates (R1-1, R1-2, R1-4 and the storage minors), or fixed in text
 Round 2: all findings fixed in text (R2-1 to R2-8). R2-4 is a
 pre-existing gap for name and address too; fixing it here is in scope
 because the plan's "not stored" claim depends on it.
+Round 3: R3-1 (aggregate counts not de-identified) is moot: the counts
+table is replaced by per-request city and state, as Rafael asked, erased
+with request data. R3-2 fixed by dropping the grid. R3-4, R3-8 and R3-9
+are moot with the counts table gone. R3-3, R3-5, R3-6, R3-7, R3-10 and
+R3-11 fixed in text. R2-1
+item 4 (coordinates accepted worldwide): moot, since coordinates are
+neither stored nor counted.
 
 ## Verification
 
