@@ -52,7 +52,17 @@ function renderList(section: Extract<SiteSection, { kind: 'list' }>): string {
 }
 
 function renderHero(section: Extract<SiteSection, { kind: 'hero' }>): string {
-  return [readCopy(section.bodyKey), renderActions(section.actions), ...(section.sample === undefined ? [] : [renderSamples([section.sample])])].join('\n\n');
+  return [readCopy(section.bodyKey), renderActions(section.actions), ...(section.samples === undefined ? [] : [renderSamples(section.samples)])].join('\n\n');
+}
+
+function renderStates(section: Extract<SiteSection, { kind: 'states' }>): string {
+  const rows = section.rows.map((row) => `- \`${row.state}\`: ${readCopy(row.labelKey)}${row.human === true ? ` (${readCopy(section.noteKey)})` : ''}`);
+  return [heading(section.headingKey), readCopy(section.bodyKey), rows.join('\n')].join('\n\n');
+}
+
+function renderTextSection(section: Extract<SiteSection, { kind: 'prose' | 'call' }>): string {
+  if (section.kind === 'prose') return [heading(section.headingKey), ...section.bodyKeys.map((key) => readCopy(key))].join('\n\n');
+  return [heading(section.headingKey), readCopy(section.bodyKey), renderActions(section.actions)].join('\n\n');
 }
 
 function heading(key: CopyKey): string {
@@ -60,30 +70,46 @@ function heading(key: CopyKey): string {
 }
 
 function renderSection(section: SiteSection): string {
+  if (isDataSection(section)) return renderDataSection(section);
   switch (section.kind) {
     case 'hero':
       return renderHero(section);
     case 'prose':
-      return [heading(section.headingKey), ...section.bodyKeys.map((key) => readCopy(key))].join('\n\n');
+    case 'call':
+      return renderTextSection(section);
     case 'steps':
       return [heading(section.headingKey), renderCards(section.steps, true)].join('\n\n');
     case 'cards':
       return [heading(section.headingKey), ...optional(section.bodyKey), renderCards(section.cards, false)].join('\n\n');
     case 'code':
       return [heading(section.headingKey), readCopy(section.bodyKey), renderSamples(section.samples)].join('\n\n');
+  }
+}
+
+// The sections built from lists and tables, split out to keep each switch
+// small (complexity rule).
+type DataSection = Extract<SiteSection, { kind: 'states' | 'prices' | 'examples' | 'list' }>;
+const DATA_KINDS: ReadonlySet<SiteSection['kind']> = new Set(['states', 'prices', 'examples', 'list']);
+
+function isDataSection(section: SiteSection): section is DataSection {
+  return DATA_KINDS.has(section.kind);
+}
+
+function renderDataSection(section: DataSection): string {
+  switch (section.kind) {
+    case 'states':
+      return renderStates(section);
     case 'prices':
       return renderPrices(section);
     case 'examples':
       return renderExamples(section);
     case 'list':
       return renderList(section);
-    case 'call':
-      return [heading(section.headingKey), readCopy(section.bodyKey), renderActions(section.actions)].join('\n\n');
   }
 }
 
 export function renderSiteMarkdown(page: SitePage): string {
   const hero = page.sections.find((section) => section.kind === 'hero');
-  const title = hero === undefined ? readCopy(page.titleKey) : readCopy(hero.headingKey);
+  const title = hero === undefined ? readCopy(page.titleKey) : [readCopy(hero.headingKey), ...optional(hero.markKey)].join(' ');
   return `# ${title}\n\n> ${readCopy(page.descriptionKey)}\n\n${page.sections.map(renderSection).join('\n\n')}\n`;
 }

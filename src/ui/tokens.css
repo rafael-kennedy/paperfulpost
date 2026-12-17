@@ -19,9 +19,17 @@
   --color-ink-green: #1f7a52;
   /* The logo's POST pill (paperfulpost-brand README), for marks, not text. */
   --color-brand: #2bb57e;
+  /* The code editor panels on the marketing site (plan 0003, direction C). */
+  --color-ide: #0f1524;
+  --color-ide-bar: #161e31;
+  --color-ide-text: #d7deeb;
+  --color-ide-dim: #8a97b2;
+  /* Pen notes: a light tint behind the human step. */
+  --color-pen-tint: #eaf1ff;
 
   --font-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
   --font-display: 'Newsreader', 'Source Serif 4', Georgia, serif;
+  --font-hand: 'Caveat', 'Segoe Print', 'Bradley Hand', cursive;
   --font-mono: 'Fira Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 
   --text-sm: 0.875rem;

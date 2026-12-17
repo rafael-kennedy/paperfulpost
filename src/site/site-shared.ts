@@ -25,10 +25,16 @@ export type SitePriceRow = {
   readonly upcoming?: { readonly price: string; readonly effectiveFrom: string };
 };
 
+// One state of a signature request, as the states section lists it.
+// `human` marks the state only the signer can move past.
+export type SiteStateRow = { readonly state: string; readonly labelKey: CopyKey; readonly human?: true };
+
 export type SiteExampleRow = { readonly pages: number; readonly unbranded: boolean; readonly total: string };
 
 export type SiteSection =
-  | { readonly kind: 'hero'; readonly headingKey: CopyKey; readonly bodyKey: CopyKey; readonly actions: readonly SiteAction[]; readonly sample?: SiteCodeSample }
+  // markKey: words after the heading, drawn circled in pen.
+  | { readonly kind: 'hero'; readonly headingKey: CopyKey; readonly markKey?: CopyKey; readonly bodyKey: CopyKey; readonly actions: readonly SiteAction[]; readonly samples?: readonly SiteCodeSample[] }
+  | { readonly kind: 'states'; readonly headingKey: CopyKey; readonly bodyKey: CopyKey; readonly rows: readonly SiteStateRow[]; readonly noteKey: CopyKey }
   | { readonly kind: 'prose'; readonly headingKey: CopyKey; readonly bodyKeys: readonly CopyKey[] }
   | { readonly kind: 'steps'; readonly headingKey: CopyKey; readonly steps: readonly SiteCard[] }
   | { readonly kind: 'cards'; readonly headingKey: CopyKey; readonly bodyKey?: CopyKey; readonly cards: readonly SiteCard[] }

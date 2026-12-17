@@ -40,17 +40,65 @@ function Band({ id, children, tone = 'paper' }: { readonly id?: string; readonly
 function SectionHeading({ copyKey }: { readonly copyKey: CopyKey }) {
   return (
     <div className="mb-8 flex flex-col gap-3">
-      <span className="brand-rule" aria-hidden="true" />
       <h2 className="m-0 text-3xl"><Copy copyKey={copyKey} /></h2>
+      <PenStroke />
     </div>
   );
 }
 
-function Samples({ samples }: { readonly samples: readonly SiteCodeSample[] }) {
+// A short pen stroke under a section heading.
+function PenStroke() {
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      {samples.map((sample, index) => <CodeBlock key={sample.label} label={sample.label} code={sample.code} className={index === samples.length - 1 && index % 2 === 0 ? 'md:col-span-2' : undefined} />)}
-    </div>
+    <svg className="pen-stroke" viewBox="0 0 120 12" aria-hidden="true" focusable="false">
+      <path d="M2 8C20 4 44 3 66 5s40 4 52-1" />
+    </svg>
+  );
+}
+
+// Words circled in pen, as a reviewer marks a page.
+function PenMark({ copyKey }: { readonly copyKey: CopyKey }) {
+  return (
+    <span className="pen-mark">
+      <Copy copyKey={copyKey} />
+      <svg viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        <path d="M8 34C6 12 70 4 120 6s80 10 74 28-60 24-110 22S4 48 12 28" />
+      </svg>
+    </span>
+  );
+}
+
+function Samples({ samples, name }: { readonly samples: readonly SiteCodeSample[]; readonly name: string }) {
+  return <CodeBlock samples={samples} name={name} />;
+}
+
+function ProseSection({ section }: { readonly section: Extract<SiteSection, { kind: 'prose' }> }) {
+  return (
+    <Band>
+      <div className="max-w-3xl">
+        <SectionHeading copyKey={section.headingKey} />
+        {section.bodyKeys.map((key) => <p key={key} className="text-lg text-ink-soft"><Copy copyKey={key} /></p>)}
+      </div>
+    </Band>
+  );
+}
+
+function StatesSection({ section }: { readonly section: Extract<SiteSection, { kind: 'states' }> }) {
+  return (
+    <Band>
+      <SectionHeading copyKey={section.headingKey} />
+      <p className="mb-8 max-w-3xl text-lg text-ink-soft"><Copy copyKey={section.bodyKey} /></p>
+      <ol className="m-0 grid max-w-3xl list-none gap-3 p-0">
+        {section.rows.map((row) => (
+          <li key={row.state} className={`grid items-center gap-x-4 gap-y-1 rounded-card px-4 py-3 sm:grid-cols-states ${row.human === true ? 'bg-pen-tint' : 'bg-paper-deep'}`}>
+            <code className={`font-mono text-sm ${row.human === true ? 'text-ink-blue' : 'text-ink'}`}>{row.state}</code>
+            <span>
+              <Copy copyKey={row.labelKey} />
+              {row.human === true ? <span className="pen-note ml-3"><Copy copyKey={section.noteKey} /></span> : null}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </Band>
   );
 }
 
@@ -76,13 +124,13 @@ function Cards({ cards, numbered }: { readonly cards: readonly SiteCard[]; reado
 function Hero({ section }: { readonly section: Extract<SiteSection, { kind: 'hero' }> }) {
   return (
     <section className="border-b border-rule">
-      <div className={`mx-auto grid max-w-6xl items-center gap-12 px-6 py-20 ${section.sample === undefined ? '' : 'lg:grid-cols-hero'}`}>
+      <div className={`mx-auto grid max-w-6xl items-center gap-12 px-6 py-20 ${section.samples === undefined ? '' : 'lg:grid-cols-hero'}`}>
         <div className="flex max-w-2xl flex-col gap-6">
-          <h1 className="m-0 text-3xl sm:text-4xl"><Copy copyKey={section.headingKey} /></h1>
+          <h1 className="m-0 text-3xl sm:text-4xl"><Copy copyKey={section.headingKey} />{section.markKey === undefined ? null : <> <PenMark copyKey={section.markKey} /></>}</h1>
           <p className="m-0 text-xl text-ink-soft"><Copy copyKey={section.bodyKey} /></p>
           <Actions actions={section.actions} />
         </div>
-        {section.sample === undefined ? null : <CodeBlock label={section.sample.label} code={section.sample.code} />}
+        {section.samples === undefined ? null : <CodeBlock samples={section.samples} name="hero-code" />}
       </div>
     </section>
   );
@@ -116,37 +164,19 @@ function ListSection({ section }: { readonly section: Extract<SiteSection, { kin
   );
 }
 
-function SectionView({ section }: { readonly section: SiteSection }) {
+// Sections built from tables and states, split out to keep each switch
+// small (complexity rule).
+type DataSiteSection = Extract<SiteSection, { kind: 'prices' | 'examples' | 'states' }>;
+const DATA_KINDS: ReadonlySet<SiteSection['kind']> = new Set(['prices', 'examples', 'states']);
+
+function isDataSection(section: SiteSection): section is DataSiteSection {
+  return DATA_KINDS.has(section.kind);
+}
+
+function DataSection({ section }: { readonly section: DataSiteSection }) {
   switch (section.kind) {
-    case 'hero':
-      return <Hero section={section} />;
-    case 'prose':
-      return (
-        <Band>
-          <div className="max-w-3xl">
-            <SectionHeading copyKey={section.headingKey} />
-            {section.bodyKeys.map((key) => <p key={key} className="text-lg text-ink-soft"><Copy copyKey={key} /></p>)}
-          </div>
-        </Band>
-      );
-    case 'steps':
-      return <Band tone="deep"><SectionHeading copyKey={section.headingKey} /><Cards cards={section.steps} numbered /></Band>;
-    case 'cards':
-      return (
-        <Band>
-          <SectionHeading copyKey={section.headingKey} />
-          <Lead copyKey={section.bodyKey} className="mb-8 max-w-3xl text-lg text-ink-soft" />
-          <Cards cards={section.cards} numbered={false} />
-        </Band>
-      );
-    case 'code':
-      return (
-        <Band tone="deep">
-          <SectionHeading copyKey={section.headingKey} />
-          <p className="mb-8 max-w-3xl text-lg text-ink-soft"><Copy copyKey={section.bodyKey} /></p>
-          <Samples samples={section.samples} />
-        </Band>
-      );
+    case 'states':
+      return <StatesSection section={section} />;
     case 'prices':
       return (
         <Band>
@@ -171,6 +201,34 @@ function SectionView({ section }: { readonly section: SiteSection }) {
               <span key="total" className="text-xl font-semibold">{row.total}</span>,
             ])}
           />
+        </Band>
+      );
+  }
+}
+
+function SectionView({ section, index }: { readonly section: SiteSection; readonly index: number }) {
+  if (isDataSection(section)) return <DataSection section={section} />;
+  switch (section.kind) {
+    case 'hero':
+      return <Hero section={section} />;
+    case 'prose':
+      return <ProseSection section={section} />;
+    case 'steps':
+      return <Band tone="deep"><SectionHeading copyKey={section.headingKey} /><Cards cards={section.steps} numbered /></Band>;
+    case 'cards':
+      return (
+        <Band>
+          <SectionHeading copyKey={section.headingKey} />
+          <Lead copyKey={section.bodyKey} className="mb-8 max-w-3xl text-lg text-ink-soft" />
+          <Cards cards={section.cards} numbered={false} />
+        </Band>
+      );
+    case 'code':
+      return (
+        <Band tone="deep">
+          <SectionHeading copyKey={section.headingKey} />
+          <p className="mb-8 max-w-3xl text-lg text-ink-soft"><Copy copyKey={section.bodyKey} /></p>
+          <Samples samples={section.samples} name={`code-${String(index)}`} />
         </Band>
       );
     case 'list':
@@ -240,7 +298,7 @@ export function SitePageView({ page, nav, footer, markdownHref, markAllCopy = fa
       <a href="#main" className="skip-link"><Copy copyKey="COPY_SITE_SKIP_LINK" /></a>
       <Header nav={nav} currentPath={page.path} />
       <main id="main">
-        {page.sections.map((section, index) => <SectionView key={index} section={section} />)}
+        {page.sections.map((section, index) => <SectionView key={index} section={section} index={index} />)}
       </main>
       <Footer columns={footer} markdownHref={markdownHref} />
     </MarkAllCopy>

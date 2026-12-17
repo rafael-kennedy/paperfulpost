@@ -39,6 +39,7 @@ export const FONTS: readonly { readonly from: string; readonly to: string; reado
   { from: 'node_modules/@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2', to: 'newsreader-latin-wght-normal.woff2', family: 'Newsreader', weight: '200 800', style: 'normal' },
   { from: 'node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2', to: 'source-serif-4-latin-wght-normal.woff2', family: 'Source Serif 4', weight: '200 900', style: 'normal' },
   { from: 'node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-italic.woff2', to: 'source-serif-4-latin-wght-italic.woff2', family: 'Source Serif 4', weight: '200 900', style: 'italic' },
+  { from: 'node_modules/@fontsource/caveat/files/caveat-latin-500-normal.woff2', to: 'caveat-latin-500-normal.woff2', family: 'Caveat', weight: '500', style: 'normal' },
   { from: 'node_modules/@fontsource/fira-mono/files/fira-mono-latin-400-normal.woff2', to: 'fira-mono-latin-400-normal.woff2', family: 'Fira Mono', weight: '400', style: 'normal' },
 ];
 
@@ -46,6 +47,7 @@ const FONT_LICENCES: readonly { readonly from: string; readonly to: string }[] =
   { from: 'node_modules/@fontsource-variable/newsreader/LICENSE', to: 'LICENSE-newsreader.txt' },
   { from: 'node_modules/@fontsource-variable/source-serif-4/LICENSE', to: 'LICENSE-source-serif-4.txt' },
   { from: 'node_modules/@fontsource/fira-mono/LICENSE', to: 'LICENSE-fira-mono.txt' },
+  { from: 'node_modules/@fontsource/caveat/LICENSE', to: 'LICENSE-caveat.txt' },
 ];
 
 // '/' is index.md, '/pricing/' is pricing.md: the docs' rule, a .md added.

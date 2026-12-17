@@ -395,6 +395,19 @@ These supersede earlier text where they differ.
   drafts and approvals). The page is a private artifact whose database
   only the owner can write.
 
+- **Direction C and round 2 copy (2026-12-17).** Rafael picked mockup
+  direction C (pen and ink over an editor) and set the framing: the
+  friction lands on the people submitting to the caller, not on the
+  caller's own workflow, and the site never compares paperfulpost with
+  e-signatures. Changes: `CodeBlock` became an editor panel with
+  numbered lines and CSS-only tabs (radio inputs, so still no script);
+  hero gained `markKey` (words circled in pen) and several samples; a new
+  `states` section lists request states with the human step marked;
+  section headings carry a pen stroke; Caveat (OFL) is the pen-note font.
+  The home page's steps section gave way to the states section, and its
+  four step-body keys were removed. Copy drafts were rewritten in the
+  applicant framing, all still unapproved.
+
 ## Verification
 
 | Round | File | Verdict |

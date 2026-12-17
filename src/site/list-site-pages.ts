@@ -5,7 +5,7 @@
 import { LIST_PRICES, selectPricesInEffect, selectUpcomingPrices, type PriceLineCode } from '@/billing/billing-shared';
 import { priceRequest } from '@/billing/billing-contract';
 import type { CopyKey } from '@/copy/copy-shared';
-import { ENTERPRISE_CONTACT_HREF, SITE_ORIGIN, type SiteAction, type SiteCodeSample, type SiteExampleRow, type SiteNavLink, type SitePage, type SitePriceRow } from '@/site/site-shared';
+import { ENTERPRISE_CONTACT_HREF, SITE_ORIGIN, type SiteAction, type SiteCodeSample, type SiteExampleRow, type SiteNavLink, type SitePage, type SitePriceRow, type SiteSection } from '@/site/site-shared';
 
 export const SITE_NAV: readonly SiteNavLink[] = [
   { labelKey: 'COPY_SITE_NAV_PRODUCT', href: '/product/' },
@@ -41,6 +41,18 @@ export const SITE_FOOTER: readonly { readonly headingKey: CopyKey; readonly link
   ] },
 ];
 
+const REQUEST_STATES: SiteSection = {
+  kind: 'states',
+  headingKey: 'COPY_SITE_STATES_HEADING',
+  bodyKey: 'COPY_SITE_STATES_BODY',
+  noteKey: 'COPY_SITE_STATES_NOTE',
+  rows: [
+    { state: 'awaiting_signer', labelKey: 'COPY_SITE_STATE_AWAITING', human: true },
+    { state: 'processing', labelKey: 'COPY_SITE_STATE_PROCESSING' },
+    { state: 'completed', labelKey: 'COPY_SITE_STATE_COMPLETED' },
+  ],
+};
+
 const READ_DOCS: SiteAction = { labelKey: 'COPY_SITE_ACTION_READ_DOCS', href: '/docs/quickstart', tone: 'primary' };
 const SEE_PRICING: SiteAction = { labelKey: 'COPY_SITE_ACTION_SEE_PRICING', href: '/pricing/', tone: 'secondary' };
 const CONTACT_SALES: SiteAction = { labelKey: 'COPY_SITE_ACTION_CONTACT', href: ENTERPRISE_CONTACT_HREF, tone: 'primary' };
@@ -53,6 +65,27 @@ const CREATE_CURL: SiteCodeSample = {
   -H "Idempotency-Key: $(uuidgen)" \\
   -F file=@agreement.pdf \\
   -F "signer[name]=Example Holdings Test Co"`,
+};
+
+const APPLY_TS: SiteCodeSample = {
+  label: 'apply.ts',
+  language: 'ts',
+  code: `// Anyone, or anything, can submit the form.
+app.post('/apply', async (c) => {
+  const application = await saveApplication(await c.req.json());
+  const request = await pf.signatureRequests.create({
+    file: uploadFromPath(attestationPdfFor(application)),
+    signer: { name: application.name },
+    metadata: { application: application.id },
+  });
+  return c.json({ next: request.signer_url }); // print, sign, mail
+});
+
+// Only applications with a signed page reach a reviewer.
+const event = await pf.webhooks.verify(rawBody, headers);
+if (event.type === 'signature_request.completed') {
+  await moveToReview(event.data.object.metadata.application);
+}`,
 };
 
 const CREATE_TS: SiteCodeSample = {
@@ -223,19 +256,14 @@ export function listSitePages(day: string): readonly SitePage[] {
     {
       path: '/', titleKey: 'COPY_SITE_HOME_TITLE', descriptionKey: 'COPY_SITE_HOME_DESCRIPTION',
       sections: [
-        { kind: 'hero', headingKey: 'COPY_SITE_HOME_HEADING', bodyKey: 'COPY_SITE_HOME_LEAD', actions: [READ_DOCS, SEE_PRICING], sample: CREATE_CURL },
-        { kind: 'steps', headingKey: 'COPY_SITE_STEPS_HEADING', steps: [
-          { titleKey: 'COPY_SITE_STEP_CREATE', bodyKey: 'COPY_SITE_STEP_CREATE_BODY' },
-          { titleKey: 'COPY_SITE_STEP_SIGN', bodyKey: 'COPY_SITE_STEP_SIGN_BODY' },
-          { titleKey: 'COPY_SITE_STEP_RETURN', bodyKey: 'COPY_SITE_STEP_RETURN_BODY' },
-          { titleKey: 'COPY_SITE_STEP_WEBHOOK', bodyKey: 'COPY_SITE_STEP_WEBHOOK_BODY' },
-        ] },
+        { kind: 'hero', headingKey: 'COPY_SITE_HOME_HEADING', markKey: 'COPY_SITE_HOME_MARK', bodyKey: 'COPY_SITE_HOME_LEAD', actions: [READ_DOCS, SEE_PRICING], samples: [APPLY_TS, CREATE_CURL, CREATE_PYTHON] },
+        REQUEST_STATES,
         { kind: 'cards', headingKey: 'COPY_SITE_USE_CASES_HEADING', cards: [
           { titleKey: 'COPY_SITE_HIRING_TITLE', bodyKey: 'COPY_SITE_HIRING_CARD', href: '/use-cases/hiring/' },
           { titleKey: 'COPY_SITE_IMMIGRATION_TITLE', bodyKey: 'COPY_SITE_IMMIGRATION_CARD', href: '/use-cases/immigration/' },
           { titleKey: 'COPY_SITE_CHECKPOINTS_TITLE', bodyKey: 'COPY_SITE_CHECKPOINTS_CARD', href: '/use-cases/agent-checkpoints/' },
         ] },
-        { kind: 'code', headingKey: 'COPY_SITE_HOME_CODE_HEADING', bodyKey: 'COPY_SITE_HOME_CODE_BODY', samples: [CREATE_TS, CREATE_PYTHON, WEBHOOK_TS] },
+        { kind: 'code', headingKey: 'COPY_SITE_HOME_CODE_HEADING', bodyKey: 'COPY_SITE_HOME_CODE_BODY', samples: [CREATE_TS, WEBHOOK_TS, MCP_CONFIG] },
         { kind: 'prose', headingKey: 'COPY_SITE_NOT_IDENTITY_HEADING', bodyKeys: ['COPY_SITE_NOT_IDENTITY_BODY'] },
         { kind: 'call', headingKey: 'COPY_SITE_CALL_HEADING', bodyKey: 'COPY_SITE_CALL_BODY', actions: [READ_DOCS, SEE_PRICING] },
       ],
