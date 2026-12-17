@@ -1,18 +1,5 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": [
-    "src/**/*-worker.ts",
-    "src/relay/relay-server.ts",
-    "src/signer/signer-main.tsx",
-    "scripts/*.{ts,mjs}",
-    "src/**/*.test.{ts,tsx}",
-    "e2e/**/*.ts"
-  ],
-  "project": [
-    "src/**/*.{ts,tsx}",
-    "scripts/**/*.{ts,mjs}",
-    "e2e/**/*.ts"
-  ],
   "ignoreExportsUsedInFile": true,
   "ignoreDependencies": [
     "tailwindcss"
@@ -23,6 +10,49 @@
     ]
   },
   "ignoreBinaries": [
-    "openssl"
-  ]
+    "openssl",
+    "uv"
+  ],
+  "workspaces": {
+    ".": {
+      "entry": [
+        "src/**/*-worker.ts",
+        "src/relay/relay-server.ts",
+        "src/signer/signer-main.tsx",
+        "scripts/*.{ts,mjs}",
+        "src/**/*.test.{ts,tsx}",
+        "e2e/**/*.ts"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx}",
+        "scripts/**/*.{ts,mjs}",
+        "e2e/**/*.ts"
+      ]
+    },
+    "packages/paperful": {
+      "entry": [
+        "src/paperful-client.ts",
+        "src/paperful-error.ts",
+        "src/verify-webhook.ts",
+        "src/embed-signer.ts",
+        "src/upload-from-path.ts",
+        "src/cli-main.ts",
+        "src/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ],
+      "ignore": [
+        "src/generated/**"
+      ]
+    },
+    "packages/paperful-mcp": {
+      "entry": [
+        "src/mcp-main.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
+    }
+  }
 }

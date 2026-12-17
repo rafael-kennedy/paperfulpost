@@ -25,7 +25,7 @@ const restrictedSyntax = [
 ];
 
 export default tseslint.config(
-  { ignores: ['.dependency-cruiser.cjs', 'scripts/*.cjs', 'dist/**', 'dist-intake/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs'] },
+  { ignores: ['.dependency-cruiser.cjs', 'scripts/*.cjs', 'dist/**', 'dist-intake/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'dist-docs/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
@@ -84,6 +84,25 @@ export default tseslint.config(
     // Boundary modules: the one place `as` and JSON.parse may appear.
     files: ['src/**/*-shared.ts', 'src/**/*-contract.ts', 'src/**/*-worker.ts', 'src/server/http-security.ts', 'src/env/**', 'src/database/**', 'src/signer/signer-api-client.ts', 'scripts/**', 'e2e/**', 'src/**/*.test.ts', 'src/test-utils/**', 'src/seed/**'],
     rules: { 'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'"))] },
+  },
+  {
+    // The published SDK, CLI and MCP server (plan 0002, unit 16, Deviations).
+    // A package is compiled by plain tsc and shipped, so it cannot lean on
+    // the repo's @/ alias: ./ imports with the .ts extension are allowed
+    // (rewritten at build), ../ stays banned. Everything in it talks to the
+    // network, a file or the terminal, so it is boundary code (rules 17 and
+    // 20), and the CLI and MCP server write to the console, not logEvent.
+    files: ['packages/*/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [{ group: ['../*'], message: `Import from the same folder with ./name.ts, or from another package by its name. See ${RULES}#greppability rule 8.` }] }],
+      'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'") && rule.selector !== 'ClassDeclaration' && !rule.selector.startsWith('ThrowStatement'))],
+      'no-restricted-properties': 'off',
+    },
+  },
+  {
+    // Test files in packages follow the test rules above.
+    files: ['packages/*/src/**/*.test.ts'],
+    rules: { 'max-params': 'off', complexity: 'off', '@typescript-eslint/no-unsafe-assignment': 'off' },
   },
   {
     // The error module is the one place classes are allowed.

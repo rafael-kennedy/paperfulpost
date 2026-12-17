@@ -164,3 +164,14 @@ playwright-report/
 test-results/
 tmp/
 dist-intake/
+
+# Python SDK (plan 0002, unit 16)
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Docs site: generated pages (pnpm docs:build)
+docs-site/reference/
+docs-site/errors.md
+dist-docs/
