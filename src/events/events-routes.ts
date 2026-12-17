@@ -1,6 +1,9 @@
 // The event log (api.md: retrieve and list, kept 30 days). The list runs
-// oldest first, so polling with starting_after=<last seen> reads every
-// later event once, in order. Resend (unit 4) sends an event again to its
+// in log order, (transaction_id, created_at, id), and shows only events
+// whose transaction is below the oldest one still running, so polling with
+// starting_after=<last listed> reads every later event once, in order, even
+// when transactions commit out of order (plan 0002, Deviations, "Event log
+// position", which gives the argument). Resend (unit 4) sends an event again to its
 // endpoints as they are now: at most 16 deliveries, each on the usual
 // retry schedule. It opens the sweeper's window (the KV marker) and
 // event_resend leaves the outbox row undispatched, so a send that fails
@@ -40,7 +43,7 @@ const eventParams = idParamsSchema('evt');
 const routes = {
   list: createRoute({
     method: 'get', path: '/v1/events', tags: TAG, operationId: 'listEvents', summary: 'List events',
-    description: 'Oldest first, for 30 days. Poll with starting_after set to the last event seen.',
+    description: 'In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list returned: every later event appears after it, once, even one whose transaction committed late. An event can reach a webhook a moment before it is listed here, and its created time can be slightly earlier than that of the event listed before it.',
     request: { query: paginationQuerySchema },
     responses: { 200: jsonResponse('A page of events.', listSchema(eventSchema)), ...ERROR_RESPONSES },
   }),
@@ -94,13 +97,17 @@ export function createEventsRoutes() {
   app.openapi(routes.list, async (c) => {
     await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readAPIKey(c).accountID);
     const since = gte(eventsTable.createdAt, retentionStart(c));
+    // The horizon: every transaction below it has ended, so no event can
+    // still appear before the last one listed. Read in the same statement
+    // as the rows, so the snapshot that defines it is the one that reads.
+    const settled = sql`${eventsTable.transactionID} < pg_snapshot_xmin(pg_current_snapshot())`;
     const listed = await runAccountTransaction(c, async (tx) => {
       const page = await fetchPage(c.req.valid('query'), {
         direction: 'asc',
         table: eventsTable,
-      columns: { createdAt: eventsTable.createdAt, id: eventsTable.id },
+        columns: { position: [eventsTable.transactionID, eventsTable.createdAt], id: eventsTable.id },
         findCursor: async (id) => (await tx.select({ id: eventsTable.id }).from(eventsTable).where(eq(eventsTable.id, id)))[0] ?? null,
-        select: async (cursor, orderBy, limit) => tx.select(eventColumns).from(eventsTable).where(and(since, cursor)).orderBy(...orderBy).limit(limit),
+        select: async (cursor, orderBy, limit) => tx.select(eventColumns).from(eventsTable).where(and(since, settled, cursor)).orderBy(...orderBy).limit(limit),
       });
       return { data: await serializeEvents(c, tx, page.rows), has_more: page.hasMore };
     });

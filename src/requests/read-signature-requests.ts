@@ -69,7 +69,7 @@ export async function listSignatureRequests(c: APIContext, query: { readonly pag
     const page = await fetchPage(query.page, {
       direction: 'desc',
       table: requestsTable,
-      columns: { createdAt: requestsTable.createdAt, id: requestsTable.id },
+      columns: { position: [requestsTable.createdAt], id: requestsTable.id },
       findCursor: async (id) => (await tx.select({ id: requestsTable.id }).from(requestsTable).where(eq(requestsTable.id, id)))[0] ?? null,
       select: async (cursor, orderBy, limit) => selectRequestRecords(tx, { where: and(...conditions, cursor), orderBy, limit }),
     });

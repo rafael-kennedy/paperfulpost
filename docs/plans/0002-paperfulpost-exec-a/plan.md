@@ -892,6 +892,12 @@ breakage.
 - Retries follow the schedule and stop at 3 days as `failed`.
 - `GET /v1/events?starting_after` returns every event once, in order,
   across 3 pages.
+- On real Postgres (`events-poll-horizon.concurrency.test.ts`): an event
+  whose transaction began first but commits after a later one, and an
+  event stamped earlier but written after a committed one, are both
+  listed after the cursor a poll handed out while they were open.
+  Alarms on pollers missing events for good (deviation "Event log
+  position").
 - `advance` refuses a live key or live request with 404.
 
 **Prototype loop** (unit 5p)
@@ -1307,6 +1313,98 @@ _None yet._
   changes. `openapi.test.ts` compiles every pattern (with and without the
   `u` flag) and matches one valid example per pattern. Both SDKs were
   regenerated and did not change (neither generator reads `pattern`).
+- **Event log position** (fixes unit 4's `GET /v1/events`; found in
+  verify-33 and left there as outside unit 16). The list paged by
+  `(created_at, id)`, and `created_at` is the writing transaction's
+  start. A transaction that began before another but committed after a
+  poll had already returned the other sorted before that poll's cursor,
+  so `starting_after` never returned it: every poller (the CLI's
+  `listen`, the SDK helpers, callers' polling, a doorbell endpoint's
+  fallback) could miss events for good. The fix is the usual
+  transactional-outbox visibility rule. Migration
+  `0008_event_log_position` (down file beside it) adds
+  `events.transaction_id xid8 not null default pg_current_xact_id()`, the
+  writing transaction's top-level ID, and an index on (account, mode,
+  transaction_id, created_at, id). The list orders by
+  `(transaction_id, created_at, id)` and shows only rows with
+  `transaction_id < pg_snapshot_xmin(pg_current_snapshot())`, the
+  horizon, computed in the same statement that reads the rows; the
+  cursor compares the same three columns (`fetchPage` now takes a list's
+  position columns). `ending_before` uses the same horizon.
+  - Why nothing is skipped. Say a poll returns event E, so E's
+    transaction ID is below that statement's horizon h. Every
+    transaction ID below h belongs to a transaction that had ended when
+    the snapshot was taken (that is what the snapshot's xmin means), so a
+    committed one is visible to the poll and an aborted one never will
+    be. Any event F the poll did not see is therefore written by a
+    transaction that was running at h or later, or that had not yet
+    taken an ID; either way F's ID is at least h, and IDs are handed out
+    in increasing order, so F's ID is above E's and F sorts after E. A
+    later poll from E's cursor (or from any later cursor that poll
+    returned, by the same argument) lists F once it is below that poll's
+    horizon. Within one transaction the IDs are equal and `created_at`
+    then `id` order the events, as before (`recordEvent` keeps
+    `created_at` increasing within an account and mode). `xid8` is 64
+    bits and never wraps. The top-level ID is the right one: commit is
+    atomic at the top level, and a savepoint's subtransaction ID is
+    always above it.
+  - Why both parts are needed. The horizon alone, kept with
+    `(created_at, id)` order, still skips: a transaction that began
+    first but takes its ID only when it writes (after another has taken
+    its own and before that one commits) has the earlier `created_at`
+    and the later ID, so the earlier one is below the horizon and listed
+    while the late one can still commit before it. Ordering by ID alone,
+    without the horizon, skips as before. The concurrency test has one
+    case for each, and each goes red when its part is removed.
+  - What it costs. An event is listed once every transaction that took
+    an ID before it has ended. Any transaction with an ID on the whole
+    Postgres instance counts, not only event writers. The app sets, per
+    transaction in `runInTransaction`, `statement_timeout` 30 s and
+    `idle_in_transaction_session_timeout` 30 s (`SET LOCAL` through
+    `set_config`); the app's transactions are a few statements and vault
+    calls, milliseconds in practice. A transaction outside the app (a
+    migration, an operator's `psql` session, a future purge job) holds
+    the horizon as long as it runs; such work must stay short, and none
+    runs today. `transaction_timeout` would bound a whole transaction, but
+    it is Postgres 17 only and the local and CI Postgres is 16. Autovacuum
+    takes no transaction ID; prepared transactions are not used.
+  - Replicas. Today every query goes to the Neon primary through
+    Hyperdrive; there are no read replicas. On a hot standby the same rule
+    holds for that standby's replayed state (its snapshots treat every
+    ID it has not seen end as running, including gaps before a seen ID),
+    so a poll served there skips nothing either. If polls are later spread
+    over servers with different lag, a cursor written on a server ahead
+    may not yet exist on one behind, which answers `parameter_invalid`,
+    not a skip; reads of `/v1/events` should then stay on the primary.
+  - Webhooks and the sweeper are unaffected and need no horizon: the
+    consumer is driven by outbox IDs enqueued after commit, and the
+    sweeper selects rows by their own state (`dispatched_at is null`,
+    `enqueued_at` 5 minutes old), with no high-water mark to pass. A row
+    from a long transaction can look 5 minutes old at commit and be
+    re-enqueued once, which `delivery_record`'s unique pair already makes
+    harmless. A webhook can therefore arrive a moment before its event is
+    listed.
+  - Guarding the column. `pfp_app` and `pfp_intake_dev` get insert on
+    every `events` column but `transaction_id`, so it is always the
+    default; a chosen value could sit above the horizon for good or below
+    a cursor already handed out. The catalog test's allowlist names the
+    columns. `generateEvent`'s row type omits the column for the same
+    reason, so seeded events take the seeding transaction's ID.
+  - Existing rows all take the migration's ID: they keep their order
+    among themselves and sort before every later event, so a cursor
+    issued before the migration stays valid.
+  - Public contract. `openapi.json`'s list description now says log
+    order, that the cursor must come from the list, and that `created`
+    may be slightly out of order; both SDKs were regenerated (only that
+    description changed) and `docs-site/guides/webhooks.md` has a Polling
+    section. `xid8` and `pg_current_xact_id`, `pg_current_snapshot` and
+    `pg_snapshot_xmin` exist from Postgres 13; checked on PGlite 0.6.3
+    (the test database) and Postgres 16 (the concurrency suite).
+  - Runs, Postgres 16 started for them and stopped after: `pnpm
+    typecheck` and `pnpm lint` exit 0; `pnpm test` 60 files, 414 tests;
+    `pnpm test:concurrency` 7 of 7 (the two new cases red on the old
+    query, and each red with only its part removed); `pnpm test:python`
+    11 of 11; `pnpm test:e2e --trace off` 7 of 7.
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.
@@ -3508,6 +3606,7 @@ recorded separately. See `docs/process/planning.md`.
 | 5p | Prototype loop: mail stand-in, dev intake Worker, scan simulator, full-loop e2e | 420k | not measured | not measured | not measured | subagent, no counter available |
 | R | Revision: streaming upload and incremental stamping | 600k | not measured | not measured | not measured | subagent, no counter available; one context reset, judged near the estimate |
 | 16 | OpenAPI, SDKs, CLI, MCP server, docs site | 650k | not measured | not measured | not measured | subagent, no counter available |
+| 4f | Event log position (deviation, fixes unit 4's polling) | not estimated | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 

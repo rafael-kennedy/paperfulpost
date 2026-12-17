@@ -3,7 +3,10 @@ import type { Rng } from '@/seed/create-rng';
 import { generateOpaqueText, generateTypedID } from '@/seed/generate-random-text';
 import { daysAfterSeed } from '@/seed/seed-instant';
 
-export type EventRow = typeof eventsTable.$inferInsert & { readonly id: string };
+// transaction_id is left out: the database fills it with the inserting
+// transaction's ID, the only value that keeps the event listable in order.
+// A generated one could sit above the list's horizon for good.
+export type EventRow = Omit<typeof eventsTable.$inferInsert, 'transactionID'> & { readonly id: string };
 export type OutboxRow = typeof eventOutboxTable.$inferInsert & { readonly id: string };
 
 const REQUEST_EVENT_TYPES = [

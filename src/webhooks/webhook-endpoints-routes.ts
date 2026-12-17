@@ -242,7 +242,7 @@ export function createWebhookEndpointsRoutes() {
     const page = await runAccountTransaction(c, async (tx) => fetchPage(c.req.valid('query'), {
       direction: 'desc',
       table: webhookEndpointsTable,
-      columns: { createdAt: webhookEndpointsTable.createdAt, id: webhookEndpointsTable.id },
+      columns: { position: [webhookEndpointsTable.createdAt], id: webhookEndpointsTable.id },
       findCursor: async (id) => (await tx.select({ id: webhookEndpointsTable.id }).from(webhookEndpointsTable)
         .where(and(eq(webhookEndpointsTable.id, id), isNull(webhookEndpointsTable.deletedAt))))[0] ?? null,
       select: async (cursor, orderBy, limit) => tx.select(endpointColumns).from(webhookEndpointsTable)

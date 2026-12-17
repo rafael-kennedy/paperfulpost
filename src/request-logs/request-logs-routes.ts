@@ -39,7 +39,7 @@ export function createRequestLogsRoutes() {
     const page = await runAccountTransaction(c, async (tx) => fetchPage(c.req.valid('query'), {
       direction: 'desc',
       table: requestLogsTable,
-      columns: { createdAt: requestLogsTable.createdAt, id: requestLogsTable.id },
+      columns: { position: [requestLogsTable.createdAt], id: requestLogsTable.id },
       findCursor: async (id) => (z.uuid().safeParse(id).success
         ? (await tx.select({ id: requestLogsTable.id }).from(requestLogsTable).where(eq(requestLogsTable.id, id)))[0] ?? null
         : null),

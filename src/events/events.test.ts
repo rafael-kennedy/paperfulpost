@@ -24,7 +24,7 @@ describe('GET /v1/events', () => {
     for (let index = 0; index < 5; index += 1) await createRequestThroughAPI(client, { metadata: { n: String(index) } });
     const first = await createRequestThroughAPI(client);
     await client.post(`/v1/signature_requests/${first}/cancel`);
-    const expected = (await app.sql<{ id: string }>('select id from events order by created_at, id')).map((row) => row.id);
+    const expected = (await app.sql<{ id: string }>('select id from events order by transaction_id, created_at, id')).map((row) => row.id);
     expect(expected).toHaveLength(7);
 
     const seen: string[] = [];

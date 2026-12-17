@@ -38,6 +38,7 @@ describe('migrations', () => {
     const runner = createPGliteRunner(pg);
     try {
       await applyDatabase(runner, { local: false });
+      await rollbackMigration(runner, '0008_event_log_position');
       await rollbackMigration(runner, '0007_streaming_pdf');
       await rollbackMigration(runner, '0006_prototype_loop');
       await rollbackMigration(runner, '0005_webhook_delivery_claims');

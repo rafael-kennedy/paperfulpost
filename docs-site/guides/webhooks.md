@@ -45,4 +45,8 @@ Each endpoint picks `rich` (default: the event with a snapshot of the request in
 
 Respond with a 2xx within 10 seconds. Failures retry at 1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours, then every 12 hours for up to 3 days (11 attempts), then the delivery is marked failed. Resend any event with `POST /v1/events/{id}/resend` or `paperful events resend`. Events are kept 30 days and listable at `GET /v1/events`, so polling works without any endpoint.
 
+## Polling
+
+Events are kept 30 days and listed at `GET /v1/events` in log order, oldest first, so polling works without any endpoint. Keep the ID of the last event the list returned and pass it as `starting_after` on the next poll: every event after it in the log appears once, including one whose transaction committed after a newer event. To do that, the list holds back events until every write that could still land before them has finished, usually a few milliseconds, longer only while a slow write is still running. So a webhook can arrive a moment before its event is listed, and `created` can be slightly earlier than that of the event before it. Use a cursor the list gave you, not an ID from a webhook.
+
 Endpoint URLs must be `https` on port 443 and are checked when created and again at each delivery.

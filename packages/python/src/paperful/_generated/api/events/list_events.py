@@ -96,7 +96,10 @@ def sync_detailed(
 ) -> Response[Error | ListEventsResponse200]:
     """ List events
 
-     Oldest first, for 30 days. Poll with starting_after set to the last event seen.
+     In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list
+    returned: every later event appears after it, once, even one whose transaction committed late. An
+    event can reach a webhook a moment before it is listed here, and its created time can be slightly
+    earlier than that of the event listed before it.
 
     Args:
         limit (int | Unset):  Default: 10.
@@ -135,7 +138,10 @@ def sync(
 ) -> Error | ListEventsResponse200 | None:
     """ List events
 
-     Oldest first, for 30 days. Poll with starting_after set to the last event seen.
+     In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list
+    returned: every later event appears after it, once, even one whose transaction committed late. An
+    event can reach a webhook a moment before it is listed here, and its created time can be slightly
+    earlier than that of the event listed before it.
 
     Args:
         limit (int | Unset):  Default: 10.
@@ -169,7 +175,10 @@ async def asyncio_detailed(
 ) -> Response[Error | ListEventsResponse200]:
     """ List events
 
-     Oldest first, for 30 days. Poll with starting_after set to the last event seen.
+     In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list
+    returned: every later event appears after it, once, even one whose transaction committed late. An
+    event can reach a webhook a moment before it is listed here, and its created time can be slightly
+    earlier than that of the event listed before it.
 
     Args:
         limit (int | Unset):  Default: 10.
@@ -208,7 +217,10 @@ async def asyncio(
 ) -> Error | ListEventsResponse200 | None:
     """ List events
 
-     Oldest first, for 30 days. Poll with starting_after set to the last event seen.
+     In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list
+    returned: every later event appears after it, once, even one whose transaction committed late. An
+    event can reach a webhook a moment before it is listed here, and its created time can be slightly
+    earlier than that of the event listed before it.
 
     Args:
         limit (int | Unset):  Default: 10.

@@ -278,7 +278,7 @@ export interface paths {
         };
         /**
          * List events
-         * @description Oldest first, for 30 days. Poll with starting_after set to the last event seen.
+         * @description In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list returned: every later event appears after it, once, even one whose transaction committed late. An event can reach a webhook a moment before it is listed here, and its created time can be slightly earlier than that of the event listed before it.
          */
         get: operations["listEvents"];
         put?: never;
