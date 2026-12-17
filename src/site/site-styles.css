@@ -1,0 +1,134 @@
+/* The marketing site's stylesheet (plan 0003): the app's tokens plus a few
+   page rules. Colours come only from tokens.css. */
+@import '../ui/tokens.css';
+@source '../site';
+@source '../ui';
+
+@layer base {
+  code, pre, kbd {
+    font-family: var(--font-mono);
+  }
+  h1 {
+    letter-spacing: -0.015em;
+  }
+}
+
+/* Copy that is still a placeholder: visible as a draft in previews. */
+.copy-placeholder {
+  background: var(--color-paper-deep);
+  outline: 1px dashed var(--color-rule-strong);
+  outline-offset: 2px;
+  color: var(--color-ink-faint);
+}
+
+.skip-link {
+  position: absolute;
+  left: -999px;
+}
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+  background: var(--color-paper);
+  padding: 0.5rem 1rem;
+  z-index: 10;
+}
+
+@utility grid-cols-hero {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+}
+
+@utility grid-cols-states {
+  grid-template-columns: 11rem minmax(0, 1fr);
+}
+
+/* Direction C (plan 0003): pen and ink over an editor. Pen marks are
+   inline SVG strokes in the pen-ink token; notes use the hand font. */
+.pen-stroke {
+  display: block;
+  width: 7rem;
+  height: 0.75rem;
+}
+.pen-stroke path,
+.pen-mark path {
+  fill: none;
+  stroke: var(--color-ink-blue);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.pen-mark {
+  position: relative;
+  white-space: nowrap;
+}
+.pen-mark svg {
+  position: absolute;
+  left: -6%;
+  top: -12%;
+  width: 112%;
+  height: 128%;
+  overflow: visible;
+  pointer-events: none;
+}
+.pen-note {
+  font-family: var(--font-hand);
+  font-size: 1.5rem;
+  line-height: 1;
+  color: var(--color-ink-blue);
+  display: inline-block;
+  transform: rotate(-1.5deg);
+}
+
+/* Editor panels: CSS-only tabs over numbered lines. */
+.code-tab-input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.code-tab {
+  flex: none;
+  cursor: pointer;
+  padding: 0.6rem 1rem;
+  color: var(--color-ide-dim);
+  border-right: 1px solid var(--color-ide);
+}
+.code-pane {
+  display: none;
+}
+.code-panel .code-tab-input:nth-of-type(1):checked ~ .code-tabs .code-tab:nth-of-type(1),
+.code-panel .code-tab-input:nth-of-type(2):checked ~ .code-tabs .code-tab:nth-of-type(2),
+.code-panel .code-tab-input:nth-of-type(3):checked ~ .code-tabs .code-tab:nth-of-type(3),
+.code-panel .code-tab-input:nth-of-type(4):checked ~ .code-tabs .code-tab:nth-of-type(4) {
+  background: var(--color-ide);
+  color: var(--color-paper);
+  box-shadow: inset 0 2px 0 var(--color-brand);
+}
+.code-panel .code-tab-input:nth-of-type(1):checked ~ .code-pane:nth-of-type(1),
+.code-panel .code-tab-input:nth-of-type(2):checked ~ .code-pane:nth-of-type(2),
+.code-panel .code-tab-input:nth-of-type(3):checked ~ .code-pane:nth-of-type(3),
+.code-panel .code-tab-input:nth-of-type(4):checked ~ .code-pane:nth-of-type(4) {
+  display: block;
+}
+.code-panel .code-tab-input:focus-visible ~ .code-tabs {
+  outline: 2px solid var(--color-brand);
+  outline-offset: -2px;
+}
+.code-gutter {
+  white-space: pre;
+  flex: none;
+  width: 3rem;
+  padding-right: 1.25rem;
+  text-align: right;
+  color: var(--color-ide-dim);
+  user-select: none;
+}
+
+/* Syntax colours: the classes code-block.tsx gives each token role.
+   Each passes 4.5:1 on --color-ide. */
+.tok-keyword { color: var(--color-ide-keyword); }
+.tok-function { color: var(--color-ide-function); }
+.tok-string { color: var(--color-ide-string); }
+.tok-value { color: var(--color-ide-value); }
+.tok-variable { color: var(--color-ide-variable); }
+.tok-property { color: var(--color-ide-property); }
+.tok-type { color: var(--color-ide-type); }
+.tok-comment { color: var(--color-ide-dim); font-style: italic; }

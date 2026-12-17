@@ -12,6 +12,10 @@ export const viteConfig = defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: {
+    // IPv4 loopback, so http://127.0.0.1:5173 (the e2e "stranger" origin)
+    // answers on hosts where localhost resolves to ::1 first, as on
+    // GitHub's runners. Browsers still reach it as localhost.
+    host: '127.0.0.1',
     port: 5173,
     strictPort: true,
   },

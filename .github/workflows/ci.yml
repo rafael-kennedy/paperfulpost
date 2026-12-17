@@ -35,9 +35,19 @@ jobs:
       LOCAL_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
       WRANGLER_SEND_METRICS: 'false'
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # The repository uses SHA-256 object IDs, which actions/checkout@v4
+      # cannot fetch ("mismatched algorithms: client sha1; server sha256").
+      # Full history and origin/* branches, as fetch-depth: 0 gave, for the
+      # trailer check. The token is sent as a header, never stored.
+      - name: Checkout (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$AUTH" fetch --no-tags origin "+refs/heads/*:refs/remotes/origin/*" "+${GITHUB_REF}:refs/ci/head"
+          git checkout --detach refs/ci/head
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -70,6 +80,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
+      - run: pnpm site:build
       - run: pnpm test:concurrency
       - name: Duplication report (not a gate)
         run: pnpm -s report:duplication || true

@@ -2,7 +2,10 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreExportsUsedInFile": true,
   "ignoreDependencies": [
-    "tailwindcss"
+    "tailwindcss",
+    "@fontsource-variable/newsreader",
+    "@fontsource-variable/source-serif-4",
+    "@fontsource/fira-mono", "@fontsource/caveat"
   ],
   "ignoreIssues": {
     "src/errors/errors-shared.ts": [
