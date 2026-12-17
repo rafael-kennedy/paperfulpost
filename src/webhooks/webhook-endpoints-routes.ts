@@ -56,7 +56,7 @@ const endpointSchema = z.object({
   url: z.string(),
   enabled_events: z.array(z.string()),
   payload_style: z.enum(PAYLOAD_STYLES),
-  secret: z.string().nullable().openapi({ description: 'The signing secret, only in the create response.' }),
+  secret: z.string().nullable().openapi({ description: 'The signing secret, only in the create response. A create replayed with the same Idempotency-Key (after a lost response, for example) returns secret: null; delete the endpoint and create it again to get a new secret.' }),
   metadata: metadataSchema,
 }).openapi('WebhookEndpoint');
 
@@ -67,27 +67,27 @@ const endpointParams = idParamsSchema('we');
 
 const routes = {
   create: createRoute({
-    method: 'post', path: '/v1/webhook_endpoints', tags: TAG, summary: 'Create a webhook endpoint',
+    method: 'post', path: '/v1/webhook_endpoints', tags: TAG, operationId: 'createWebhookEndpoint', summary: 'Create a webhook endpoint',
     request: { body: { required: true, content: { 'application/json': { schema: endpointBodySchema } } } },
     responses: { 201: jsonResponse('The endpoint, with its secret this once.', endpointSchema), ...ERROR_RESPONSES },
   }),
   list: createRoute({
-    method: 'get', path: '/v1/webhook_endpoints', tags: TAG, summary: 'List webhook endpoints',
+    method: 'get', path: '/v1/webhook_endpoints', tags: TAG, operationId: 'listWebhookEndpoints', summary: 'List webhook endpoints',
     request: { query: paginationQuerySchema },
     responses: { 200: jsonResponse('A page of endpoints.', listSchema(endpointSchema)), ...ERROR_RESPONSES },
   }),
   retrieve: createRoute({
-    method: 'get', path: '/v1/webhook_endpoints/{id}', tags: TAG, summary: 'Retrieve a webhook endpoint',
+    method: 'get', path: '/v1/webhook_endpoints/{id}', tags: TAG, operationId: 'retrieveWebhookEndpoint', summary: 'Retrieve a webhook endpoint',
     request: { params: endpointParams },
     responses: { 200: jsonResponse('The endpoint.', endpointSchema), ...ERROR_RESPONSES },
   }),
   update: createRoute({
-    method: 'post', path: '/v1/webhook_endpoints/{id}', tags: TAG, summary: 'Update a webhook endpoint',
+    method: 'post', path: '/v1/webhook_endpoints/{id}', tags: TAG, operationId: 'updateWebhookEndpoint', summary: 'Update a webhook endpoint',
     request: { params: endpointParams, body: { required: true, content: { 'application/json': { schema: endpointUpdateSchema } } } },
     responses: { 200: jsonResponse('The endpoint.', endpointSchema), ...ERROR_RESPONSES },
   }),
   remove: createRoute({
-    method: 'delete', path: '/v1/webhook_endpoints/{id}', tags: TAG, summary: 'Delete a webhook endpoint',
+    method: 'delete', path: '/v1/webhook_endpoints/{id}', tags: TAG, operationId: 'deleteWebhookEndpoint', summary: 'Delete a webhook endpoint',
     request: { params: endpointParams },
     responses: { 200: jsonResponse('The endpoint was deleted.', deletedSchema), ...ERROR_RESPONSES },
   }),

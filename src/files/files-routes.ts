@@ -43,13 +43,13 @@ const fileSchema = z.object({
 type FileObject = z.infer<typeof fileSchema>;
 
 const createFileRoute = createRoute({
-  method: 'post', path: '/v1/files', tags: TAG, summary: 'Upload a PDF',
+  method: 'post', path: '/v1/files', tags: TAG, operationId: 'createFile', summary: 'Upload a PDF',
   request: { body: { content: { 'application/json': { schema: fileBodySchema }, 'multipart/form-data': { schema: { $ref: '#/components/schemas/FileCreate' } } } } },
   responses: { 201: jsonResponse('The file.', fileSchema), ...ERROR_RESPONSES },
 });
 
 const retrieveFileRoute = createRoute({
-  method: 'get', path: '/v1/files/{id}', tags: TAG, summary: 'Retrieve a file',
+  method: 'get', path: '/v1/files/{id}', tags: TAG, operationId: 'retrieveFile', summary: 'Retrieve a file',
   request: { params: idParamsSchema('file') },
   responses: { 200: jsonResponse('The file.', fileSchema), ...ERROR_RESPONSES },
 });

@@ -1224,7 +1224,7 @@
               "string",
               "null"
             ],
-            "description": "The signing secret, only in the create response."
+            "description": "The signing secret, only in the create response. A create replayed with the same Idempotency-Key (after a lost response, for example) returns secret: null; delete the endpoint and create it again to get a new secret."
           },
           "metadata": {
             "$ref": "#/components/schemas/Metadata"
@@ -1513,6 +1513,7 @@
         "tags": [
           "Signature requests"
         ],
+        "operationId": "createSignatureRequest",
         "summary": "Create a signature request",
         "description": "Send file as a file_ ID, an https URL, or (multipart) the PDF itself: at most 100 MB (15 MB for a file with scripts, attachments, a signature or a damaged structure) and 30 pages. Charged at create from the page count.",
         "requestBody": {
@@ -1566,6 +1567,7 @@
         "tags": [
           "Signature requests"
         ],
+        "operationId": "listSignatureRequests",
         "summary": "List signature requests",
         "description": "Newest first. Filter on top-level string metadata with metadata[key]=value.",
         "parameters": [
@@ -1703,6 +1705,7 @@
         "tags": [
           "Signature requests"
         ],
+        "operationId": "retrieveSignatureRequest",
         "summary": "Retrieve a signature request",
         "parameters": [
           {
@@ -1755,6 +1758,7 @@
         "tags": [
           "Signature requests"
         ],
+        "operationId": "cancelSignatureRequest",
         "summary": "Cancel a signature request",
         "description": "Revokes the signer and PDF links and refunds lines not yet settled. Only while awaiting the signer or requiring action.",
         "parameters": [
@@ -1808,6 +1812,7 @@
         "tags": [
           "Signature requests"
         ],
+        "operationId": "createSignerLink",
         "summary": "Issue new signer links",
         "description": "Returns new signer_url and pdf_url and revokes the previous ones.",
         "parameters": [
@@ -1861,6 +1866,7 @@
         "tags": [
           "Signature requests"
         ],
+        "operationId": "deleteSignatureRequestData",
         "summary": "Delete a request's data",
         "description": "Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open. The custody record stays.",
         "parameters": [
@@ -1914,6 +1920,7 @@
         "tags": [
           "Signature requests"
         ],
+        "operationId": "updateSignatureRequestMetadata",
         "summary": "Update metadata",
         "parameters": [
           {
@@ -1976,6 +1983,7 @@
         "tags": [
           "Signature requests"
         ],
+        "operationId": "extendOriginal",
         "summary": "Extend the hold on the original",
         "description": "Not available yet.",
         "parameters": [
@@ -2029,6 +2037,7 @@
         "tags": [
           "Signature requests"
         ],
+        "operationId": "releaseOriginal",
         "summary": "Release the original by mail",
         "description": "Not available yet.",
         "parameters": [
@@ -2082,6 +2091,7 @@
         "tags": [
           "Test helpers"
         ],
+        "operationId": "advanceTestSignatureRequest",
         "summary": "Advance a test signature request",
         "description": "Test mode only (live keys get 404). Moves the request to the given status through every step the real path cannot skip, firing the same events, and fills result with a synthetic scan on completed.",
         "parameters": [
@@ -2145,6 +2155,7 @@
         "tags": [
           "Quotes"
         ],
+        "operationId": "createQuote",
         "summary": "Price a signature request",
         "description": "The same body as a create, or page_count in place of file. No side effects.",
         "requestBody": {
@@ -2200,6 +2211,7 @@
         "tags": [
           "Files"
         ],
+        "operationId": "createFile",
         "summary": "Upload a PDF",
         "requestBody": {
           "content": {
@@ -2254,6 +2266,7 @@
         "tags": [
           "Files"
         ],
+        "operationId": "retrieveFile",
         "summary": "Retrieve a file",
         "parameters": [
           {
@@ -2306,6 +2319,7 @@
         "tags": [
           "Webhook endpoints"
         ],
+        "operationId": "createWebhookEndpoint",
         "summary": "Create a webhook endpoint",
         "requestBody": {
           "required": true,
@@ -2354,6 +2368,7 @@
         "tags": [
           "Webhook endpoints"
         ],
+        "operationId": "listWebhookEndpoints",
         "summary": "List webhook endpoints",
         "parameters": [
           {
@@ -2447,6 +2462,7 @@
         "tags": [
           "Webhook endpoints"
         ],
+        "operationId": "retrieveWebhookEndpoint",
         "summary": "Retrieve a webhook endpoint",
         "parameters": [
           {
@@ -2497,6 +2513,7 @@
         "tags": [
           "Webhook endpoints"
         ],
+        "operationId": "updateWebhookEndpoint",
         "summary": "Update a webhook endpoint",
         "parameters": [
           {
@@ -2557,6 +2574,7 @@
         "tags": [
           "Webhook endpoints"
         ],
+        "operationId": "deleteWebhookEndpoint",
         "summary": "Delete a webhook endpoint",
         "parameters": [
           {
@@ -2609,6 +2627,7 @@
         "tags": [
           "Events"
         ],
+        "operationId": "listEvents",
         "summary": "List events",
         "description": "Oldest first, for 30 days. Poll with starting_after set to the last event seen.",
         "parameters": [
@@ -2703,6 +2722,7 @@
         "tags": [
           "Events"
         ],
+        "operationId": "retrieveEvent",
         "summary": "Retrieve an event",
         "parameters": [
           {
@@ -2755,6 +2775,7 @@
         "tags": [
           "Events"
         ],
+        "operationId": "resendEvent",
         "summary": "Resend an event to its endpoints",
         "description": "Sends the event again to every endpoint that would receive it now. A delivery still retrying keeps its schedule; a finished one starts over.",
         "parameters": [
@@ -2808,6 +2829,7 @@
         "tags": [
           "Balance"
         ],
+        "operationId": "retrieveBalance",
         "summary": "Retrieve the balance",
         "responses": {
           "200": {
@@ -2848,6 +2870,7 @@
         "tags": [
           "Request logs"
         ],
+        "operationId": "listRequestLogs",
         "summary": "List recent API calls",
         "description": "The last 7 days. Paths are stored without their query strings.",
         "parameters": [

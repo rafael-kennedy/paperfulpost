@@ -39,18 +39,18 @@ const eventParams = idParamsSchema('evt');
 
 const routes = {
   list: createRoute({
-    method: 'get', path: '/v1/events', tags: TAG, summary: 'List events',
+    method: 'get', path: '/v1/events', tags: TAG, operationId: 'listEvents', summary: 'List events',
     description: 'Oldest first, for 30 days. Poll with starting_after set to the last event seen.',
     request: { query: paginationQuerySchema },
     responses: { 200: jsonResponse('A page of events.', listSchema(eventSchema)), ...ERROR_RESPONSES },
   }),
   retrieve: createRoute({
-    method: 'get', path: '/v1/events/{id}', tags: TAG, summary: 'Retrieve an event',
+    method: 'get', path: '/v1/events/{id}', tags: TAG, operationId: 'retrieveEvent', summary: 'Retrieve an event',
     request: { params: eventParams },
     responses: { 200: jsonResponse('The event.', eventSchema), ...ERROR_RESPONSES },
   }),
   resend: createRoute({
-    method: 'post', path: '/v1/events/{id}/resend', tags: TAG, summary: 'Resend an event to its endpoints',
+    method: 'post', path: '/v1/events/{id}/resend', tags: TAG, operationId: 'resendEvent', summary: 'Resend an event to its endpoints',
     description: 'Sends the event again to every endpoint that would receive it now. A delivery still retrying keeps its schedule; a finished one starts over.',
     request: { params: eventParams },
     responses: { 202: jsonResponse('The event, queued for delivery.', eventSchema), ...ERROR_RESPONSES },

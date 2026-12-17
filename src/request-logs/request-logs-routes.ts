@@ -21,7 +21,7 @@ const requestLogSchema = z.object({
 }).openapi('RequestLog');
 
 const listRoute = createRoute({
-  method: 'get', path: '/v1/request_logs', tags: ['Request logs'], summary: 'List recent API calls',
+  method: 'get', path: '/v1/request_logs', tags: ['Request logs'], operationId: 'listRequestLogs', summary: 'List recent API calls',
   description: 'The last 7 days. Paths are stored without their query strings.',
   request: { query: paginationQuerySchema },
   responses: { 200: jsonResponse('A page of request logs.', listSchema(requestLogSchema)), ...ERROR_RESPONSES },
