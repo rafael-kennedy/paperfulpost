@@ -228,12 +228,13 @@ placeholders and must have his or counsel's text before deploy, which goal
 
 ## Runbook (for Rafael, when going live)
 
-1. Register `paperfulpost.com` (decision 10).
+1. Register `paperfulpost.com` (decision 10). Done 2026-12-17.
 2. Approve Cloudflare in `docs/compliance/processors.md` (decision 14).
 3. Approve the copy (goal 7 then passes).
 4. `pnpm site:build --production`, then `pnpm exec wrangler deploy -c
-   workers/site/wrangler.jsonc` with a custom domain route for
-   `paperfulpost.com`.
+   workers/site/wrangler.jsonc`. The config carries custom domain routes
+   for `paperfulpost.com` and `www.paperfulpost.com`; the zone must be on
+   the Cloudflare account first.
 5. At dash.cloudflare.com select **Notifications > Add**, choose **Billing >
    Usage Based Billing**, product Workers, threshold $10, sent to Rafael.
 
@@ -416,6 +417,11 @@ These supersede earlier text where they differ.
   `--color-ide-*` tokens. Shiki replaced lowlight after Rafael asked for
   variable names to be coloured, which highlight.js grammars cannot tell
   apart. No script reaches the browser and the CSP is unchanged.
+
+- **Custom domain (2026-12-17).** Rafael registered `paperfulpost.com`.
+  The site config now names it and `www.paperfulpost.com` as custom
+  domains, and the Worker answers www with a 301 to the bare host, so
+  there is one canonical address.
 
 ## Verification
 

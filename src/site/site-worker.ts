@@ -41,6 +41,15 @@ function withHeaders(response: Response, pathname: string, extra: Readonly<Recor
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+// www.paperfulpost.com is a custom domain only so it can send people to
+// the one canonical host. Undefined for any other host.
+export function canonicalRedirect(request: Request): Response | undefined {
+  const url = new URL(request.url);
+  if (!url.hostname.startsWith('www.')) return undefined;
+  url.hostname = url.hostname.slice(4);
+  return Response.redirect(url.toString(), 301);
+}
+
 export async function serveSite(request: Request, assets: AssetsBinding): Promise<Response> {
   const url = new URL(request.url);
   const twin = twinPathOf(url.pathname);
@@ -65,6 +74,6 @@ export default {
     if (!(await limiter.check(RATE_LIMIT_RULES.RL_SITE_CONNECTION, connection))) {
       return new Response('Too many requests', { status: 429, headers: { ...buildSiteHeaders(new URL(request.url).pathname), 'Retry-After': '60' } });
     }
-    return serveSite(request, readBinding<AssetsBinding>(env, 'ASSETS', hasMethods('fetch')));
+    return canonicalRedirect(request) ?? serveSite(request, readBinding<AssetsBinding>(env, 'ASSETS', hasMethods('fetch')));
   },
 };

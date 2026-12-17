@@ -1,8 +1,9 @@
 // The marketing site and docs on paperfulpost.com (plan 0003). Static
 // assets from dist-site/ (pnpm site:build --production only). The Worker
 // runs first only for pages, to negotiate Markdown, add headers and rate
-// limit; fonts, styles and images are served without it. No route until
-// decision 10 registers the domain (plan 0003, Runbook).
+// limit; fonts, styles and images are served without it. Rafael registered
+// paperfulpost.com on 2026-12-17; the custom domain needs its zone on the
+// Cloudflare account (plan 0003, Runbook).
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "pfp-site",
@@ -12,6 +13,10 @@
   },
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
+  "routes": [
+    { "pattern": "paperfulpost.com", "custom_domain": true },
+    { "pattern": "www.paperfulpost.com", "custom_domain": true }
+  ],
   "preview_urls": false,
   "observability": {
     "enabled": false

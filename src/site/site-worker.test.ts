@@ -2,7 +2,7 @@
 // client that names it, Vary and the security headers on every response,
 // the docs' own CSP, no twin for odd paths, and the rate limit.
 import { describe, expect, it } from 'vitest';
-import siteWorker, { prefersMarkdown, serveSite, twinPathOf } from '@/site/site-worker';
+import siteWorker, { canonicalRedirect, prefersMarkdown, serveSite, twinPathOf } from '@/site/site-worker';
 
 const FILES: Readonly<Record<string, { readonly body: string; readonly type: string }>> = {
   '/pricing/': { body: '<html>pricing</html>', type: 'text/html' },
@@ -63,6 +63,12 @@ describe('site Worker', () => {
     const response = await get('/missing/', BROWSER);
     expect(response.status).toBe(404);
     expectSecurityHeaders(response);
+  });
+
+  it('sends www to the canonical host, keeping the path', () => {
+    const response = canonicalRedirect(new Request('https://www.paperfulpost.com/pricing/?a=1'));
+    expect(canonicalRedirect(new Request('https://paperfulpost.com/'))).toBeUndefined();
+    expect([response?.status, response?.headers.get('location')]).toEqual([301, 'https://paperfulpost.com/pricing/?a=1']);
   });
 
   it('has no twin for a .md path, a .. path or an encoded separator', () => {
