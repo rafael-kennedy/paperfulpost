@@ -33,10 +33,11 @@ const KEY_TTL_MS = 24 * 60 * 60 * 1000;
 // set request_id.
 const CLAIM_LEASE_MS = 60 * 1000;
 const PLAIN_PREFIX = 'json.';
-// request_delete_data overwrites a request's fingerprints with this value
-// (plan 0003, R2-4): the body hash covered the signer's name and address.
-// It can never equal a real SHA-256 hex digest.
-const DELETED_FINGERPRINT = 'deleted';
+// request_delete_data overwrites a request's fingerprints with this prefix
+// and the claim's route (plan 0003, R2-4, V1-2): the body hash covered the
+// signer's name and address, the route holds none. It can never equal a
+// real SHA-256 hex digest.
+const DELETED_PREFIX = 'deleted:';
 // Expired rows of the key's account and mode removed per claim (plan 0003,
 // R4-5): bounded, so a claim stays fast, and no cron is needed.
 const EXPIRED_CLEANUP_LIMIT = 20;
@@ -67,6 +68,8 @@ export async function fingerprintRequest(parts: { readonly method: string; reado
 export type IdempotencyScope<Body> = {
   readonly key: string | null;
   readonly fingerprint: string;
+  // Method and path, for example 'POST /v1/signature_requests'.
+  readonly route: string;
   readonly owner: { readonly accountID: string; readonly mode: Mode; readonly now: Date };
   readonly transact: <T>(work: (tx: AppTransaction) => Promise<T>) => Promise<T>;
   readonly vault: VaultClient;
@@ -106,7 +109,7 @@ async function claimKey<Body>(scope: IdempotencyScope<Body>, key: string): Promi
       and(isNull(idempotencyKeysTable.responseStatus), isNull(idempotencyKeysTable.requestID), lte(idempotencyKeysTable.createdAt, leaseStart)),
     )));
     const inserted = await tx.insert(idempotencyKeysTable).values({
-      accountID: scope.owner.accountID, mode: scope.owner.mode, key, requestSHA256: scope.fingerprint,
+      accountID: scope.owner.accountID, mode: scope.owner.mode, key, requestSHA256: scope.fingerprint, route: scope.route,
       createdAt: scope.owner.now, expiresAt: new Date(scope.owner.now.getTime() + KEY_TTL_MS),
     }).onConflictDoNothing().returning({ id: idempotencyKeysTable.id });
     const claimed = inserted[0]?.id;
@@ -138,10 +141,12 @@ async function replayBound<Body>(scope: IdempotencyScope<Body>, row: { readonly 
 }
 
 async function replay<Body>(scope: IdempotencyScope<Body>, row: SavedRow, status: number): Promise<Body> {
-  // The request's data was deleted, so its fingerprint is gone too: any
-  // retry with the key gets the current (deleted) object, as a same-body
-  // retry would, and never creates a second request.
-  if (row.requestSHA256 === DELETED_FINGERPRINT && row.requestID !== null) return (await scope.renderCurrent(row.requestID)).savedBody;
+  // The request's data was deleted, so its body fingerprint is gone: a
+  // retry with the key on the same method and path gets the current
+  // (deleted) object, whatever its body, and never creates a second
+  // request. On another route the sentinel differs, so the check below
+  // answers idempotency_key_reused as before deletion.
+  if (row.requestSHA256 === `${DELETED_PREFIX}${scope.route}` && row.requestID !== null) return (await scope.renderCurrent(row.requestID)).savedBody;
   if (row.requestSHA256 !== scope.fingerprint) throw createAppError('ERR_IDEMPOTENCY_KEY_REUSED');
   return replaySame(scope, row, status);
 }

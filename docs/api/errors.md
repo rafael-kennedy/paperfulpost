@@ -46,6 +46,8 @@ Types: `invalid_request_error` (400, 404, 409, 415), `authentication_error` (401
 
 409, `invalid_request_error`. This Idempotency-Key was used with a different request. Use a new key for a new request.
 
+After a request's data is deleted, its keys no longer hold a fingerprint of the body, only the method and path they were first used on. A key reused with that same method and path returns the request as it is now, whatever the body; a key reused with any other method or path still returns this error.
+
 <a id="idempotency_key_in_use"></a>
 
 ## idempotency_key_in_use

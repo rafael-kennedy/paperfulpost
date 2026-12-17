@@ -169,22 +169,45 @@ describe('Idempotency-Key', () => {
     expect(await app.sql('select id from requests')).toHaveLength(1);
   });
 
-  // Plan 0003 (R2-4, R3-3, R4-4): delete_data overwrites the body
-  // fingerprint, which hashed the signer's name and address, yet a retry
-  // with the same key still replays the one request.
-  it('erases the fingerprint on delete_data, and a same-key retry replays the deleted request without a second create or charge', async () => {
+  // Plan 0003 (R2-4, R3-3, R4-4, V1-2): delete_data overwrites the body
+  // fingerprint, which hashed the signer's name and address, with the
+  // route alone; a retry with the same key on the same route still replays
+  // the one request, whatever its body.
+  it('erases the fingerprint on delete_data, and a same-route retry replays the deleted request without a second create or charge', async () => {
     const { form, first } = await arrange();
     const created = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'erase-1' });
     const id = String(created.body['id']);
     expect((await first.post(`/v1/signature_requests/${id}/cancel`)).status).toBe(200);
     expect((await first.post(`/v1/signature_requests/${id}/delete_data`)).status).toBe(200);
-    expect(await app.sql(`select request_sha256 from idempotency_keys where key = 'erase-1'`)).toEqual([{ request_sha256: 'deleted' }]);
+    expect(await app.sql(`select request_sha256 from idempotency_keys where key = 'erase-1'`)).toEqual([{ request_sha256: 'deleted:POST /v1/signature_requests' }]);
     const charges = await app.sql('select * from request_charges order by line');
 
-    const retried = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'erase-1' });
-    expect([retried.status, retried.headers.get('idempotent-replayed'), retried.body['id'], retried.body['data_deleted']]).toEqual([201, 'true', id, true]);
+    for (const name of ['Test Signer', 'Other Signer']) {
+      const retried = await first.post('/v1/signature_requests', { form: form(name), idempotencyKey: 'erase-1' });
+      expect([retried.status, retried.headers.get('idempotent-replayed'), retried.body['id'], retried.body['data_deleted']]).toEqual([201, 'true', id, true]);
+    }
     expect(await app.sql('select id from requests')).toEqual([{ id }]);
     expect(await app.sql('select * from request_charges order by line')).toEqual(charges);
+  });
+
+  // V1-2: the sentinel keeps the route, so a deleted request's key reused
+  // on another route is refused as before deletion, and the other route's
+  // work does not silently not happen.
+  it('refuses a deleted request\'s key on another route with idempotency_key_reused', async () => {
+    const { form, first } = await arrange();
+    const deleted = String((await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'erase-2' })).body['id']);
+    expect((await first.post(`/v1/signature_requests/${deleted}/cancel`, { idempotencyKey: 'erase-cancel' })).status).toBe(200);
+    expect((await first.post(`/v1/signature_requests/${deleted}/delete_data`)).status).toBe(200);
+    const open = String((await first.post('/v1/signature_requests', { form: form('Test Signer') })).body['id']);
+
+    for (const key of ['erase-2', 'erase-cancel']) {
+      const cancel = await first.post(`/v1/signature_requests/${open}/cancel`, { idempotencyKey: key });
+      expect([cancel.status, errorCode(cancel)]).toEqual([409, 'idempotency_key_reused']);
+    }
+    const create = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'erase-cancel' });
+    expect([create.status, errorCode(create)]).toEqual([409, 'idempotency_key_reused']);
+    expect(await app.sql('select status from requests where id = $1', [open])).toEqual([{ status: 'awaiting_signer' }]);
+    expect(await app.sql('select id from requests')).toHaveLength(2);
   });
 
   // Plan 0003 (R3-5, R4-5): expired rows go when the account and mode next

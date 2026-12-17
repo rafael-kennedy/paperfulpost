@@ -211,7 +211,7 @@ Engineering:
 | Change | Generator change (same commit) | Migration and rollback |
 |---|---|---|
 | `requests.signer_city text null`, `requests.signer_state char(2) null`; `requests_deleted_data` check gains both null | `src/requests/generate-request.ts` fills both from `pickFakeAddress(rng)` on live rows with an address, including the in-mail variant; the draw happens after all existing draws so other fields keep their seeded values (R4-8); deleted rows null them. `src/seed/scenarios/scenario-builders.ts` stores the fake address's city and state | `0009_signer_city_state.sql` adds the columns and drops and re-adds the check, with the Drizzle snapshot `meta/0009_snapshot.json` and the `meta/_journal.json` entry (R4-8); `down/0009` restores the old check and drops the columns. `request_delete_data` changes only in `requests-functions.sql`; rolling back 0009 means reverting the code commit too |
-| `request_delete_data` overwrites `request_sha256` with `'deleted'` | None (no schema change) | Edited in `requests-functions.sql`, the canonical definition |
+| `request_delete_data` overwrites `request_sha256` with `'deleted:'` and the claim's route; `idempotency_keys.route text not null` (V1-2, Deviation 5) | `src/idempotency/generate-idempotency-key.ts` sets `route` | Added to `0009_signer_city_state.sql` and its snapshot; `down/0009` drops it. The function is edited in `requests-functions.sql`, the canonical definition |
 | Expired idempotency cleanup on claim | None | Code change in the idempotency claim path |
 
 Signer coordinates themselves: no table, column or sealed field.
@@ -355,10 +355,21 @@ neither stored nor counted.
 4. Migration 0009 adds `idempotency_keys_expiry_idx (account_id, mode,
    expires_at)`; none existed. Cleanup filters on account and mode
    explicitly so the index serves it.
-5. After a request's data is deleted, a same-key retry with a different
-   body also replays the deleted object instead of 409, because the
-   fingerprint it would compare against is erased. Documented in the
-   conventions guide.
+5. After a request's data is deleted, `request_delete_data` sets the
+   fingerprint of each of its keys (the request's, its file's and its scan
+   file's) to `'deleted:'` plus the method and path the key was claimed
+   on, for example `deleted:POST /v1/signature_requests`. The route is
+   kept in the new `idempotency_keys.route` column (migration 0009,
+   generator updated; paths hold IDs only, no personal data). A reuse of
+   the key with the same method and path replays the current (deleted)
+   object even with a different body, because the body fingerprint is
+   erased; this is the remaining case that no longer answers 409. A reuse
+   with any other method or path, including the same route on another
+   object (cancel of a different request), still answers
+   `409 idempotency_key_reused` (verify-01, V1-2). Rows claimed before
+   migration 0009 get an empty route, so after deletion they answer 409
+   on every route. Documented in `docs/api/errors.md` and the conventions
+   guide.
 6. Reference pages are rendered at build time and gitignored; only
    `docs-site/guides/conventions.md` changed in git.
 7. Rust signer types no longer derive `Eq`, `Hash` or `Ord` (they hold

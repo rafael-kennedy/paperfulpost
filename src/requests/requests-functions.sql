@@ -23,7 +23,8 @@ create trigger requests_audit after update on requests
 -- the signature fields' labels and anchor texts (caller text that may name
 -- a person, V6-3), metadata and every stored copy of it (event snapshots,
 -- delivery payloads, saved idempotent responses of the request and its
--- files, whose body fingerprints become the sentinel 'deleted'), the
+-- files, whose body fingerprints become the sentinel 'deleted:' and the
+-- route the key was claimed on), the
 -- request's metadata_index rows and name and address HMACs, revokes both
 -- links, and marks its files deleted. Each file's wrapped data key and
 -- sealed metadata go in the same transaction, so its stored document can
@@ -81,9 +82,11 @@ begin
     update events e set snapshot_sealed = null
     where e.request_id = v_request.id and e.account_id = v_request.account_id and e.mode = v_request.mode;
     -- The fingerprint hashes the body, signer name and address included
-    -- (plan 0003, R2-4). The row stays, so a same-key retry still replays
-    -- this request instead of creating a second one.
-    update idempotency_keys i set response_sealed = null, request_sha256 = 'deleted'
+    -- (plan 0003, R2-4). The row stays, so a same-key retry on the same
+    -- route still replays this request instead of creating a second one;
+    -- the route, which holds no personal data, keeps a reuse on another
+    -- route or method answered idempotency_key_reused (V1-2).
+    update idempotency_keys i set response_sealed = null, request_sha256 = 'deleted:' || i.route
     where i.request_id in (v_request.id, v_request.file_id, v_request.result_scan_file_id)
       and i.account_id = v_request.account_id and i.mode = v_request.mode;
     -- A dev intake (unit 5p) still open on this request would keep its

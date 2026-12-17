@@ -1348,6 +1348,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "route": {
+          "name": "route",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "response_status": {
           "name": "response_status",
           "type": "integer",

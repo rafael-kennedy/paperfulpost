@@ -14,7 +14,12 @@ export const idempotencyKeysTable = pgTable('idempotency_keys', {
   mode: text('mode').notNull(),
   key: text('key').notNull(),
   // SHA-256 of the method, path and body.
+  // SHA-256 of the method, path and body; after delete_data, 'deleted:'
+  // and the route (plan 0003, V1-2).
   requestSHA256: text('request_sha256').notNull(),
+  // The method and path the key was claimed on, for example
+  // 'POST /v1/signature_requests'. Paths hold IDs only, no personal data.
+  route: text('route').notNull(),
   responseStatus: integer('response_status'),
   requestID: text('request_id'),
   responseSealed: text('response_sealed'),
@@ -34,6 +39,7 @@ export const idempotencyKeysClassified = classifyTable(idempotencyKeysTable, {
   mode: { classification: 'internal' },
   key: { classification: 'internal' },
   requestSHA256: { classification: 'internal' },
+  route: { classification: 'internal' },
   responseStatus: { classification: 'internal' },
   requestID: { classification: 'internal' },
   responseSealed: { classification: 'confidential' },
