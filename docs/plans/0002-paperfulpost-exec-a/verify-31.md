@@ -201,3 +201,162 @@ images declared 1 x 1 at the size their JPEG data claims, which nothing
 charges: a 4 KB upload takes 490 MB and a 1.1 MB upload 64 s of CPU, and
 both are accepted (V31-1). The dvips residual risk is reasonably
 accepted.
+
+## Response
+
+Fixed in `dbb953b` on `claude/streaming-pdf`. V31-1 is
+closed; reading pdf.js for it found a second way past the image size
+check, which is closed too.
+
+### V31-1
+
+- `check-stamp-order.ts`: the probe is read with `maxImageSize` 0 again,
+  so `buildPaintImageXObject` drops every image whose width times height
+  is above 0 before it reads any data.
+- `build-stamp-probe.ts` (`copyImage`): every image XObject, image masks
+  and images with a soft mask or mask included, becomes one shared empty
+  form `<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] >>` whose
+  content is the sentinel. A Type 3 glyph that draws it runs a form,
+  which pdf.js accepts (V30-2's `t3-form`), so Chrome's and LibreOffice's
+  emoji glyphs are still read to their end; nothing of the caller's image
+  (data, `/SMask`, `/Mask`, `/OC`, colour space) reaches pdf.js. The form
+  names no resource, so it is one node of the execution graph however
+  many images or contexts name it.
+
+Reading pdf.js 6.5.438 for the second option found that `maxImageSize` 0
+alone is not enough. The size check is `W * H > maxImageSize`, so a
+negative width or height (or two tiny ones whose product is 0) passes
+it, and then:
+
+- an image mask goes to `PDFImage.createMask`, which asks for
+  `((W + 7) >> 3) * H` bytes: 0 for a width of -1 to -7, and
+  `DecodeStream.getBytes(0)` reads the whole stream through every filter;
+- a JPX image takes its size from the codestream header, not the
+  dictionary, and is decoded;
+- a value may be a reference, which pdf.js resolves in the probe's own
+  objects.
+
+Measured on `f371147` with only `maxImageSize` set back to 0, 128 MB
+heap: `/IM true /W -1 /H 1 /F /DCT` over `sb16k-10`'s JPEG, 4 KB, took
+616 MB RSS on the survey and 621 MB on the rewrite, both accepted; the
+same mask over 256 MB of zeros in 300 KB of Flate took 743 MB. Neither
+needs an image codec, so refusing codec filters alone would not have
+closed it.
+
+So the charge now reads inline image dictionaries
+(`find-decodable-image.ts`, through `scan-content.ts`, refused in the
+probe's charge in `measure-content-streams.ts`; the analysis copy's text
+extraction builds no image and is not changed). From the first `BI` of a
+stream on, pdf.js finds each image's end by heuristics the scan does not
+follow, so every `BI` byte pair is read as a dictionary pdf.js could
+parse there, token by token as its `makeInlineImage` does (comments
+skipped, names `#xx` decoded, arrays and dictionaries to their matching
+bracket, up to `ID`). The stream is refused when any such dictionary:
+
+- has a `/W`, `/Width`, `/H` or `/Height` that is not a plain number of
+  at least 1 (a sign, a fraction below 1, a split `-` and number, an
+  escaped key such as `/#57` are all caught by reading the decoded key
+  and the value token);
+- holds a reference, or a value pdf.js may read differently (an `R`,
+  `BI` or `ID` token as a value, a key that is not a name after the
+  first entry, unbalanced brackets);
+- names `DCT`, `DCTDecode`, `JPX`, `JPXDecode` or `JBIG2Decode`
+  anywhere, as a name or in a filter array.
+
+A `BI` whose first token is not a name is let go: pdf.js refuses such a
+key (`FormatError`), which ends the stream, so nothing is decoded. That
+keeps "BI" inside image data or later text from refusing a file, except
+in the rare case where a name follows it. The bytes read for all
+candidates of a stream are capped at 4 times its length plus 64 KiB;
+past that the stream is refused.
+
+The codec rule is kept as defence in depth. With the dimension and
+reference rules in place pdf.js with `maxImageSize` 0 never reaches a
+codec for an inline image, so the codec rule only refuses more; it is
+kept because the codecs are where a small upload grows most (a
+progressive frame's coefficients, a JPX tile), and because its cost is
+small: no producer or real file measured here writes an inline JPEG,
+JPEG 2000 or JBIG2 image, and a file refused at upload can be exported
+again. Stated in the plan's accepted residual risk.
+
+| Upload | `f371147` survey | Fix, survey | Fix, rewrite |
+|---|---|---|---|
+| `sb16k-10`, 4 KB | incremental, 619 MB RSS | `too_complex`, 0.10 s CPU, 137 MB | refused, 0.04 s |
+| `sb7k-1000`, 76 KB | incremental, 4.6 s CPU | `too_complex`, 0.11 s, 138 MB | refused, 0.05 s |
+| `sb7k-5000-p3`, 1.1 MB, three pages | incremental, 64 s CPU | `too_complex`, 0.14 s, 142 MB | refused, 0.05 s |
+| `dct7k-prog`, 192 KB | incremental, 96 MB | `too_complex`, 0.11 s | refused |
+| Mask `/W -1`, `sb16k-10`'s JPEG | incremental, 617 MB | `too_complex`, 0.10 s, 129 MB | refused |
+| Mask `/W -1`, 256 MB of zeros in Flate (300 KB) | incremental, 740 MB | `too_complex`, 0.11 s, 137 MB | refused |
+| Mask `/W 1 /H 1`, the same Flate | incremental, 743 MB | incremental, 0.15 s, 140 MB | accepted `[0]` |
+| `/W -1` JPX, image or mask | incremental or refused | `too_complex` | refused |
+
+The last but one row is the case `maxImageSize` 1 decoded and 0 drops
+unread, so it stays incremental.
+
+Changed by intent: a Type 3 glyph with a 1 x 1 inline image (V30-2's
+table: incremental) is refused again (`content_unbalanced`), since at
+`maxImageSize` 0 the image throws in the glyph (checked: incremental and
+accepted on `f371147`, `content_unbalanced` and refused on the fix); it
+joins the dvips case in the accepted residual risk.
+
+Tests:
+
+- `check-stamp-order.test.ts`, "surveys inline images pdf.js would
+  decode past their declared size within 128 MB of heap and 2 s":
+  `sb16k-10`, `sb7k-1000` and the 1.1 MB three-page file (built from the
+  verifier's JPEG parts), the negative-width Flate mask and the 1 x 1
+  Flate mask, in a child Node at `--max-old-space-size=128`: verdicts
+  `too_complex` four times and `incremental`, each under 2 s of CPU, peak
+  RSS under 320 MB (about 0.5 s for the test). On `f371147` it is red
+  (all five incremental; the run took the 64 s file).
+- `find-decodable-image.test.ts`: real dictionaries (gray, CCITT with
+  `/DP << /K -1 ... >>`, `[/AHx /Fl]`, a 1 x 1, "BI" in later text) pass;
+  a negative, split, tiny, escaped or referenced dimension, a referenced
+  filter, `/DCT`, `/JP#58Decode`, JBIG2 in an array, a nested `BI` value,
+  `ID` inside an array and unbalanced brackets are refused.
+- The V30-2 emoji test (`stamp-incremental.test.ts`) passes unchanged.
+
+Single mutations, each restored (`check-stamp-order.test.ts` and
+`stamp-incremental.test.ts`): `maxImageSize` 1 (red, the 1 x 1 mask);
+image replacement off (red, the emoji test); the refusal in the charge
+off (red); the dimension rule off (red, the negative-width mask); the
+codec rule off (red, the three JPEG files are then incremental and
+cheap).
+
+### Regressions
+
+Each file in its own Node process at 128 MB of heap, survey (tail
+stamped when incremental) and rewrite (stamped when accepted), stamps as
+dark pixels in the bottom-right box in pdf.js on `@napi-rs/canvas`, on
+`f371147` and on the fix:
+
+- 228 files: `/tmp/v26/corpus15`, `/tmp/v31/lo`, `/tmp/v32/lo`,
+  `/tmp/v33/prod` and the 190 verify-25 to verify-29 probe files from
+  `/tmp/v26` to `/tmp/v31`. Verdicts and stamp presence (every page over
+  50 dark pixels or not) are identical on `f371147` and the fix for all
+  228. `res.orig.pdf` (10.7 MB) ran out of the harness's heap on both
+  while the harness itself stamped it; through the contract alone it is
+  `too_complex` on the survey and accepted on the rewrite on both.
+- `/tmp/v26/corpus15`: 13 of 15 incremental and stamped on both paths
+  (the dense 30-page files with 30 codes, on every page); the two
+  `spike-out-unbalanced` files `content_unbalanced` and stamped through
+  the rewrite (pushes `[0,3,0]`, `[0,3]`).
+- `/tmp/v31/lo`: `header`, `offer`, `trans` to the rewrite and stamped.
+- `/tmp/v32/lo`: `chrome-emoji` incremental and stamped on both paths;
+  `emoji`, `heavy`, `heavy2`, `heavy3`, `heavy-noaction`,
+  `heavy3-noaction` accepted on the rewrite with all-zero pushes and
+  stamped on every page (the low `heavy` counts are the top-right
+  placement checked before).
+- `/tmp/v33/prod`: none refused; Chrome, cairo, reportlab, matplotlib,
+  Pillow and ImageMagick files incremental and stamped, LibreOffice,
+  fpdf2 and the Impress export through the rewrite and stamped.
+- Dense 30-page files, one run each: `dense-30` survey 2.71 s wall, 3.59
+  s CPU; `dense-30-objstm` 2.64 s wall, 3.54 s CPU.
+
+### Runs
+
+On the fix: `pnpm typecheck` exit 0; `pnpm lint` exit 0; `pnpm test`
+49 files, 371 tests, exit 0; `pnpm test:concurrency` 5 files, 5 tests,
+exit 0; `pnpm test:e2e --trace off` (headless shell 1243) 6 of 6
+`@critical`, exit 0. No wrangler, workerd, webhook-receiver or vite
+process left running.
