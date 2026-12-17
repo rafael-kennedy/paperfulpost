@@ -370,7 +370,10 @@ These supersede earlier text where they differ.
 - CI runs `pnpm site:build` after `pnpm test`.
 - CI checkout: the repository uses SHA-256 object IDs and `actions/checkout@v4`
   failed on every branch, so no check could run. The workflow now checks out
-  with plain git. Carried in this PR so its checks can run.
+  with plain git. Carried in this PR so its checks can run. Once checks ran,
+  two earlier gates failed on existing code: gitleaks (six known non-secrets,
+  now fingerprinted in `.gitleaksignore`) and `pnpm audit` (vitepress's
+  vite 5, overridden to vite 6.4.6 in `pnpm-workspace.yaml`).
 - Checked once, not committed: axe over all 12 pages and 404 (clean); under
   `wrangler dev` with the real Worker, every marketing and docs page loads
   with no CSP console error, fonts load, and nothing is written to

@@ -5,3 +5,7 @@ onlyBuiltDependencies:
   - esbuild
   - workerd
   - sharp
+# vitepress 1.6 pins vite 5, which has a critical and a high advisory
+# (GHSA-587h-7wmj-h5pm and others; fixed in 6.4.6). The docs build only.
+overrides:
+  vitepress>vite: ^6.4.6
