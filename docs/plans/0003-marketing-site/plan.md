@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR (revision 4) |
+| Status | With Rafael after ASR round 4 (revision 5) |
 | Requested by | Rafael |
 | Author | Claude (Opus) |
 | Date | 2026-12-17 |
@@ -306,6 +306,27 @@ they differ.
 - R3-8: Compliance impact cites price transparency in general consumer and
   FTC terms, not checklist section 4's pay item.
 
+## Revision 5 amendments (ASR round 4)
+
+These supersede earlier text where they differ.
+
+- R4-1: each `LIST_PRICES` row is `{ line, cents, effectiveFrom }`, the
+  `price_list` shape. The site shows the row in effect at build time, and a
+  later row as an upcoming price with its date. Runbook: Rafael (or an agent
+  he asks) rebuilds and deploys the site the day a price takes effect. A
+  test asserts a future row renders as upcoming, not current. Open decision
+  5 asks Rafael whether price changes going through code is acceptable.
+- R4-2: docs config sets `appearance: 'force-auto'`, so VitePress writes
+  nothing to the visitor's browser.
+- R4-4: `line` is a closed union `PriceLineCode`; the site's unit wording is
+  an exhaustive switch over it, so a new line breaks typecheck.
+- R4-5: CI runs `pnpm site:build` after `pnpm test`.
+- R4-6: estimate raised to 0.75M (4 ASR rounds).
+- R4-7: `src/server/http-security.ts` is Hono middleware bound to API
+  context variables; the site Worker is a plain fetch handler with no Hono,
+  so it gets its own small builder. Both CSPs add `object-src 'none'`. HSTS
+  is `max-age=31536000; includeSubDomains`, as the API sends.
+
 ## Open decisions for Rafael
 
 | # | Decision | Kind | Recommended default | Tradeoff | Gates units |
@@ -313,6 +334,7 @@ they differ.
 | 1 | Copy boundary | default-proceeds | Facts and labels filled, prose placeholders | Labels as placeholders makes the preview hard to navigate | 2 |
 | 2 | Framework | default-proceeds | React prerendered in this repo | Astro is more conventional but adds a build system | all |
 | 3 | Enterprise contact | default-proceeds | `mailto:` constant in `site-shared.ts` | Swap to a form when the parking-page signup Worker lands | 2 |
+| 5 | Price changes ship as a code edit plus a `price_list` row and a site rebuild | default-proceeds | Yes, with upcoming prices shown dated | Keeps one list for site and charges; a price change needs a deploy, not just a table edit | 1 |
 | 4 | Docs at `paperfulpost.com/docs` from the site Worker | default-proceeds | Yes, replacing plan 0002's R2-behind-API arrangement (a Deviation against 0002) | One origin is better for search; the API Worker no longer serves docs | 3 |
 
 ## ASR history
@@ -322,6 +344,7 @@ they differ.
 | 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED (1 blocker, 8 major, 4 minor); all addressed in revision 2 |
 | 2 | [asr-02.md](asr-02.md) | CHANGES REQUIRED (0 blocker, 6 major, 5 minor); all addressed in revision 3 |
 | 3 | [asr-03.md](asr-03.md) | CHANGES REQUIRED (0 blocker, 4 major, 5 minor); all addressed in revision 4 |
+| 4 | [asr-04.md](asr-04.md) | CHANGES REQUIRED (0 blocker, 1 major, 6 minor); addressed in revision 5, sent to Rafael per asr.md |
 
 ### Rebuttals
 
