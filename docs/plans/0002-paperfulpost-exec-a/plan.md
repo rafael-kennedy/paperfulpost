@@ -892,6 +892,12 @@ breakage.
 - Retries follow the schedule and stop at 3 days as `failed`.
 - `GET /v1/events?starting_after` returns every event once, in order,
   across 3 pages.
+- On real Postgres (`events-poll-horizon.concurrency.test.ts`): an event
+  whose transaction began first but commits after a later one, and an
+  event stamped earlier but written after a committed one, are both
+  listed after the cursor a poll handed out while they were open.
+  Alarms on pollers missing events for good (deviation "Event log
+  position").
 - `advance` refuses a live key or live request with 404.
 
 **Prototype loop** (unit 5p)
@@ -1296,6 +1302,172 @@ _None yet._
     duplicate attempt message through after a failed attempt (a null
     `claimed_at` made its guard null), and the `static_ip` trigger could
     not raise as `pfp_app`.
+- Unit 16, verify-33 V33-4: the emitted `openapi.json` changes. Every
+  `pattern` (34, on IDs, `state`, `postal_code` and the integer and
+  decimal strings) was written by `@asteasolutions/zod-to-openapi` as the
+  regex source plus the JavaScript flag (`^sr_[A-Za-z0-9]{1,64}$/u`),
+  which matches nothing. `renderOpenAPISpec` now strips a trailing
+  `/flags` from every `pattern`, so the spec states what the routes
+  already enforce; the zod sources keep the `u` flag. This corrects the
+  emitted contract to the intended one; no route, request or response
+  changes. `openapi.test.ts` compiles every pattern (with and without the
+  `u` flag) and matches one valid example per pattern. Both SDKs were
+  regenerated and did not change (neither generator reads `pattern`).
+- **Event log position** (fixes unit 4's `GET /v1/events`; found in
+  verify-33 and left there as outside unit 16). The list paged by
+  `(created_at, id)`, and `created_at` is the writing transaction's
+  start. A transaction that began before another but committed after a
+  poll had already returned the other sorted before that poll's cursor,
+  so `starting_after` never returned it: every poller (the CLI's
+  `listen`, the SDK helpers, callers' polling, a doorbell endpoint's
+  fallback) could miss events for good. The fix is the usual
+  transactional-outbox visibility rule. Migration
+  `0008_event_log_position` (down file beside it) adds
+  `events.transaction_id xid8 not null default pg_current_xact_id()`, the
+  writing transaction's top-level ID, and an index on (account, mode,
+  transaction_id, created_at, id). The list orders by
+  `(transaction_id, created_at, id)` and shows only rows with
+  `transaction_id < pg_snapshot_xmin(pg_current_snapshot())`, the
+  horizon, computed in the same statement that reads the rows; the
+  cursor compares the same three columns (`fetchPage` now takes a list's
+  position columns). `ending_before` uses the same horizon.
+  - Why nothing is skipped. Say a poll returns event E, so E's
+    transaction ID is below that statement's horizon h. Every
+    transaction ID below h belongs to a transaction that had ended when
+    the snapshot was taken (that is what the snapshot's xmin means), so a
+    committed one is visible to the poll and an aborted one never will
+    be. Any event F the poll did not see is therefore written by a
+    transaction that was running at h or later, or that had not yet
+    taken an ID; either way F's ID is at least h, and IDs are handed out
+    in increasing order, so F's ID is above E's and F sorts after E. A
+    later poll from E's cursor (or from any later cursor that poll
+    returned, by the same argument) lists F once it is below that poll's
+    horizon. Within one transaction the IDs are equal and `created_at`
+    then `id` order the events, as before (`recordEvent` keeps
+    `created_at` increasing within an account and mode). `xid8` is 64
+    bits and never wraps. The top-level ID is the right one: commit is
+    atomic at the top level, and a savepoint's subtransaction ID is
+    always above it.
+  - Why both parts are needed. The horizon alone, kept with
+    `(created_at, id)` order, still skips: a transaction that began
+    first but takes its ID only when it writes (after another has taken
+    its own and before that one commits) has the earlier `created_at`
+    and the later ID, so the earlier one is below the horizon and listed
+    while the late one can still commit before it. Ordering by ID alone,
+    without the horizon, skips as before. The concurrency test has one
+    case for each, and each goes red when its part is removed.
+  - What it costs. An event is listed once every transaction that took
+    an ID before it has ended. Any transaction with an ID on the whole
+    Postgres instance counts, not only event writers. The app sets, per
+    transaction in `runInTransaction`, `statement_timeout` 30 s and
+    `idle_in_transaction_session_timeout` 30 s (`SET LOCAL` through
+    `set_config`); the app's transactions are a few statements and vault
+    calls, milliseconds in practice. A transaction outside the app (a
+    migration, an operator's `psql` session, a future purge job) holds
+    the horizon as long as it runs; such work must stay short, and none
+    runs today. `transaction_timeout` would bound a whole transaction, but
+    it is Postgres 17 only and the local and CI Postgres is 16. Autovacuum
+    takes no transaction ID; prepared transactions are not used.
+  - Replicas. Today every query goes to the Neon primary through
+    Hyperdrive; there are no read replicas. On a hot standby the same rule
+    holds for that standby's replayed state (its snapshots treat every
+    ID it has not seen end as running, including gaps before a seen ID),
+    so a poll served there skips nothing either. If polls are later spread
+    over servers with different lag, a cursor written on a server ahead
+    may not yet exist on one behind, which answers `parameter_invalid`,
+    not a skip; reads of `/v1/events` should then stay on the primary.
+  - Webhooks and the sweeper are unaffected and need no horizon: the
+    consumer is driven by outbox IDs enqueued after commit, and the
+    sweeper selects rows by their own state (`dispatched_at is null`,
+    `enqueued_at` 5 minutes old), with no high-water mark to pass. A row
+    from a long transaction can look 5 minutes old at commit and be
+    re-enqueued once, which `delivery_record`'s unique pair already makes
+    harmless. A webhook can therefore arrive a moment before its event is
+    listed.
+  - Guarding the column. `pfp_app` and `pfp_intake_dev` get insert on
+    every `events` column but `transaction_id`, so it is always the
+    default; a chosen value could sit above the horizon for good or below
+    a cursor already handed out. The catalog test's allowlist names the
+    columns. `generateEvent`'s row type omits the column for the same
+    reason, so seeded events take the seeding transaction's ID.
+  - Existing rows all take the migration's ID: they keep their order
+    among themselves and sort before every later event, so a cursor
+    issued before the migration stays valid.
+  - Public contract. `openapi.json`'s list description now says log
+    order, that the cursor must come from the list, and that `created`
+    may be slightly out of order; both SDKs were regenerated (only that
+    description changed) and `docs-site/guides/webhooks.md` has a Polling
+    section. `xid8` and `pg_current_xact_id`, `pg_current_snapshot` and
+    `pg_snapshot_xmin` exist from Postgres 13; checked on PGlite 0.6.3
+    (the test database) and Postgres 16 (the concurrency suite).
+  - Runs, Postgres 16 started for them and stopped after: `pnpm
+    typecheck` and `pnpm lint` exit 0; `pnpm test` 60 files, 414 tests;
+    `pnpm test:concurrency` 7 of 7 (the two new cases red on the old
+    query, and each red with only its part removed); `pnpm test:python`
+    11 of 11; `pnpm test:e2e --trace off` 7 of 7.
+  - verify-34 follow-ups (V34-3 to V34-5). A database test now holds the
+    30 s `statement_timeout` and `idle_in_transaction_session_timeout`
+    inside `runInTransaction` for every request role. The same limits are
+    set with `ALTER ROLE` on every login that is a member of a request
+    role, by `src/database/bound-login-sessions.sql`, which
+    `applyRoles` runs after the role files on every database server (a
+    cluster-level role setting, so no migration). Role settings apply to
+    the login that connects, not to a role it switches to, hence the
+    logins. Plan B's first-deploy runbook must run it after creating the
+    production logins, as a role with `CREATEROLE` and admin option on
+    them. The list logs `METRIC_EVENTS_HORIZON_HELD` (seconds) through
+    `logEvent` when a caught-up list finds a committed event of the
+    account that has waited above the horizon for a minute or more: one
+    indexed query, only on a list with no more pages, no new service.
+    Plan B's monitoring alerts on it. `pg_stat_activity` would give the
+    instance-wide age, but its transaction columns are hidden from the
+    request roles without `pg_read_all_stats`, which they should not
+    hold. Every list is also bounded below in log order (V34-5): only
+    events above the transaction ID of the account's newest event
+    created a day before the retention window, one row read from
+    `events_account_idx` under row security. That transaction took its ID
+    before it ended, so before the window; a retained event's
+    transaction began inside the window and took its ID after. The
+    argument assumes no event-writing transaction runs a day, which the
+    30 s limits make far from tight. On Postgres 16, with 50,000 expired
+    and 2,000 retained events, the first page reads 1 block of
+    `events_position_idx` against 573 without the bound (concurrency
+    suite). PGlite's newer index scans skip ahead and never showed the
+    cost, so that test runs on Postgres 16 only.
+  - verify-35 follow-ups (V35-1 to V35-3). `bound-login-sessions.sql`
+    now sets the limits only on application logins: named
+    `pfp_<role>_login`, holding a membership without admin option in a
+    `pfp_` role that has no login, and not a superuser, `CREATEROLE` or
+    `BYPASSRLS` login. On Postgres 16 a `CREATEROLE` login is granted
+    every role it creates with admin option, so the runbook's owner,
+    which also runs migrations, matched the old rule and would have had
+    long migration statements cancelled at 30 s (V35-1). A test has a
+    `CREATEROLE` login apply the roles and holds that it keeps no
+    settings while every `pfp_*_login` has both. The list's lower bound
+    is now `transaction_id >= (select coalesce(...))`: a bare `coalesce`
+    is not leakproof, so under row security it was a filter applied after
+    the scan had walked the account's expired rows; as a scalar subquery
+    it is a parameter and an Index Cond on `events_position_idx` (V35-2).
+    The concurrency test explains the statement the route sent, as
+    `pfp_app` with its parameters, on 300,000 expired and 30,000 retained
+    events: the bound is in the Index Cond and the page reads 40 buffers,
+    against 3,516 with the bare `coalesce`. The bound is inclusive
+    (V35-3), so a transaction that wrote events on both sides of it (the
+    migration 0008 backfill, a bulk import) costs a few extra rows read
+    and hides nothing. **Assumption: no transaction that writes events
+    stays open for a day** (the margin before the window); the 30 s
+    limits on every request login make this far from tight, and a purge
+    or import that breaks it must write in shorter transactions. PGlite
+    tests hold that events 29.5 and 28.5 days old, each written after one
+    31.5 days old, are listed (red with the margin two days inside the
+    window) and that a retained event sharing the bound event's
+    transaction ID is listed (red with a strict bound).
+  - Still open. **`transaction_timeout`** (Postgres 17, which Neon
+    offers) would bound a whole transaction, not each statement and
+    idle gap; set it on the logins and in `runInTransaction` once the
+    local, CI and Neon servers are 17. **The events purge after 30 days**
+    (plan B's purge jobs) remains the real fix for expired rows; the
+    bound above only keeps them out of the scan.
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.
@@ -3378,6 +3550,133 @@ measured false refusal rate on large inline images falls from up to 88
 percent to 0; the verify-31 and verify-32 attack files stay refused or
 cheap, and real-shaped files and producer exports are unchanged.
 
+### Unit 16 execution (2026-12-17)
+
+Built as the unit says, from the committed `openapi.json`. What exists,
+and where it departs from the unit text (each departure has its reason):
+
+- **OpenAPI** was already emitted and checked (`openapi.test.ts`, pulled
+  forward). This unit adds an `operationId` to every route (the generators
+  name functions from it), and the `secret` description on a webhook
+  endpoint now says a replayed create returns `secret: null` (verify-05
+  V5-1, as the unit 2 deviation promised).
+- **TypeScript SDK and CLI**, one package `paperful` in
+  `packages/paperful/` (the unit gives both the name `paperful`, so one
+  package carries the `paperful` bin). Types from `openapi-typescript`
+  (`pnpm sdks:generate`, `defaultNonNullable` off so a field with a default
+  is optional to send). A factory, `createPaperful(apiKey, options)`,
+  replaces api.md's `new Paperful(key)`: conventions rule 19 allows classes
+  only for errors. Auto-pagination, retries with one automatic
+  idempotency key per call, `webhooks.verify` (WebCrypto, Standard
+  Webhooks, tested on the standard's published vector), `testHelpers`,
+  and `embedSigner` (the unit's `embed()`; verb-first name) for the signer
+  page. **Uploads stream**: a file is sent as multipart read chunk by chunk
+  (`multipart-stream.ts`, pull based; a test reads a 100 MB source and
+  asserts it never runs more than two chunks ahead of the consumer), from a
+  path, `Blob`, bytes, stream or async iterable. A source that can be
+  reopened is retried; a one-shot stream is sent once.
+- **CLI** commands `login`, `listen --forward-to`, `trigger`, `logs tail`,
+  `events resend`, as the unit lists. `listen` polls on the unit's
+  schedule (2 s, 30 s after 5 idle minutes, exit after 8 hours,
+  `poll-schedule.ts`). The local secret is `whsec_local` plus 31 base64
+  characters, not `whsec_local_...`: an underscore is not base64, and
+  Standard Webhooks libraries decode everything after `whsec_`. It
+  forwards rich bodies only. `trigger` covers the six
+  `signature_request.*` events; the other three have no test helper.
+  `login` refuses live keys.
+- **Python SDK** `packages/python/` (uv, `uv.lock`, pytest, pip-audit in
+  CI): the `openapi-python-client` package in
+  `src/paperful/_generated/` plus a thin synchronous wrapper with the
+  same features (streamed uploads in 1 MB chunks, retries, idempotency,
+  pagination, `webhooks.verify`, test helpers). The generator drops the
+  create schemas when a `oneOf` property has a default, so
+  `scripts/render-python-client.ts` removes that one default from the copy
+  it reads and fails if any endpoint is dropped. No async client yet.
+- **MCP server** `packages/paperful-mcp/` (`@paperful/mcp`, stdio):
+  `create_quote`, `create_signature_request`, `get_signature_request`.
+  A local PDF is passed as `file_path` and streamed, never read whole or
+  sent through the model. Test keys only.
+- **Docs site**: vitepress in `docs-site/`, `pnpm docs:build` writes
+  `dist-docs/` (base `/docs/`): guides, reference pages rendered from the
+  spec with curl, TypeScript and Python examples (a route with no example
+  in `scripts/docs-examples.ts` fails the test), the errors page from
+  `docs/api/errors.md`, a `.md` twin per page and `llms.txt`. **Not done:**
+  serving it from R2 behind the API Worker at `/docs`. That needs the R2
+  bucket and the Worker route, which are deploys, and plan A has no deploy
+  (Non-goals); it goes into plan B's first-deploy runbook. Guide text is
+  reference only; the landing page copy is a marked placeholder.
+- **Not published.** Both `package.json` files are `private: true`; nothing
+  goes to npm or PyPI without Rafael (Non-goals).
+- **Packages and the conventions.** A package is compiled by plain `tsc`
+  and shipped, so it cannot use the repo's `@/` alias. `eslint.config.mjs`
+  gives `packages/*/src/**` three recorded exceptions: `./name.ts`
+  imports (rewritten to `.js` at build; `../` stays banned), boundary
+  rules for `as` and `JSON.parse` (all of it talks to the network, a file
+  or the terminal), and classes for error subtypes, in
+  `packages/paperful/src/paperful-error.ts` only. The console is banned in
+  package code except `cli-main.ts` and `mcp-main.ts`, and a
+  dependency-cruiser rule lets only `src/devtools/` and test files under
+  `src/` import `packages/` or `scripts/` (verify-33, V33-5).
+  Each package has its own `tsconfig.json` (DOM and node types, not the
+  Workers types), and `pnpm typecheck` runs all three. The CLI files sit
+  flat in `src/` to avoid `../`. `knip.json` now has a `workspaces` block.
+- **Drift checks.** `src/devtools/sdk-drift.test.ts` fails when the
+  TypeScript types or the Python package differ from a fresh render of
+  `openapi.json`, and builds the TypeScript package with `tsc` and runs
+  its binary as it would ship.
+- **Tests.** `src/devtools/devtools-end-to-end.test.ts` runs the SDK, CLI
+  and MCP tools against the real API app (database, vault, pdf and
+  webhooks consumers): a request is created from a file on disk, polled,
+  advanced, its webhook received and verified, and `listen` replays
+  events signed under its printed secret. `e2e/devtools.e2e.ts` (tag
+  `@critical @devtools`) does the same against the full wrangler stack and
+  frames the real signer page with `embedSigner` in a browser; vitest cannot
+  cover that (workerd, the receiver on 8790 and a browser). Package tests
+  cover the webhook vector, multipart streaming, retries and pagination in
+  both languages. `pnpm test:python` runs pytest.
+- **Dependencies added** as the unit's table lists: `openapi-typescript`,
+  `vitepress`, `@modelcontextprotocol/sdk` (root dev and the MCP
+  package), and for Python `openapi-python-client`, `httpx`, `pytest`,
+  `pip-audit`.
+- **Spec patterns, fixed after verify-33.** Every emitted pattern ended in
+  `/u` and matched nothing (V33-4); `renderOpenAPISpec` strips the flag.
+  Recorded under Deviations.
+- **verify-33 fixes.** `listen` moves its cursor to the newest event once
+  at start (printing `Ready.` after it) and then forwards every event the
+  cursor yields, with no clock comparison, and does not follow redirects.
+  The MCP `file_path` reads only a regular file of at most 100 MB starting
+  with `%PDF-` inside `PAPERFUL_MCP_FILES_DIR` (no default since
+  verify-34: unset, `file_path` is refused), resolved with `realpath`; `docs-site/guides/mcp.md`
+  states the boundary and the prompt-injection risk. The Python SDK sends
+  every `str` file as an ID or URL; a local file is an `os.PathLike` or a
+  file object. The CLI exits 1 when the API does not answer, never prints
+  a key given as an argument, refuses an `http:` API URL other than
+  localhost, and `logs tail --follow` uses `listen`'s schedule. The
+  repository runs the CLI as `pnpm -s paperful` until it is published.
+- **verify-34 fixes.** `PAPERFUL_MCP_FILES_DIR` has no default: unset or
+  empty, every `file_path` is a tool error naming it, and the server still
+  starts for `file` IDs, URLs and `get_signature_request`; a directory
+  that is a filesystem root, the home directory or a folder holding it
+  (or a link to one) is refused the same way (V34-1). After the open, on
+  Linux the handle's `/proc/self/fd` path must be inside the directory;
+  on other systems, where neither that nor `openat` is available to Node,
+  `file_path` must name a file directly in the directory (its only folder
+  is then the directory itself) and the handle's device and inode must
+  match that name. A file with more than one hard link is refused, and
+  only the size checked at open is sent; the guide says the directory
+  must not be writable by untrusted processes (V34-2). The non-Linux path
+  is not run by CI (Linux only); forced on Linux by hand it refused every
+  nested path and passed the other MCP tests. `process.stdout` and
+  `process.stderr` are banned in package library code with the console
+  (V34-6). The event list's changes are under Deviations, "Event log
+  position", verify-34 follow-ups.
+- **verify-35 fixes.** The MCP binary reads `PAPERFUL_MCP_FILES_DIR`
+  through the exported `readFilesDirectory(env)`, which gives undefined
+  (file_path off) when it is unset or empty; the MCP test builds its
+  unset and empty cases with it, so a default such as the working
+  directory goes red (V35-4). The database and event list changes are
+  under Deviations, "Event log position", verify-35 follow-ups.
+
 ## Token actuals
 
 Estimate and ratio use input (incl. cache writes) plus output. Cache reads are
@@ -3392,6 +3691,10 @@ recorded separately. See `docs/process/planning.md`.
 | 4 | Events, outbox, webhooks, polling, test helpers | 230k | not measured | not measured | not measured | subagent, no counter available |
 | 5p | Prototype loop: mail stand-in, dev intake Worker, scan simulator, full-loop e2e | 420k | not measured | not measured | not measured | subagent, no counter available |
 | R | Revision: streaming upload and incremental stamping | 600k | not measured | not measured | not measured | subagent, no counter available; one context reset, judged near the estimate |
+| 16 | OpenAPI, SDKs, CLI, MCP server, docs site | 650k | not measured | not measured | not measured | subagent, no counter available |
+| 4f | Event log position (deviation, fixes unit 4's polling) | not estimated | not measured | not measured | not measured | subagent, no counter available |
+| 16v34 | verify-34 fixes (MCP files directory and handle check, timeouts, list bound, package lint) | not estimated | not measured | not measured | not measured | subagent, no counter available |
+| 16v35 | verify-35 fixes (login limits scope, list bound as index condition and inclusive, MCP files directory read) | not estimated | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 

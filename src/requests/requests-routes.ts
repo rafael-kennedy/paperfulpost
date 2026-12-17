@@ -40,41 +40,41 @@ function uploadBody(name: string, schema: z.ZodType) {
 }
 
 const createRequestRoute = createRoute({
-  method: 'post', path: '/v1/signature_requests', tags: TAG, summary: 'Create a signature request',
+  method: 'post', path: '/v1/signature_requests', tags: TAG, operationId: 'createSignatureRequest', summary: 'Create a signature request',
   description: 'Send file as a file_ ID, an https URL, or (multipart) the PDF itself: at most 100 MB (15 MB for a file with scripts, attachments, a signature or a damaged structure) and 30 pages. Charged at create from the page count.',
   request: { body: uploadBody('SignatureRequestCreate', createRequestBodySchema) },
   responses: { 201: jsonResponse('The signature request, with signer_url and pdf_url this once.', signatureRequestSchema), ...ERROR_RESPONSES },
 });
 
 const listRequestsRoute = createRoute({
-  method: 'get', path: '/v1/signature_requests', tags: TAG, summary: 'List signature requests',
+  method: 'get', path: '/v1/signature_requests', tags: TAG, operationId: 'listSignatureRequests', summary: 'List signature requests',
   description: 'Newest first. Filter on top-level string metadata with metadata[key]=value.',
   request: { query: paginationQuerySchema.extend(listRequestsQuerySchema.shape) },
   responses: { 200: jsonResponse('A page of signature requests.', listSchema(signatureRequestSchema)), ...ERROR_RESPONSES },
 });
 
 const retrieveRequestRoute = createRoute({
-  method: 'get', path: '/v1/signature_requests/{id}', tags: TAG, summary: 'Retrieve a signature request',
+  method: 'get', path: '/v1/signature_requests/{id}', tags: TAG, operationId: 'retrieveSignatureRequest', summary: 'Retrieve a signature request',
   request: { params: requestParams },
   responses: { 200: jsonResponse('The signature request.', signatureRequestSchema), ...ERROR_RESPONSES },
 });
 
-function actionRoute(action: string, summary: string, description: string) {
+function actionRoute(action: string, docs: { readonly operationId: string; readonly summary: string; readonly description: string }) {
   return createRoute({
-    method: 'post', path: `/v1/signature_requests/{id}/${action}`, tags: TAG, summary, description,
+    method: 'post', path: `/v1/signature_requests/{id}/${action}`, tags: TAG, ...docs,
     request: { params: requestParams },
     responses: { 200: jsonResponse('The signature request.', signatureRequestSchema), ...ERROR_RESPONSES },
   });
 }
 
-const cancelRoute = actionRoute('cancel', 'Cancel a signature request', 'Revokes the signer and PDF links and refunds lines not yet settled. Only while awaiting the signer or requiring action.');
-const signerLinkRoute = actionRoute('signer_link', 'Issue new signer links', 'Returns new signer_url and pdf_url and revokes the previous ones.');
-const deleteDataRoute = actionRoute('delete_data', 'Delete a request\'s data', 'Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open. The custody record stays.');
-const extendOriginalRoute = actionRoute('extend_original', 'Extend the hold on the original', 'Not available yet.');
-const releaseOriginalRoute = actionRoute('release_original', 'Release the original by mail', 'Not available yet.');
+const cancelRoute = actionRoute('cancel', { operationId: 'cancelSignatureRequest', summary: 'Cancel a signature request', description: 'Revokes the signer and PDF links and refunds lines not yet settled. Only while awaiting the signer or requiring action.' });
+const signerLinkRoute = actionRoute('signer_link', { operationId: 'createSignerLink', summary: 'Issue new signer links', description: 'Returns new signer_url and pdf_url and revokes the previous ones.' });
+const deleteDataRoute = actionRoute('delete_data', { operationId: 'deleteSignatureRequestData', summary: 'Delete a request\'s data', description: 'Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open. The custody record stays.' });
+const extendOriginalRoute = actionRoute('extend_original', { operationId: 'extendOriginal', summary: 'Extend the hold on the original', description: 'Not available yet.' });
+const releaseOriginalRoute = actionRoute('release_original', { operationId: 'releaseOriginal', summary: 'Release the original by mail', description: 'Not available yet.' });
 
 const metadataRoute = createRoute({
-  method: 'post', path: '/v1/signature_requests/{id}/metadata', tags: TAG, summary: 'Update metadata',
+  method: 'post', path: '/v1/signature_requests/{id}/metadata', tags: TAG, operationId: 'updateSignatureRequestMetadata', summary: 'Update metadata',
   request: { params: requestParams, body: { required: true, content: { 'application/json': { schema: metadataBodySchema } } } },
   responses: { 200: jsonResponse('The signature request.', signatureRequestSchema), ...ERROR_RESPONSES },
 });
@@ -90,7 +90,7 @@ const advanceBodySchema = z.object({
 });
 
 const advanceRoute = createRoute({
-  method: 'post', path: '/v1/test_helpers/signature_requests/{id}/advance', tags: ['Test helpers'], summary: 'Advance a test signature request',
+  method: 'post', path: '/v1/test_helpers/signature_requests/{id}/advance', tags: ['Test helpers'], operationId: 'advanceTestSignatureRequest', summary: 'Advance a test signature request',
   description: 'Test mode only (live keys get 404). Moves the request to the given status through every step the real path cannot skip, firing the same events, and fills result with a synthetic scan on completed.',
   request: { params: requestParams, body: { required: true, content: { 'application/json': { schema: advanceBodySchema } } } },
   responses: { 200: jsonResponse('The signature request.', signatureRequestSchema), ...ERROR_RESPONSES },
@@ -117,7 +117,7 @@ function readAdvanceTarget(body: z.infer<typeof advanceBodySchema>): WalkTarget 
 }
 
 const quoteRoute = createRoute({
-  method: 'post', path: '/v1/quotes', tags: ['Quotes'], summary: 'Price a signature request',
+  method: 'post', path: '/v1/quotes', tags: ['Quotes'], operationId: 'createQuote', summary: 'Price a signature request',
   description: 'The same body as a create, or page_count in place of file. No side effects.',
   request: { body: uploadBody('QuoteCreate', quoteBodySchema) },
   responses: { 200: jsonResponse('The quote.', quoteSchema), ...ERROR_RESPONSES },

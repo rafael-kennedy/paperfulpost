@@ -1,4 +1,6 @@
-// Cursor pagination over (created_at, id) (api.md, Pagination): limit,
+// Cursor pagination over (created_at, id), or over a list's own position
+// columns then id (the event log: plan 0002, Deviations, "Event log
+// position") (api.md, Pagination): limit,
 // starting_after or ending_before, and has_more. A cursor is an object ID
 // the same key can see; anything else is parameter_invalid.
 //
@@ -17,7 +19,8 @@ export type PageSource<Row> = {
   // first for the event log, which polling reads forward (api.md, Webhooks).
   readonly direction: 'asc' | 'desc';
   readonly table: AnyPgTable;
-  readonly columns: { readonly createdAt: AnyPgColumn; readonly id: AnyPgColumn };
+  // The sort key, most significant first, then id, which makes it unique.
+  readonly columns: { readonly position: readonly AnyPgColumn[]; readonly id: AnyPgColumn };
   readonly findCursor: (id: string) => Promise<Cursor | null>;
   readonly select: (cursorCondition: SQL | undefined, orderBy: SQL[], limit: number) => Promise<Row[]>;
 };
@@ -26,11 +29,11 @@ async function readCursorCondition<Row>(source: PageSource<Row>, cursorID: strin
   if (cursorID === undefined) return undefined;
   const cursor = await source.findCursor(cursorID);
   if (cursor === null) throw createParamError('ERR_INVALID_REQUEST', scan.param);
-  const { createdAt, id } = source.columns;
+  const key = sql.join([...source.columns.position, source.columns.id], sql`, `);
   // Same table name inside and out: the inner qualified names bind to the
   // subquery's own FROM, and row level security applies to it as well.
-  const position = sql`(select ${createdAt}, ${id} from ${source.table} where ${id} = ${cursor.id})`;
-  return scan.direction === 'desc' ? sql`(${createdAt}, ${id}) < ${position}` : sql`(${createdAt}, ${id}) > ${position}`;
+  const position = sql`(select ${key} from ${source.table} where ${source.columns.id} = ${cursor.id})`;
+  return scan.direction === 'desc' ? sql`(${key}) < ${position}` : sql`(${key}) > ${position}`;
 }
 
 export async function fetchPage<Row>(page: PageQuery, source: PageSource<Row>): Promise<{ rows: Row[]; hasMore: boolean }> {
@@ -39,7 +42,7 @@ export async function fetchPage<Row>(page: PageQuery, source: PageSource<Row>): 
   const direction = backward === (source.direction === 'desc') ? 'asc' : 'desc';
   const condition = await readCursorCondition(source, page.starting_after ?? page.ending_before, { direction, param: backward ? 'ending_before' : 'starting_after' });
   const by = direction === 'desc' ? desc : asc;
-  const rows = await source.select(condition, [by(source.columns.createdAt), by(source.columns.id)], page.limit + 1);
+  const rows = await source.select(condition, [...source.columns.position, source.columns.id].map((column) => by(column)), page.limit + 1);
   const hasMore = rows.length > page.limit;
   const kept = rows.slice(0, page.limit);
   return { rows: backward ? kept.reverse() : kept, hasMore };

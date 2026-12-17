@@ -21,7 +21,7 @@ const requestLogSchema = z.object({
 }).openapi('RequestLog');
 
 const listRoute = createRoute({
-  method: 'get', path: '/v1/request_logs', tags: ['Request logs'], summary: 'List recent API calls',
+  method: 'get', path: '/v1/request_logs', tags: ['Request logs'], operationId: 'listRequestLogs', summary: 'List recent API calls',
   description: 'The last 7 days. Paths are stored without their query strings.',
   request: { query: paginationQuerySchema },
   responses: { 200: jsonResponse('A page of request logs.', listSchema(requestLogSchema)), ...ERROR_RESPONSES },
@@ -39,7 +39,7 @@ export function createRequestLogsRoutes() {
     const page = await runAccountTransaction(c, async (tx) => fetchPage(c.req.valid('query'), {
       direction: 'desc',
       table: requestLogsTable,
-      columns: { createdAt: requestLogsTable.createdAt, id: requestLogsTable.id },
+      columns: { position: [requestLogsTable.createdAt], id: requestLogsTable.id },
       findCursor: async (id) => (z.uuid().safeParse(id).success
         ? (await tx.select({ id: requestLogsTable.id }).from(requestLogsTable).where(eq(requestLogsTable.id, id)))[0] ?? null
         : null),

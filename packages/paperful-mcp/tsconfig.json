@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "paths": {
+      "paperful": ["../paperful/src/paperful-client.ts"],
+      "paperful/errors": ["../paperful/src/paperful-error.ts"],
+      "paperful/node": ["../paperful/src/upload-from-path.ts"]
+    }
+  },
+  "include": ["src"]
+}

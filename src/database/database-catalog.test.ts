@@ -16,9 +16,13 @@ const ISOLATION = '((account_id = app_current_account_id()) AND (mode = app_curr
 
 // Table writes a request role may make without a definer function. pfp_app
 // writes caller data directly, held to its own account and mode by RLS.
+// Every events column but transaction_id, which is always its default (the
+// writing transaction's ID, plan 0002, Deviations, "Event log position").
+const EVENT_INSERT_COLUMNS = ['api_version', 'account_id', 'created_at', 'id', 'mode', 'object_id', 'request_id', 'snapshot_sealed', 'type'];
+
 const DIRECT_WRITE_ALLOWLIST = [
   'pfp_app DELETE idempotency_keys', 'pfp_app DELETE metadata_index',
-  'pfp_app INSERT event_outbox', 'pfp_app INSERT events', 'pfp_app INSERT files', 'pfp_app INSERT idempotency_keys',
+  'pfp_app INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_app INSERT events.${column}`), 'pfp_app INSERT files', 'pfp_app INSERT idempotency_keys',
   'pfp_app INSERT metadata_index', 'pfp_app INSERT page_codes', 'pfp_app INSERT request_charges', 'pfp_app INSERT request_logs',
   'pfp_app INSERT requests', 'pfp_app INSERT signature_fields', 'pfp_app INSERT webhook_endpoints',
   'pfp_app UPDATE files', 'pfp_app UPDATE idempotency_keys', 'pfp_app UPDATE request_charges', 'pfp_app UPDATE requests',
@@ -27,7 +31,7 @@ const DIRECT_WRITE_ALLOWLIST = [
   // The dev intake (unit 5p), held by its policies to the one test request
   // its current intake matched: the shared transition's writes and the
   // result file.
-  'pfp_intake_dev INSERT event_outbox', 'pfp_intake_dev INSERT events', 'pfp_intake_dev INSERT files', 'pfp_intake_dev UPDATE request_charges',
+  'pfp_intake_dev INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_intake_dev INSERT events.${column}`), 'pfp_intake_dev INSERT files', 'pfp_intake_dev UPDATE request_charges',
   ...['canceled_at', 'completed_at', 'outcome', 'pdf_token_hmac', 'received_at', 'result_scan_file_id', 'signer_link_hmac', 'signer_token_hmac',
     'status', 'status_detail', 'updated_at'].map((column) => `pfp_intake_dev UPDATE requests.${column}`),
 ];

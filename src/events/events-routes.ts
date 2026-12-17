@@ -1,18 +1,21 @@
 // The event log (api.md: retrieve and list, kept 30 days). The list runs
-// oldest first, so polling with starting_after=<last seen> reads every
-// later event once, in order. Resend (unit 4) sends an event again to its
+// in log order, (transaction_id, created_at, id), and shows only events
+// whose transaction is below the oldest one still running, so polling with
+// starting_after=<last listed> reads every later event once, in order, even
+// when transactions commit out of order (plan 0002, Deviations, "Event log
+// position", which gives the argument). Resend (unit 4) sends an event again to its
 // endpoints as they are now: at most 16 deliveries, each on the usual
 // retry schedule. It opens the sweeper's window (the KV marker) and
 // event_resend leaves the outbox row undispatched, so a send that fails
 // after commit is logged, not a 500: the sweeper re-enqueues the row and
 // the consumer sends what was never attempted (verify-17 V17-4).
 import { createRoute, z } from '@hono/zod-openapi';
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, eq, gte, sql, type SQL } from 'drizzle-orm';
 import { createAppError } from '@/errors/app-error';
 import { openEventSnapshot, touchOutboxMarker } from '@/events/events-contract';
 import { eventsTable } from '@/events/events-schema';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { logDebugCause, logEvent, METRIC_EVENTS_HORIZON_HELD } from '@/server/log-event';
 import { enqueueFirstAttempts, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { readRequestSealings } from '@/requests/requests-contract';
@@ -22,7 +25,14 @@ import { createRouteApp } from '@/server/create-route-app';
 import { fetchPage } from '@/server/fetch-page';
 
 const TAG = ['Events'];
-const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RETENTION_MS = 30 * DAY_MS;
+// How far before the retention window the list's lower bound is taken
+// (retainedFrom). It must exceed the longest transaction that writes an
+// event; app transactions are a few statements under 30 s timeouts.
+const RETAINED_MARGIN_MS = DAY_MS;
+// A held event this old is logged (verify-34, V34-4).
+const HORIZON_HELD_LOG_MS = 60 * 1000;
 
 const eventSchema = z.object({
   id: z.string(),
@@ -39,18 +49,18 @@ const eventParams = idParamsSchema('evt');
 
 const routes = {
   list: createRoute({
-    method: 'get', path: '/v1/events', tags: TAG, summary: 'List events',
-    description: 'Oldest first, for 30 days. Poll with starting_after set to the last event seen.',
+    method: 'get', path: '/v1/events', tags: TAG, operationId: 'listEvents', summary: 'List events',
+    description: 'In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list returned: every later event appears after it, once, even one whose transaction committed late. An event can reach a webhook a moment before it is listed here, and its created time can be slightly earlier than that of the event listed before it.',
     request: { query: paginationQuerySchema },
     responses: { 200: jsonResponse('A page of events.', listSchema(eventSchema)), ...ERROR_RESPONSES },
   }),
   retrieve: createRoute({
-    method: 'get', path: '/v1/events/{id}', tags: TAG, summary: 'Retrieve an event',
+    method: 'get', path: '/v1/events/{id}', tags: TAG, operationId: 'retrieveEvent', summary: 'Retrieve an event',
     request: { params: eventParams },
     responses: { 200: jsonResponse('The event.', eventSchema), ...ERROR_RESPONSES },
   }),
   resend: createRoute({
-    method: 'post', path: '/v1/events/{id}/resend', tags: TAG, summary: 'Resend an event to its endpoints',
+    method: 'post', path: '/v1/events/{id}/resend', tags: TAG, operationId: 'resendEvent', summary: 'Resend an event to its endpoints',
     description: 'Sends the event again to every endpoint that would receive it now. A delivery still retrying keeps its schedule; a finished one starts over.',
     request: { params: eventParams },
     responses: { 202: jsonResponse('The event, queued for delivery.', eventSchema), ...ERROR_RESPONSES },
@@ -80,6 +90,46 @@ function retentionStart(c: APIContext): Date {
   return new Date(c.var.deps.clock.now().getTime() - RETENTION_MS);
 }
 
+// The list's lower bound in log order (verify-34, V34-5): events are not
+// purged yet, and the position index leads with transaction_id, so the
+// 30-day filter alone cannot stop a list from the start of the log
+// walking every expired event of the account. Take the transaction ID of
+// the newest event created a day before the window (one row from
+// events_account_idx, read under the same row security, so of this
+// account and mode), and list only from it. That transaction took its
+// ID before it ended, so before the window opened; every retained event's
+// transaction began inside the window and took its ID later. So no
+// retained event is below the bound, and the scan starts at most a day of
+// events before the window. This assumes no transaction that writes
+// events stays open for a day (app transactions run under 30 s limits).
+// The bound is inclusive (verify-35, V35-3): one transaction that wrote
+// events on both sides of it (a backfill or bulk import) costs a few
+// extra rows read, not hidden events. It is a scalar subquery
+// (verify-35, V35-2): a bare coalesce is not leakproof, so under row
+// security Postgres would apply it as a filter after walking the expired
+// rows; a subquery is a parameter, and so an index condition on
+// events_position_idx. A purge after 30 days (plan B) remains the fix
+// for the table.
+function retainedFrom(c: APIContext): SQL {
+  const before = new Date(retentionStart(c).getTime() - RETAINED_MARGIN_MS);
+  return sql`${eventsTable.transactionID} >= (select coalesce((select older.transaction_id from ${eventsTable} as older
+    where older.created_at < ${before.toISOString()}::timestamptz order by older.created_at desc, older.id desc limit 1), '0'::xid8))`;
+}
+
+// How long the oldest committed event of this account and mode has waited
+// above the horizon. Every tenant's list waits on the oldest transaction
+// on the instance, and nothing else measures it (verify-34, V34-4). Read
+// only when a list is caught up; logged past a minute, a metric for plan
+// B's monitoring to alert on.
+async function logHeldEvents(c: APIContext, tx: AppTransaction): Promise<void> {
+  const rows = await tx.select({ createdAt: sql<Date | null>`min(${eventsTable.createdAt})`.mapWith(eventsTable.createdAt) }).from(eventsTable)
+    .where(and(gte(eventsTable.createdAt, retentionStart(c)), sql`${eventsTable.transactionID} >= pg_snapshot_xmin(pg_current_snapshot())`));
+  const oldest = rows[0]?.createdAt ?? null;
+  if (oldest === null) return;
+  const heldMs = c.var.deps.clock.now().getTime() - oldest.getTime();
+  if (heldMs >= HORIZON_HELD_LOG_MS) logEvent({ level: 'info', metric: METRIC_EVENTS_HORIZON_HELD, seconds: Math.floor(heldMs / 1000) });
+}
+
 async function retrieveEvent(c: APIContext, eventID: string): Promise<EventObject> {
   const event = await runAccountTransaction(c, async (tx) => {
     const rows = await tx.select(eventColumns).from(eventsTable).where(and(eq(eventsTable.id, eventID), gte(eventsTable.createdAt, retentionStart(c))));
@@ -94,14 +144,20 @@ export function createEventsRoutes() {
   app.openapi(routes.list, async (c) => {
     await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readAPIKey(c).accountID);
     const since = gte(eventsTable.createdAt, retentionStart(c));
+    // The horizon: every transaction below it has ended, so no event can
+    // still appear before the last one listed. Read in the same statement
+    // as the rows, so the snapshot that defines it is the one that reads.
+    const settled = sql`${eventsTable.transactionID} < pg_snapshot_xmin(pg_current_snapshot())`;
+    const retained = retainedFrom(c);
     const listed = await runAccountTransaction(c, async (tx) => {
       const page = await fetchPage(c.req.valid('query'), {
         direction: 'asc',
         table: eventsTable,
-      columns: { createdAt: eventsTable.createdAt, id: eventsTable.id },
+        columns: { position: [eventsTable.transactionID, eventsTable.createdAt], id: eventsTable.id },
         findCursor: async (id) => (await tx.select({ id: eventsTable.id }).from(eventsTable).where(eq(eventsTable.id, id)))[0] ?? null,
-        select: async (cursor, orderBy, limit) => tx.select(eventColumns).from(eventsTable).where(and(since, cursor)).orderBy(...orderBy).limit(limit),
+        select: async (cursor, orderBy, limit) => tx.select(eventColumns).from(eventsTable).where(and(since, retained, settled, cursor)).orderBy(...orderBy).limit(limit),
       });
+      if (!page.hasMore) await logHeldEvents(c, tx);
       return { data: await serializeEvents(c, tx, page.rows), has_more: page.hasMore };
     });
     return c.json({ object: 'list' as const, ...listed }, 200);

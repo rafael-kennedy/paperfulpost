@@ -37,7 +37,11 @@ grant select (id, account_id, mode, url, secret_key_version, payload_style, enab
 grant insert, update on webhook_endpoints to pfp_app;
 
 grant select on embed_origins, custody_events, webhook_deliveries to pfp_app;
-grant select, insert on signature_fields, page_codes, events, event_outbox, request_logs to pfp_app;
+grant select, insert on signature_fields, page_codes, event_outbox, request_logs to pfp_app;
+-- events.transaction_id is always its default, the writing transaction's ID:
+-- a chosen value could sit above the list's horizon forever or below a
+-- cursor already handed out (plan 0002, Deviations, "Event log position").
+grant select, insert (id, account_id, mode, type, object_id, request_id, snapshot_sealed, api_version, created_at) on events to pfp_app;
 grant select, insert, update on files, request_charges to pfp_app;
 grant insert, update on requests to pfp_app;
 

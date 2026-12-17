@@ -1,0 +1,22 @@
+{
+  "name": "paperful",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TypeScript SDK and CLI for the paperfulpost API. Not published; publishing waits for Rafael's approval (plan 0002, Non-goals).",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22" },
+  "files": ["dist"],
+  "bin": { "paperful": "dist/cli-main.js" },
+  "exports": {
+    ".": { "types": "./dist/paperful-client.d.ts", "default": "./dist/paperful-client.js" },
+    "./errors": { "types": "./dist/paperful-error.d.ts", "default": "./dist/paperful-error.js" },
+    "./webhooks": { "types": "./dist/verify-webhook.d.ts", "default": "./dist/verify-webhook.js" },
+    "./embed": { "types": "./dist/embed-signer.d.ts", "default": "./dist/embed-signer.js" },
+    "./node": { "types": "./dist/upload-from-path.d.ts", "default": "./dist/upload-from-path.js" },
+    "./api-types": { "types": "./dist/generated/paperful-api.d.ts" }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  }
+}

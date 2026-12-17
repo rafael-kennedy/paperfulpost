@@ -20,7 +20,7 @@ const balanceSchema = z.object({
 }).openapi('Balance');
 
 const balanceRoute = createRoute({
-  method: 'get', path: '/v1/balance', tags: ['Balance'], summary: 'Retrieve the balance',
+  method: 'get', path: '/v1/balance', tags: ['Balance'], operationId: 'retrieveBalance', summary: 'Retrieve the balance',
   responses: { 200: jsonResponse('The balance in cents.', balanceSchema), ...ERROR_RESPONSES },
 });
 

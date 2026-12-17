@@ -338,7 +338,8 @@ create policy intake_dev_request on request_charges to pfp_intake_dev
   using (request_id = app_current_open_intake_request_id() and mode = 'test')
   with check (request_id = app_current_open_intake_request_id() and mode = 'test');
 
-grant select, insert on events to pfp_intake_dev;
+-- Not transaction_id: always its default (account-policies.sql).
+grant select, insert (id, account_id, mode, type, object_id, request_id, snapshot_sealed, api_version, created_at) on events to pfp_intake_dev;
 create policy intake_dev_request on events to pfp_intake_dev
   using (request_id = app_current_open_intake_request_id() and mode = 'test')
   with check (request_id = app_current_open_intake_request_id() and account_id = app_current_intake_account_id() and mode = 'test');

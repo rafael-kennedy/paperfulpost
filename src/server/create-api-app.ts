@@ -114,5 +114,13 @@ export function renderOpenAPISpec(): string {
       throw createAppError('ERR_INTERNAL');
     },
   });
-  return `${JSON.stringify(app.getOpenAPI31Document(buildOpenAPIInfo()), null, 2)}\n`;
+  return `${JSON.stringify(app.getOpenAPI31Document(buildOpenAPIInfo()), stripRegexFlags, 2)}\n`;
+}
+
+// zod-to-openapi writes a regex with flags as its source plus "/u"; a JSON
+// Schema pattern is the source alone, and with the "/u" left on it can
+// match nothing (verify-33, V33-4). The zod schemas keep the u flag.
+function stripRegexFlags(key: string, value: unknown): unknown {
+  if (key !== 'pattern' || typeof value !== 'string') return value;
+  return value.replace(/(?<!\\)\/[dgimsuvy]+$/u, '');
 }

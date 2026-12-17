@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>SDK embed example</title>
+  </head>
+  <body>
+    <!-- Frames the signer URL after #signer= with the SDK's embedSigner(),
+         as an account's own site would (local only, Vite on port 5173, a
+         stored test-mode embed origin in the seed). Lists the callbacks. -->
+    <div id="frame" style="width: 900px; height: 900px"></div>
+    <ol id="events"></ol>
+    <script type="module">
+      import { embedSigner } from '/packages/paperful/src/embed-signer.ts';
+      const log = (name) => {
+        const item = document.createElement('li');
+        item.textContent = name;
+        document.getElementById('events').append(item);
+      };
+      embedSigner({
+        signerURL: decodeURIComponent(location.hash.replace(/^#signer=/u, '')),
+        container: document.getElementById('frame'),
+        onLoaded: () => log('loaded'),
+        onDownloaded: () => log('downloaded'),
+      });
+    </script>
+  </body>
+</html>

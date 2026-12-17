@@ -33,6 +33,14 @@ export type TransactionOptions = {
   readonly clockOverride: Date | null;
 };
 
+// Transactions here are short: slow work (PDFs, mail, webhook sends) runs
+// between them. These bound how long an open transaction can hold back the
+// event list's horizon (plan 0002, Deviations, "Event log position"): a
+// statement ends within STATEMENT_TIMEOUT, and a transaction left waiting
+// between statements is ended within IDLE_TIMEOUT.
+const STATEMENT_TIMEOUT = '30s';
+const IDLE_TIMEOUT = '30s';
+
 const DEADLOCK = '40P01';
 const SERIALIZATION = '40001';
 const MAX_ATTEMPTS = 3;
@@ -50,7 +58,8 @@ export async function runInTransaction<T>(
       return await db.transaction(async (tx) => {
         await tx.execute(sql.raw(`set local role ${options.role}`));
         await tx.execute(
-          sql`select set_config('pfp.api_key', ${options.apiKeyHMAC ?? ''}, true), set_config('pfp.now', ${options.clockOverride?.toISOString() ?? ''}, true)`,
+          sql`select set_config('pfp.api_key', ${options.apiKeyHMAC ?? ''}, true), set_config('pfp.now', ${options.clockOverride?.toISOString() ?? ''}, true),
+            set_config('statement_timeout', ${STATEMENT_TIMEOUT}, true), set_config('idle_in_transaction_session_timeout', ${IDLE_TIMEOUT}, true)`,
         );
         return work(tx);
       });

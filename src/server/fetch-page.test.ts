@@ -60,10 +60,13 @@ describe('cursor pagination', () => {
     const request = await seedRequest(context, account, { status: 'awaiting_signer' });
     for (let index = 0; index < ROWS; index += 1) await seedEvent(context, request, account);
     for (let index = 1; index < ROWS; index += 1) await seedRequest(context, account, { status: 'awaiting_signer' });
+    // As if one transaction wrote every event, so the event log's order
+    // also falls to created_at and id.
+    await app.sql('update events set transaction_id = (select min(transaction_id) from events)');
     await spreadMicroseconds('events');
     await spreadMicroseconds('requests');
 
-    const events = (await app.sql<{ id: string }>('select id from events order by created_at, id')).map((row) => row.id);
+    const events = (await app.sql<{ id: string }>('select id from events order by transaction_id, created_at, id')).map((row) => row.id);
     const requests = (await app.sql<{ id: string }>('select id from requests order by created_at desc, id desc')).map((row) => row.id);
     expect(new Set((await app.sql<{ ms: string }>("select date_trunc('milliseconds', created_at)::text as ms from events")).map((row) => row.ms)).size).toBe(1);
 

@@ -32,6 +32,8 @@ function loginURL(login: string): string {
 
 export type RaceCall = { readonly login: string; readonly apiKeyHMAC: string | null; readonly text: string; readonly params?: readonly unknown[] };
 
+export type RecordedStatement = { readonly text: string; readonly params: readonly unknown[] };
+
 export type RaceDatabase = {
   readonly context: ScenarioContext;
   readonly owner: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>;
@@ -41,6 +43,11 @@ export type RaceDatabase = {
   // A pooled database as a login role, for running the Workers' own code
   // (runInTransaction) on parallel connections.
   readonly openDatabase: (login: string) => AppDatabase;
+  // The same, recording every statement it sends with its parameters.
+  readonly openRecordedDatabase: (login: string) => { readonly database: AppDatabase; readonly statements: readonly RecordedStatement[] };
+  // Runs one statement as the given login, in a transaction set as
+  // runInTransaction sets it (role and key) and rolled back; its rows.
+  readonly queryAs: (call: RaceCall & { readonly role: string }) => Promise<Record<string, unknown>[]>;
   readonly close: () => Promise<void>;
 };
 
@@ -99,6 +106,23 @@ export async function openRaceDatabase(): Promise<RaceDatabase> {
       }
     },
     openDatabase: (login) => drizzle({ client: poolFor(login) }),
+    openRecordedDatabase: (login) => {
+      const statements: RecordedStatement[] = [];
+      const logger = { logQuery: (text: string, params: unknown[]) => statements.push({ text, params }) };
+      return { database: drizzle({ client: poolFor(login), logger }), statements };
+    },
+    queryAs: async ({ login, role, apiKeyHMAC, text, params = [] }) => {
+      const connection = await poolFor(login).connect();
+      try {
+        await connection.query('begin');
+        await connection.query(`set local role ${role}`);
+        await connection.query(`select set_config('pfp.api_key', $1, true)`, [apiKeyHMAC ?? '']);
+        return (await connection.query(text, [...params])).rows as Record<string, unknown>[];
+      } finally {
+        await connection.query('rollback');
+        connection.release();
+      }
+    },
     close: async () => {
       await Promise.all([...pools.values()].map(async (pool) => pool.end()));
       await superuser.end();

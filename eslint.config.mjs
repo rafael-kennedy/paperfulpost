@@ -24,8 +24,12 @@ const restrictedSyntax = [
   { selector: "TSAsExpression:not([typeAnnotation.type='TSTypeReference'][typeAnnotation.typeName.name='const'])", message: `\`as\` only inside boundary validators (files named *-shared.ts, *-contract.ts, env, database). Narrow with a schema instead. See ${RULES}#code rule 20.` },
 ];
 
+// Package code: boundary rules for `as` and JSON.parse lifted, and an
+// error thrown is a PaperfulError subtype, not createAppError.
+const packageSyntax = restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'") && !rule.selector.startsWith('ThrowStatement'));
+
 export default tseslint.config(
-  { ignores: ['.dependency-cruiser.cjs', 'scripts/*.cjs', 'dist/**', 'dist-intake/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs'] },
+  { ignores: ['.dependency-cruiser.cjs', 'scripts/*.cjs', 'dist/**', 'dist-intake/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'dist-docs/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
@@ -84,6 +88,47 @@ export default tseslint.config(
     // Boundary modules: the one place `as` and JSON.parse may appear.
     files: ['src/**/*-shared.ts', 'src/**/*-contract.ts', 'src/**/*-worker.ts', 'src/server/http-security.ts', 'src/env/**', 'src/database/**', 'src/signer/signer-api-client.ts', 'scripts/**', 'e2e/**', 'src/**/*.test.ts', 'src/test-utils/**', 'src/seed/**'],
     rules: { 'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'"))] },
+  },
+  {
+    // The published SDK, CLI and MCP server (plan 0002, unit 16, Deviations).
+    // A package is compiled by plain tsc and shipped, so it cannot lean on
+    // the repo's @/ alias: ./ imports with the .ts extension are allowed
+    // (rewritten at build), ../ stays banned. Everything in it talks to the
+    // network, a file or the terminal, so it is boundary code (rules 17 and
+    // 20). Classes stay banned except in paperful-error.ts (below), and the
+    // console stays banned in library code, which ships to integrators and
+    // holds keys and webhook secrets (verify-33, V33-5), and so do
+    // process.stdout and process.stderr (verify-34, V34-6): the CLI writes
+    // through its CLIEnvironment, which only cli-main.ts and mcp-main.ts
+    // wire to the process.
+    files: ['packages/*/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [{ group: ['../*'], message: `Import from the same folder with ./name.ts, or from another package by its name. See ${RULES}#greppability rule 8.` }] }],
+      'no-restricted-syntax': ['error', ...packageSyntax],
+      'no-restricted-properties': ['error', ...['log', 'error', 'warn', 'info', 'debug', 'trace', 'dir', 'table'].map((property) => ({
+        object: 'console', property,
+        message: 'No console in the SDK library: it ships to integrators and holds keys and webhook secrets. The CLI writes through CLIEnvironment.out and err (verify-33, V33-5).',
+      })), ...['stdout', 'stderr'].map((property) => ({
+        object: 'process', property,
+        message: 'No process.stdout or process.stderr in the SDK library: it ships to integrators and holds keys and webhook secrets. The CLI writes through CLIEnvironment.out and err (verify-34, V34-6).',
+      }))],
+    },
+  },
+  {
+    // The error module of the SDK, the one package file with classes (for
+    // instanceof checks in integrators' code).
+    files: ['packages/paperful/src/paperful-error.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...packageSyntax.filter((rule) => rule.selector !== 'ClassDeclaration')] },
+  },
+  {
+    // The two binaries own the process.
+    files: ['packages/paperful/src/cli-main.ts', 'packages/paperful-mcp/src/mcp-main.ts'],
+    rules: { 'no-restricted-properties': 'off' },
+  },
+  {
+    // Test files in packages follow the test rules above.
+    files: ['packages/*/src/**/*.test.ts'],
+    rules: { 'max-params': 'off', complexity: 'off', '@typescript-eslint/no-unsafe-assignment': 'off' },
   },
   {
     // The error module is the one place classes are allowed.

@@ -27,6 +27,20 @@ deploys.
 
 `pnpm test:e2e` runs the same loop (`e2e/prototype-loop.e2e.ts`).
 
+## Developer tools (plan 0002, unit 16)
+
+Not published to any registry; run from this checkout.
+
+| Tool | Where | Try it |
+|---|---|---|
+| OpenAPI 3.1 | `openapi.json`, emitted from the routes | `pnpm openapi:emit` |
+| TypeScript SDK and CLI, package `paperful` | `packages/paperful/` | `pnpm sdks:generate` rewrites its types; `node --experimental-strip-types --no-warnings packages/paperful/src/cli-main.ts --help` |
+| Python SDK, package `paperful` | `packages/python/` (uv) | `pnpm test:python` |
+| MCP server, package `@paperful/mcp` | `packages/paperful-mcp/` | `pnpm --filter paperful build && pnpm --filter @paperful/mcp build`, then run `dist/mcp-main.js` with `PAPERFUL_KEY` set |
+| Docs site | `docs-site/` | `pnpm docs:build` (writes `dist-docs/`), `pnpm docs:dev` |
+
+With `pnpm dev` running, `PAPERFUL_KEY=$(node -p "require('./tmp/local-seed.json').testKey") PAPERFUL_API_URL=http://localhost:8787` points the CLI and SDKs at the local stack. The quickstart in `docs-site/quickstart.md` walks through it.
+
 ## Manual path
 
 To print, sign by hand and scan or photograph a test PDF, run the stack with
