@@ -384,6 +384,17 @@ These supersede earlier text where they differ.
   not yet from shipped code, so they are placeholders with the fact as a
   hint for Rafael, not filled labels.
 
+- **Copy boundary and review tool (2026-12-17, after verification).**
+  Rafael set the boundary to "I draft, you rewrite": every placeholder now
+  holds a proposed draft, all unapproved. He asked for a better review
+  interface, so the plan gained an approval record and a review page:
+  `src/copy/copy-approvals.json` (text hash per approved key; an edit voids
+  it), `listApprovedCopyKeys()` feeding the production gate,
+  `pnpm copy:review` (builds the phone review page with marked page
+  previews) and `pnpm copy:sync` (applies the page's saved entries to the
+  drafts and approvals). The page is a private artifact whose database
+  only the owner can write.
+
 ## Verification
 
 | Round | File | Verdict |

@@ -20,6 +20,8 @@
     "paperful": "node --experimental-strip-types --no-warnings packages/paperful/src/cli-main.ts",
     "docs:build": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/build-docs.ts",
     "docs:dev": "vitepress dev docs-site",
+    "copy:sync": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/sync-copy.ts",
+    "copy:review": "vite build -c vite.site.config.ts --logLevel warn && node tmp/site-build/build-copy-review.js",
     "site:build": "pnpm -s docs:build && vite build -c vite.site.config.ts --logLevel warn && node tmp/site-build/build-site.js",
     "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit && tsc --noEmit -p packages/paperful && tsc --noEmit -p packages/paperful-mcp",

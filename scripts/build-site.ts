@@ -3,6 +3,7 @@
 // root. A preview goes to dist-site-preview/; --production writes
 // dist-site/, which workers/site deploys, and refuses unapproved copy.
 import css from '@/site/site-styles.css?inline';
+import { listApprovedCopyKeys } from '@/copy/read-copy-approvals';
 import { writeSite } from '@/site/write-site';
 
 const production = process.argv.includes('--production');
@@ -12,7 +13,7 @@ const result = await writeSite({
   css,
   day: new Date().toISOString().slice(0, 10),
   docsDirectory: 'dist-docs',
-  approvedCopyKeys: new Set(),
+  approvedCopyKeys: listApprovedCopyKeys(),
   production,
 });
 if (result.refused) {

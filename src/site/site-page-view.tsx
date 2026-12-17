@@ -1,7 +1,7 @@
 // One marketing page as HTML (plan 0003). Rendered to static markup at
 // build time; no script runs in the browser. Every word comes from the
 // copy store; a draft still marked [Placeholder: ...] is drawn as one.
-import type { ReactNode } from 'react';
+import { createContext, use, type ReactNode } from 'react';
 import { readCopy, type CopyKey } from '@/copy/copy-shared';
 import type { SiteAction, SiteCard, SiteCodeSample, SiteNavLink, SitePage, SiteSection } from '@/site/site-shared';
 import { CodeBlock } from '@/ui/code-block';
@@ -10,9 +10,15 @@ import { LinkButton } from '@/ui/link-button';
 
 export type SiteFooterColumn = { readonly headingKey: CopyKey; readonly links: readonly SiteNavLink[] };
 
+// True only in the copy review build (scripts/build-copy-review.ts), which
+// needs every string marked so the editor can find and preview it.
+const MarkAllCopy = createContext(false);
+
 function Copy({ copyKey, values }: { readonly copyKey: CopyKey; readonly values?: Readonly<Record<string, string | number>> }) {
   const text = readCopy(copyKey, values);
-  return text.startsWith('[Placeholder') ? <span className="copy-placeholder" data-copy-key={copyKey}>{text}</span> : <>{text}</>;
+  const placeholder = text.startsWith('[Placeholder');
+  if (!placeholder && !use(MarkAllCopy)) return <>{text}</>;
+  return <span className={placeholder ? 'copy-placeholder' : undefined} data-copy-key={copyKey}>{text}</span>;
 }
 
 function Actions({ actions }: { readonly actions: readonly SiteAction[] }) {
@@ -228,15 +234,15 @@ function Footer({ columns, markdownHref }: { readonly columns: readonly SiteFoot
 }
 
 // The body of one page: skip link, header, sections, footer.
-export function SitePageView({ page, nav, footer, markdownHref }: { readonly page: SitePage; readonly nav: readonly SiteNavLink[]; readonly footer: readonly SiteFooterColumn[]; readonly markdownHref: string }) {
+export function SitePageView({ page, nav, footer, markdownHref, markAllCopy = false }: { readonly page: SitePage; readonly nav: readonly SiteNavLink[]; readonly footer: readonly SiteFooterColumn[]; readonly markdownHref: string; readonly markAllCopy?: boolean }) {
   return (
-    <>
+    <MarkAllCopy value={markAllCopy}>
       <a href="#main" className="skip-link"><Copy copyKey="COPY_SITE_SKIP_LINK" /></a>
       <Header nav={nav} currentPath={page.path} />
       <main id="main">
         {page.sections.map((section, index) => <SectionView key={index} section={section} />)}
       </main>
       <Footer columns={footer} markdownHref={markdownHref} />
-    </>
+    </MarkAllCopy>
   );
 }

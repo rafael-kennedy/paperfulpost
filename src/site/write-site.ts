@@ -21,9 +21,8 @@ export type WriteSiteOptions = {
   readonly day: string;
   // The built docs (dist-docs/), copied to /docs. A test passes a fixture.
   readonly docsDirectory: string;
-  // Copy keys with an approval record (conventions rule 32). The approval
-  // store does not exist yet (plan 0002, unit 3 seam), so the build passes
-  // an empty set and a production build always fails.
+  // Copy keys with a current approval record (conventions rule 32): the
+  // build passes listApprovedCopyKeys() from src/copy/read-copy-approvals.
   readonly approvedCopyKeys: ReadonlySet<string>;
   readonly production: boolean;
 };
@@ -36,7 +35,7 @@ export type WriteSiteResult = {
   readonly brokenLinks: readonly string[];
 };
 
-const FONTS: readonly { readonly from: string; readonly to: string; readonly family: string; readonly weight: string; readonly style: string }[] = [
+export const FONTS: readonly { readonly from: string; readonly to: string; readonly family: string; readonly weight: string; readonly style: string }[] = [
   { from: 'node_modules/@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2', to: 'newsreader-latin-wght-normal.woff2', family: 'Newsreader', weight: '200 800', style: 'normal' },
   { from: 'node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2', to: 'source-serif-4-latin-wght-normal.woff2', family: 'Source Serif 4', weight: '200 900', style: 'normal' },
   { from: 'node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-italic.woff2', to: 'source-serif-4-latin-wght-italic.woff2', family: 'Source Serif 4', weight: '200 900', style: 'italic' },
