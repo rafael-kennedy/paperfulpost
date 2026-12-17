@@ -34,7 +34,7 @@ Postage is not priced yet, so mailed requests are covered by a launch gate
 below.
 The caller's total at create does not change: the fee is carved out of the
 pages line, not added on top. The fee is a price list row, so Rafael can
-change it without code. No idle cost. Estimate: 150k tokens.
+change it without code. No idle cost. Estimate: 170k tokens.
 
 ## Goals
 
@@ -54,8 +54,10 @@ change it without code. No idle cost. Estimate: 150k tokens.
 - Docs: the cancel operation description and a `Price` schema
   description in the OpenAPI source state the rule; reference pages
   regenerate from them (R1-7).
-- A dated note in plan 0001's Billing section and in plan 0002 points to
-  this plan, so plan C does not rebuild the old rule (R1-3).
+- A dated note in plan 0001 points to this plan at its Billing table,
+  its unit 10 test line ("refunds attestation only") and its account
+  close rule, and one in plan 0002, so plan C does not rebuild the old
+  rule (R1-3, R2-4).
 - Launch gate (R1-2): no postage, outbound or return-envelope line is
   priced yet, so a mailed request that expires keeps only 5 cents while
   we paid Lob. Live mode is refused today. The plan 0001 note adds: an
@@ -81,19 +83,25 @@ Engineering:
 
 - `priceRequest`: read `creation_fee` (default 0). `fee = min(fee,
   pagesAmount)`. If `fee > 0`, push `{ code: 'creation_fee', quantity: 1,
-  unitAmount: fee, amount: fee, state: 'settled', settlesOn: 'create' }`
-  and reduce the pages line's `amount` by `fee`. `unitAmount` of pages
-  stays the per-page price, so `amount` no longer equals `quantity *
-  unitAmount` when a fee or minimum applies; that is already true for the
-  minimum.
+  unitAmount: fee, amount: fee, state: 'refundable', settlesOn:
+  'caller_end' }` and reduce the pages line's `amount` by `fee`. Pages
+  `unitAmount` stays the per-page price; `amount` already differs from
+  `quantity * unitAmount` under the minimum (asr-02 R2-1).
 - `priceRequest` returns lines in `line` order, matching how create
   reads them back, so quote and create agree (R1-5).
 - Charge steps in `requests-contract.ts` (`applyCharges`):
   - first return received: settle `first_return_received` and
     `caller_end`;
-  - canceled by the caller, or expired: settle `caller_end`, then
-    `refundOpenCharges`;
-  - canceled with `lob_failure` or `by_staff`: `refundOpenCharges` only.
+  - completed: the same two settles, so a request that reaches
+    `completed` without passing `received` never leaves lines open
+    (R2-3);
+  - every `canceled`, whatever the detail, ends with `refundOpenCharges`.
+    Before it, `caller_end` is settled when the detail is `by_caller` or
+    `account_closed` (the caller chose to close; R2-2), and not when it is
+    `lob_failure` or `by_staff`;
+  - expired: settle `caller_end`, then `refundOpenCharges`.
+  - `by_staff` means staff ended the request for our own reason. A staff
+    cancel made because the caller asked is recorded `by_caller` (R2-8).
   `settleChargesOnExpiry` and its comment block are replaced by this list,
   citing this plan, and the `applyCharges` comment is updated (R1-3).
 - No migration: `line`, `settles_on` and `price_list.line` are free text,
@@ -114,9 +122,9 @@ Engineering:
 |---|---|---|---|---|
 | 1 | Pricing split, charge steps, generator values, tests, plan notes | Opus | Money logic | 60k |
 | 2 | OpenAPI descriptions, docs regeneration, SDK drift | Sonnet | Follows existing patterns | 20k |
-| 3 | ASR rounds (expect 2) | Opus | Review | 40k |
+| 3 | ASR rounds (expect 3) | Opus | Review | 50k |
 | 4 | Verification (expect 1 to 2) | Opus | Review | 40k |
-| | **Total** | | | **160k** |
+| | **Total** | | | **170k** |
 
 ## Data model changes
 
@@ -136,8 +144,12 @@ All vitest integration tests, colocated.
 - Fee larger than the pages amount is capped. Alarms on: negative pages.
 - Caller cancel with nothing returned: pages and unbranded refunded, fee
   settled. Alarms on: fee refunded.
-- `lob_failure` and `by_staff` cancels: everything refunded, fee included.
-  Alarms on: keeping money when we failed.
+- `lob_failure` and `by_staff` cancels: every line, the fee line
+  included, ends `refunded`. Alarms on: keeping money when we failed.
+- `account_closed` cancel: fee settled, everything else refunded.
+  Alarms on: an end state that leaves lines `refundable`.
+- Completed straight from `awaiting_signer` (through the shared
+  transition): no line left `refundable`.
 - Expiry with nothing returned: same result. Alarms on: expiry still
   settling the base.
 - First return received then expiry: pages settled, not refunded. Alarms
@@ -147,14 +159,16 @@ All vitest integration tests, colocated.
   missing the fee.
 - Updated existing tests and seeds (R1-6): the advance expiry test, the
   price-list assertion in `scenario-developer-account.test.ts`, and seeded
-  pages lines (the generator adds a fee line where the price list has one).
+  charges: `seedRequestChildren` inserts the pages line at 195 and an
+  explicit 5 cent fee line, since `generateRequestCharge` never sees the
+  price list (R2-5).
 - Quote returns the fee line. Alarms on: quote and create diverging.
 
 ## Security and privacy
 
 | Data | Classification | Read by | Written by | Logged? | Retention |
 |---|---|---|---|---|---|
-| Fee charge line (cents, state) | internal | Account via API; staff | API on create, request steps | No | As other charge lines |
+| Fee charge line (line, cents, state) | confidential, as the other `request_charges` columns (R2-6) | Account via API; staff | API on create, request steps | No | As other charge lines |
 
 No personal data touched. No new inputs, roles or external calls (R1-11).
 
@@ -181,6 +195,7 @@ Refund terms in Rafael's published terms must match; flagged to him.
 | Round | File | Verdict |
 |---|---|---|
 | 1 | asr-01.md | CHANGES REQUIRED; all findings fixed in text |
+| 2 | asr-02.md | CHANGES REQUIRED; all findings fixed in text |
 
 ### Rebuttals
 
