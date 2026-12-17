@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR (escalated) |
+| Status | Approved |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-17 |
@@ -315,7 +315,7 @@ account, and D1's answer still holds.
 | 1 | asr-01.md | CHANGES REQUIRED |
 | 2 | asr-02.md | CHANGES REQUIRED |
 | 3 | asr-03.md | CHANGES REQUIRED |
-| 4 | asr-04.md | CHANGES REQUIRED; escalated to Rafael per asr.md after 4 rounds |
+| 4 | asr-04.md | CHANGES REQUIRED; escalated to Rafael per asr.md after 4 rounds; Rafael approved the revised plan on the decision card, 2026-12-17 |
 
 ### Rebuttals
 
@@ -343,6 +343,26 @@ neither stored nor counted.
 ## Concerns
 
 ## Deviations
+
+1. No live-mode create test: live API keys are refused at authentication
+   until plan C. The column mapping `readSignerPlace` is tested directly;
+   erasure is tested on a seeded live request.
+2. Glossary: `position` is listed as a banned synonym but not linted, since
+   `src` uses it for unrelated things. `geo`, `latlng` and `latLng` are
+   linted.
+3. `metadata-delete-race.concurrency.test.ts` needed no change: it deletes
+   through the API.
+4. Migration 0009 adds `idempotency_keys_expiry_idx (account_id, mode,
+   expires_at)`; none existed. Cleanup filters on account and mode
+   explicitly so the index serves it.
+5. After a request's data is deleted, a same-key retry with a different
+   body also replays the deleted object instead of 409, because the
+   fingerprint it would compare against is erased. Documented in the
+   conventions guide.
+6. Reference pages are rendered at build time and gitignored; only
+   `docs-site/guides/conventions.md` changed in git.
+7. Rust signer types no longer derive `Eq`, `Hash` or `Ord` (they hold
+   `f64`).
 
 ## Token actuals
 
