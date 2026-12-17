@@ -28,6 +28,16 @@ export function checkRequestOptions(input: Pick<CreateRequestInput, 'delivery' |
 
 type Address = NonNullable<CreateRequestInput['signer']['address']>;
 
+export type SignerPlace = { readonly signerCity: string | null; readonly signerState: string | null };
+
+// The plain city and state kept for franchise planning (plan 0003): live
+// requests only, since test signers are fake, and only from the postal
+// address, never from coordinates (D1). delete_data nulls both.
+export function readSignerPlace(signer: CreateRequestInput['signer'], mode: Mode): SignerPlace {
+  if (mode !== 'live' || signer.address === undefined) return { signerCity: null, signerState: null };
+  return { signerCity: signer.address.city.trim(), signerState: signer.address.state };
+}
+
 // One fixed key order, so the same address always has the same HMAC.
 function canonicalAddress(address: Address): string {
   return JSON.stringify([address.line1, address.line2 ?? '', address.city, address.state, address.postal_code]);

@@ -64,7 +64,7 @@ describe('signer and PDF link resolution', () => {
       testLinkAged: `created_at = $2::timestamptz - interval '24 hours 1 second', links_issued_at = $2::timestamptz`,
       dataDeleted: `status = 'canceled', status_detail = 'by_caller', data_deleted_at = now(), signer_name_sealed = null,
         signer_address_sealed = null, metadata_sealed = null, name_hmac = null, address_hmac = null, stamped_object_key = null,
-        signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null`,
+        signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null, signer_city = null, signer_state = null`,
       accountClosed: 'updated_at = now()',
     };
     const stillResolving: string[] = [];

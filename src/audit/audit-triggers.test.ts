@@ -81,7 +81,8 @@ describe('audit rows', () => {
     await asKey(key.hmac, `update requests set signer_token_hmac = 'new-signer-hmac', pdf_token_hmac = 'new-pdf-hmac' where id = $1`, [linked.requestID]);
     app.clock.advance(1000);
     await asKey(key.hmac, `update requests set data_deleted_at = now(), signer_name_sealed = null, signer_address_sealed = null, metadata_sealed = null,
-      name_hmac = null, address_hmac = null, signer_token_hmac = null, pdf_token_hmac = null, stamped_object_key = null where id = $1`, [request.requestID]);
+      name_hmac = null, address_hmac = null, signer_token_hmac = null, pdf_token_hmac = null, stamped_object_key = null,
+      signer_city = null, signer_state = null where id = $1`, [request.requestID]);
     app.clock.advance(1000);
     await app.sql(`update accounts set support_contact = 'https://help.example.com' where id = $1`, [account.accountID]);
     const rows = await auditSince(since);

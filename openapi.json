@@ -525,7 +525,11 @@
                   "city",
                   "state",
                   "postal_code"
-                ]
+                ],
+                "description": "The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted."
+              },
+              "coordinates": {
+                "$ref": "#/components/schemas/SignerCoordinates"
               },
               "email": {
                 "type": "string",
@@ -683,6 +687,43 @@
           "signer"
         ]
       },
+      "SignerCoordinates": {
+        "type": "object",
+        "properties": {
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?$"
+              }
+            ],
+            "minimum": -90,
+            "maximum": 90,
+            "description": "Latitude in decimal degrees. Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field."
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?$"
+              }
+            ],
+            "minimum": -180,
+            "maximum": 180,
+            "description": "Longitude in decimal degrees. Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field."
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude"
+        ]
+      },
       "SignatureFieldRect": {
         "type": "object",
         "properties": {
@@ -704,7 +745,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$"
+                "pattern": "^-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?$"
               }
             ]
           },
@@ -715,7 +756,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$"
+                "pattern": "^-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?$"
               }
             ]
           },
@@ -726,7 +767,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$"
+                "pattern": "^-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?$"
               }
             ]
           },
@@ -737,7 +778,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$"
+                "pattern": "^-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?$"
               }
             ]
           },
@@ -778,7 +819,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$"
+                "pattern": "^-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?$"
               }
             ],
             "default": 0
@@ -790,7 +831,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$"
+                "pattern": "^-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?$"
               }
             ],
             "default": 0
@@ -957,7 +998,11 @@
                   "city",
                   "state",
                   "postal_code"
-                ]
+                ],
+                "description": "The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted."
+              },
+              "coordinates": {
+                "$ref": "#/components/schemas/SignerCoordinates"
               },
               "email": {
                 "type": "string",

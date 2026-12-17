@@ -16,7 +16,7 @@
 // its lease ends; a retry may then take it over, and the slow first
 // attempt then fails at its bind and rolls back instead of committing a
 // duplicate.
-import { and, eq, isNull, lte, or } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, lte, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
@@ -33,6 +33,13 @@ const KEY_TTL_MS = 24 * 60 * 60 * 1000;
 // set request_id.
 const CLAIM_LEASE_MS = 60 * 1000;
 const PLAIN_PREFIX = 'json.';
+// request_delete_data overwrites a request's fingerprints with this value
+// (plan 0003, R2-4): the body hash covered the signer's name and address.
+// It can never equal a real SHA-256 hex digest.
+const DELETED_FINGERPRINT = 'deleted';
+// Expired rows of the key's account and mode removed per claim (plan 0003,
+// R4-5): bounded, so a claim stays fast, and no cron is needed.
+const EXPIRED_CLEANUP_LIMIT = 20;
 
 export function readIdempotencyKey(header: string | undefined): string | null {
   if (header === undefined) return null;
@@ -88,6 +95,12 @@ type SavedRow = { readonly id: string; readonly requestSHA256: string; readonly 
 async function claimKey<Body>(scope: IdempotencyScope<Body>, key: string): Promise<{ claimed: string } | { existing: SavedRow }> {
   return scope.transact(async (tx) => {
     const leaseStart = new Date(scope.owner.now.getTime() - CLAIM_LEASE_MS);
+    // RLS already holds the transaction to the key's account and mode; the
+    // explicit match lets the expiry index serve the lookup.
+    const expired = tx.select({ id: idempotencyKeysTable.id }).from(idempotencyKeysTable).where(and(
+      eq(idempotencyKeysTable.accountID, scope.owner.accountID), eq(idempotencyKeysTable.mode, scope.owner.mode), lt(idempotencyKeysTable.expiresAt, scope.owner.now),
+    )).limit(EXPIRED_CLEANUP_LIMIT);
+    await tx.delete(idempotencyKeysTable).where(inArray(idempotencyKeysTable.id, expired));
     await tx.delete(idempotencyKeysTable).where(and(eq(idempotencyKeysTable.key, key), or(
       lte(idempotencyKeysTable.expiresAt, scope.owner.now),
       and(isNull(idempotencyKeysTable.responseStatus), isNull(idempotencyKeysTable.requestID), lte(idempotencyKeysTable.createdAt, leaseStart)),
@@ -125,7 +138,16 @@ async function replayBound<Body>(scope: IdempotencyScope<Body>, row: { readonly 
 }
 
 async function replay<Body>(scope: IdempotencyScope<Body>, row: SavedRow, status: number): Promise<Body> {
+  // The request's data was deleted, so its fingerprint is gone too: any
+  // retry with the key gets the current (deleted) object, as a same-body
+  // retry would, and never creates a second request.
+  if (row.requestSHA256 === DELETED_FINGERPRINT && row.requestID !== null) return (await scope.renderCurrent(row.requestID)).savedBody;
   if (row.requestSHA256 !== scope.fingerprint) throw createAppError('ERR_IDEMPOTENCY_KEY_REUSED');
+  return replaySame(scope, row, status);
+}
+
+// The same request as the first: its saved response, or the object.
+async function replaySame<Body>(scope: IdempotencyScope<Body>, row: SavedRow, status: number): Promise<Body> {
   if (row.responseStatus === null) {
     if (row.requestID === null) throw createAppError('ERR_IDEMPOTENCY_KEY_IN_USE');
     return replayBound(scope, { id: row.id, status, objectID: row.requestID });

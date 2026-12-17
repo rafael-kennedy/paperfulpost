@@ -27,7 +27,7 @@ import { issuePageCodes, type IssuedPageCodes } from '@/requests/issue-page-code
 import { issueSignerLinks, type IssuedLinkColumns } from '@/requests/issue-signer-links';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import type { RequestedField, ResolvedField } from '@/pdf-worker/pdf-worker-contract';
-import { checkRequestOptions, sealSignerAndMetadata, type SealedSigner } from '@/requests/seal-signer-and-metadata';
+import { checkRequestOptions, readSignerPlace, sealSignerAndMetadata, type SealedSigner } from '@/requests/seal-signer-and-metadata';
 import { readRequestChildren, selectRequestRecords, serializeSignatureRequest } from '@/requests/serialize-signature-request';
 import type { CreateRequestInput, SignatureRequestObject } from '@/requests/signature-request-schemas';
 import { API_VERSION, readAPIKey, runAccountTransaction, type APIContext, type APIDeps } from '@/server/api-context';
@@ -125,7 +125,7 @@ async function insertRequestRows(tx: AppTransaction, deps: APIDeps, written: Wri
     holdDays: input.original.disposition === 'hold' ? input.original.hold_days : null, scanRetentionDays: input.scan_retention_days,
     keepEnvelopeImage: input.keep_envelope_image, fileID: written.fileID, webhookEndpointID: input.webhook_endpoint ?? null,
     pageCount: written.pageCount, stampedObjectKey: written.stampedObjectKey, stampedLayout: written.stampedLayout, dataKeyWrapped: written.sealing.dataKeyWrapped, keyVersion: written.sealing.keyVersion,
-    ...written.links, ...written.signer.columns, apiVersion: API_VERSION,
+    ...written.links, ...written.signer.columns, ...readSignerPlace(input.signer, mode), apiVersion: API_VERSION,
     expiresAt: new Date(now.getTime() + input.expires_in_days * DAY_MS), createdAt: now, updatedAt: now,
   });
   await tx.insert(signatureFieldsTable).values(buildFieldRows(written.fields, owner));

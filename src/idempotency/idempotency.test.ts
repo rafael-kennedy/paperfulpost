@@ -2,6 +2,9 @@
 // its links, a changed body is refused, and keys are scoped to the account
 // and mode, so two accounts never collide on the same key.
 import { describe, expect, it } from 'vitest';
+import { generateIdempotencyKey } from '@/idempotency/generate-idempotency-key';
+import { idempotencyKeysTable } from '@/idempotency/idempotency-schema';
+import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
@@ -164,5 +167,47 @@ describe('Idempotency-Key', () => {
     expect([retried.status, retried.headers.get('idempotent-replayed'), retried.body['id']]).toEqual([201, 'true', stored?.id]);
     expect(retried.body['metadata']).toEqual({ caller_ref: 'ref-42' });
     expect(await app.sql('select id from requests')).toHaveLength(1);
+  });
+
+  // Plan 0003 (R2-4, R3-3, R4-4): delete_data overwrites the body
+  // fingerprint, which hashed the signer's name and address, yet a retry
+  // with the same key still replays the one request.
+  it('erases the fingerprint on delete_data, and a same-key retry replays the deleted request without a second create or charge', async () => {
+    const { form, first } = await arrange();
+    const created = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'erase-1' });
+    const id = String(created.body['id']);
+    expect((await first.post(`/v1/signature_requests/${id}/cancel`)).status).toBe(200);
+    expect((await first.post(`/v1/signature_requests/${id}/delete_data`)).status).toBe(200);
+    expect(await app.sql(`select request_sha256 from idempotency_keys where key = 'erase-1'`)).toEqual([{ request_sha256: 'deleted' }]);
+    const charges = await app.sql('select * from request_charges order by line');
+
+    const retried = await first.post('/v1/signature_requests', { form: form('Test Signer'), idempotencyKey: 'erase-1' });
+    expect([retried.status, retried.headers.get('idempotent-replayed'), retried.body['id'], retried.body['data_deleted']]).toEqual([201, 'true', id, true]);
+    expect(await app.sql('select id from requests')).toEqual([{ id }]);
+    expect(await app.sql('select * from request_charges order by line')).toEqual(charges);
+  });
+
+  // Plan 0003 (R3-5, R4-5): expired rows go when the account and mode next
+  // claim a key, with no cron; unexpired rows and other accounts' stay.
+  it('removes expired rows of the claiming account and mode on claim, and leaves the rest', async () => {
+    const context = startScenario(app, 52);
+    await seedPriceList(context);
+    const owner = await seedAccount(context);
+    const other = await seedAccount(context);
+    const now = app.clock.now().getTime();
+    const row = (accountID: string, expiresIn: number) => generateIdempotencyKey({
+      accountID, createdAt: new Date(now - 60_000), expiresAt: new Date(now + expiresIn),
+    }, context.rng);
+    const expired = [row(owner.accountID, -1000), row(owner.accountID, -5000)];
+    const kept = [row(owner.accountID, 60_000), row(other.accountID, -1000)];
+    for (const key of [...expired, ...kept]) await insertGeneratedRow(context.sql, idempotencyKeysTable, key);
+
+    const body = new FormData();
+    body.set('file', pdfBlob(makePlainPDF(1)));
+    body.set('signer[name]', 'Test Signer');
+    const created = await createTestClient(app, owner.testKey.raw).post('/v1/signature_requests', { form: body, idempotencyKey: 'claim-cleans' });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const left = await app.sql<{ id: string }>(`select id from idempotency_keys where key <> 'claim-cleans' order by id`);
+    expect(left.map((entry) => entry.id)).toEqual(kept.map((key) => key.id).sort());
   });
 });
