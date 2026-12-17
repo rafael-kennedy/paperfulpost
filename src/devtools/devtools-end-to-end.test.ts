@@ -1,0 +1,209 @@
+// Plan 0002, Tests, SDKs and CLI (unit 16): the TypeScript SDK, the CLI and
+// the MCP server run against the real API app (real database, vault, pdf
+// and webhooks consumers; src/test-utils/setup-app.ts). A test request is
+// created from a PDF on disk (streamed), polled, advanced, and its webhook
+// is received and verified with the SDK. Breaks when an API change leaves
+// the SDK, the CLI or the MCP tools behind, or when the API signs
+// differently from the way the SDK verifies.
+import { mkdtemp, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { describe, expect, it } from 'vitest';
+import { createMCPServer } from '@mcp/create-mcp-server';
+import { signStandardWebhook } from '@/crypto/crypto-contract';
+import { seedAccount, seedPriceList, type SeededAccount } from '@/seed/scenarios/scenario-builders';
+import { makePlainPDF } from '@/test-utils/make-documents';
+import { startScenario } from '@/test-utils/scenario';
+import { useTestApp } from '@/test-utils/setup-app';
+import { createPaperful, type Paperful } from 'paperful';
+import { PaperfulError } from 'paperful/errors';
+import { uploadFromPath } from 'paperful/node';
+import { signWebhook, verifyWebhook } from 'paperful/webhooks';
+import type { CLIEnvironment } from '@sdk/cli-environment';
+import { runCLI } from '@sdk/run-cli';
+
+const app = useTestApp();
+const API = 'https://api.paperfulpost.test';
+const RECEIVER_URL = 'https://hooks.caller-fixture.net/sdk';
+
+const inProcessFetch: typeof fetch = async (input, init) => app.api.request(new Request(input, init));
+
+async function arrange(seed: number): Promise<{ account: SeededAccount; pf: Paperful; pdfPath: string }> {
+  const context = startScenario(app, seed);
+  await seedPriceList(context);
+  const account = await seedAccount(context);
+  const directory = await mkdtemp(join(tmpdir(), 'paperful-sdk-'));
+  const pdfPath = join(directory, 'agreement.pdf');
+  await writeFile(pdfPath, makePlainPDF(2));
+  return { account, pf: createPaperful(account.testKey.raw, { baseURL: API, fetch: inProcessFetch, maxRetries: 0 }), pdfPath };
+}
+
+type Delivery = { readonly headers: Headers; readonly text: string };
+
+// A receiver behind the endpoint's URL, as the caller's own server would be.
+function receiveAt(url: string): Delivery[] {
+  const deliveries: Delivery[] = [];
+  app.fetcher.handlers.set(url, async (request) => {
+    deliveries.push({ headers: request.headers, text: await request.text() });
+    return new Response('ok');
+  });
+  return deliveries;
+}
+
+describe('TypeScript SDK against the API', () => {
+  it('creates a request from a file on disk, polls it, and receives and verifies the webhook', async () => {
+    const { pf, pdfPath } = await arrange(1601);
+    const deliveries = receiveAt(RECEIVER_URL);
+    const endpoint = await pf.webhookEndpoints.create({ url: RECEIVER_URL, enabled_events: ['*'] });
+    expect(endpoint.secret).toMatch(/^whsec_/u);
+
+    const created = await pf.signatureRequests.create({ file: uploadFromPath(pdfPath), signer: { name: 'Example Holdings Test Co' }, metadata: { ref: 'sdk-e2e' }, webhook_endpoint: endpoint.id });
+    expect([created.status, created.metadata, created.price.currency]).toEqual(['awaiting_signer', { ref: 'sdk-e2e' }, 'usd']);
+    expect(await pf.signatureRequests.retrieve(created.id)).toMatchObject({ id: created.id, status: 'awaiting_signer' });
+
+    const advanced = await pf.testHelpers.signatureRequests.advance(created.id, { status: 'completed', outcome: 'signed' });
+    expect([advanced.status, advanced.result?.outcome]).toEqual(['completed', 'signed']);
+
+    // Polling: the event log, oldest first, one page at a time.
+    const polled: string[] = [];
+    for await (const event of pf.events.list({ limit: 1 })) polled.push(event.type);
+    expect(polled).toEqual(['signature_request.created', 'signature_request.updated', 'signature_request.completed']);
+
+    // The webhook: signed by the API, verified by the SDK, same event as polled.
+    await app.webhooks.drain();
+    const completed = deliveries.at(-1);
+    expect(deliveries).toHaveLength(3);
+    const nowSeconds = Math.floor(app.clock.now().getTime() / 1000);
+    const event = await pf.webhooks.verify(completed?.text ?? '', completed?.headers ?? new Headers(), { secret: endpoint.secret ?? '', nowSeconds });
+    expect(event).toMatchObject({ type: 'signature_request.completed', data: { object: { id: created.id, status: 'completed', metadata: { ref: 'sdk-e2e' } } } });
+    // Both directions agree: what the API signs, the SDK signs, and the reverse.
+    const message = { id: completed?.headers.get('webhook-id') ?? '', timestamp: Number(completed?.headers.get('webhook-timestamp')), body: completed?.text ?? '' };
+    expect(await signWebhook(endpoint.secret ?? '', message)).toBe(await signStandardWebhook(endpoint.secret ?? '', { ...message, body: new TextEncoder().encode(message.body) }));
+    // One changed byte is refused.
+    await expect(verifyWebhook(`${completed?.text ?? ''} `, completed?.headers ?? new Headers(), { secret: endpoint.secret ?? '', nowSeconds })).rejects.toMatchObject({ reason: 'no_matching_signature' });
+  });
+
+  it('auto-paginates, maps errors, and takes a quote by page count', async () => {
+    const { pf, pdfPath } = await arrange(1602);
+    for (let index = 0; index < 3; index += 1) await pf.signatureRequests.create({ file: uploadFromPath(pdfPath), signer: { name: 'Example Signer' }, metadata: { n: String(index) } });
+    const seen: string[] = [];
+    for await (const request of pf.signatureRequests.list({ limit: 1 })) seen.push(request.id);
+    expect(new Set(seen).size).toBe(3);
+    expect((await pf.signatureRequests.list({ limit: 2, metadata: { n: '1' } }).page()).data).toHaveLength(1);
+
+    const failure = await pf.signatureRequests.retrieve('sr_doesnotexist').catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(PaperfulError);
+    expect(failure).toMatchObject({ status: 404, code: 'resource_missing', type: 'invalid_request_error' });
+    expect((await pf.quotes.create({ page_count: 2, signer: { name: 'Example Signer' } })).page_count).toBe(2);
+    expect((await pf.balance.retrieve()).object).toBe('balance');
+  });
+});
+
+type CLIRun = { readonly code: number; readonly out: string[]; readonly err: string[] };
+
+function cliEnvironment(overrides: Partial<CLIEnvironment>, configDirectory: string, sink: { out: string[]; err: string[] }): CLIEnvironment {
+  return {
+    env: {}, configDirectory, fetch: inProcessFetch, forwardFetch: async () => new Response('ok'),
+    sleep: async () => undefined, nowMilliseconds: () => app.clock.now().getTime(),
+    out: (line) => { sink.out.push(line); }, err: (line) => { sink.err.push(line); },
+    readSecretLine: async () => null, signal: new AbortController().signal, ...overrides,
+  };
+}
+
+async function runWith(argv: string[], configDirectory: string, overrides: Partial<CLIEnvironment> = {}): Promise<CLIRun> {
+  const sink = { out: [] as string[], err: [] as string[] };
+  const code = await runCLI(argv, cliEnvironment(overrides, configDirectory, sink));
+  return { code, ...sink };
+}
+
+describe('CLI against the API', () => {
+  it('login stores the key with mode 0600, trigger fires an event, listen replays it signed with the local secret, logs tail and events resend work', async () => {
+    const { account, pf } = await arrange(1603);
+    const configDirectory = await mkdtemp(join(tmpdir(), 'paperful-cli-'));
+
+    // login: a live key and a key the API refuses are not stored.
+    expect((await runWith(['login', '--key', 'pfp_live_exampleexample'], configDirectory)).code).toBe(2);
+    expect((await runWith(['login', '--key', 'pfp_test_notarealkeyatall'], configDirectory)).code).toBe(1);
+    expect((await runWith(['logs', 'tail'], configDirectory)).code).toBe(2);
+    const login = await runWith(['login', '--key', account.testKey.raw], configDirectory);
+    expect(login.code, login.err.join('\n')).toBe(0);
+    expect((await stat(join(configDirectory, 'config.json'))).mode & 0o777).toBe(0o600);
+
+    // listen: events made after it starts are forwarded, signed with the printed secret.
+    app.clock.advance(5000);
+    const forwarded: { url: string; headers: Headers; body: string }[] = [];
+    const abort = new AbortController();
+    let sleeps = 0;
+    const listening = runWith(['listen', '--forward-to', 'http://localhost:4321/hooks'], configDirectory, {
+      signal: abort.signal,
+      forwardFetch: async (input, init) => {
+        forwarded.push({ url: input instanceof Request ? input.url : String(input), headers: new Headers(init?.headers), body: typeof init?.body === 'string' ? init.body : '' });
+        return new Response('ok');
+      },
+      sleep: async () => {
+        sleeps += 1;
+        if (sleeps === 1) {
+          app.clock.advance(1000);
+          const triggered = await runWith(['trigger', 'signature_request.completed'], configDirectory);
+          expect(triggered.code, triggered.err.join('\n')).toBe(0);
+        } else abort.abort();
+      },
+    });
+    const run = await listening;
+    expect(run.code).toBe(0);
+    const secret = /secret \(put it in your handler\): (whsec_\S+)/u.exec(run.out.join('\n'))?.[1] ?? '';
+    expect(secret).toMatch(/^whsec_local/u);
+    expect(forwarded.map((call) => [call.url, (JSON.parse(call.body) as { type: string }).type])).toEqual([
+      ['http://localhost:4321/hooks', 'signature_request.created'], ['http://localhost:4321/hooks', 'signature_request.updated'], ['http://localhost:4321/hooks', 'signature_request.completed'],
+    ]);
+    const nowSeconds = Math.floor(app.clock.now().getTime() / 1000);
+    for (const call of forwarded) {
+      expect(await verifyWebhook(call.body, call.headers, { secret, nowSeconds })).toMatchObject({ object: 'event', livemode: false });
+    }
+    expect(run.out.join('\n')).toContain('answered 200');
+    // Events from before listen started were not replayed.
+    expect(forwarded).toHaveLength(3);
+
+    const logs = await runWith(['logs', 'tail', '--limit', '50'], configDirectory);
+    expect(logs.out.some((line) => line.includes('POST   /v1/signature_requests 201'))).toBe(true);
+
+    // events resend: sent again to the endpoint that wants it.
+    await app.webhooks.drain();
+    const deliveries = receiveAt(RECEIVER_URL);
+    await pf.webhookEndpoints.create({ url: RECEIVER_URL });
+    const firstEvent = (await pf.events.list({ limit: 1 }).page()).data[0];
+    const resent = await runWith(['events', 'resend', firstEvent?.id ?? ''], configDirectory);
+    expect(resent.code, resent.err.join('\n')).toBe(0);
+    await app.webhooks.drain();
+    expect(deliveries.map((delivery) => delivery.headers.get('webhook-id'))).toEqual([firstEvent?.id]);
+    expect((await runWith(['events', 'resend', 'sr_notanevent'], configDirectory)).code).toBe(2);
+    expect((await runWith(['trigger', 'balance.low'], configDirectory)).code).toBe(2);
+  });
+});
+
+describe('MCP server against the API', () => {
+  it('lists three tools, and creates, quotes and retrieves through them', async () => {
+    const { pf, pdfPath } = await arrange(1604);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await createMCPServer(pf).connect(serverSide);
+    const client = new Client({ name: 'test-agent', version: '0.0.0' });
+    await client.connect(clientSide);
+    expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(['create_quote', 'create_signature_request', 'get_signature_request']);
+
+    const text = (result: unknown): string => String((result as { content: { text: string }[] }).content[0]?.text);
+    const quote = await client.callTool({ name: 'create_quote', arguments: { page_count: 2, signer: { name: 'Example Signer' } } });
+    expect(JSON.parse(text(quote)), text(quote)).toMatchObject({ object: 'quote', page_count: 2 });
+
+    const createdResult = await client.callTool({ name: 'create_signature_request', arguments: { file_path: pdfPath, signer: { name: 'Example Signer' }, metadata: { ref: 'mcp' } } });
+    const created = JSON.parse(text(createdResult)) as { id: string; signer_url: string };
+    expect(created.signer_url).toMatch(/\/signer\//u);
+    expect(JSON.parse(text(await client.callTool({ name: 'get_signature_request', arguments: { id: created.id } })))).toMatchObject({ id: created.id, status: 'awaiting_signer' });
+
+    const refused = await client.callTool({ name: 'create_signature_request', arguments: { file: 'file_x', file_path: pdfPath, signer: { name: 'Example Signer' } } });
+    expect(refused.isError).toBe(true);
+    const missing = await client.callTool({ name: 'get_signature_request', arguments: { id: 'sr_doesnotexist' } });
+    expect([missing.isError, text(missing)]).toEqual([true, expect.stringContaining('resource_missing')]);
+  });
+});

@@ -44,6 +44,13 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The Python SDK (plan 0002, unit 16): uv, pytest and pip-audit.
+      - uses: astral-sh/setup-uv@v6
+      - name: Python SDK
+        run: |
+          uv sync --frozen --project packages/python
+          pnpm test:python
+          uv run --frozen --project packages/python pip-audit --skip-editable
       - name: Trailers
         run: node scripts/check-trailers.mjs "origin/${{ github.base_ref || 'main' }}..HEAD"
         if: github.event_name == 'pull_request'
