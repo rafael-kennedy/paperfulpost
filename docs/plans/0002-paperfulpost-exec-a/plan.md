@@ -1496,7 +1496,17 @@ _None yet._
     patterns) and a required field for every default, so a caller would
     write `"Example".try_into()?` for each name and fill every defaulted
     field. Without them a field with a default is optional to send, as
-    in the TypeScript types (`defaultNonNullable` off). The three
+    in the TypeScript types (`defaultNonNullable` off). An optional
+    array is typed `["array", "null"]` before typify, so it renders as
+    `Option<Vec<T>>` skipped only when `None`: `Some(vec![])` is sent as
+    `[]` and the API refuses it as from the other SDKs, where typify's
+    plain `Vec` skipped when empty would have sent no field and let the
+    API apply its default (`["*"]` for `enabled_events`, V36-1). That
+    covers `enabled_events` on webhook endpoint create and update and
+    `signature_fields` on signature request and quote create, every
+    optional array in the spec. The `"*"` member of the two
+    enabled-events enums is renamed from typify's `X` to `All` on the
+    parsed file (the serde rename keeps the wire value, V36-5). The three
     credential fields of responses (`secret`, `signer_url`, `pdf_url`)
     are typed `SecretText`, whose `Debug` is redacted. Every type gets a
     typify builder; methods take the type or its builder. Client methods
@@ -1513,8 +1523,15 @@ _None yet._
     call with `.idempotency_key(...)` on the resource handle; retries on
     network failures, 408, 429, 5xx and `idempotency_key_in_use`;
     backoff 0.5 s doubling to 8 s with 25% jitter and `Retry-After` at
-    most 30 s, the TypeScript and Python caps. Path IDs are encoded as
-    single path segments, so an ID cannot change the route. Resources:
+    most 30 s, the TypeScript and Python caps. Path IDs are checked,
+    then encoded as single path segments: an ID that is empty, `.` or
+    `..`, or holds `/`, `?`, `#`, `%` or whitespace, is refused with
+    `InvalidParams` before anything is sent (URL parsing drops `.` and
+    `..`, so `update("..")` would otherwise reach the create route,
+    V36-2), and any other ID is percent-encoded. The TypeScript SDK
+    (`TypeError`) and the Python SDK (`ValueError`) apply the same rule
+    and encode with `encodeURIComponent` and `quote(id, safe="")`.
+    Resources:
     signature requests (create, `create_with_upload`, retrieve, list,
     cancel, `issue_signer_link`, `delete_data`, `update_metadata`),
     quotes and files (create, `create_with_upload`; files retrieve),
@@ -1532,8 +1549,14 @@ _None yet._
   - **Uploads stream.** `Upload::from_path` (anything `AsRef<Path>`,
     reopened for each retry), `from_bytes`, `from_reader` (any
     `AsyncRead`, sent once, never retried), read in 64 KB chunks by a
-    pull-based multipart body; a test reads a 100 MB source and asserts
-    it is never more than two chunks ahead of the consumer. `file` in
+    pull-based multipart body. A fake-server test uploads 64 MB from a
+    counting reader and from a path (a named pipe, so the bytes the SDK
+    reads are counted) through the client to a raw socket server that
+    waits before reading, and asserts the source is never more than
+    16 MB ahead of what the server has received (about 4.5 MB is in
+    flight in socket and client buffers); a reader or path read whole,
+    or the multipart body collected by the transport, puts it 64 MB
+    ahead (V36-3). `file` in
     the params plus an upload is refused before sending.
   - **Webhooks.** Standard Webhooks with constant-time compare
     (`subtle`, every secret against every signature, no early exit),
@@ -1543,16 +1566,21 @@ _None yet._
     SDK's `signWebhook` produced; the end-to-end test also checks the
     Rust signature of a real delivery equals the one the API sent.
     A delivery parses as `Event`, `Doorbell`, or `Other` JSON.
-  - **Tests.** `cargo test`: unit tests (webhooks, multipart streaming,
+  - **Tests.** `cargo test`: unit tests (webhooks, field flattening,
     backoff caps), `tests/client_against_fake_server.rs` against a hyper
     server on a local port (idempotency key across retries and the
-    `Retry-After` cap, error mapping and no retry on a refusal, the
-    encoded ID, multipart upload retried from a path but not from a
-    reader, pagination and bracket filters, redacted `Debug`). The
+    `Retry-After` cap, error mapping and no retry on a refusal, refused
+    and encoded IDs, an empty `enabled_events` sent as `[]` with the
+    refusal returned, the handle's own key on every attempt through a
+    dropped connection and a 409 `idempotency_key_in_use`, multipart
+    upload retried from a path but not from a reader, uploads streamed
+    to the socket from a reader and a path, pagination and bracket
+    filters, redacted `Debug`). The
     in-process end-to-end test `devtools-end-to-end.test.ts` gains "Rust
     SDK against the API": it serves the real API app on a local port
     and runs `examples/devtools_end_to_end.rs`, which creates a request
-    from a file on disk, polls, advances, lists, maps a 404, and
+    from a file on disk, polls, advances, lists, maps a 404, has an
+    empty `enabled_events` refused on create and update, and
     verifies the three webhook deliveries (and refuses a changed byte).
     The full-stack Playwright test is unchanged: the in-process test
     covers the same path without wrangler. `pnpm test:rust` runs `cargo
@@ -1566,7 +1594,9 @@ _None yet._
     Rust snippet; README lists the crate. Every Rust example is rendered
     into `packages/rust/examples/docs_snippets.rs`, which `pnpm
     test:rust` compiles and lints, and the docs test fails when that
-    file is stale, so an example that does not compile cannot ship.
+    file is stale, so an example that does not compile cannot ship. The
+    harness adds no imports: each example carries its own `use` lines,
+    so it compiles when pasted where a client `pf` is in scope (V36-6).
   - **Conventions.** Rust requires snake_case module files, so rule 1's
     kebab-case does not apply in `packages/rust/`; types with methods
     (`Paperful`, `Upload`, `SecretText`) are Rust's plain structs with

@@ -1019,8 +1019,10 @@ pub struct QuoteCreate {
     )]
     pub scan_retention_days: ::std::option::Option<QuoteCreateScanRetentionDays>,
     ///Where the signer signs, beside the text tags {{sign}}, {{sign:Label}} and {{date}} found in the PDF. With no tags and no fields, a signature page is appended.
-    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-    pub signature_fields: ::std::vec::Vec<QuoteCreateSignatureFieldsItem>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub signature_fields: ::std::option::Option<
+        ::std::vec::Vec<QuoteCreateSignatureFieldsItem>,
+    >,
     pub signer: QuoteCreateSigner,
     #[serde(
         default,
@@ -2268,8 +2270,10 @@ pub struct SignatureRequestCreate {
         SignatureRequestCreateScanRetentionDays,
     >,
     ///Where the signer signs, beside the text tags {{sign}}, {{sign:Label}} and {{date}} found in the PDF. With no tags and no fields, a signature page is appended.
-    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-    pub signature_fields: ::std::vec::Vec<SignatureRequestCreateSignatureFieldsItem>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub signature_fields: ::std::option::Option<
+        ::std::vec::Vec<SignatureRequestCreateSignatureFieldsItem>,
+    >,
     pub signer: SignatureRequestCreateSigner,
     #[serde(
         default,
@@ -3507,8 +3511,10 @@ impl WebhookEndpoint {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Eq, PartialEq)]
 pub struct WebhookEndpointCreate {
     ///["*"] for every event type, or a non-empty list of event types. An empty list is refused.
-    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-    pub enabled_events: ::std::vec::Vec<WebhookEndpointCreateEnabledEventsItem>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub enabled_events: ::std::option::Option<
+        ::std::vec::Vec<WebhookEndpointCreateEnabledEventsItem>,
+    >,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -3543,7 +3549,7 @@ impl WebhookEndpointCreate {
 )]
 pub enum WebhookEndpointCreateEnabledEventsItem {
     #[serde(rename = "*")]
-    X,
+    All,
     #[serde(rename = "signature_request.created")]
     SignatureRequestCreated,
     #[serde(rename = "signature_request.updated")]
@@ -3583,7 +3589,7 @@ for WebhookEndpointCreateEnabledEventsItem {
 impl ::std::fmt::Display for WebhookEndpointCreateEnabledEventsItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
-            Self::X => f.write_str("*"),
+            Self::All => f.write_str("*"),
             Self::SignatureRequestCreated => f.write_str("signature_request.created"),
             Self::SignatureRequestUpdated => f.write_str("signature_request.updated"),
             Self::SignatureRequestRequiresAction => {
@@ -3604,7 +3610,7 @@ impl ::std::str::FromStr for WebhookEndpointCreateEnabledEventsItem {
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
-            "*" => Ok(Self::X),
+            "*" => Ok(Self::All),
             "signature_request.created" => Ok(Self::SignatureRequestCreated),
             "signature_request.updated" => Ok(Self::SignatureRequestUpdated),
             "signature_request.requires_action" => {
@@ -3859,8 +3865,10 @@ impl ::std::str::FromStr for WebhookEndpointPayloadStyle {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default, Eq, PartialEq)]
 pub struct WebhookEndpointUpdate {
     ///["*"] for every event type, or a non-empty list of event types. An empty list is refused.
-    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-    pub enabled_events: ::std::vec::Vec<WebhookEndpointUpdateEnabledEventsItem>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub enabled_events: ::std::option::Option<
+        ::std::vec::Vec<WebhookEndpointUpdateEnabledEventsItem>,
+    >,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -3900,7 +3908,7 @@ impl WebhookEndpointUpdate {
 )]
 pub enum WebhookEndpointUpdateEnabledEventsItem {
     #[serde(rename = "*")]
-    X,
+    All,
     #[serde(rename = "signature_request.created")]
     SignatureRequestCreated,
     #[serde(rename = "signature_request.updated")]
@@ -3940,7 +3948,7 @@ for WebhookEndpointUpdateEnabledEventsItem {
 impl ::std::fmt::Display for WebhookEndpointUpdateEnabledEventsItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
-            Self::X => f.write_str("*"),
+            Self::All => f.write_str("*"),
             Self::SignatureRequestCreated => f.write_str("signature_request.created"),
             Self::SignatureRequestUpdated => f.write_str("signature_request.updated"),
             Self::SignatureRequestRequiresAction => {
@@ -3961,7 +3969,7 @@ impl ::std::str::FromStr for WebhookEndpointUpdateEnabledEventsItem {
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
-            "*" => Ok(Self::X),
+            "*" => Ok(Self::All),
             "signature_request.created" => Ok(Self::SignatureRequestCreated),
             "signature_request.updated" => Ok(Self::SignatureRequestUpdated),
             "signature_request.requires_action" => {
@@ -5152,7 +5160,9 @@ pub mod builder {
             ::std::string::String,
         >,
         signature_fields: ::std::result::Result<
-            ::std::vec::Vec<super::QuoteCreateSignatureFieldsItem>,
+            ::std::option::Option<
+                ::std::vec::Vec<super::QuoteCreateSignatureFieldsItem>,
+            >,
             ::std::string::String,
         >,
         signer: ::std::result::Result<super::QuoteCreateSigner, ::std::string::String>,
@@ -5322,7 +5332,9 @@ pub mod builder {
         pub fn signature_fields<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<
-                ::std::vec::Vec<super::QuoteCreateSignatureFieldsItem>,
+                ::std::option::Option<
+                    ::std::vec::Vec<super::QuoteCreateSignatureFieldsItem>,
+                >,
             >,
             T::Error: ::std::fmt::Display,
         {
@@ -6474,7 +6486,9 @@ pub mod builder {
             ::std::string::String,
         >,
         signature_fields: ::std::result::Result<
-            ::std::vec::Vec<super::SignatureRequestCreateSignatureFieldsItem>,
+            ::std::option::Option<
+                ::std::vec::Vec<super::SignatureRequestCreateSignatureFieldsItem>,
+            >,
             ::std::string::String,
         >,
         signer: ::std::result::Result<
@@ -6632,7 +6646,9 @@ pub mod builder {
         pub fn signature_fields<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<
-                ::std::vec::Vec<super::SignatureRequestCreateSignatureFieldsItem>,
+                ::std::option::Option<
+                    ::std::vec::Vec<super::SignatureRequestCreateSignatureFieldsItem>,
+                >,
             >,
             T::Error: ::std::fmt::Display,
         {
@@ -7723,7 +7739,9 @@ pub mod builder {
     #[derive(Clone, Debug)]
     pub struct WebhookEndpointCreate {
         enabled_events: ::std::result::Result<
-            ::std::vec::Vec<super::WebhookEndpointCreateEnabledEventsItem>,
+            ::std::option::Option<
+                ::std::vec::Vec<super::WebhookEndpointCreateEnabledEventsItem>,
+            >,
             ::std::string::String,
         >,
         metadata: ::std::result::Result<
@@ -7750,7 +7768,9 @@ pub mod builder {
         pub fn enabled_events<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<
-                ::std::vec::Vec<super::WebhookEndpointCreateEnabledEventsItem>,
+                ::std::option::Option<
+                    ::std::vec::Vec<super::WebhookEndpointCreateEnabledEventsItem>,
+                >,
             >,
             T::Error: ::std::fmt::Display,
         {
@@ -7899,7 +7919,9 @@ pub mod builder {
     #[derive(Clone, Debug)]
     pub struct WebhookEndpointUpdate {
         enabled_events: ::std::result::Result<
-            ::std::vec::Vec<super::WebhookEndpointUpdateEnabledEventsItem>,
+            ::std::option::Option<
+                ::std::vec::Vec<super::WebhookEndpointUpdateEnabledEventsItem>,
+            >,
             ::std::string::String,
         >,
         metadata: ::std::result::Result<
@@ -7929,7 +7951,9 @@ pub mod builder {
         pub fn enabled_events<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<
-                ::std::vec::Vec<super::WebhookEndpointUpdateEnabledEventsItem>,
+                ::std::option::Option<
+                    ::std::vec::Vec<super::WebhookEndpointUpdateEnabledEventsItem>,
+                >,
             >,
             T::Error: ::std::fmt::Display,
         {

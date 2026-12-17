@@ -307,3 +307,33 @@ read whole (V36-3); the per-call idempotency key, `idempotency_key_in_use`
 and network retries have no alarm (V36-4); `"*"` is the variant `X`
 (V36-5); and three reference examples depend on an import the harness
 adds (V36-6).
+
+## Response
+
+All six fixed on `claude/rust-sdk`. Each new or changed test was
+confirmed red with the fix reverted (or the named mutation applied
+alone) and green with it restored; mutation scripts in `/tmp/v36fix`.
+
+| Finding | Fix | Test | Red without the fix |
+|---|---|---|---|
+| V36-1 | `codegen/src/main.rs` types every optional array `["array", "null"]` before typify, so it renders as `Option<Vec<T>>` with `skip_serializing_if = "Option::is_none"`. Audited: the spec's only optional arrays are `enabled_events` (webhook endpoint create and update) and `signature_fields` (signature request and quote create); all four change. Regenerated. | `an_empty_event_list_is_sent_as_an_empty_list_and_the_refusal_surfaces` (fake server: create and update send `"enabled_events": []` and return the 400; an unset list is not sent). The end-to-end example now has an empty list refused by the real API on create and update (`400 parameter_invalid`, param `enabled_events`). | Fake-server test red. End-to-end test red: the create returned a new endpoint with `enabled_events: ["*"]` and the update succeeded. |
+| V36-2 | Rust: `check_id` in `transport.rs` refuses, for every path segment, an empty, `.` or `..` ID or one holding `/`, `?`, `#`, `%` or whitespace with `Error::InvalidParams`; segments are still percent-encoded. TypeScript (`paperful-client.ts`, `idSegment`): the same rule, `TypeError`, then `encodeURIComponent`. Python (`client.py`, `_id`): the same rule, `ValueError`, then `quote(id, safe="")`. `plan.md` corrected. | `an_id_cannot_change_the_route` (Rust), `refuses an ID that could change the route and encodes the rest` (TypeScript), `test_an_id_cannot_change_the_route` (Python): nine refused IDs on `update` and `retrieve` with no request sent, and `sr_1\cancel` sent as `sr_1%5Ccancel` (a URL parser reads `\` as `/`). | Each language red with the check removed, and red with the encoding removed (Rust: segments joined unencoded; TypeScript: `sr_1/cancel` arrived; Python: raw `\`). Rust also red with only the `.` and `..` check removed. |
+| V36-3 | Test only. The unit test that measured after each chunk is replaced. | `an_upload_from_a_reader_or_a_path_streams_to_the_socket`: 64 MB through `create_with_upload` to a raw socket server (64 KB receive buffer, waits 200 ms before reading) from a counting reader and from `from_path` on a named pipe fed by a counting writer; the source may run at most 16 MB ahead of the bytes the server has read. Measured green gap about 4.5 MB. | Red for a reader read whole in `open`, a path read whole with `tokio::fs::read`, and the multipart stream collected in `build_request` before `Body::from` (each 64 MB ahead). |
+| V36-4 | Test only. The fake server can now close a connection without answering. | `the_callers_key_is_sent_on_every_attempt_through_a_network_failure_and_a_key_in_use`: `.idempotency_key("order-42")`, answered by a dropped connection, a 409 `idempotency_key_in_use`, then 201; three requests, each with `order-42`, two waits. | Red for the handle's key ignored, `idempotency_key_in_use` not retried, and network failures not retried. |
+| V36-5 | The codegen renames the variant whose `#[serde(rename = "*")]` is `"*"` to `All` on the parsed file, with `Self::X` in that enum's impls; the wire value stays `"*"`. The guide names `All`; the end-to-end example and the update reference example use it. | The V36-1 fake-server test sends `All` and asserts `["*"]` on the wire; the example and docs snippets use `All`. | Codegen rename removed: the tests and examples stop compiling. |
+| V36-6 | `render-rust-snippets.ts` injects nothing; the three list examples (`webhook_endpoints`, `events`, `request_logs`) import `paperful::TryStreamExt`. The guide's `completed` stream now filters on `status: Some(SignatureRequestStatus::Completed)`. | `pnpm test:rust` compiles `docs_snippets.rs`; the docs test fails when it is stale. | The `use` line removed from the events example and snippets re-rendered: `docs_snippets` fails to compile (`no method named try_next`). Before this change the same edit compiled. |
+
+Runs on the final tree, local Postgres 16 started for the runs and
+stopped after:
+
+| Command | Result |
+|---|---|
+| `pnpm typecheck` | exit 0 |
+| `pnpm lint` | exit 0 |
+| `pnpm test:rust` | exit 0: 6 unit tests, 8 fake-server tests (4 before), 1 doctest; clippy and fmt clean |
+| `pnpm test` | exit 0, 62 files, 427 tests. One earlier run failed two timing bounds (`survey-pdf-stream.test.ts` 2,373 ms against 2,000 ms; `files-routes.test.ts` memory caps), files this change does not touch; the survey test also failed once on a clean checkout of `1b32335` and passes alone, so it is load-dependent timing. |
+| `pnpm test:concurrency` | exit 0, 6 files, 8 tests |
+| `pnpm test:python` | exit 0, 12 tests (11 before) |
+| `pnpm test:e2e --trace off` (headless shell 1243) | exit 0, 7 of 7 |
+
+No wrangler, workerd, webhook-receiver or vite process was left running.

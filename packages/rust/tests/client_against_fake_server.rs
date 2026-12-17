@@ -3,8 +3,11 @@
 //! by the repository's src/devtools end-to-end test, which drives
 //! examples/devtools_end_to_end.rs.
 use std::collections::VecDeque;
-use std::convert::Infallible;
+use std::io::Write;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -14,10 +17,14 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
-use paperful::types::{ErrorErrorCode, SignatureRequestCreate, SignatureRequestCreateSigner, SignatureRequestStatus};
+use paperful::types::{
+    ErrorErrorCode, SignatureRequestCreate, SignatureRequestCreateSigner, SignatureRequestStatus,
+    WebhookEndpointCreate, WebhookEndpointCreateEnabledEventsItem, WebhookEndpointUpdate,
+};
 use paperful::{ApiErrorCode, Error, ListSignatureRequests, Paperful, TryStreamExt, Upload, metadata};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
+use tokio::net::{TcpListener, TcpSocket};
 
 #[derive(Debug, Clone)]
 struct Seen {
@@ -32,6 +39,10 @@ struct Answer {
     headers: Vec<(&'static str, &'static str)>,
     body: Value,
 }
+
+/// An answer that closes the connection without a response (a network
+/// failure, as a reset or a crashed proxy would give).
+const DROP: u16 = 0;
 
 fn answer(status: u16, body: Value) -> Answer {
     Answer { status, headers: Vec::new(), body }
@@ -67,12 +78,15 @@ async fn start(answers: Vec<Answer>) -> FakeServer {
                             body,
                         });
                         let next = answers.lock().expect("lock").pop_front().unwrap_or_else(|| answer(500, json!({})));
+                        if next.status == DROP {
+                            return Err(std::io::Error::other("closed without an answer"));
+                        }
                         let mut response =
                             Response::builder().status(next.status).header("content-type", "application/json");
                         for (name, value) in next.headers {
                             response = response.header(name, value);
                         }
-                        Ok::<_, Infallible>(
+                        Ok::<_, std::io::Error>(
                             response.body(Full::new(Bytes::from(next.body.to_string()))).expect("response"),
                         )
                     }
@@ -166,10 +180,96 @@ async fn a_refusal_is_not_retried_and_maps_the_error_code() {
         (400, ApiErrorCode::Known(ErrorErrorCode::AddressUndeliverable), Some("signer.address.line1"), Some("req_9"))
     );
     assert_eq!(seen(&server).len(), 1);
-    // An ID cannot change the route.
+}
+
+// Breaks when an ID can change the route: `.` and `..` dropped by URL
+// parsing (an update would become a create, a delete would hit the list),
+// or `/`, `?`, `#`, `%` and whitespace read as syntax. Such an ID is
+// refused before anything is sent; any other is one encoded segment.
+#[tokio::test]
+async fn an_id_cannot_change_the_route() {
     let server = start(vec![answer(404, json!({}))]).await;
-    let _ = client(&server, &waits).signature_requests().retrieve("sr_1/cancel?x=1").await;
-    assert_eq!(seen(&server)[0].uri, "/v1/signature_requests/sr_1%2Fcancel%3Fx=1");
+    let pf = client(&server, &Arc::new(Mutex::new(Vec::new())));
+    for id in ["", ".", "..", "sr_1/cancel", "sr_1?x=1", "sr_1#x", "%2E%2E", "sr 1", "sr_1\n"] {
+        let update = pf
+            .webhook_endpoints()
+            .update(id, WebhookEndpointUpdate::builder().url("https://example.test/h".to_owned()))
+            .await;
+        assert!(matches!(update, Err(Error::InvalidParams(_))), "{id:?}: {update:?}");
+        let retrieve = pf.signature_requests().retrieve(id).await;
+        assert!(matches!(retrieve, Err(Error::InvalidParams(_))), "{id:?}: {retrieve:?}");
+    }
+    assert!(seen(&server).is_empty());
+    // URL parsing reads a backslash as a slash; encoded, it stays in the ID.
+    let _ = pf.signature_requests().retrieve("sr_1\\cancel").await;
+    assert_eq!(seen(&server)[0].uri, "/v1/signature_requests/sr_1%5Ccancel");
+}
+
+// Breaks when an empty list of event types is sent as no field, which the
+// API reads as every event type, instead of `[]`, which it refuses; when
+// an unset list is sent at all; or when `All` stops meaning `"*"`.
+#[tokio::test]
+async fn an_empty_event_list_is_sent_as_an_empty_list_and_the_refusal_surfaces() {
+    let refusal = || {
+        answer(
+            400,
+            json!({ "error": { "type": "invalid_request_error", "code": "parameter_invalid", "message": "List at least one event type.", "param": "enabled_events", "doc_url": "d", "request_id": "req_2" } }),
+        )
+    };
+    let server = start(vec![refusal(), refusal(), refusal(), refusal()]).await;
+    let pf = client(&server, &Arc::new(Mutex::new(Vec::new())));
+    let url = "https://example.test/h".to_owned();
+    let created =
+        pf.webhook_endpoints().create(WebhookEndpointCreate::builder().url(url.clone()).enabled_events(vec![])).await;
+    let updated = pf.webhook_endpoints().update("we_1", WebhookEndpointUpdate::builder().enabled_events(vec![])).await;
+    for result in [created.map(|_| ()), updated.map(|_| ())] {
+        let Err(Error::Api(error)) = result else { panic!("the API's refusal, got {result:?}") };
+        assert_eq!((error.status, error.param.as_deref()), (400, Some("enabled_events")));
+    }
+    let _ = pf
+        .webhook_endpoints()
+        .create(
+            WebhookEndpointCreate::builder()
+                .url(url.clone())
+                .enabled_events(vec![WebhookEndpointCreateEnabledEventsItem::All]),
+        )
+        .await;
+    let _ = pf.webhook_endpoints().create(WebhookEndpointCreate::builder().url(url.clone())).await;
+    let bodies: Vec<Value> =
+        seen(&server).iter().map(|request| serde_json::from_slice(&request.body).expect("json")).collect();
+    assert_eq!(
+        bodies,
+        [
+            json!({ "url": url, "enabled_events": [] }),
+            json!({ "enabled_events": [] }),
+            json!({ "url": url, "enabled_events": ["*"] }),
+            json!({ "url": url }),
+        ]
+    );
+}
+
+// Breaks when the handle's own Idempotency-Key is dropped or replaced on a
+// retry (the documented recovery after a failed reader upload would then
+// create twice), or when a network failure or a key still in use (409
+// idempotency_key_in_use) is not retried as the shared policy says.
+#[tokio::test]
+async fn the_callers_key_is_sent_on_every_attempt_through_a_network_failure_and_a_key_in_use() {
+    let server =
+        start(vec![answer(DROP, json!({})), failure(409, "idempotency_key_in_use"), answer(201, request_body("sr_1"))])
+            .await;
+    let waits = Arc::new(Mutex::new(Vec::new()));
+    client(&server, &waits)
+        .signature_requests()
+        .idempotency_key("order-42")
+        .create(signer().file("file_1".to_owned()))
+        .await
+        .expect("created");
+    let keys: Vec<_> = seen(&server)
+        .iter()
+        .map(|request| request.headers.get("idempotency-key").and_then(|key| key.to_str().ok()).map(str::to_owned))
+        .collect();
+    assert_eq!(keys, [Some("order-42".to_owned()), Some("order-42".to_owned()), Some("order-42".to_owned())]);
+    assert_eq!(waits.lock().expect("lock").len(), 2);
 }
 
 // Breaks when an upload is not streamed multipart with the fields first,
@@ -249,4 +349,125 @@ async fn pagination_walks_every_page_and_filters_use_brackets() {
     );
     assert!(requests[1].uri.ends_with("&starting_after=sr_2"));
     assert!(requests.iter().all(|request| request.method == "GET" && !request.headers.contains_key("idempotency-key")));
+}
+
+// A source that counts the bytes it has handed out.
+struct CountingSource {
+    remaining: usize,
+    produced: Arc<AtomicUsize>,
+}
+
+impl AsyncRead for CountingSource {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        _context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let size = buffer.remaining().min(self.remaining);
+        buffer.put_slice(&vec![b'x'; size]);
+        self.remaining -= size;
+        self.produced.fetch_add(size, Ordering::SeqCst);
+        Poll::Ready(Ok(()))
+    }
+}
+
+const STREAM_TOTAL: usize = 64 * 1024 * 1024;
+// What may be in flight between the source and the server's reads when
+// nothing buffers the file: the pipe or a chunk, the HTTP client's write
+// buffer, and the loopback socket buffers (a 4 MB send buffer at most on
+// Linux by default). A body read whole is the full 64 MB ahead.
+const IN_FLIGHT_BOUND: usize = 16 * 1024 * 1024;
+
+// A raw HTTP/1.1 server with a small receive buffer that waits before
+// reading (so a streaming client stalls on the socket), then records after
+// each read how far the source is ahead of what has arrived. Returns that
+// widest gap once the chunked body has ended.
+async fn receive_slowly(produced: Arc<AtomicUsize>) -> (String, tokio::task::JoinHandle<usize>) {
+    let socket = TcpSocket::new_v4().expect("socket");
+    socket.set_recv_buffer_size(64 * 1024).expect("receive buffer");
+    socket.bind("127.0.0.1:0".parse().expect("address")).expect("bind");
+    let base_url = format!("http://{}", socket.local_addr().expect("address"));
+    let listener = socket.listen(1).expect("listen");
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let (mut received, mut widest, mut seen) = (0_usize, 0_usize, Vec::new());
+        let mut buffer = vec![0_u8; 64 * 1024];
+        // The body ends at its Content-Length if it has one (a buffered
+        // body), else at the chunked terminator.
+        let mut end = None;
+        loop {
+            let read = stream.read(&mut buffer).await.expect("read");
+            assert!(read > 0, "the client closed before the body ended");
+            received += read;
+            widest = widest.max(produced.load(Ordering::SeqCst).saturating_sub(received));
+            seen.extend_from_slice(&buffer[..read]);
+            if end.is_none()
+                && let Some(head) = seen.windows(4).position(|window| window == b"\r\n\r\n")
+            {
+                let head_text = String::from_utf8_lossy(&seen[..head]).to_ascii_lowercase();
+                let length = head_text.lines().find_map(|line| line.strip_prefix("content-length: "));
+                let body_start = received - seen.len() + head + 4;
+                end = Some(length.map(|length| body_start + length.trim().parse::<usize>().expect("length")));
+            }
+            seen.drain(..seen.len().saturating_sub(64 * 1024));
+            let done = match end {
+                Some(Some(end)) => received >= end,
+                Some(None) => received > STREAM_TOTAL && seen.ends_with(b"0\r\n\r\n"),
+                None => false,
+            };
+            if done {
+                break;
+            }
+        }
+        let body = request_body("sr_1").to_string();
+        let response = format!(
+            "HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.expect("respond");
+        widest
+    });
+    (base_url, server)
+}
+
+async fn upload_through_slow_server(upload: Upload, produced: Arc<AtomicUsize>) -> usize {
+    let (base_url, server) = receive_slowly(Arc::clone(&produced)).await;
+    let pf = Paperful::builder("pfp_test_example").base_url(&base_url).max_retries(0).build().expect("client");
+    pf.signature_requests().create_with_upload(signer(), upload).await.expect("created");
+    assert_eq!(produced.load(Ordering::SeqCst), STREAM_TOTAL);
+    server.await.expect("server")
+}
+
+// Breaks when anything between the source and the socket buffers the file
+// (a reader or a path read whole in `open`, the multipart body or the
+// transport collecting the stream before sending): the source would then
+// run the whole file ahead of what the server has received.
+#[tokio::test]
+async fn an_upload_from_a_reader_or_a_path_streams_to_the_socket() {
+    let produced = Arc::new(AtomicUsize::new(0));
+    let reader = CountingSource { remaining: STREAM_TOTAL, produced: Arc::clone(&produced) };
+    let widest = upload_through_slow_server(Upload::from_reader(reader), Arc::clone(&produced)).await;
+    assert!(widest <= IN_FLIGHT_BOUND, "a reader upload ran {widest} bytes ahead of the socket");
+
+    // A path: a named pipe, so the test counts what the SDK has read.
+    let directory = std::env::temp_dir().join(format!("paperful-rust-fifo-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("directory");
+    let fifo = directory.join("agreement.pdf");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
+    assert!(made.success());
+    let produced = Arc::new(AtomicUsize::new(0));
+    let written = Arc::clone(&produced);
+    let path = fifo.clone();
+    std::thread::spawn(move || {
+        let mut pipe = std::fs::OpenOptions::new().write(true).open(path).expect("open the pipe");
+        let chunk = vec![b'x'; 64 * 1024];
+        for _ in 0..STREAM_TOTAL / chunk.len() {
+            pipe.write_all(&chunk).expect("write");
+            written.fetch_add(chunk.len(), Ordering::SeqCst);
+        }
+    });
+    let widest = upload_through_slow_server(Upload::from_path(&fifo), Arc::clone(&produced)).await;
+    std::fs::remove_dir_all(&directory).expect("cleanup");
+    assert!(widest <= IN_FLIGHT_BOUND, "a path upload ran {widest} bytes ahead of the socket");
 }

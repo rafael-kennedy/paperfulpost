@@ -5,7 +5,9 @@
 // fails when it differs from a fresh render, so an example that would not
 // compile cannot ship. A snippet with its own main becomes a module; any
 // other runs in an async function that has a client `pf` and a cursor
-// `last_seen` in scope, as the reference pages assume.
+// `last_seen` in scope, as the reference pages assume. Nothing else is
+// added: each example carries its own `use` lines, so it compiles when
+// pasted.
 import { readdirSync, readFileSync } from 'node:fs';
 import { DOCS_EXAMPLES } from './docs-examples.ts';
 
@@ -25,7 +27,6 @@ function wrapSnippet(code: string, index: number): string {
   if (/\bfn main\b/u.test(code)) return `mod snippet_${String(index)} {\n${indent(code, 4)}\n}`;
   return [
     `async fn snippet_${String(index)}(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {`,
-    '    use paperful::TryStreamExt as _;',
     indent(code, 4),
     '    Ok(())',
     '}',

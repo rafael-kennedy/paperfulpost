@@ -153,7 +153,9 @@ let endpoint = pf
     curl: get('/v1/webhook_endpoints'),
     typescript: `for await (const endpoint of pf.webhookEndpoints.list()) console.log(endpoint.id);`,
     python: `for endpoint in pf.webhook_endpoints.list():\n    print(endpoint.id)`,
-    rust: `let mut endpoints = pf.webhook_endpoints().list(Default::default()).stream();
+    rust: `use paperful::TryStreamExt;
+
+let mut endpoints = pf.webhook_endpoints().list(Default::default()).stream();
 while let Some(endpoint) = endpoints.try_next().await? {
     println!("{}", endpoint.id);
 }`,
@@ -168,11 +170,11 @@ while let Some(endpoint) = endpoints.try_next().await? {
     curl: post('/v1/webhook_endpoints/we_2MqT8wY4hFz', '{"enabled_events":["*"]}'),
     typescript: `await pf.webhookEndpoints.update('we_2MqT8wY4hFz', { enabled_events: ['*'] });`,
     python: `pf.webhook_endpoints.update("we_2MqT8wY4hFz", enabled_events=["*"])`,
-    rust: `use paperful::types::WebhookEndpointUpdate;
+    rust: `use paperful::types::{WebhookEndpointUpdate, WebhookEndpointUpdateEnabledEventsItem};
 
-pf.webhook_endpoints()
-    .update("we_2MqT8wY4hFz", WebhookEndpointUpdate::builder().enabled_events(vec!["*".parse()?]))
-    .await?;`,
+// All is "*", every event type.
+let params = WebhookEndpointUpdate::builder().enabled_events(vec![WebhookEndpointUpdateEnabledEventsItem::All]);
+pf.webhook_endpoints().update("we_2MqT8wY4hFz", params).await?;`,
   },
   deleteWebhookEndpoint: {
     curl: `curl -X DELETE ${URL_BASE}/v1/webhook_endpoints/we_2MqT8wY4hFz ${AUTH}`,
@@ -184,7 +186,9 @@ pf.webhook_endpoints()
     curl: get('/v1/events?starting_after=evt_2MqT8wY4hFz'),
     typescript: `for await (const event of pf.events.list({ starting_after: lastSeen })) {\n  console.log(event.type);\n}`,
     python: `for event in pf.events.list(starting_after=last_seen):\n    print(event.type_)`,
-    rust: `let params = paperful::ListParams { starting_after: Some(last_seen), ..Default::default() };
+    rust: `use paperful::TryStreamExt;
+
+let params = paperful::ListParams { starting_after: Some(last_seen), ..Default::default() };
 let mut events = pf.events().list(params).stream();
 while let Some(event) = events.try_next().await? {
     println!("{}", event.type_);
@@ -212,7 +216,9 @@ while let Some(event) = events.try_next().await? {
     curl: get('/v1/request_logs?limit=20'),
     typescript: `for await (const log of pf.requestLogs.list()) console.log(log.method, log.path, log.status);`,
     python: `for log in pf.request_logs.list():\n    print(log.method, log.path, log.status)`,
-    rust: `let mut logs = pf.request_logs().list(Default::default()).stream();
+    rust: `use paperful::TryStreamExt;
+
+let mut logs = pf.request_logs().list(Default::default()).stream();
 while let Some(log) = logs.try_next().await? {
     println!("{} {} {}", log.method, log.path, log.status);
 }`,

@@ -6,7 +6,6 @@ fn main() {}
 #[rustfmt::skip]
 mod snippets {
     async fn snippet_0(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         use paperful::{Paperful, Upload, metadata, types};
 
         let pf = Paperful::new(std::env::var("PAPERFUL_KEY")?)?;
@@ -23,7 +22,6 @@ mod snippets {
     }
 
     async fn snippet_1(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         use paperful::{ListSignatureRequests, TryStreamExt, types::SignatureRequestStatus};
 
         let params = ListSignatureRequests { status: Some(SignatureRequestStatus::Completed), ..Default::default() };
@@ -35,49 +33,41 @@ mod snippets {
     }
 
     async fn snippet_2(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         let request = pf.signature_requests().retrieve("sr_2MqT8wY4hFz").await?;
         Ok(())
     }
 
     async fn snippet_3(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         pf.signature_requests().cancel("sr_2MqT8wY4hFz").await?;
         Ok(())
     }
 
     async fn snippet_4(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         let request = pf.signature_requests().issue_signer_link("sr_2MqT8wY4hFz").await?;
         Ok(())
     }
 
     async fn snippet_5(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         pf.signature_requests().delete_data("sr_2MqT8wY4hFz").await?;
         Ok(())
     }
 
     async fn snippet_6(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         pf.signature_requests().update_metadata("sr_2MqT8wY4hFz", paperful::metadata([("stage", "filed")])).await?;
         Ok(())
     }
 
     async fn snippet_7(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         // Not in the SDK yet: the API answers not_available_yet.
         Ok(())
     }
 
     async fn snippet_8(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         // Not in the SDK yet: the API answers not_available_yet.
         Ok(())
     }
 
     async fn snippet_9(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         use paperful::types::{SignatureRequestAdvance, SignatureRequestAdvanceOutcome, SignatureRequestAdvanceStatus};
 
         pf.test_helpers()
@@ -93,7 +83,6 @@ mod snippets {
     }
 
     async fn snippet_10(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         use paperful::types::{QuoteCreate, QuoteCreatePageCount, QuoteCreateSigner};
 
         let quote = pf
@@ -108,19 +97,16 @@ mod snippets {
     }
 
     async fn snippet_11(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         let file = pf.files().create_with_upload(Default::default(), paperful::Upload::from_path("agreement.pdf")).await?;
         Ok(())
     }
 
     async fn snippet_12(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         let file = pf.files().retrieve("file_9xKc2Lp").await?;
         Ok(())
     }
 
     async fn snippet_13(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         use paperful::types::WebhookEndpointCreate;
 
         let endpoint = pf
@@ -136,7 +122,8 @@ mod snippets {
     }
 
     async fn snippet_14(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
+        use paperful::TryStreamExt;
+
         let mut endpoints = pf.webhook_endpoints().list(Default::default()).stream();
         while let Some(endpoint) = endpoints.try_next().await? {
             println!("{}", endpoint.id);
@@ -145,29 +132,27 @@ mod snippets {
     }
 
     async fn snippet_15(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         let endpoint = pf.webhook_endpoints().retrieve("we_2MqT8wY4hFz").await?;
         Ok(())
     }
 
     async fn snippet_16(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
-        use paperful::types::WebhookEndpointUpdate;
+        use paperful::types::{WebhookEndpointUpdate, WebhookEndpointUpdateEnabledEventsItem};
 
-        pf.webhook_endpoints()
-            .update("we_2MqT8wY4hFz", WebhookEndpointUpdate::builder().enabled_events(vec!["*".parse()?]))
-            .await?;
+        // All is "*", every event type.
+        let params = WebhookEndpointUpdate::builder().enabled_events(vec![WebhookEndpointUpdateEnabledEventsItem::All]);
+        pf.webhook_endpoints().update("we_2MqT8wY4hFz", params).await?;
         Ok(())
     }
 
     async fn snippet_17(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         pf.webhook_endpoints().delete("we_2MqT8wY4hFz").await?;
         Ok(())
     }
 
     async fn snippet_18(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
+        use paperful::TryStreamExt;
+
         let params = paperful::ListParams { starting_after: Some(last_seen), ..Default::default() };
         let mut events = pf.events().list(params).stream();
         while let Some(event) = events.try_next().await? {
@@ -177,25 +162,23 @@ mod snippets {
     }
 
     async fn snippet_19(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         let event = pf.events().retrieve("evt_2MqT8wY4hFz").await?;
         Ok(())
     }
 
     async fn snippet_20(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         pf.events().resend("evt_2MqT8wY4hFz").await?;
         Ok(())
     }
 
     async fn snippet_21(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         let balance = pf.balance().retrieve().await?;
         Ok(())
     }
 
     async fn snippet_22(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
+        use paperful::TryStreamExt;
+
         let mut logs = pf.request_logs().list(Default::default()).stream();
         while let Some(log) = logs.try_next().await? {
             println!("{} {} {}", log.method, log.path, log.status);
@@ -204,7 +187,7 @@ mod snippets {
     }
 
     mod snippet_23 {
-        use paperful::{Paperful, TryStreamExt, Upload, metadata, types};
+        use paperful::{ListSignatureRequests, Paperful, TryStreamExt, Upload, metadata, types};
 
         #[tokio::main]
         async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -220,7 +203,9 @@ mod snippets {
                     Upload::from_path("agreement.pdf"),
                 )
                 .await?;
-            let mut completed = pf.signature_requests().list(Default::default()).stream();
+            let params =
+                ListSignatureRequests { status: Some(types::SignatureRequestStatus::Completed), ..Default::default() };
+            let mut completed = pf.signature_requests().list(params).stream();
             while let Some(item) = completed.try_next().await? {
                 println!("{}", item.id);
             }
@@ -229,7 +214,6 @@ mod snippets {
     }
 
     async fn snippet_24(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperful::TryStreamExt as _;
         use paperful::{Paperful, Upload, metadata, types};
 
         let pf = Paperful::builder(std::env::var("PAPERFUL_KEY")?).base_url(std::env::var("PAPERFUL_API_URL")?).build()?;

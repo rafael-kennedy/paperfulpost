@@ -81,64 +81,7 @@ pub(crate) fn create_multipart_body(fields: &[(String, String)], file: FilePart<
 
 #[cfg(test)]
 mod tests {
-    use std::pin::Pin;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::task::{Context, Poll};
-
-    use futures_util::StreamExt;
-    use tokio::io::{AsyncRead, ReadBuf};
-
     use super::*;
-    use crate::upload::{CHUNK_SIZE, Upload};
-
-    // A 100 MB source that counts what it has handed out.
-    struct CountingSource {
-        remaining: usize,
-        produced: Arc<AtomicUsize>,
-    }
-
-    impl AsyncRead for CountingSource {
-        fn poll_read(
-            mut self: Pin<&mut Self>,
-            _context: &mut Context<'_>,
-            buffer: &mut ReadBuf<'_>,
-        ) -> Poll<std::io::Result<()>> {
-            let size = buffer.remaining().min(self.remaining);
-            buffer.put_slice(&vec![b'x'; size]);
-            self.remaining -= size;
-            self.produced.fetch_add(size, Ordering::SeqCst);
-            Poll::Ready(Ok(()))
-        }
-    }
-
-    // Breaks when the body reads the file ahead of the network (buffering
-    // it whole or prefetching): the source may never be more than two
-    // chunks ahead of what the consumer has taken.
-    #[tokio::test]
-    async fn a_100_mb_upload_is_read_no_more_than_two_chunks_ahead() {
-        const TOTAL: usize = 100 * 1024 * 1024;
-        let produced = Arc::new(AtomicUsize::new(0));
-        let upload = Upload::from_reader(CountingSource { remaining: TOTAL, produced: Arc::clone(&produced) });
-        let chunks = upload.open().await.expect("open");
-        let fields = vec![("signer[name]".to_owned(), "Example Signer".to_owned())];
-        let mut body =
-            create_multipart_body(&fields, FilePart { name: "big.pdf", content_type: "application/pdf", chunks })
-                .stream;
-        let head = body.next().await.expect("head").expect("head bytes");
-        assert!(String::from_utf8_lossy(&head).contains("name=\"signer[name]\"\r\n\r\nExample Signer"));
-        let (mut consumed, mut widest) = (0_usize, 0_usize);
-        while let Some(chunk) = body.next().await {
-            let chunk = chunk.expect("chunk");
-            if chunk.starts_with(b"\r\n--paperful-") {
-                break;
-            }
-            consumed += chunk.len();
-            widest = widest.max(produced.load(Ordering::SeqCst) - consumed);
-        }
-        assert_eq!(consumed, TOTAL);
-        assert!(widest <= 2 * CHUNK_SIZE, "read {widest} bytes ahead");
-    }
 
     #[test]
     fn fields_flatten_to_bracket_paths() {

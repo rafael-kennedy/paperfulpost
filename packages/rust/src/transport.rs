@@ -46,8 +46,8 @@ pub(crate) enum CallBody<'a> {
 
 pub(crate) struct Call<'a> {
     pub method: Method,
-    /// Path segments, each percent-encoded on its own, so an ID can never
-    /// change the route.
+    /// Path segments, each checked by `check_id` and percent-encoded on
+    /// its own, so an ID can never change the route.
     pub segments: Vec<&'a str>,
     pub query: Vec<(String, String)>,
     pub body: CallBody<'a>,
@@ -123,8 +123,29 @@ enum Attempt {
     Retry(Duration),
 }
 
+/// An ID the caller passed, as one path segment. Empty, `.` and `..` are
+/// refused because URL parsing drops or collapses them (`update("..")`
+/// would become a create); `/`, `?`, `#` and `%` because they would be
+/// read as path, query, fragment or an escape; whitespace because no ID
+/// has it. The same rule as the TypeScript and Python SDKs.
+pub(crate) fn check_id(id: &str) -> Result<(), Error> {
+    let refused = id.is_empty()
+        || id == "."
+        || id == ".."
+        || id.chars().any(|character| matches!(character, '/' | '?' | '#' | '%') || character.is_whitespace());
+    if refused {
+        return Err(Error::InvalidParams(
+            "an ID is not empty, . or .., and has no /, ?, #, % or whitespace".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 impl Transport {
     fn build_url(&self, call: &Call<'_>) -> Result<Url, Error> {
+        for segment in &call.segments {
+            check_id(segment)?;
+        }
         let mut url = self.base_url.clone();
         url.path_segments_mut()
             .map_err(|()| Error::InvalidParams("the base URL cannot take a path".to_owned()))?

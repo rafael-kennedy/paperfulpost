@@ -14,7 +14,8 @@
 //! checks. Synthetic names only.
 use paperful::types::{
     SignatureRequestAdvance, SignatureRequestAdvanceOutcome, SignatureRequestAdvanceStatus, SignatureRequestCreate,
-    SignatureRequestCreateSigner, WebhookEndpointCreate, WebhookEndpointCreateEnabledEventsItem,
+    SignatureRequestCreateSigner, WebhookEndpoint, WebhookEndpointCreate, WebhookEndpointCreateEnabledEventsItem,
+    WebhookEndpointUpdate,
 };
 use paperful::webhooks::{VerifyOptions, sign_webhook, verify_webhook};
 use paperful::{
@@ -36,10 +37,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .create(
             WebhookEndpointCreate::builder()
                 .url(variable("PAPERFUL_RECEIVER_URL"))
-                .enabled_events(vec!["*".parse::<WebhookEndpointCreateEnabledEventsItem>()?]),
+                .enabled_events(vec![WebhookEndpointCreateEnabledEventsItem::All]),
         )
         .await?;
     let secret = endpoint.secret.clone().ok_or("the create response has the secret")?;
+
+    // An empty list of event types is sent as [] and refused, on create
+    // and on update; never sent as no field (which would mean every type).
+    let refusal = |result: Result<WebhookEndpoint, Error>| match result {
+        Err(Error::Api(error)) => json!({ "status": error.status, "code": error.code.as_str(), "param": error.param }),
+        other => json!({ "unexpected": format!("{other:?}") }),
+    };
+    let empty_events = json!({
+        "create": refusal(
+            pf.webhook_endpoints()
+                .create(WebhookEndpointCreate::builder().url(variable("PAPERFUL_RECEIVER_URL")).enabled_events(vec![]))
+                .await
+        ),
+        "update": refusal(
+            pf.webhook_endpoints()
+                .update(&endpoint.id, WebhookEndpointUpdate::builder().enabled_events(vec![]))
+                .await
+        ),
+    });
 
     let created = pf
         .signature_requests()
@@ -118,6 +138,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "event_types": events.iter().map(|event| event.type_.clone()).collect::<Vec<_>>(),
         "listed": listed.len(),
         "missing": missing,
+        "empty_events": empty_events,
         "verified": verified,
         "last": last,
         "balance": pf.balance().retrieve().await?.object.to_string(),

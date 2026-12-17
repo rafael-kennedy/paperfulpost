@@ -2,6 +2,8 @@
 
 Each SDK is generated from the API's OpenAPI spec (`openapi.json`, emitted from the routes) plus a thin hand-written client. A check fails the build when any of them drifts from the spec. They are not published to a package registry yet.
 
+**IDs.** Every SDK refuses an ID that is empty, `.` or `..`, or holds `/`, `?`, `#`, `%` or whitespace, before anything is sent (TypeScript throws a `TypeError`, Python raises `ValueError`, Rust returns `Error::InvalidParams`), and percent-encodes any other ID as one path segment, so an ID from user input cannot reach another route.
+
 ## TypeScript: `paperful`
 
 Zero runtime dependencies; uses `fetch` and WebCrypto. It runs on Node 22, Workers and Deno. Uploads send a streamed request body (`duplex: 'half'`), which Firefox and Safari do not send and Chrome sends only over HTTP/2, so in a browser pass a `file_` ID or an `https` URL instead of the file. Calls without a file and `webhooks.verify` work in browsers, but an API key does not belong in browser code.
@@ -53,7 +55,7 @@ for item in pf.signature_requests.list(status="completed"):
 Crate `paperful` in `packages/rust/`, not published to crates.io; depend on it by path (`paperful = { path = "packages/rust" }`). Async on tokio, HTTP by `reqwest` with rustls (no OpenSSL). The request and response types are in `paperful::types`, generated from the spec by typify; each has a `builder()`. Methods take the type or its builder.
 
 ```rust
-use paperful::{Paperful, TryStreamExt, Upload, metadata, types};
+use paperful::{ListSignatureRequests, Paperful, TryStreamExt, Upload, metadata, types};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -69,7 +71,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Upload::from_path("agreement.pdf"),
         )
         .await?;
-    let mut completed = pf.signature_requests().list(Default::default()).stream();
+    let params =
+        ListSignatureRequests { status: Some(types::SignatureRequestStatus::Completed), ..Default::default() };
+    let mut completed = pf.signature_requests().list(params).stream();
     while let Some(item) = completed.try_next().await? {
         println!("{}", item.id);
     }
@@ -84,6 +88,8 @@ Builder options: `base_url`, `api_version`, `max_retries` (default 2), `timeout`
 **Retries.** As in TypeScript: network failures, 408, 429, 5xx and `idempotency_key_in_use`, with backoff, honoring `Retry-After` up to 30 s, one `Idempotency-Key` per call. Set your own on the handle: `pf.signature_requests().idempotency_key("order-42").create(...)`.
 
 **Pagination.** `list(...)` returns a `Paged`: `.stream()` is a `Stream` of every item across pages, `.page()` one page.
+
+**Lists in params.** A list you leave unset is not sent, so the API applies its default; a list you set is sent as written, so an empty `enabled_events` reaches the API as `[]` and is refused, as from TypeScript and Python. The `"*"` event type (every event type) is the variant `All`: `types::WebhookEndpointCreateEnabledEventsItem::All`.
 
 **Errors.** `paperful::Error`: `Api` (the API's error body, `code` as `ApiErrorCode::Known(types::ErrorErrorCode::...)`), `Connection`, `Upload`, `InvalidParams`, `Decode`, `Webhook`.
 

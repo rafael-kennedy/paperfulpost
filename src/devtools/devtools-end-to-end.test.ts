@@ -276,6 +276,7 @@ const rustSummarySchema = z.object({
   event_types: z.array(z.string()),
   listed: z.number(),
   missing: z.unknown(),
+  empty_events: z.unknown(),
   verified: z.array(z.object({ type: z.string(), object_id: z.string().nullable(), tampered: z.string().nullable() })),
   last: z.object({ id: z.string(), timestamp: z.number(), body: z.string(), rust_signature: z.string() }),
   balance: z.string(),
@@ -303,6 +304,10 @@ describe('Rust SDK against the API', () => {
       expect(summary.event_types).toEqual(['signature_request.created', 'signature_request.updated', 'signature_request.completed']);
       expect(summary.listed).toBe(1);
       expect(summary.missing).toEqual({ status: 404, code: 'resource_missing', known: true });
+      // An empty enabled_events reaches the API as [] and is refused; sent
+      // as no field, the create would subscribe to every event type.
+      const emptyRefused = { status: 400, code: 'parameter_invalid', param: 'enabled_events' };
+      expect(summary.empty_events).toEqual({ create: emptyRefused, update: emptyRefused });
       expect(summary.verified).toEqual(['signature_request.created', 'signature_request.updated', 'signature_request.completed'].map((type) => ({ type, object_id: summary.created.id, tampered: 'no_matching_signature' })));
       // What the Rust SDK signs is what the API signed (the TypeScript
       // SDK's own test checks it against the API the same way, and the
