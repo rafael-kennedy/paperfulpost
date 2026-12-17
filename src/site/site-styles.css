@@ -112,18 +112,34 @@
   outline: 2px solid var(--color-brand);
   outline-offset: -2px;
 }
-.code-lines {
-  counter-reset: line;
-}
-.code-line {
-  counter-increment: line;
-}
-.code-line::before {
-  content: counter(line);
-  display: inline-block;
+.code-gutter {
+  white-space: pre;
+  flex: none;
   width: 3rem;
   padding-right: 1.25rem;
   text-align: right;
   color: var(--color-ide-dim);
   user-select: none;
 }
+
+/* Syntax colours (highlight.js class names), an editor theme on the ide
+   tokens. Each passes 4.5:1 on --color-ide. */
+.code-panel .hljs-keyword,
+.code-panel .hljs-built_in,
+.code-panel .hljs-literal,
+.code-panel .hljs-meta { color: var(--color-ide-keyword); }
+.code-panel .hljs-string,
+.code-panel .hljs-regexp,
+.code-panel .hljs-template-variable { color: var(--color-ide-string); }
+.code-panel .hljs-number,
+.code-panel .hljs-variable,
+.code-panel .hljs-subst,
+.code-panel .hljs-attr,
+.code-panel .hljs-attribute { color: var(--color-ide-value); }
+.code-panel .hljs-title,
+.code-panel .hljs-title.function_,
+.code-panel .hljs-section { color: var(--color-ide-function); }
+.code-panel .hljs-comment,
+.code-panel .hljs-quote { color: var(--color-ide-dim); font-style: italic; }
+.code-panel .hljs-params,
+.code-panel .hljs-property { color: var(--color-ide-text); }

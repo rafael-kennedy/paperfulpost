@@ -4,6 +4,7 @@
 // exhaustively, so a new section kind breaks typecheck in both until both
 // render it, and the two can never say different things.
 import type { CopyKey } from '@/copy/copy-shared';
+import type { CodeSample } from '@/ui/code-block';
 
 // The public origin. Canonical URLs, the sitemap and llms.txt use it.
 export const SITE_ORIGIN = 'https://paperfulpost.com';
@@ -14,7 +15,7 @@ export const ENTERPRISE_CONTACT_HREF = 'mailto:hello@paperfulpost.com';
 
 export type SiteAction = { readonly labelKey: CopyKey; readonly href: string; readonly tone: 'primary' | 'secondary' };
 
-export type SiteCodeSample = { readonly label: string; readonly language: 'bash' | 'ts' | 'python' | 'json' | 'markdown'; readonly code: string };
+export type SiteCodeSample = CodeSample;
 
 export type SiteCard = { readonly titleKey: CopyKey; readonly bodyKey: CopyKey; readonly href?: string };
 

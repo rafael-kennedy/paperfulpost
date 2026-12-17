@@ -22,8 +22,12 @@
   /* The code editor panels on the marketing site (plan 0003, direction C). */
   --color-ide: #0f1524;
   --color-ide-bar: #161e31;
-  --color-ide-text: #d7deeb;
+  --color-ide-text: #cdd5e3;
   --color-ide-dim: #8a97b2;
+  --color-ide-keyword: #d19bff;
+  --color-ide-string: #8fe3a8;
+  --color-ide-value: #ffb86b;
+  --color-ide-function: #7fb4ff;
   /* Pen notes: a light tint behind the human step. */
   --color-pen-tint: #eaf1ff;
 

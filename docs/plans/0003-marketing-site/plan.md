@@ -408,6 +408,12 @@ These supersede earlier text where they differ.
   four step-body keys were removed. Copy drafts were rewritten in the
   applicant framing, all still unapproved.
 
+- **Syntax highlighting (2026-12-17).** At Rafael's request, code panels
+  are highlighted at render time with lowlight (highlight.js grammars for
+  bash, TypeScript, Python, JSON and Markdown) into class names that the
+  stylesheet colours from new `--color-ide-*` tokens. No script reaches
+  the browser and the CSP is unchanged.
+
 ## Verification
 
 | Round | File | Verdict |
