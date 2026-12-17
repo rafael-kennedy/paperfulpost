@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Executing (revision 5; built on the recommended options while Rafael reviews) |
+| Status | Done, pending Rafael's plan approval and copy (verify-01: no blockers or majors) |
 | Requested by | Rafael |
 | Author | Claude (Opus) |
 | Date | 2026-12-17 |
@@ -372,5 +372,20 @@ These supersede earlier text where they differ.
   `wrangler dev` with the real Worker, every marketing and docs page loads
   with no CSP console error, fonts load, and nothing is written to
   localStorage. The docs keep VitePress's own look (Inter) for now.
+- `eslint.config.mjs` ignores `dist-site*`; `knip.json` ignores the three
+  font packages, which the build reads as files.
+- Verification V1-1: the security page's facts come from plan 0006's design,
+  not yet from shipped code, so they are placeholders with the fact as a
+  hint for Rafael, not filled labels.
+
+## Verification
+
+| Round | File | Verdict |
+|---|---|---|
+| 1 | [verify-01.md](verify-01.md) | FINDINGS: 0 blocker, 0 major, 5 minor. V1-1 fixed; V1-2, V1-3 left as minors; V1-4 noted here; V1-5 unrelated flaky PDF timing tests |
 
 ## Token actuals
+
+About 0.8M tokens across authoring, four ASR rounds (about 0.42M) and
+verification (about 0.09M), against the 0.75M estimate. Under 1.5x, so no
+retrospective.
