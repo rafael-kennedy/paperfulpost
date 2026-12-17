@@ -465,6 +465,7 @@ export interface components {
             file?: string;
             signer: {
                 name: string;
+                /** @description The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted. */
                 address?: {
                     line1: string;
                     line2?: string;
@@ -472,6 +473,7 @@ export interface components {
                     state: string;
                     postal_code: string;
                 };
+                coordinates?: components["schemas"]["SignerCoordinates"];
                 /** Format: email */
                 email?: string;
             };
@@ -510,6 +512,12 @@ export interface components {
             signature_fields?: (components["schemas"]["SignatureFieldRect"] | components["schemas"]["SignatureFieldAnchor"])[];
             webhook_endpoint?: string;
             metadata?: components["schemas"]["Metadata"];
+        };
+        SignerCoordinates: {
+            /** @description Latitude in decimal degrees. Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field. */
+            latitude: number | string;
+            /** @description Longitude in decimal degrees. Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field. */
+            longitude: number | string;
         };
         /** @description A rectangle in PDF points on the page as displayed: x and y from the lower left corner of its CropBox, after its /Rotate. It must lie on the page. */
         SignatureFieldRect: {
@@ -570,6 +578,7 @@ export interface components {
             page_count?: number | string;
             signer: {
                 name: string;
+                /** @description The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted. */
                 address?: {
                     line1: string;
                     line2?: string;
@@ -577,6 +586,7 @@ export interface components {
                     state: string;
                     postal_code: string;
                 };
+                coordinates?: components["schemas"]["SignerCoordinates"];
                 /** Format: email */
                 email?: string;
             };
