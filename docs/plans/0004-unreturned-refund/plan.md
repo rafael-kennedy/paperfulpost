@@ -209,9 +209,40 @@ Refund terms in Rafael's published terms must match; flagged to him.
 
 ## Deviations
 
+Execution, 2026-12-17:
+
+- R3-1: `generate-price-line.ts` gains `readTestPrice`, and
+  `generateRequestCharge` reads its amounts from `TEST_PRICE_LINES`, with
+  a comment saying so: `line: 'creation_fee'` gives quantity 1, 5 cents,
+  `settles_on: 'caller_end'`; the pages default is `max(minimum, quantity
+  * 50) - 5`, using `overrides.quantity` when given.
+- R3-2: the fee settles through a new contract function,
+  `settleCallerEndCharges`. `SETTLES_ON_EXPIRY` and
+  `settleChargesOnExpiry` are both removed; the comments on
+  `priceRequest`, `refundOpenCharges` and `applyCharges` cite this plan.
+- R3-3: plan 0001 gets four dated notes (Billing table, "Cleared versus
+  refundable", unit 10 test line, account close) and plan 0002 one (the
+  shared transition bullet).
+- R3-4 done: `seedRequest` seeds a `creation_fee` and a 195 cent pages
+  line in the states the transition leaves: open statuses refundable;
+  `processing` and `completed` settled; `expired` and caller-end cancels
+  fee settled and pages refunded; other cancels both refunded.
+  `requires_action` is seeded refundable, since it can sit before or after
+  a return.
+- Tests: "no `creation_fee` row" and "fee capped" are unit tests of
+  `priceRequest` (pure logic, testing.md allows it). The `/v1/balance`
+  check is folded into the caller cancel test, and `lob_failure` and
+  `by_staff` share one test. Expiry with nothing returned is the rewritten
+  advance test, which also checks a caller cancel gives the same states.
+  The "completed without received" test puts the request at
+  `processing` / `checking` directly, since the advance walk always passes
+  `received`.
+- The `Price` schema gains a description; its fields stay undescribed.
+
 ## Token actuals
 
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| 1 and 2 | Code, tests, notes, OpenAPI and SDK regeneration | 80k | about 70k | not metered | about 0.9 | Execution subagent's own estimate; no meter available in the session |
 
 ## Retrospective

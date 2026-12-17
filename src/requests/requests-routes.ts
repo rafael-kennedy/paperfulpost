@@ -67,7 +67,7 @@ function actionRoute(action: string, docs: { readonly operationId: string; reado
   });
 }
 
-const cancelRoute = actionRoute('cancel', { operationId: 'cancelSignatureRequest', summary: 'Cancel a signature request', description: 'Revokes the signer and PDF links and refunds lines not yet settled. Only while awaiting the signer or requiring action.' });
+const cancelRoute = actionRoute('cancel', { operationId: 'cancelSignatureRequest', summary: 'Cancel a signature request', description: 'Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee, which settles. Only while awaiting the signer or requiring action. A request that expires with nothing returned is refunded the same way.' });
 const signerLinkRoute = actionRoute('signer_link', { operationId: 'createSignerLink', summary: 'Issue new signer links', description: 'Returns new signer_url and pdf_url and revokes the previous ones.' });
 const deleteDataRoute = actionRoute('delete_data', { operationId: 'deleteSignatureRequestData', summary: 'Delete a request\'s data', description: 'Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open. The custody record stays.' });
 const extendOriginalRoute = actionRoute('extend_original', { operationId: 'extendOriginal', summary: 'Extend the hold on the original', description: 'Not available yet.' });

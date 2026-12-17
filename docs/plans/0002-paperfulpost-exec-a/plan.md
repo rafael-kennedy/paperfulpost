@@ -1262,6 +1262,9 @@ _None yet._
     uses it, so its custody entry is `status.changed` with source
     `caller` instead of `request.canceled`. Unit 5p's intake calls the
     same function (R4-5).
+    > Note, 2026-12-17: expiry no longer settles the base; it refunds
+    > as a cancel does, keeping only the creation fee. See plan 0004
+    > (`docs/plans/0004-unreturned-refund/plan.md`).
   - `advance` takes the steps the real path cannot skip: a mailed
     request goes through `in_mail` and `delivered`; anything after the
     mail goes through `processing` / `received`, so a walk to `completed`

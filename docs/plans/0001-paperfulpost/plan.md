@@ -750,6 +750,8 @@ release under legal hold needs an admin.
   originals are shredded, or mailed to the caller by tracked mail if they
   ask and pay; the remaining balance is refunded; the audit log, custody
   chains, receipts and ledger stay for 7 years.
+  > Note, 2026-12-17: an account close cancel keeps the creation fee
+  > (`account_closed`); see plan 0004 (`docs/plans/0004-unreturned-refund/plan.md`).
 
 ### Document encryption
 
@@ -941,6 +943,12 @@ lines it was charged, so a price change never rewrites history.
 | Outbound mail, by page count | At create | Lob rejects the letter. Not after Lob accepts it, including returned to sender |
 | Return envelope | At create, with outbound | As outbound |
 
+> Note, 2026-12-17: the Base row is superseded by plan 0004 (`docs/plans/0004-unreturned-refund/plan.md`).
+> Base is split into a 5 cent creation fee and a pages line. Cancel and
+> expiry with no return refund all but the fee; a cancel we cause refunds
+> the fee too. Launch gate: an outbound mail line is priced (decision 12)
+> before live mode opens.
+
 **Cleared versus refundable** (Rafael, pricing thread, 2026-12-15 23:54
 UTC: the money must show a really clear line between what has cleared and
 what is still refundable). Every charged line has a state: `refundable`
@@ -952,6 +960,9 @@ return envelope when Lob accepts the letter, release when Lob accepts it.
 Hold settles at create, since it is never refunded. Each change writes a
 ledger entry (`settle` or `refund`), so the state is in the ledger, not
 inferred.
+
+> Note, 2026-12-17: the base no longer settles on expiry; see plan 0004
+> (`docs/plans/0004-unreturned-refund/plan.md`).
 
 The account balance is then three numbers, shown side by side at the top
 of the dashboard and in `GET /v1/balance`:
@@ -1250,6 +1261,8 @@ breakage it alarms on.
   Alarms on forged payments.
 - A canceled request refunds exactly its unperformed lines; an expired one
   refunds attestation only. Alarms on refund rules drifting from the table.
+  > Note, 2026-12-17: an expired one now refunds as a cancel does,
+  > keeping only the creation fee; see plan 0004 (`docs/plans/0004-unreturned-refund/plan.md`).
 - A changed price list does not change an existing request's charges.
   Alarms on rewritten history.
 - A test key cannot read or create live requests, and a live request never
