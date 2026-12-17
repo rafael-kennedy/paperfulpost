@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { MIN_UPLOAD_CHUNK_BYTES, regroupStream } from '@/files/regroup-stream';
 import { surveyPDF } from '@/pdf-worker/survey-pdf';
+import { cpuBudget, readCPUSeconds } from '@/test-utils/cpu-budget';
 import { makeOneFontPDF } from '@/test-utils/make-font-pdf';
 
 // 1-byte views, 64 to a pull, so the test's own stream costs as little
@@ -30,9 +31,9 @@ describe('an upload on its way to the survey', () => {
     // The source alone costs a second or more in Node; what is timed is
     // the regrouped survey over that. The survey route's own work is
     // called directly, since the in-process Request regroups on its own.
-    const sourceStarted = performance.now();
+    const sourceStarted = process.cpuUsage();
     await drain(byteByByte(pdf));
-    const source = performance.now() - sourceStarted;
+    const source = readCPUSeconds(sourceStarted);
     const sizes: number[] = [];
     const watched = regroupStream(byteByByte(pdf)).pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       transform: (chunk, controller) => {
@@ -40,14 +41,15 @@ describe('an upload on its way to the survey', () => {
         controller.enqueue(chunk);
       },
     }));
-    const started = performance.now();
+    const started = process.cpuUsage();
     const answer = new TextDecoder('latin1').decode(await surveyPDF(watched));
-    const surveyed = performance.now() - started;
+    const surveyed = readCPUSeconds(started);
     expect(answer).toContain('"verdict":"incremental"');
     expect([sizes.slice(0, -1).every((size) => size === MIN_UPLOAD_CHUNK_BYTES), sizes.reduce((sum, size) => sum + size, 0)]).toEqual([true, pdf.length]);
     // The chunk sizes above are the alarm; the time only catches the
-    // regression's 13 s (V23-4), with room for a loaded runner (verify-27,
-    // V27-4: 1.12 s once against a 1 s bound).
-    expect(surveyed - source).toBeLessThan(5000);
+    // regression's 13 s (V23-4). CPU time, against a budget scaled to
+    // this machine (src/test-utils/cpu-budget.ts), since wall time on a
+    // loaded runner went past a bound of 1 s once (verify-27, V27-4).
+    expect(surveyed - source).toBeLessThan(cpuBudget(3));
   }, 30_000);
 });

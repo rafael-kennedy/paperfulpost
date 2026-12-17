@@ -2,7 +2,7 @@
 // networks, so it refuses any host with a private answer, and connects to
 // the address it checked, never resolving again, so a DNS rebind between
 // check and connect has nothing to swap.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '@/errors/app-error';
 import { relayFetch, type RelayConnector, type RelayResolver } from '@/relay/relay-guard';
 
@@ -97,10 +97,20 @@ describe('relay guard', () => {
         });
       });
     };
-    const started = Date.now();
-    const code = await codeOf(relayFetch(URL_A, post, { ownHosts: [], resolve: async () => [PUBLIC], connect, deadlineMs: 200 }));
-    expect([code, hops]).toEqual(['ERR_URL_FETCH_FAILED', [URL_A, 'https://hooks.caller-fixture.net/next']]);
-    // A per-hop timeout would end at 150 + 200 ms or later.
-    expect(Date.now() - started).toBeLessThan(320);
+    // On the test's clock, not the wall's, so a loaded runner cannot move
+    // it: the exchange has ended 300 ms in, where a per-hop timeout would
+    // end at 150 + 200 ms or later.
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const outcome = codeOf(relayFetch(URL_A, post, { ownHosts: [], resolve: async () => [PUBLIC], connect, deadlineMs: 200 })).finally(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(300);
+      expect(settled).toBe(true);
+      expect([await outcome, hops]).toEqual(['ERR_URL_FETCH_FAILED', [URL_A, 'https://hooks.caller-fixture.net/next']]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
