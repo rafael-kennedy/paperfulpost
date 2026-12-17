@@ -95,6 +95,8 @@ describe('charges at the end of a request', () => {
     const client = await arrange(4006);
     const id = await createRequestThroughAPI(client);
     await client.post(advancePath(id), { json: { status: 'requires_action', status_detail: 'missing_page' } });
+    // The first return alone settles the fee (verify-01 V1-1).
+    expect(await states(id)).toEqual([{ line: 'creation_fee', state: 'settled' }, { line: 'pages', state: 'settled' }]);
     expect((await client.post(advancePath(id), { json: { status: 'expired' } })).body).toMatchObject({ status: 'expired' });
     expect(await states(id)).toEqual([{ line: 'creation_fee', state: 'settled' }, { line: 'pages', state: 'settled' }]);
   });

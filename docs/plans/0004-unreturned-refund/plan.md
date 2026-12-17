@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Approved |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-17 |
@@ -204,6 +204,7 @@ Refund terms in Rafael's published terms must match; flagged to him.
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | verify-01.md | PASS; V1-1 fixed, V1-2 accepted |
 
 ## Concerns
 
@@ -239,10 +240,21 @@ Execution, 2026-12-17:
   `received`.
 - The `Price` schema gains a description; its fields stay undescribed.
 
+Verification: seeded charge states and the generator's fee carve-out have
+no dedicated test (verify-01 V1-2, accepted). They shape fixtures only.
+
 ## Token actuals
 
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
 | 1 and 2 | Code, tests, notes, OpenAPI and SDK regeneration | 80k | about 70k | not metered | about 0.9 | Execution subagent's own estimate; no meter available in the session |
+| 3 | ASR rounds 1 to 3 | 50k | ~330k | n/a | 6.6 | subagent usage reports (include cache reads) |
+| 4 | Verification | 40k | ~110k | n/a | 2.7 | subagent usage report |
 
 ## Retrospective
+
+Review ran far over estimate. Round 1 found real money gaps (staff and Lob
+cancels, unpriced postage); round 2 found an Approach bullet left stale by
+the round-1 edit. Lesson: after revising a plan, re-read every section that
+states the changed rule, not only the one that triggered the finding.
+Subagent figures include cache reads, so ratios overstate billable tokens.
