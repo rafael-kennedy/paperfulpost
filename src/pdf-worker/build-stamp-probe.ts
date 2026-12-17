@@ -28,8 +28,9 @@
 // pdf.js runs. Every other stream is a data stream (images, font
 // programs, functions, ICC profiles, a mesh shading's data) and is
 // written empty: none moves a graphics state, and pdf.js parsed a 32 MiB
-// mesh into gigabytes (V26-3). An image XObject becomes one pixel of one
-// byte instead (copyImage; verify-30, V30-2). A font loses its descriptor
+// mesh into gigabytes (V26-3). An image XObject becomes an empty form
+// with the sentinel instead (copyImage; verify-30, V30-2; verify-31,
+// V31-1). A font loses its descriptor
 // (which holds the font programs), /ToUnicode and /CIDToGIDMap, and a
 // CMap becomes /Identity-H: glyph shapes and codes move no graphics
 // state, and with no descriptor pdf.js never makes one font an alias of
@@ -48,7 +49,7 @@
 // (addCellPages), and the check walks each cell from there. The graph is
 // built here, once, and is what check-stamp-order.ts charges and applies
 // the Type 3 context rule to (verify-28).
-import { PDFArray, PDFBool, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, type PDFContext, type PDFObject } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, type PDFContext, type PDFObject } from 'pdf-lib';
 import { assignDrawnRole, assignElementRole, isClosedRole, type SkeletonRole } from '@/pdf-worker/assign-skeleton-roles';
 import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
 import { addCellPage, buildExecutionGraph, listPageRoots, type ExecutionGraph, type GraphNode } from '@/pdf-worker/build-execution-graph';
@@ -112,11 +113,13 @@ type Copy = {
   readonly queue: { readonly from: PDFRef; readonly to: PDFRef; readonly role: SkeletonRole }[];
   readonly ending: Uint8Array;
   decoded: number;
+  // The one form every image XObject becomes (copyImage).
+  imageForm: PDFRef | undefined;
 };
 
 const NAMES = {
   Subtype: PDFName.of('Subtype'), Form: PDFName.of('Form'), Image: PDFName.of('Image'), Encoding: PDFName.of('Encoding'), Resources: PDFName.of('Resources'),
-  Type3: PDFName.of('Type3'), CharProcs: PDFName.of('CharProcs'), ImageMask: PDFName.of('ImageMask'), IM: PDFName.of('IM'),
+  Type3: PDFName.of('Type3'), CharProcs: PDFName.of('CharProcs'),
 } as const;
 // Streams whose bytes pdf.js runs as content in the page's graphics state
 // stack. A form XObject only when it says it is one, as pdf.js decides.
@@ -150,6 +153,8 @@ function assignProbeRole(role: SkeletonRole, key: string): SkeletonRole | null {
 }
 
 function copyRef(copy: Copy, ref: PDFRef, role: SkeletonRole): PDFRef {
+  const found = copy.source.lookup(ref);
+  if (found instanceof PDFRawStream && isImage(copy, found, role)) return copyImage(copy);
   const key = `${ref.tag}:${role}`;
   const known = copy.refs.get(key);
   if (known !== undefined) return known;
@@ -232,24 +237,26 @@ function isImage(copy: Copy, stream: PDFRawStream, role: SkeletonRole): boolean 
   return role === 'xobject' && copy.source.lookup(stream.dict.get(NAMES.Subtype)) === NAMES.Image;
 }
 
-// An image becomes one pixel of one byte, a stencil mask if it was one
-// (verify-30, V30-2). pdf.js builds a Type 3 glyph with errors not
-// ignored, so an image past maxImageSize threw there and emptied the
-// whole glyph: Chrome and LibreOffice draw colour emoji as Type 3 glyphs
-// that draw an image. One pixel is within check-stamp-order.ts's
-// maxImageSize of 1, and decodes in any viewer. An image moves no
-// graphics state; its soft mask, mask and optional content each add only
-// a balanced save and restore or a marked-content pair, so they are left
-// out with its colour space and data.
-function copyImage(copy: Copy, stream: PDFRawStream): PDFRawStream {
-  const { dict } = stream;
-  const mask = copy.source.lookup(dict.get(NAMES.IM) ?? dict.get(NAMES.ImageMask)) === PDFBool.True;
-  const pixel = mask ? { ImageMask: true, BitsPerComponent: 1 } : { ColorSpace: 'DeviceGray', BitsPerComponent: 8 };
-  return PDFRawStream.of(copy.target.obj({ Type: 'XObject', Subtype: 'Image', Width: 1, Height: 1, ...pixel }), Uint8Array.of(0));
+// An image becomes an empty form that ends with the sentinel, one for
+// every image (verify-31, V31-1). An image moves no graphics state; its
+// soft mask, mask and optional content each add only a balanced save and
+// restore or a marked-content pair, so all of it is left out. pdf.js
+// reads the probe with maxImageSize 0 (check-stamp-order.ts), so it
+// decodes no image data it is given; a Type 3 glyph is built with errors
+// not ignored, where an image would throw and empty the glyph (verify-30,
+// V30-2: Chrome and LibreOffice draw colour emoji as Type 3 glyphs that
+// draw an image), but a form runs, so the glyph is read to its end.
+function createImageForm(copy: Copy): PDFRawStream {
+  return PDFRawStream.of(copy.target.obj({ Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 1, 1] }), copy.ending);
+}
+
+function copyImage(copy: Copy): PDFRef {
+  copy.imageForm ??= copy.target.register(createImageForm(copy));
+  return copy.imageForm;
 }
 
 function copyStream(copy: Copy, stream: PDFRawStream, role: SkeletonRole): PDFRawStream {
-  if (isImage(copy, stream, role)) return copyImage(copy, stream);
+  if (isImage(copy, stream, role)) return createImageForm(copy);
   const bytes = isContentStream(stream, role) ? endContent(copy, decodeContent(copy, stream)) : new Uint8Array(0);
   return PDFRawStream.of(streamDict(copy, stream.dict, role), bytes);
 }
@@ -343,7 +350,7 @@ export async function buildStampProbe(document: PDFDocument): Promise<StampProbe
   const probe = await PDFDocument.create({ updateMetadata: false });
   const sentinel = createNonce();
   const marker = createNonce();
-  const copy: Copy = { source: document.context, target: probe.context, refs: new Map(), queue: [], ending: encodeText(`\n${String(sentinel)} w\n`), decoded: 0 };
+  const copy: Copy = { source: document.context, target: probe.context, refs: new Map(), queue: [], ending: encodeText(`\n${String(sentinel)} w\n`), decoded: 0, imageForm: undefined };
   for (const page of document.getPages()) {
     const { view } = readPageFrame(page);
     const resources = page.node.getInheritableAttribute(NAMES.Resources);

@@ -335,15 +335,18 @@ async function readProbe(document: PDFDocument): Promise<StampProbe | { readonly
   }
 }
 
-// maxImageSize 1: every image XObject of the probe is one pixel
-// (build-stamp-probe.ts), which pdf.js draws, also inside a Type 3 glyph,
-// where an image past the limit throws and empties the glyph (verify-30,
-// V30-2). An inline image is the caller's bytes: past one pixel, pdf.js
-// skips it in a page and throws in a glyph, which the walk then fails.
+// maxImageSize 0: pdf.js drops every image before reading its data
+// (verify-31, V31-1: at 1, an inline image declared 1 x 1 was decoded at
+// the size its JPEG data claims, 490 MB from a 4 KB upload). Image
+// XObjects of the probe are empty forms (build-stamp-probe.ts), so a
+// Type 3 glyph that draws one still runs to its end (verify-30, V30-2);
+// an inline image in a glyph throws there, and the walk then fails. The
+// inline images pdf.js would still decode past this limit are refused
+// before it runs (find-decodable-image.ts).
 async function openProbe(probe: StampProbe): Promise<PDFDocumentProxy | null> {
   const bytes = await probe.document.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });
   try {
-    return await getDocumentProxy(bytes, { verbosity: 0, disableFontFace: true, useSystemFonts: false, maxImageSize: 1, stopAtErrors: false });
+    return await getDocumentProxy(bytes, { verbosity: 0, disableFontFace: true, useSystemFonts: false, maxImageSize: 0, stopAtErrors: false });
   } catch {
     return null;
   }

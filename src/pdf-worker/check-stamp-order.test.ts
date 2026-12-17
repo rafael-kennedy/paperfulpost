@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { constants as zlibConstants, deflateRawSync } from 'node:zlib';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { deflate } from 'pako';
@@ -130,6 +131,57 @@ function sharedFontArrays(at: { readonly array: 'differences' | 'widths'; readon
   const shows = Array.from({ length: at.fonts }, (_, index) => `/F${String(index)} 12 Tf (a) Tj`).join(' ');
   return pagesPDF([{ dictionary: '', data: encodeLatin1(`BT 100 100 Td ${shows} ET`) }], `<< /Font << ${names} >> >>`,
     [shared, { dictionary: '', data: encodeLatin1('1000 0 d0 0 0 1 1 re f') }, ...Array.from({ length: at.fonts }, () => font)]);
+}
+
+// verify-31, V31-1: progressive JPEG parts as Pillow writes a gray frame
+// of 7,000 or 16,000 pixels a side at quality 10: the header to the frame
+// (SOF2), the Huffman table of the first AC scan, and that scan, one
+// end-of-band run per 32,767 blocks. Each repeat of the scan makes
+// pdf.js's JpegImage walk every block of the frame again.
+const JPEG_PARTS = {
+  7000: {
+    head: '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAFA3PEY8MlBGQUZaVVBfeMiCeG5uePWvuZHI////////////////////////////////////////////////////wgALCBtYG1gBAREA',
+    table: '/8QAFRABAQAAAAAAAAAAAAAAAAAA4NA=',
+    scan: '/9oACAEBAAEFAn/+/wD9/wD7/wD3/wDv/wDf/wC//wB//v8A/f8A+/8A9/8A7/8A3/8Av/8Af/7/AP3/APv/APf/AO//AN//AM7Q',
+  },
+  16000: {
+    head: '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAFA3PEY8MlBGQUZaVVBfeMiCeG5uePWvuZHI////////////////////////////////////////////////////wgALCD6APoABAREA',
+    table: '/8QAFRABAQAAAAAAAAAAAAAAAAAA4LA=',
+    scan: `/9oACAEBAAEFAn/+${'/wD9/wD7/wD3/wDv/wDf/wC//wB//v8A/f8A+/8A9/8A7/8A3/8Av/8Af/7/AP3/APv/APf/AO//AN//AL//AH/+'.repeat(6)}/wD9/wD7/wD3/wDv/wDf/wC//wB//v8A/f8A+/8A9/8A7/8A3/8Av/8Af/7/AP3/APv/APf/AO//AN//AL//AH/+/wD+L18=`,
+  },
+} as const;
+
+function joinBytes(parts: readonly Uint8Array[]): Uint8Array {
+  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    joined.set(part, at);
+    at += part.length;
+  }
+  return joined;
+}
+
+const decodeBase64 = (text: string): Uint8Array => Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
+
+function scanBomb(side: 7000 | 16000, scans: number): Uint8Array {
+  const parts = JPEG_PARTS[side];
+  const scan = decodeBase64(parts.scan);
+  return joinBytes([decodeBase64(parts.head), decodeBase64(parts.table), ...Array.from({ length: scans }, () => scan), Uint8Array.of(0xff, 0xd9)]);
+}
+
+// A Flate stream of megabytes of zero bytes, about 1 KB a megabyte: one
+// flushed block repeated, then an empty last block and the checksum.
+function zeroFlate(megabytes: number): Uint8Array {
+  const block = deflateRawSync(new Uint8Array(1024 * 1024), { level: 9, finishFlush: zlibConstants.Z_SYNC_FLUSH });
+  const checksum = (megabytes * 1024 * 1024) % 65_521;
+  return joinBytes([Uint8Array.of(0x78, 0x9c), ...Array.from({ length: megabytes }, () => block), Uint8Array.of(0x03, 0x00, (checksum >>> 8) & 0xff, checksum & 0xff, 0, 1)]);
+}
+
+// pages pages of a line of text and an inline image of data under the
+// dictionary given.
+function inlineImagePDF(at: { readonly dictionary: string; readonly data: Uint8Array; readonly pages?: number }): Uint8Array {
+  const content = joinBytes([encodeLatin1(`BT /F1 12 Tf 72 700 Td (Offer letter) Tj ET\nq 10 0 0 10 100 100 cm\nBI ${at.dictionary} ID `), at.data, encodeLatin1('\nEI\nQ\n')]);
+  return pagesPDF(Array.from({ length: at.pages ?? 1 }, () => ({ dictionary: '', data: content })), '<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>');
 }
 
 const REPOSITORY = path.resolve(import.meta.dirname, '../..');
@@ -266,6 +318,29 @@ describe('the stamp probe', () => {
     expect(run.lines.slice(0, -1).map((line) => line.verdict)).toEqual([refused, refused, refused, refused, 'incremental', 'incremental']);
     expect(run.lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.map(() => true));
   });
+
+  // verify-31, V31-1: with maxImageSize 1, pdf.js decoded an inline image
+  // declared 1 x 1 at the size its JPEG frame claims (before: sb16k-10,
+  // 4 KB, 490 MB; sb7k-1000, 76 KB, 4.6 s; the 1.1 MB three-page file
+  // 64 s); and at maxImageSize 0 an image mask with a negative width
+  // still reads its whole stream (before: 256 MB of zeros in 260 KB of
+  // Flate, 740 MB). The probe refuses both before pdf.js runs. The same
+  // mask 1 x 1 is dropped by pdf.js unread, so it stays incremental
+  // (at maxImageSize 1: 740 MB).
+  it('surveys inline images pdf.js would decode past their declared size within 128 MB of heap and 2 s', () => {
+    const jpeg = '/W 1 /H 1 /CS /G /BPC 8 /F /DCT';
+    const probes = [
+      inlineImagePDF({ dictionary: jpeg, data: scanBomb(16_000, 10) }), inlineImagePDF({ dictionary: jpeg, data: scanBomb(7000, 1000) }),
+      inlineImagePDF({ dictionary: jpeg, data: scanBomb(7000, 5000), pages: 3 }), inlineImagePDF({ dictionary: '/IM true /W -1 /H 1 /F /Fl', data: zeroFlate(256) }),
+      inlineImagePDF({ dictionary: '/IM true /W 1 /H 1 /F /Fl', data: zeroFlate(256) }),
+    ];
+    expect(probes.map((bytes) => Math.round(bytes.length / 1024))).toEqual([5, 74, 1100, 260, 260]);
+    const run = surveyInChild(probes);
+    expect(run.status, run.stderr.slice(-400)).toBe(0);
+    expect(run.lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'too_complex', 'too_complex', 'too_complex', 'incremental']);
+    expect(run.lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.map(() => true));
+    expect(run.lines.at(-1)?.peakMB).toBeLessThan(320);
+  }, 180_000);
 
   // verify-30, V30-1: the probe keeps an encoding and /Widths only in a
   // Type 3 font, whose encoding chooses the glyph each code runs, and the

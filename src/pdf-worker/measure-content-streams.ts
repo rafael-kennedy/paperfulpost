@@ -81,6 +81,8 @@ type Charger = {
   readonly open: Set<GraphNode>;
   readonly pageCap: Charge;
   readonly documentCap: Charge;
+  // The stamp probe's: pdf.js builds its images (check-stamp-order.ts).
+  readonly refusesImages: boolean;
 };
 
 const NOTHING: Measured = { charge: { bytes: 0, strings: 0, text: 0, operators: 0, runs: 0 }, height: 0, cells: 0 };
@@ -156,6 +158,10 @@ function measureNode(charger: Charger, node: GraphNode, depth: number): Measured
   const known = charger.measured.get(node);
   if (known !== undefined) return known;
   if (charger.open.has(node) || depth > MAX_NESTING_DEPTH) overCap();
+  // An inline image pdf.js may decode at a size nothing here charges
+  // (find-decodable-image.ts; verify-31, V31-1). Text extraction never
+  // builds an image, so only the probe refuses it.
+  if (charger.refusesImages && node.scan.decodesImage) overCap();
   charger.open.add(node);
   const { scan } = node;
   const own: Charge = { bytes: node.content.length, strings: scan.strings, text: scan.text, operators: scan.operators, runs: 1 };
@@ -169,7 +175,7 @@ function measureNode(charger: Charger, node: GraphNode, depth: number): Measured
 
 function createCharger(caps: ContentCaps | undefined): Charger {
   const pageCap = { ...PAGE_CAP, bytes: Math.min(caps?.pageBytes ?? PAGE_CAP.bytes, PAGE_CAP.bytes), operators: caps?.operators ?? PAGE_CAP.operators };
-  return { measured: new Map(), worst: new WeakMap(), members: new WeakMap(), open: new Set(), pageCap, documentCap: { ...DOCUMENT_CAP, operators: pageCap.operators } };
+  return { measured: new Map(), worst: new WeakMap(), members: new WeakMap(), open: new Set(), pageCap, documentCap: { ...DOCUMENT_CAP, operators: pageCap.operators }, refusesImages: caps !== undefined };
 }
 
 // Glyph procedures of every Type 3 font in the graph, once each at its

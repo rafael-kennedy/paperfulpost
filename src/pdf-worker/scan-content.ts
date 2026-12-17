@@ -13,6 +13,7 @@
 // soft mask group each time it sets a graphics state that has one
 // (verify-28, V28-2).
 import { MAX_STRING_BYTES } from '@/pdf-worker/canonicalize-content';
+import { findDecodableImage } from '@/pdf-worker/find-decodable-image';
 import { decodeNameBytes, readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worker/read-content-token';
 
 // strings: string operands, bounded above. draws: Do operators not
@@ -23,10 +24,13 @@ import { decodeNameBytes, readContentToken, skipWhitespace, type ContentToken } 
 // a resource takes a name, and pdf.js's lexer makes a name only from a
 // solidus, so content without one reaches no resource. overlong: a
 // string past MAX_STRING_BYTES, which building the copy refuses.
+// decodesImage: an inline image pdf.js may decode even at maxImageSize 0
+// (find-decodable-image.ts; verify-31, V31-1), which the stamp probe
+// refuses.
 export type ContentScan = {
   readonly strings: number; readonly draws: number; readonly states: number; readonly text: number; readonly operators: number;
   readonly namedDraws: ReadonlyMap<string, number>; readonly namedStates: ReadonlyMap<string, number>;
-  readonly selectsPattern: boolean; readonly namesResource: boolean; readonly overlong: boolean;
+  readonly selectsPattern: boolean; readonly namesResource: boolean; readonly overlong: boolean; readonly decodesImage: boolean;
 };
 
 // Every operator of ISO 32000-1, Annex A: a run of regular bytes that is
@@ -85,7 +89,7 @@ function selectsPattern(content: Uint8Array): boolean {
 }
 
 type Counts = {
-  strings: number; draws: number; states: number; text: number; operators: number; longest: number;
+  strings: number; draws: number; states: number; text: number; operators: number; longest: number; decodesImage: boolean;
   readonly namedDraws: Map<string, number>; readonly namedStates: Map<string, number>;
 };
 
@@ -97,6 +101,7 @@ function countAfterImage(content: Uint8Array, counts: Counts, start: number): vo
   counts.draws += countPairs(content, rest, DO_OPERATOR);
   counts.states += countPairs(content, rest, GS_OPERATOR);
   counts.operators += rest.end - rest.start;
+  counts.decodesImage = findDecodableImage(content, start);
 }
 
 // Strings are bounded above by every "(" byte plus every hex string.
@@ -125,7 +130,7 @@ function countOperator(content: Uint8Array, counts: Counts, at: { readonly token
 }
 
 function countTokens(content: Uint8Array): Counts {
-  const counts: Counts = { strings: 0, draws: 0, states: 0, text: 0, operators: 0, longest: 0, namedDraws: new Map(), namedStates: new Map() };
+  const counts: Counts = { strings: 0, draws: 0, states: 0, text: 0, operators: 0, longest: 0, decodesImage: false, namedDraws: new Map(), namedStates: new Map() };
   let previous: ContentToken | undefined;
   for (let index = content.indexOf(OPEN_PARENTHESIS); index !== -1; index = content.indexOf(OPEN_PARENTHESIS, index + 1)) counts.strings += 1;
   for (let index = skipWhitespace(content, 0); index < content.length;) {
@@ -146,6 +151,8 @@ function countTokens(content: Uint8Array): Counts {
 }
 
 export function scanContent(content: Uint8Array): ContentScan {
-  const { strings, draws, states, text, operators, longest, namedDraws, namedStates } = countTokens(content);
-  return { strings, draws, states, text, operators, namedDraws, namedStates, selectsPattern: selectsPattern(content), namesResource: content.includes(SOLIDUS), overlong: longest > MAX_STRING_BYTES };
+  const { strings, draws, states, text, operators, longest, decodesImage, namedDraws, namedStates } = countTokens(content);
+  return {
+    strings, draws, states, text, operators, namedDraws, namedStates, selectsPattern: selectsPattern(content), namesResource: content.includes(SOLIDUS), overlong: longest > MAX_STRING_BYTES, decodesImage,
+  };
 }

@@ -2709,15 +2709,24 @@ What changes, and why it is acceptable:
      encoding (it chooses the glyph each code runs), widths, matrix and
      box, and the execution graph charges their lengths per font. Every
      data stream (font programs, CMaps, colour profiles, functions,
-     shading data) keeps its dictionary and gets no bytes. An image
-     XObject becomes one pixel of one byte (a gray image, or a stencil
-     mask if it was one; its soft mask, mask and optional content, which
-     add only balanced saves and marked content, are left out), and
-     pdf.js is told `maxImageSize` 1, so it draws the pixel: a Type 3
-     glyph is built with errors not ignored, and an image past the limit
-     threw there and emptied the glyph (V30-2: Chrome's "Save as PDF" and
+     shading data) keeps its dictionary and gets no bytes. Every image
+     XObject, image masks and images with a soft mask or mask included,
+     becomes one shared empty form that ends with the sentinel (its soft
+     mask, mask and optional content add only balanced saves and marked
+     content), and pdf.js is told `maxImageSize` 0, so it reads no image
+     data: a Type 3 glyph is built with errors not ignored, and an image
+     there threw and emptied the glyph (V30-2: Chrome's "Save as PDF" and
      LibreOffice draw a colour emoji as a Type 3 glyph that draws an
-     image, so a letter with an emoji was refused). Every stream pdf.js runs in
+     image, so a letter with an emoji was refused), while a form runs.
+     Inline images are the caller's bytes: pdf.js drops one before its
+     data when width times height is above 0, so the charge refuses any
+     inline image dictionary pdf.js could read past that (a width or
+     height that is not a plain number of at least 1, a reference, a
+     token it cannot follow) or that names an image codec (DCT, JPX,
+     JBIG2), from the first `BI` of a stream on
+     (`find-decodable-image.ts`; V31-1: at `maxImageSize` 1, a 4 KB
+     inline JPEG declared 1 x 1 took 490 MB, and at 0 an image mask with
+     a negative width still read 256 MB of Flate). Every stream pdf.js runs in
      the page's stack (the page content, forms, soft mask groups, Type 3
      glyph procedures, tiling pattern cells) gets a sentinel line width
      of another random value appended. After the caller's pages the
@@ -2909,13 +2918,20 @@ What changes, and why it is acceptable:
      before the circular reference stops it, so the frame has no end.
      Another found later is a correctness risk (a stamp pdf.js does not
      draw goes to `requires_action` at intake), not a disclosure. The
-     same all or nothing rule refuses a Type 3 glyph that draws an inline
-     image of more than one pixel (the probe cannot replace inline image
-     bytes without reading the content differently from pdf.js, and a
-     larger `maxImageSize` would let pdf.js decode inline images it does
-     not charge): TeX bitmap fonts written by dvips are refused on both
-     paths. Image XObjects in glyphs, as Chrome and LibreOffice write
-     colour emoji, are not affected (V30-2).
+     same all or nothing rule refuses a Type 3 glyph that draws any inline
+     image (the probe cannot replace inline image bytes without reading
+     the content differently from pdf.js, and any `maxImageSize` above 0
+     lets pdf.js decode inline images it does not charge, V31-1): TeX
+     bitmap fonts written by dvips are refused on both paths. Image
+     XObjects in glyphs, as Chrome and LibreOffice write colour emoji,
+     are not affected (V30-2). The inline image rule (V31-1) also refuses,
+     on both paths, a page whose content after its first inline image
+     has an inline JPEG, JPEG 2000 or JBIG2 image, or a "BI" in later
+     text or image data followed by a name and then something no inline
+     dictionary holds; pdf.js with `maxImageSize` 0 never decodes the
+     codec images whose size is plain, so the codec part only refuses
+     more, kept because the codecs are where a small upload grows most.
+     None of the producers or real files measured writes such a page.
    A pushed state too many costs only a `q`/`Q` pair; one too few would
    misplace the stamp in pdf.js, a correctness risk (a misplaced QR goes
    to `requires_action` at intake), not a disclosure.
@@ -3322,6 +3338,19 @@ LibreOffice exports (28 pages, 68 to 75 fonts) are all stamped, Chrome's
 in the tail and the rest through the rewrite (`/OpenAction` or a broken
 xref sends them there); the five with a colour emoji were refused
 before.
+
+**Verify-31 fixes (2026-12-17).** Verification 31 failed the branch on
+one major (V31-1: the probe's `maxImageSize` 1 let pdf.js decode an
+inline image declared 1 x 1 at the size its JPEG data claims, so a 4 KB
+upload took 490 MB and a 1.1 MB one 64 s of CPU); the fix is in
+`verify-31.md`, "Response". The probe is read with `maxImageSize` 0
+again, every image XObject in it is one empty form with the sentinel
+(so Type 3 emoji glyphs still run to their end), and the charge refuses
+inline image dictionaries pdf.js could decode past that limit (a
+negative or tiny width or height, a reference, an image codec). Reading
+pdf.js for this found a second way past the limit, at 0 as at 1: an
+image mask with a negative width reads its whole stream. Real-shaped
+files and producer exports: as for verify-30, none refused.
 
 ## Token actuals
 
