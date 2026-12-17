@@ -168,3 +168,40 @@ the schema.
   status row; empty `Token actuals` table.
 - Fix: Commit the approval before execution next time; fill in token
   actuals before marking the plan Done.
+
+## Responses
+
+- V1-1: fixed in `a659f96`. The test now creates a test-mode request,
+  sets `signer_city` and `signer_state` directly, cancels it, drains
+  webhooks and checks the cancel response, a retrieve, the list,
+  `/v1/events` and every webhook payload for the invented city. The
+  test-mode null check is its own test. Proved: with `signerCity` added to
+  `requestColumns` and the serialized `signer` object, the test went red;
+  reverted.
+- V1-2: fixed in `d616b66`. `idempotency_keys.route` (migration 0009,
+  snapshot, down file, generator) keeps the method and path each key was
+  claimed on, for example `POST /v1/signature_requests`; paths hold IDs
+  only. `request_delete_data` sets the fingerprint to `'deleted:' ||
+  route`, and `replay` renders the deleted object only when that equals
+  `'deleted:'` plus the current method and path. A reuse on any other
+  method or path, including a cancel of another request, answers
+  `409 idempotency_key_reused`. Tests: same route with the same and a
+  different body replays the deleted object with no new request or
+  charge; the create key and a cancel key reused on another request's
+  cancel, and the cancel key reused on a create, answer 409 and change
+  nothing. The new test went red with the old prefix-only check. Deviation
+  5, `docs/api/errors.md` and the conventions guide state the behavior.
+  Rows claimed before the migration get an empty route, so after deletion
+  they answer 409 on every route.
+- V1-3: fixed in `a659f96`. The coordinates test sends an address too,
+  opens the sealed signer name and address with the test vault, and
+  includes both in the check. Proved: sealing the whole `signer` object
+  into `signer_address` turned it red; reverted.
+- V1-4: a record-order issue. Rafael's approval is in the ASR history
+  (decision card, 2026-12-17), committed in `4d2649b` after the work.
+  Token actuals will be filled in at the end, before the plan is marked
+  Done.
+
+After the fixes: `pnpm typecheck` exit 0, `pnpm lint` exit 0, `pnpm test`
+441 passed (63 files), exit 0. `drizzle-kit generate` reports no schema
+changes.
