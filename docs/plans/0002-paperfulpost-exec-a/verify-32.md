@@ -245,3 +245,124 @@ producer export changes verdict. Two minors: the codec rule refuses
 ReportLab's inline JPEGs for no security gain (V32-1), and reading every
 `BI` pair refuses a few percent of pages with large inline images by
 chance (V32-2).
+
+## Response
+
+Both minors fixed. Probes and scripts are in `/tmp/v36` (`rate.mjs`,
+`fuzz.mjs`, `worst.mjs`, `real.mjs`; logs `attacks.txt`,
+`reg-fix.txt`, `dense.txt`, `rate-fix.txt`, `rate-base.txt`,
+`fuzz2.txt`).
+
+### V32-1
+
+The codec rule is gone (`find-decodable-image.ts`, `readName`). As the
+finding shows, at `maxImageSize` 0 pdf.js decodes an inline image only
+when W and H are non-zero numbers with a product of 0 or below, so the
+dimension and reference rules alone keep it from any codec. The heap
+and CPU alarm in `check-stamp-order.test.ts` now expects the three
+declared 1 x 1 JPEG files to stay incremental (pdf.js drops them
+unread), keeps the negative Flate mask `too_complex`, and keeps its
+bounds (each under 2 s, peak under 320 MB in the 128 MB child), which
+are the alarm. `rl-inline-jpg-a851`: incremental and stamped (461 dark
+pixels), accepted on the rewrite `[0]` and stamped (514).
+
+### V32-2
+
+Approach: follow pdf.js, not the fallback. `findDecodableImage` now walks
+the content token by token from the first inline image, in step with
+pdf.js's lexer (their string, comment, name and hex string boundaries
+agree, as this verification established). At each `BI` token it checks
+the dictionary as before, takes the filter name as `makeInlineImage`
+does (`dict.get("F", "Filter")`, the first array element if a name),
+and skips the data to where pdf.js resumes: `find-inline-image-end.ts`
+ports `findDCTDecodeInlineStreamEnd`, `findASCII85DecodeInlineStreamEnd`,
+`findASCIIHexDecodeInlineStreamEnd`, `inlineStreamSkipEI` and
+`findDefaultInlineStreamEnd` byte for byte, including the default
+finder's 15 byte ASCII check and its second `Lexer` over 75 bytes with
+`EvaluatorPreprocessor.opMap` (a port of `getObj`, `getNumber`,
+`getString`, `getName`, `getHexString` and command splitting), its
+quirks included ("EEI" is no match; the end of the stream goes back to
+the last candidate). pdf.js resumes with the byte after `ID` as its
+lexer's current byte, so only whitespace there keeps the walk in step.
+
+Wherever the walk cannot be sure it is in step, it falls back to the
+verify-31 behaviour (every "BI" pair read as a dictionary) from a place
+pdf.js cannot resume before: a "BI" inside a longer regular run (pdf.js
+splits `qBI`), an `ID` not exactly followed by whitespace, a first key
+that is no name, a lexer error in the default finder's check, a JPEG
+walk that would not end (pdf.js loops forever on a segment marker in
+the last two bytes), or the work budget spent (the finders charge the
+same budget as token reading). A dictionary the walk cannot follow is
+still refused, in step or not.
+
+False refusals, direct calls on one page with one random image (base is
+`a765284`):
+
+| Image data | Base | Fix |
+|---|---|---|
+| ASCII85, 4 KB | 2 of 1,000 | 0 of 1,000 |
+| ASCII85, 16 KB | 39 of 1,000 | 0 of 1,000 |
+| ASCII85, 64 KB | 145 of 1,000 | 0 of 1,000 |
+| ASCII85, 1 MB | 176 of 200 | 0 of 200 |
+| Raw binary (Flate), 4 KB | 0 of 1,000 | 0 of 1,000 |
+| Raw binary, 64 KB | 9 of 1,000 | 0 of 1,000 |
+| Raw binary, 1 MB | 13 of 200 | 0 of 200 |
+| ReportLab `drawInlineImage`, `/tmp/v35/rln` (30 x 40 KB, 30 x 10 KB) | 2 of 60 | 0 of 60, all incremental and stamped, all accepted |
+
+The scan costs 0.1 ms for a 1 MB ASCII85 page and 3 ms for 1 MB of raw
+data. Worst cases (`worst.mjs`, 4 MB of `EI ` or of JPEG markers after
+one image) take under 340 ms, bounded by the budget.
+
+Soundness, differentially (`fuzz.mjs`): 14,300 generated pages with one
+to three inline images (no filter, Flate, ASCII85, ASCII hex, DCT, both
+keys, null filters) whose data mixes "EI", line ends, "~", ">", JPEG
+markers, unknown and known commands, parentheses, comments and hostile
+negative masks, each read by pdf.js 6.5.438 at `maxImageSize` 0 and
+checked for an image operator: no page where pdf.js decodes an image
+and the scan lets it through; about 5 percent of the pages are refused
+that pdf.js would not decode (the fallback). The run catches the
+finders mattering: with the default finder never accepting, 111 of 300
+pages are let through; without the ASCII85 finder 3, without the DCT
+finder 1.
+
+### Attack files
+
+Each in a child Node at 128 MB of heap, survey then rewrite
+(`attacks.txt`):
+
+| Files | Survey | Rewrite | CPU, peak RSS |
+|---|---|---|---|
+| `/tmp/v34/g` negative masks (DCT, Flate, JPX, RGB DCT, JPX) | `too_complex` | refused | 0.03 to 0.11 s, 124 to 139 MB |
+| `t3-inline1` | `content_unbalanced` | refused | 0.10 s, 136 MB |
+| `pos-mask-fl300m` | incremental | accepted `[0]` | 0.18 s, 141 MB |
+| `sb16k-10`, `sb7k-1000` | incremental | accepted `[0]` | 0.12 to 0.17 s, 130 to 141 MB |
+| `sb7k-5000-p3` (1.1 MB, three 375 KB JPEGs) | incremental | accepted `[0,0,0]` | 0.22 to 0.33 s, 147 to 156 MB |
+| `/tmp/v35/g` `a1` to `a20` | as in verify-32, except `a18` | as in verify-32, except `a18` | 0.03 to 0.19 s, 121 to 144 MB |
+
+`sb7k-5000-p3` peaks above 145 MB because of its size, not decoding:
+the same file with `/F /DCT` replaced by `/F /Fl` peaks at 147 to 158
+MB, a 0.8 MB LibreOffice export (`heavy3`) at 195 MB, and its 0.3 s of
+CPU is far from the 64 s pdf.js spent decoding it at `maxImageSize` 1.
+`a18-hexdata` (a negative mask after "BI" inside ASCII hex data) is now
+incremental and accepted: pdf.js ends that image's data at its first
+">", then the first "EI", so the inner "BI" is data and never parsed;
+its CPU and peak show nothing decoded.
+
+### Regressions and tests
+
+`/tmp/v26/corpus15`, `/tmp/v31/lo`, `/tmp/v32/lo`, `/tmp/v33/prod`,
+`/tmp/v35/rl`, `/tmp/v35/rln` and `/tmp/v35/cairo` (`reg-fix.txt`):
+verdicts as in verify-32 except the three ReportLab files above, now
+accepted, and nothing refused but `rl-inline-png-a851`
+(the earlier cap) and, with one code more than pages, the two dense
+30-page files (the harness artefact); with 30 codes both are
+incremental, stamped on all 30 pages and accepted with all-zero pushes
+(`dense.txt`). 13 of 15 corpus files incremental; every stamp box over
+50 dark pixels except page 1 of `chrome-print-tagged` (99, as before).
+
+Mutations, each restored: in `find-decodable-image.test.ts`, every
+"BI" pair read again (V32-2 back), the codec rule back (V32-1 back),
+the default finder never accepting, an unknown command accepted, no
+ASCII85 finder, no DCT finder, a split `qBI` ignored, and no fallback
+after losing step each go red. In the heap and CPU alarm,
+`maxImageSize` 1 and the dimension rule off each go red.

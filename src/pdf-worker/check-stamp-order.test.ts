@@ -324,9 +324,11 @@ describe('the stamp probe', () => {
   // 4 KB, 490 MB; sb7k-1000, 76 KB, 4.6 s; the 1.1 MB three-page file
   // 64 s); and at maxImageSize 0 an image mask with a negative width
   // still reads its whole stream (before: 256 MB of zeros in 260 KB of
-  // Flate, 740 MB). The probe refuses both before pdf.js runs. The same
-  // mask 1 x 1 is dropped by pdf.js unread, so it stays incremental
-  // (at maxImageSize 1: 740 MB).
+  // Flate, 740 MB). The probe refuses the mask before pdf.js runs. At
+  // maxImageSize 0 every image declared 1 x 1 (the JPEGs, and the same
+  // mask 1 x 1) is dropped by pdf.js unread, so they stay incremental
+  // (verify-32, V32-1; at maxImageSize 1 the mask took 740 MB). The heap
+  // and time bounds are the alarm, whatever the verdicts.
   it('surveys inline images pdf.js would decode past their declared size within 128 MB of heap and 2 s', () => {
     const jpeg = '/W 1 /H 1 /CS /G /BPC 8 /F /DCT';
     const probes = [
@@ -337,7 +339,7 @@ describe('the stamp probe', () => {
     expect(probes.map((bytes) => Math.round(bytes.length / 1024))).toEqual([5, 74, 1100, 260, 260]);
     const run = surveyInChild(probes);
     expect(run.status, run.stderr.slice(-400)).toBe(0);
-    expect(run.lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'too_complex', 'too_complex', 'too_complex', 'incremental']);
+    expect(run.lines.slice(0, -1).map((line) => line.verdict)).toEqual(['incremental', 'incremental', 'incremental', 'too_complex', 'incremental']);
     expect(run.lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.map(() => true));
     expect(run.lines.at(-1)?.peakMB).toBeLessThan(320);
   }, 180_000);

@@ -2924,14 +2924,29 @@ What changes, and why it is acceptable:
      lets pdf.js decode inline images it does not charge, V31-1): TeX
      bitmap fonts written by dvips are refused on both paths. Image
      XObjects in glyphs, as Chrome and LibreOffice write colour emoji,
-     are not affected (V30-2). The inline image rule (V31-1) also refuses,
-     on both paths, a page whose content after its first inline image
-     has an inline JPEG, JPEG 2000 or JBIG2 image, or a "BI" in later
-     text or image data followed by a name and then something no inline
-     dictionary holds; pdf.js with `maxImageSize` 0 never decodes the
-     codec images whose size is plain, so the codec part only refuses
-     more, kept because the codecs are where a small upload grows most.
-     None of the producers or real files measured writes such a page.
+     are not affected (V30-2). The inline image rule (V31-1) refuses an
+     inline image only for what can make pdf.js with `maxImageSize` 0
+     decode it (a width or height that is not a plain number of at least
+     1, a reference, a dictionary it cannot follow); its filters do not
+     matter, so ReportLab's inline JPEGs are stamped (V32-1). It reads
+     the dictionaries pdf.js reads: it walks the content in step with
+     pdf.js's lexer and skips each image's data to where pdf.js's end
+     finders resume (a byte for byte port of `makeInlineImage`'s four
+     finders, including the default finder's second lexer), so a "BI"
+     inside image data is not read (V32-2). Where it cannot be sure to
+     stay in step (a "BI" inside a longer run of regular bytes, an `ID`
+     not followed by whitespace, a dictionary whose first key is no
+     name, a lexer error in the default finder's check, a JPEG walk that
+     would not end, the work budget spent), it falls back, from a place
+     pdf.js cannot resume before, to reading every "BI" byte pair as a
+     dictionary, as in verify-31; only there can image data or text
+     still refuse a page by chance. On ReportLab `drawInlineImage`
+     pages and on random ASCII85 and Flate data from 4 KB to 1 MB the
+     measured false refusal rate is 0 (5,460 pages, against 0.2 to 88
+     percent before); a differential run against pdf.js on 14,300
+     generated hostile pages found no image pdf.js decodes that the
+     rule lets through. A pdf.js upgrade must diff `makeInlineImage`,
+     its finders and `Lexer` against `find-inline-image-end.ts`.
    A pushed state too many costs only a `q`/`Q` pair; one too few would
    misplace the stamp in pdf.js, a correctness risk (a misplaced QR goes
    to `requires_action` at intake), not a disclosure.
@@ -3351,6 +3366,17 @@ negative or tiny width or height, a reference, an image codec). Reading
 pdf.js for this found a second way past the limit, at 0 as at 1: an
 image mask with a negative width reads its whole stream. Real-shaped
 files and producer exports: as for verify-30, none refused.
+
+**Verify-32 fixes (2026-12-17).** Verification 32 passed with two minors,
+both false refusals of the inline image rule; the fix is in
+`verify-32.md`, "Response". The codec part of the rule is gone (V32-1:
+pdf.js never reaches a codec whose declared size is plain, so ReportLab's
+inline JPEGs are now stamped), and the rule skips image data as pdf.js
+does instead of reading every "BI" pair (V32-2), through a port of
+pdf.js's inline image end finders (`find-inline-image-end.ts`). The
+measured false refusal rate on large inline images falls from up to 88
+percent to 0; the verify-31 and verify-32 attack files stay refused or
+cheap, and real-shaped files and producer exports are unchanged.
 
 ## Token actuals
 
