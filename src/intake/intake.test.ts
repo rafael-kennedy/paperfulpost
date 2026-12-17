@@ -7,10 +7,9 @@
 import { PDFDocument, PDFName, PDFNumber } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { INTAKE_API_PATH } from '@/intake/intake-shared';
-import { openStampedPDF } from '@/files/files-contract';
 import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
 import { createIntakeFixtures, cropsFor, hintOf, latin1, makeCrop, readLatin1, toBase64 } from '@/test-utils/create-intake-fixtures';
-import { TEST_INTAKE_ORIGIN, useTestApp } from '@/test-utils/setup-app';
+import { TEST_INTAKE_ORIGIN, TEST_ORIGINS, useTestApp } from '@/test-utils/setup-app';
 
 const app = useTestApp();
 const { arrange, createStamped, callIntake, upload, readRequest, eventTypes } = createIntakeFixtures(app);
@@ -210,18 +209,21 @@ describe('fake mail', () => {
     const created = await client.post('/v1/signature_requests', { form });
     expect(created.body).toMatchObject({ status: 'awaiting_signer', status_detail: 'in_mail' });
     const id = String(created.body['id']);
-    const [row] = await app.sql<{ mail_tracking_id: string; letter_object_key: string; stamped_object_key: string; account_id: string; data_key_wrapped: string; key_version: number }>(
-      'select mail_tracking_id, letter_object_key, stamped_object_key, account_id, data_key_wrapped, key_version from requests where id = $1', [id]);
+    const [row] = await app.sql<{ mail_tracking_id: string; letter_object_key: string; stamped_layout: string }>(
+      'select mail_tracking_id, letter_object_key, stamped_layout from requests where id = $1', [id]);
+    expect(row?.stamped_layout).toBe('incremental');
     expect(row?.mail_tracking_id).toMatch(/^trk_test_/u);
     const letters = [...app.blobs.objects.keys()].filter((key) => !before.has(key) && key.endsWith('/letter'));
     expect(letters).toEqual([row?.letter_object_key]);
     // Sealed: the stored bytes are not a PDF; opened, the letter is the
-    // stamped PDF, cover sheet first.
+    // whole stamped PDF, cover sheet first, as the files Worker serves it:
+    // for an incremental request the original followed by the stamped tail
+    // (plan 0002, Revision: streaming upload and incremental stamping).
     expect(readLatin1((app.blobs.objects.get(letters[0] ?? '')?.bytes ?? new Uint8Array()).subarray(0, 5))).not.toBe('%PDF-');
-    const letter = await app.intake.request(`${TEST_INTAKE_ORIGIN}${INTAKE_API_PATH}/letters/${id}.pdf`);
-    const sealing = { accountID: row?.account_id ?? '', mode: 'test' as const, subjectID: id, dataKeyWrapped: row?.data_key_wrapped ?? '', keyVersion: row?.key_version ?? 0 };
-    const stamped = new Uint8Array(await new Response(await openStampedPDF(app, sealing, row?.stamped_object_key ?? '')).arrayBuffer());
-    expect(readLatin1(new Uint8Array(await letter.arrayBuffer())) === readLatin1(stamped)).toBe(true);
+    const letter = readLatin1(new Uint8Array(await (await app.intake.request(`${TEST_INTAKE_ORIGIN}${INTAKE_API_PATH}/letters/${id}.pdf`)).arrayBuffer()));
+    const served = await app.files.request(`${TEST_ORIGINS.files}${new URL(String(created.body['pdf_url'])).pathname}`);
+    expect(letter === readLatin1(new Uint8Array(await served.arrayBuffer()))).toBe(true);
+    expect([letter.startsWith('%PDF-'), (await PDFDocument.load(latin1(letter))).getPageCount()]).toEqual([true, 4]);
     expect((await callIntake('/letters')).body).toMatchObject({ data: [{ request_id: id, tracking_id: row?.mail_tracking_id }] });
     expect((await client.post(`/v1/signature_requests/${id}/cancel`)).status).toBe(200);
     expect((await client.post(`/v1/signature_requests/${id}/delete_data`)).status).toBe(200);

@@ -48,12 +48,22 @@ language sql stable security definer set search_path = public, pg_temp as $$
   where r.signer_token_hmac = p_token_hmac and r.signer_link_hmac = p_link_hmac and app_request_links_live(r)
 $$;
 
+-- An incremental request's stamped object is the tail appended to its
+-- file's original (plan 0002, Revision: streaming upload and incremental
+-- stamping), so the original's key and wrapped data key come with it; the
+-- request resolves only while that original is still stored.
 create or replace function pdf_resolve(p_token_hmac text)
-returns table (request_id text, account_id text, mode text, stamped_object_key text, data_key_wrapped text, key_version integer)
+returns table (
+  request_id text, account_id text, mode text, stamped_object_key text, data_key_wrapped text, key_version integer,
+  stamped_layout text, file_id text, file_object_key text, file_data_key_wrapped text, file_key_version integer
+)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select r.id, r.account_id, r.mode, r.stamped_object_key, r.data_key_wrapped, r.key_version
+  select r.id, r.account_id, r.mode, r.stamped_object_key, r.data_key_wrapped, r.key_version,
+    r.stamped_layout, f.id, f.object_key, f.data_key_wrapped, f.key_version
   from requests r
+  left join files f on f.id = r.file_id and f.account_id = r.account_id and f.mode = r.mode
   where r.pdf_token_hmac = p_token_hmac and r.stamped_object_key is not null and app_request_links_live(r)
+    and (r.stamped_layout = 'whole' or (f.object_key is not null and f.data_key_wrapped is not null))
 $$;
 
 -- The origins that may frame the signer page (unit 3): its request's
@@ -76,12 +86,18 @@ $$;
 -- object is still its stamped PDF, and the link was minted under the
 -- current signer token (verify-13, V13-2), so rotation ends it too.
 create or replace function files_resolve_download(p_request_id text, p_object_key text, p_generation text)
-returns table (request_id text, account_id text, mode text, stamped_object_key text, data_key_wrapped text, key_version integer)
+returns table (
+  request_id text, account_id text, mode text, stamped_object_key text, data_key_wrapped text, key_version integer,
+  stamped_layout text, file_id text, file_object_key text, file_data_key_wrapped text, file_key_version integer
+)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select r.id, r.account_id, r.mode, r.stamped_object_key, r.data_key_wrapped, r.key_version
+  select r.id, r.account_id, r.mode, r.stamped_object_key, r.data_key_wrapped, r.key_version,
+    r.stamped_layout, f.id, f.object_key, f.data_key_wrapped, f.key_version
   from requests r
+  left join files f on f.id = r.file_id and f.account_id = r.account_id and f.mode = r.mode
   where r.id = p_request_id and r.stamped_object_key = p_object_key and app_signer_link_generation(r) = p_generation
     and app_request_links_live(r)
+    and (r.stamped_layout = 'whole' or (f.object_key is not null and f.data_key_wrapped is not null))
 $$;
 
 grant execute on function signer_resolve(text, text), pdf_resolve(text), signer_frame_origins(text), files_resolve_download(text, text, text) to pfp_public;

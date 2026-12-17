@@ -13,7 +13,7 @@ import {
   EncryptedPDFError, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObjectStreamParser, PDFParser, PDFRawStream, type PDFContext, type PDFObject, type PDFStream,
 } from 'pdf-lib';
 import { createParamError } from '@/errors/app-error';
-import { MAX_PDF_BYTES, MAX_PDF_PAGES, MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
+import { MAX_PDF_PAGES, MAX_REWRITE_PDF_BYTES, MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
 import { buildAnalysisCopy, type AnalysisCopy } from '@/pdf-worker/build-analysis-copy';
 import type { InspectedPDF } from '@/pdf-worker/pdf-worker-contract';
 import { decodeStreamBounded, isRefusedInflate, STREAM_REFUSED } from '@/pdf-worker/decode-stream-bounded';
@@ -336,7 +336,7 @@ export async function loadScanPDF(bytes: Uint8Array, param: string): Promise<PDF
 
 // param names the request field the PDF came from, for the error.
 export async function inspectPDF(bytes: Uint8Array, param: string): Promise<CheckedPDF> {
-  if (bytes.length > MAX_PDF_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', param);
+  if (bytes.length > MAX_REWRITE_PDF_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', param);
   if (!hasPDFHeader(bytes)) throw createParamError('ERR_FILE_NOT_PDF', param);
   checkInflatedSize(bytes, param);
   const document = await loadDocument(bytes, param);

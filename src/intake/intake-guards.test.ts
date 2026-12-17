@@ -67,9 +67,9 @@ describe('intake completion', () => {
     expect((await callIntake(`/intakes/${intake}`)).body).toMatchObject({ state: 'open', missing_pages: 0 });
     expect(await readRequest(client, stamped.id)).toMatchObject({ status: 'processing', status_detail: 'received' });
     expect(await app.sql(`select id from files where purpose = 'scan'`)).toEqual([]);
-    // The request's own uploaded file only; the refused result's object is
-    // gone.
-    expect([...app.blobs.objects.keys()].filter((key) => key.includes('/file_'))).toHaveLength(1);
+    // The request's own uploaded file only (its original and skeleton); the
+    // refused result's object is gone.
+    expect([...app.blobs.objects.keys()].filter((key) => key.includes('/file_') && !key.endsWith('/skeleton'))).toHaveLength(1);
     expect((await callIntake(`/intakes/${intake}/complete`, { outcome: 'signed' })).body).toMatchObject({ state: 'completed' });
     const scanID = ((await readRequest(client, stamped.id))['result'] as { scan: string }).scan;
     expect((await client.get(`/v1/files/${scanID}`)).body).toMatchObject({ page_count: 3 });

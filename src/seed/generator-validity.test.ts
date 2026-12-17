@@ -28,7 +28,7 @@ import { generateRequestLog } from '@/request-logs/generate-request-log';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
 import { generatePageCode } from '@/requests/generate-page-code';
-import { generateRequest, generateRequestInMail, generateRequestWithDeletedData } from '@/requests/generate-request';
+import { generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestWithDeletedData } from '@/requests/generate-request';
 import { intakePagesTable, intakesTable } from '@/intake/intake-schema';
 import { generateClosedIntake, generateIntake, generateIntakePage } from '@/intake/generate-intake';
 import { generateSignatureField, generateSignatureFieldWithDeletedData } from '@/requests/generate-signature-field';
@@ -47,6 +47,8 @@ type Parents = {
   readonly endpointID: string; readonly eventID: string; readonly outboxID: string; readonly intakeID: string;
   // An event with no outbox row yet (event_id is unique in the outbox).
   readonly spareEventID: string;
+  // A document file no request uses, for an incremental request.
+  readonly fileID: string;
 };
 // singleton: the table holds one row, already seeded, which is removed
 // inside the rolled-back transaction first.
@@ -60,6 +62,7 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateRevokedAPIKey', table: apiKeysTable, build: (p, rng) => generateRevokedAPIKey({ accountID: p.accountID }, rng) },
   { name: 'generateEmbedOrigin', table: embedOriginsTable, build: (p, rng) => generateEmbedOrigin({ accountID: p.accountID }, rng) },
   { name: 'generateRequest', table: requestsTable, build: (p, rng) => generateRequest({ accountID: p.accountID }, rng) },
+  { name: 'generateRequestIncremental', table: requestsTable, build: (p, rng) => generateRequestIncremental({ accountID: p.accountID, fileID: p.fileID }, rng) },
   { name: 'generateRequestInMail', table: requestsTable, build: (p, rng) => generateRequestInMail({ accountID: p.accountID }, rng) },
   { name: 'generateIntake', table: intakesTable, build: (_p, rng) => generateIntake({}, rng) },
   { name: 'generateClosedIntake', table: intakesTable, build: (p, rng) => generateClosedIntake({ requestID: p.requestID }, rng) },
@@ -101,9 +104,11 @@ async function arrangeParents(): Promise<Parents> {
   await insertGeneratedRow(context.sql, eventsTable, spare);
   const intake = generateIntake({ requestID: request.requestID }, context.rng);
   await insertGeneratedRow(context.sql, intakesTable, intake);
+  const file = generateFile({ accountID: account.accountID, purpose: 'document' }, context.rng);
+  await insertGeneratedRow(context.sql, filesTable, file);
   return {
     accountID: account.accountID, apiKeyID: account.testKey.id, apiKeyHMAC: account.testKey.hmac, requestID: request.requestID,
-    endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id, intakeID: intake.id,
+    endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id, intakeID: intake.id, fileID: file.id,
   };
 }
 

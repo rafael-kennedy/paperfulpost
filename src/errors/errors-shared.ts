@@ -39,6 +39,9 @@ export const ERR_FILE_ALREADY_USED = 'ERR_FILE_ALREADY_USED';
 export const ERR_PDF_ENCRYPTED = 'ERR_PDF_ENCRYPTED';
 export const ERR_PDF_TOO_MANY_PAGES = 'ERR_PDF_TOO_MANY_PAGES';
 export const ERR_PDF_UNPROCESSABLE = 'ERR_PDF_UNPROCESSABLE';
+// A PDF over 15 MB that only the full rewrite can stamp (plan 0002,
+// Revision: streaming upload and incremental stamping).
+export const ERR_PDF_REWRITE_TOO_LARGE = 'ERR_PDF_REWRITE_TOO_LARGE';
 // A text tag or an anchor that cannot be placed on a page (unit 2b).
 export const ERR_SIGNATURE_FIELD_NOT_FOUND = 'ERR_SIGNATURE_FIELD_NOT_FOUND';
 export const ERR_URL_REFUSED = 'ERR_URL_REFUSED';
@@ -83,11 +86,12 @@ export const PUBLIC_ERROR_CODES = {
   ERR_REQUEST_DATA_DELETED: { status: 409, type: 'invalid_request_error', code: 'request_data_deleted', message: 'The data of this request was deleted, so it cannot be changed.' },
   ERR_LINKS_UNAVAILABLE: { status: 409, type: 'invalid_request_error', code: 'links_unavailable', message: 'Signer links exist only while a request waits on its signer. This request has moved on.' },
   ERR_FILE_NOT_PDF: { status: 400, type: 'invalid_request_error', code: 'file_not_pdf', message: 'The file is not a PDF. Upload a PDF document.' },
-  ERR_FILE_TOO_LARGE: { status: 400, type: 'invalid_request_error', code: 'file_too_large', message: 'The file is larger than 10 MB. Compress it or split it into several requests.' },
+  ERR_FILE_TOO_LARGE: { status: 400, type: 'invalid_request_error', code: 'file_too_large', message: 'The file is larger than 100 MB. Compress it or split it into several requests.' },
   ERR_FILE_ALREADY_USED: { status: 409, type: 'invalid_request_error', code: 'file_already_used', message: 'This file belongs to another signature request. Upload the document again for a new request.' },
   ERR_PDF_ENCRYPTED: { status: 400, type: 'invalid_request_error', code: 'pdf_encrypted', message: 'The PDF is encrypted or password protected. Upload an unencrypted copy.' },
   ERR_PDF_TOO_MANY_PAGES: { status: 400, type: 'invalid_request_error', code: 'pdf_too_many_pages', message: 'The PDF has more than 30 pages. Split it into several requests.' },
   ERR_PDF_UNPROCESSABLE: { status: 400, type: 'invalid_request_error', code: 'pdf_unprocessable', message: 'The PDF could not be read. Save it again from its source application and retry.' },
+  ERR_PDF_REWRITE_TOO_LARGE: { status: 400, type: 'invalid_request_error', code: 'pdf_rewrite_too_large', message: 'The PDF has scripts, attachments, a signature or a damaged structure, which we remove only from files up to 15 MB. Save it again without them, or compress it.' },
   ERR_SIGNATURE_FIELD_NOT_FOUND: { status: 400, type: 'invalid_request_error', code: 'signature_field_not_found', message: 'A signature field could not be placed: an anchor is not in the text of the PDF, or a text tag is malformed. Check the value named in param, or give a rectangle.' },
   ERR_URL_REFUSED: { status: 400, type: 'invalid_request_error', code: 'url_refused', message: 'The URL must be https on port 443 with a public host name, not an IP address or one of our own hosts.' },
   ERR_URL_FETCH_FAILED: { status: 400, type: 'invalid_request_error', code: 'url_fetch_failed', message: 'The URL could not be fetched within 10 seconds and 3 redirects. Check that it is public and returns the document.' },

@@ -56,6 +56,7 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
     webhookEndpointID: null,
     pageCount: rng.integer(1, 30),
     stampedObjectKey: `stamped/${generateOpaqueText(rng, 20)}`,
+    stampedLayout: 'whole',
     dataKeyWrapped: generateOpaqueText(rng, 80),
     keyVersion: 1,
     signerTokenHMAC: linked ? generateOpaqueText(rng) : null,
@@ -82,6 +83,13 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
 
 // After delete_data (R3-2): no documents, signer fields, metadata, links
 // or index HMACs remain. Only canceled or final requests get here.
+// A request stamped incrementally (plan 0002, Revision: streaming upload
+// and incremental stamping): its stamped object is the tail appended to
+// its file's original, so it always names a file.
+export function generateRequestIncremental(overrides: Partial<RequestRow> & { readonly accountID: string; readonly fileID: string }, rng: Rng): RequestRow {
+  return generateRequest({ stampedLayout: 'incremental', ...overrides }, rng);
+}
+
 export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
   return generateRequest({
     status: rng.pick(['completed', 'canceled', 'expired'] as const),

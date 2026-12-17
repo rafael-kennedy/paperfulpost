@@ -17,6 +17,10 @@ export const filesTable = pgTable('files', {
   mode: text('mode').notNull(),
   purpose: text('purpose').notNull(),
   objectKey: text('object_key'),
+  // The sealed skeleton bundle the pdf Worker made at upload (plan 0002,
+  // Revision: streaming upload and incremental stamping); null for a file
+  // that takes the full rewrite, and for files stored before it.
+  skeletonObjectKey: text('skeleton_object_key'),
   sha256: text('sha256').notNull(),
   pageCount: integer('page_count').notNull(),
   byteSize: integer('byte_size').notNull(),
@@ -44,6 +48,8 @@ export const filesClassified = classifyTable(filesTable, {
   purpose: { classification: 'internal' },
   // The object behind it is restricted (any caller PDF, R1-3); the key is not.
   objectKey: { classification: 'internal' },
+  // Its object is restricted, like the original's.
+  skeletonObjectKey: { classification: 'internal' },
   sha256: { classification: 'internal' },
   pageCount: { classification: 'internal' },
   byteSize: { classification: 'internal' },

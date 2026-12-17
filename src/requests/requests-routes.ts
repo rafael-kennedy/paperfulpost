@@ -1,12 +1,11 @@
 // The signature_request and quote routes (api.md, Resources). Actions are
 // POST sub-resources; only metadata changes after create.
 import { createRoute, z } from '@hono/zod-openapi';
-import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import { createAppError, createParamError } from '@/errors/app-error';
 import { advanceSignatureRequest } from '@/requests/advance-signature-request';
 import type { WalkTarget } from '@/requests/plan-advance-walk';
 import { readStatusDetails, REQUEST_OUTCOMES, REQUEST_STATUSES, type RequestStatus } from '@/requests/requests-shared';
-import { MAX_PDF_BYTES } from '@/files/files-shared';
+import { readPDFUploadBody, runWithUpload } from '@/files/files-contract';
 import { RATE_LIMIT_RULES, enforceRateLimit } from '@/rate-limits/rate-limits-contract';
 import { cancelSignatureRequest } from '@/requests/cancel-signature-request';
 import { createQuote } from '@/requests/create-quote';
@@ -21,7 +20,6 @@ import { updateRequestMetadata } from '@/requests/update-request-metadata';
 import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/server/api-schemas';
 import { createRouteApp } from '@/server/create-route-app';
-import { readUploadBody } from '@/server/read-upload-body';
 import { runIdempotentRoute } from '@/server/run-idempotent-route';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { readRequestSealings } from '@/requests/requests-contract';
@@ -43,7 +41,7 @@ function uploadBody(name: string, schema: z.ZodType) {
 
 const createRequestRoute = createRoute({
   method: 'post', path: '/v1/signature_requests', tags: TAG, summary: 'Create a signature request',
-  description: 'Send file as a file_ ID, an https URL, or (multipart) the PDF itself: at most 10 MB and 30 pages. Charged at create from the page count.',
+  description: 'Send file as a file_ ID, an https URL, or (multipart) the PDF itself: at most 100 MB (15 MB for a file with scripts, attachments, a signature or a damaged structure) and 30 pages. Charged at create from the page count.',
   request: { body: uploadBody('SignatureRequestCreate', createRequestBodySchema) },
   responses: { 201: jsonResponse('The signature request, with signer_url and pdf_url this once.', signatureRequestSchema), ...ERROR_RESPONSES },
 });
@@ -149,11 +147,14 @@ async function refuseUntilLater(c: APIContext, requestID: string): Promise<never
 export function createRequestsRoutes() {
   const app = createRouteApp();
   app.openapi(createRequestRoute, async (c) => {
-    const body = await readUploadBody(c, { schema: createRequestBodySchema, maxUploadBytes: MAX_PDF_BYTES });
-    const created = await runIdempotentRoute(c, {
-      body: body.input, uploadSHA256: body.upload === null ? null : await computeSHA256Hex(body.upload),
+    const body = await readPDFUploadBody(c, { schema: createRequestBodySchema, store: true });
+    const created = await runWithUpload(c.var.deps, body.upload, async (claim) => runIdempotentRoute(c, {
+      body: body.input, uploadSHA256: body.upload?.sha256 ?? null,
       responseSchema: signatureRequestSchema, status: 201, renderCurrent: async (id) => renderRequest(c, id),
-    }, async (bind) => createSignatureRequest(c, body, bind));
+    }, async (bind) => {
+      claim();
+      return createSignatureRequest(c, body, bind);
+    }));
     return c.json(created, 201);
   });
   app.openapi(listRequestsRoute, async (c) => {
@@ -192,7 +193,7 @@ export function createRequestsRoutes() {
     return c.json(await advanceSignatureRequest(c, c.req.valid('param').id, target), 200);
   });
   app.openapi(quoteRoute, async (c) => {
-    const body = await readUploadBody(c, { schema: quoteBodySchema, maxUploadBytes: MAX_PDF_BYTES });
+    const body = await readPDFUploadBody(c, { schema: quoteBodySchema, store: false });
     return c.json(await createQuote(c, body), 200);
   });
   return app;

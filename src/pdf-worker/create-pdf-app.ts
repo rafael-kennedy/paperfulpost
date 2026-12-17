@@ -10,11 +10,15 @@ import { Hono, type Context } from 'hono';
 import { AppError, createAppError, createParamError } from '@/errors/app-error';
 import { inspectPDF } from '@/pdf-worker/inspect-pdf';
 import {
-  PDF_FIELDS_HEADER, PDF_PARAM, PDF_SCAN_HEADER, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readRequestedFieldsHeader, readScanHeader, readStampHeader,
+  decodeSkeletonBundle, PDF_FIELDS_HEADER, PDF_PARAM, PDF_PUSHES_HEADER, PDF_SCAN_HEADER, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readPushesHeader, readRequestedFieldsHeader,
+  readScanHeader, readStampHeader,
+  SURVEY_ANSWER_TYPE, TAIL_TYPE,
 } from '@/pdf-worker/pdf-worker-contract';
 import { readPDFLayout } from '@/pdf-worker/read-pdf-layout';
 import { resolveSignatureFields } from '@/pdf-worker/resolve-signature-fields';
-import { stampPDF } from '@/pdf-worker/stamp-pdf';
+import { stampIncremental } from '@/pdf-worker/stamp-incremental';
+import { readRewritePushes, stampPDF } from '@/pdf-worker/stamp-pdf';
+import { surveyPDF } from '@/pdf-worker/survey-pdf';
 import { buildScanResult, type ScanSource } from '@/pdf-worker/build-scan-result';
 import { loadScanPDF } from '@/pdf-worker/inspect-pdf';
 import { respondToError } from '@/server/http-security';
@@ -57,6 +61,20 @@ function respondToPDFError(error: unknown, c: Context): Response {
   return respondToError(error, c);
 }
 
+// A drawing failure that is not a refusal is the file's, for us.
+async function drawOrRefuse(draw: () => Promise<Uint8Array>): Promise<Uint8Array> {
+  try {
+    return await draw();
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  }
+}
+
+function respondBinary(bytes: Uint8Array, type: string): Response {
+  return new Response(new Uint8Array(bytes), { status: 200, headers: { 'content-type': type } });
+}
+
 async function readCheckedLayout(bytes: Uint8Array) {
   const checked = await inspectPDF(bytes, PDF_PARAM);
   const layout = await readPDFLayout(checked.analysisCopy, PDF_PARAM);
@@ -70,26 +88,54 @@ export function createPDFApp() {
   app.onError((error, c) => respondToPDFError(error, c));
   app.notFound((c) => c.json({ error: 'ERR_NOT_FOUND' }, 404));
 
-  app.post(PDF_WORKER_PATHS.inspect, async (c) => c.json({ inspected: (await inspectPDF(await readPDFBody(c), PDF_PARAM)).inspected }));
+  // A file admitted here is stamped by the full rewrite, which needs the
+  // states pdf.js pops past each page's form (stamp-pdf.ts), and none is
+  // stamped that pdf.js would not draw its stamp on: refused here first,
+  // at upload (verify-25, V25-2, V25-4), and again at /fields, whose
+  // answer carries the pushes /stamp draws with (verify-26, V26-3).
+  app.post(PDF_WORKER_PATHS.inspect, async (c) => {
+    const checked = await inspectPDF(await readPDFBody(c), PDF_PARAM);
+    await readRewritePushes(checked);
+    return c.json({ inspected: checked.inspected });
+  });
 
   app.post(PDF_WORKER_PATHS.fields, async (c) => {
     const requested = readRequestedFieldsHeader(c.req.header(PDF_FIELDS_HEADER));
     const { checked, layout } = await readCheckedLayout(await readPDFBody(c));
-    return c.json({ inspected: checked.inspected, fields: resolveSignatureFields(layout, requested) });
+    const pushes = await readRewritePushes(checked);
+    return c.json({ inspected: checked.inspected, fields: resolveSignatureFields(layout, requested), pushes });
   });
 
   app.post(PDF_WORKER_PATHS.stamp, async (c) => {
     const instructions = readStampHeader(c.req.header(PDF_STAMP_HEADER));
+    const pushes = readPushesHeader(c.req.header(PDF_PUSHES_HEADER));
     const { checked, layout } = await readCheckedLayout(await readPDFBody(c));
     const fields = resolveSignatureFields(layout, instructions.requested);
-    let stamped: Uint8Array;
-    try {
-      stamped = await stampPDF({ checked, layout, fields, instructions });
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
-    }
-    return new Response(new Uint8Array(stamped), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    return respondBinary(await drawOrRefuse(async () => stampPDF({ checked, layout, fields, instructions }, pushes)), 'application/pdf');
+  });
+
+  // Plan 0002, Revision: streaming upload and incremental stamping. The
+  // survey reads the upload as it streams; the skeleton routes read the
+  // bundle the survey made, never the caller's original.
+  app.post(PDF_WORKER_PATHS.survey, async (c) => {
+    if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
+    return respondBinary(await surveyPDF(c.req.raw.body), SURVEY_ANSWER_TYPE);
+  });
+
+  app.post(PDF_WORKER_PATHS.skeletonFields, async (c) => {
+    const requested = readRequestedFieldsHeader(c.req.header(PDF_FIELDS_HEADER));
+    const { pageMap, skeleton } = decodeSkeletonBundle(await readPDFBody(c));
+    const { checked, layout } = await readCheckedLayout(skeleton);
+    // The tail pushes what the bundle holds; answered as /fields does.
+    return c.json({ inspected: checked.inspected, fields: resolveSignatureFields(layout, requested), pushes: pageMap.pages.map((page) => page.surplus) });
+  });
+
+  app.post(PDF_WORKER_PATHS.skeletonStamp, async (c) => {
+    const instructions = readStampHeader(c.req.header(PDF_STAMP_HEADER));
+    const { pageMap, skeleton } = decodeSkeletonBundle(await readPDFBody(c));
+    const { checked, layout } = await readCheckedLayout(skeleton);
+    const fields = resolveSignatureFields(layout, instructions.requested);
+    return respondBinary(await drawOrRefuse(async () => stampIncremental({ checked, layout, fields, instructions, pageMap })), TAIL_TYPE);
   });
 
   // A returned scan (unit 5p): its page count, then its result file.

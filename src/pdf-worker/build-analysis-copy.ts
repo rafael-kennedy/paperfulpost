@@ -54,6 +54,11 @@ const MAX_DATA_TOTAL_BYTES = 4 * 1024 * 1024;
 // pdfjs makes a map entry for each. A fully embedded CJK font, every glyph
 // in its ToUnicode and /W, is 24,000 to 115,000 (plan 0002, Deviations).
 const MAX_MAPPED_CODES = 262_144;
+// Entries of /Font, /XObject and /ExtGState maps copied in all, each map
+// once (verify-28, V28-3: N forms sharing one map of M names were copied
+// as N x M entries, and 198 KB ran out of heap). The most found in a real
+// file is a few hundred.
+const MAX_COPIED_ENTRIES = 262_144;
 const STRIPPED_KEYS: ReadonlySet<PDFName> = new Set(['Resources', 'CharProcs', 'FontFile', 'FontFile2', 'FontFile3', 'CIDToGIDMap'].map((key) => PDFName.of(key)));
 // Kept streams are written decoded, so their filters go; /F names an
 // external file pdfjs would not read anyway.
@@ -73,6 +78,9 @@ type Copy = {
   readonly target: PDFContext;
   readonly refs: Map<PDFRef, PDFRef>;
   readonly resources: Map<PDFDict, PDFRef>;
+  // Each resource map, by category: copied once, then named by reference.
+  readonly maps: Record<MapCategory, Map<PDFDict, PDFRef>>;
+  entries: number;
   readonly fonts: Map<PDFDict, PDFRef>;
   readonly forms: Map<PDFRawStream, PDFRef>;
   readonly cmaps: Map<PDFRawStream, { readonly ref: PDFRef; readonly codes: number }>;
@@ -83,6 +91,8 @@ type Copy = {
   readonly data: DecodeBudget;
   readonly codes: CodeBudget;
 };
+
+type MapCategory = 'Font' | 'XObject' | 'ExtGState';
 
 type DecodeBudget = { used: number; readonly cap: number; readonly perStream: number };
 
@@ -305,17 +315,25 @@ function copyGraphicsState(copy: Copy, value: PDFObject): PDFDict {
   return copied;
 }
 
-function copyEntries(copy: Copy, dict: PDFDict | undefined, copyEntry: (value: PDFObject) => PDFObject): PDFDict {
-  const copied = copy.target.obj({});
-  for (const [name, value] of dict?.entries() ?? []) copied.set(name, copyEntry(value));
-  return copied;
+// A resource map, copied once per source map and category however many
+// resources dicts share it, under a cap on entries copied in all.
+function copyEntries(copy: Copy, at: { readonly resources: PDFDict; readonly category: MapCategory }, copyEntry: (value: PDFObject) => PDFObject): PDFObject {
+  const dict = lookupDict(copy.source, at.resources.get(PDFName.of(at.category)));
+  if (dict === undefined) return copy.target.obj({});
+  return registerLater(copy, { map: copy.maps[at.category], key: dict }, () => {
+    copy.entries += dict.entries().length;
+    if (copy.entries > MAX_COPIED_ENTRIES) unbounded();
+    const copied = copy.target.obj({});
+    for (const [name, value] of dict.entries()) copied.set(name, copyEntry(value));
+    return copied;
+  });
 }
 
 function copyResources(copy: Copy, resources: PDFDict): PDFRef {
   return registerLater(copy, { map: copy.resources, key: resources }, () => copy.target.obj({
-    Font: copyEntries(copy, lookupDict(copy.source, resources.get(NAMES.Font)), (value) => copyFont(copy, value)),
-    XObject: copyEntries(copy, lookupDict(copy.source, resources.get(NAMES.XObject)), (value) => copyXObject(copy, value)),
-    ExtGState: copyEntries(copy, lookupDict(copy.source, resources.get(NAMES.ExtGState)), (value) => copyGraphicsState(copy, value)),
+    Font: copyEntries(copy, { resources, category: 'Font' }, (value) => copyFont(copy, value)),
+    XObject: copyEntries(copy, { resources, category: 'XObject' }, (value) => copyXObject(copy, value)),
+    ExtGState: copyEntries(copy, { resources, category: 'ExtGState' }, (value) => copyGraphicsState(copy, value)),
   }));
 }
 
@@ -351,6 +369,7 @@ async function writeCopy(document: PDFDocument): Promise<Uint8Array> {
   const target = await PDFDocument.create({ updateMetadata: false });
   const copy: Copy = {
     source: document.context, target: target.context, refs: new Map(), resources: new Map(), fonts: new Map(), forms: new Map(), cmaps: new Map(),
+    maps: { Font: new Map(), XObject: new Map(), ExtGState: new Map() }, entries: 0,
     content: { used: 0, cap: MAX_DECODED_CONTENT_BYTES, perStream: MAX_PAGE_CONTENT_BYTES },
     procedures: { used: 0, cap: MAX_TYPE3_PROCEDURE_BYTES, perStream: MAX_TYPE3_PROCEDURE_BYTES },
     data: { used: 0, cap: MAX_DATA_TOTAL_BYTES, perStream: MAX_DATA_STREAM_BYTES },

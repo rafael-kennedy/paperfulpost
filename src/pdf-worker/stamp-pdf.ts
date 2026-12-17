@@ -16,6 +16,7 @@ import { findDrawnCorners } from '@/pdf-worker/find-drawn-corners';
 import type { CheckedPDF } from '@/pdf-worker/inspect-pdf';
 import { boxesOverlap, IDENTITY, multiplyMatrices, type Box, type Matrix } from '@/pdf-worker/page-frame';
 import { PDF_PARAM, type ResolvedField, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
+import { checkStampOrder } from '@/pdf-worker/check-stamp-order';
 import type { PDFLayout } from '@/pdf-worker/read-pdf-layout';
 import {
   chooseStampCorner, drawQRCode, formatHint, formatNumber, formatQRText, HINT_SIZE, listStampRegions, placeStamp, SHRINK_SCALE, type StampCorner,
@@ -32,7 +33,7 @@ export type StampSource = {
   readonly instructions: StampInstructions;
 };
 
-type Stamping = {
+export type Stamping = {
   readonly document: PDFDocument;
   readonly fonts: StampFonts;
   readonly logo: PDFImage | null;
@@ -40,21 +41,21 @@ type Stamping = {
   readonly total: number;
 };
 
-function decodeBase64(text: string): Uint8Array {
+export function decodeBase64(text: string): Uint8Array {
   return Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
 }
 
-function formatMatrix(matrix: Matrix): string {
+export function formatMatrix(matrix: Matrix): string {
   return matrix.map(formatNumber).join(' ');
 }
 
-function addRawContent(document: PDFDocument, page: PDFPage, text: string): void {
+export function addRawContent(document: PDFDocument, page: PDFPage, text: string): void {
   page.node.addContentStream(document.context.register(document.context.flateStream(text)));
 }
 
 // pdfjs's text boxes come from font widths, which can fall a little short
 // of the drawn glyphs; the white-out covers a point more on each side.
-const TAG_PAD = 1;
+export const TAG_PAD = 1;
 
 // The stamp: a white ground, the logo, the hint and the QR code.
 function stampPage(stamping: Stamping, page: PDFPage, at: { readonly corner: StampCorner; readonly number: number }): void {
@@ -70,18 +71,18 @@ function stampPage(stamping: Stamping, page: PDFPage, at: { readonly corner: Sta
   addRawContent(stamping.document, page, drawQRCode(formatQRText(stamping.instructions.mode, code), placement.qr));
 }
 
-function finishPage(stamping: Stamping, page: PDFPage, stamp: { readonly corner: StampCorner; readonly number: number } | null): void {
+export function finishPage(stamping: Stamping, page: PDFPage, stamp: { readonly corner: StampCorner; readonly number: number } | null): void {
   if (stamping.instructions.mode === 'test') drawWatermark(page, stamping.fonts.bold);
   if (stamp !== null && stamping.instructions.branding === 'standard') stampPage(stamping, page, stamp);
 }
 
-function readTagBoxes(fields: readonly ResolvedField[], page: number): Box[] {
+export function readTagBoxes(fields: readonly ResolvedField[], page: number): Box[] {
   return fields.filter((field) => field.source === 'tag' && field.page === page).flatMap((field) => field.tagBoxes);
 }
 
 // Where the stamp can go on each of the caller's pages: corners free of
 // both drawing and text, or null when all four are taken.
-async function chooseCorners(source: StampSource) {
+export async function chooseCorners(source: StampSource) {
   const drawn = await findDrawnCorners(source.checked.analysisCopy, (frame) => listStampRegions(frame));
   return drawn.map(({ frame, taken }, index) => {
     const textBoxes = source.layout.pages[index]?.textBoxes ?? [];
@@ -91,8 +92,12 @@ async function chooseCorners(source: StampSource) {
   });
 }
 
-async function startStamping(source: StampSource, total: number): Promise<Stamping> {
+// firstObject, for the incremental tail, is the first object number the
+// new objects may take: the original's next free number.
+export async function startStamping(source: StampSource, at: { readonly total: number; readonly firstObject: number }): Promise<Stamping> {
   const document = await PDFDocument.create({ updateMetadata: false });
+  document.context.largestObjectNumber = Math.max(document.context.largestObjectNumber, at.firstObject - 1);
+  const { total } = at;
   const fonts = {
     regular: await document.embedFont(StandardFonts.Helvetica),
     bold: await document.embedFont(StandardFonts.HelveticaBold),
@@ -104,20 +109,32 @@ async function startStamping(source: StampSource, total: number): Promise<Stampi
 }
 
 // One page code per page the signer returns, or none and a reference.
-function checkInstructions(instructions: StampInstructions, total: number): void {
+export function checkInstructions(instructions: StampInstructions, total: number): void {
   const fits = instructions.branding === 'standard'
     ? instructions.codes.length === total && instructions.reference === null
     : instructions.codes.length === 0 && instructions.reference !== null;
   if (!fits) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
 }
 
-export async function stampPDF(source: StampSource): Promise<Uint8Array> {
+// The states each page of a rewrite pushes before the caller's form, from
+// pdf.js's own operator list (check-stamp-order.ts). A page no number of
+// pushes within the limit makes safe is refused, at upload (/inspect) and
+// at create (/fields), whose answer the API passes to /stamp.
+export async function readRewritePushes(checked: CheckedPDF): Promise<readonly number[]> {
+  const stampOrder = await checkStampOrder(checked.document, false);
+  if ('reason' in stampOrder) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  return stampOrder.pushes;
+}
+
+// surplus: /fields's pushes for this document, one per page.
+export async function stampPDF(source: StampSource, surplus: readonly number[]): Promise<Uint8Array> {
   const original = source.checked.document;
+  if (surplus.length !== original.getPageCount()) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   const appended = source.fields[0]?.source === 'appended';
   const total = original.getPageCount() + (appended ? 1 : 0);
   checkInstructions(source.instructions, total);
   const corners = await chooseCorners(source);
-  const stamping = await startStamping(source, total);
+  const stamping = await startStamping(source, { total, firstObject: 0 });
   const { document } = stamping;
   const branded = source.instructions.branding === 'standard';
   const blackLogo = branded ? await document.embedPng(decodeBase64(LOGO_BLACK_PNG_BASE64)) : null;
@@ -133,7 +150,8 @@ export async function stampPDF(source: StampSource): Promise<Uint8Array> {
     const whiteOut = readTagBoxes(source.fields, index + 1)
       .map((box) => `${formatNumber(box.x - TAG_PAD)} ${formatNumber(box.y - TAG_PAD)} ${formatNumber(box.width + 2 * TAG_PAD)} ${formatNumber(box.height + 2 * TAG_PAD)} re`);
     const whiteOutText = whiteOut.length === 0 ? '' : `q ${formatMatrix(shrink)} cm 1 g\n${whiteOut.join('\n')}\nf\nQ\n`;
-    addRawContent(document, page, `q ${formatMatrix(multiplyMatrices(frame.matrix, shrink))} cm ${name.toString()} Do Q\n${whiteOutText}`);
+    const pushes = surplus[index] ?? 0;
+    addRawContent(document, page, `q ${formatMatrix(multiplyMatrices(frame.matrix, shrink))} cm ${'q '.repeat(pushes)}${name.toString()} Do ${'Q '.repeat(pushes + 1)}\n${whiteOutText}`);
     finishPage(stamping, page, { corner: placed.corner ?? 'bottom_right', number: index + 1 });
   });
   if (appended) finishPage(stamping, addAppendedSignaturePage(document, stamping.fonts), { corner: 'bottom_right', number: total });

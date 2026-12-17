@@ -9,13 +9,14 @@
 // objects are capped so that no accepted file costs a Worker's memory
 // (the same Follow-up).
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
+import { MAX_TAIL_BYTES } from '@/pdf-worker/pdf-worker-contract';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
 import { deflate, Deflate } from 'pako';
-import { makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
+import { makeHostilePDF, makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
 import { makeNestedSubroutineCFF, makeOneFontPDF, makeRawPDF, type RawObject } from '@/test-utils/make-font-pdf';
 
 const app = useTestApp();
@@ -111,6 +112,10 @@ async function readAnswer(forward: () => Promise<Response>): Promise<Answer> {
   return (await forward()).json<Answer>();
 }
 
+function isJSON(response: Response): boolean {
+  return response.headers.get('content-type')?.includes('application/json') === true;
+}
+
 function jsonResponse(body: string, status = 200): Response {
   return new Response(body, { status, headers: { 'content-type': 'application/json' } });
 }
@@ -121,10 +126,11 @@ describe('pdf Worker answers', () => {
     const context = startScenario(app, 97);
     await seedPriceList(context);
     const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
-    app.setPDFInterceptor(async (pathname, forward) => {
-      // The stamp (unit 3) is not a JSON answer; it is left alone here.
-      if (pathname === '/stamp') return forward();
-      const answer = await readAnswer(forward);
+    app.setPDFInterceptor(async (_pathname, forward) => {
+      // The stamp and the survey are not JSON answers; they are left alone.
+      const forwarded = await forward();
+      if (!isJSON(forwarded)) return forwarded;
+      const answer = await forwarded.json<Answer>();
       return jsonResponse(JSON.stringify({ ...answer, inspected: { ...answer.inspected, sha256: 'f'.repeat(64), byteSize: 1 } }));
     });
     const pdf = makePlainPDF(1);
@@ -175,9 +181,10 @@ describe('pdf Worker answers', () => {
       { name: 'tag boxes on a rect', pdf, requested, rewrite: (fields) => at(rect, { tagBoxes: fields[tag]?.['tagBoxes'] })(fields) },
     ];
     for (const { name, pdf: document, requested: fields, rewrite } of cases) {
-      app.setPDFInterceptor(async (pathname, forward) => {
-        if (pathname === '/stamp') return forward();
-        const answer = await readAnswer(forward);
+      app.setPDFInterceptor(async (_pathname, forward) => {
+        const forwarded = await forward();
+        if (!isJSON(forwarded)) return forwarded;
+        const answer = await forwarded.json<Answer>();
         return jsonResponse(JSON.stringify({ ...answer, fields: rewrite(answer.fields) }));
       });
       const form = new FormData();
@@ -201,38 +208,48 @@ describe('pdf Worker answers', () => {
     expect((accepted.body['signature_fields'] as Array<Record<string, unknown>>).map((field) => [field['source'], field['page']])).toEqual([['tag', 1], ['rect', 1], ['rect', 2], ['anchor', 2]]);
   });
 
-  it('are refused as pdf_unprocessable, with nothing stored or charged, when the stamped PDF is cut off, oversized, not a PDF or not 200', async () => {
+  it('are refused as pdf_unprocessable, with nothing stored or charged, when the stamped PDF or tail is cut off, oversized, not a PDF or not 200', async () => {
     const context = startScenario(app, 99);
     await seedPriceList(context);
     const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
-    const pdfHeaders = { 'content-type': 'application/pdf' };
-    const cutOff = () => new Response(new ReadableStream({
-      start: (controller) => {
-        controller.enqueue(new TextEncoder().encode('%PDF-1.7\n'));
-        controller.error(new TypeError('isolate ended'));
-      },
-    }), { headers: pdfHeaders });
-    // One byte over twice the 10 MB upload cap, and a PDF by its first bytes.
-    const oversized = new Uint8Array(20 * 1024 * 1024 + 1).fill(0x20);
-    oversized.set(new TextEncoder().encode('%PDF-1.7\n'));
-    const answers: ReadonlyArray<readonly [string, () => Response]> = [
-      ['cut off', cutOff],
-      ['oversized', () => new Response(oversized, { headers: pdfHeaders })],
-      ['not a PDF', () => new Response('<html>not a pdf</html>', { headers: pdfHeaders })],
-      ['not labeled a PDF', () => new Response('%PDF-1.7\n', { headers: { 'content-type': 'text/html' } })],
-      ['a 500', () => new Response('%PDF-1.7\n', { status: 500, headers: pdfHeaders })],
+    // A clean file is stamped by a tail (/skeleton/stamp), a file with a
+    // script by the full rewrite (/stamp).
+    const stamps = [
+      { pdf: makePlainPDF(1), path: '/skeleton/stamp', type: 'application/x-pfp-tail', start: '\n', end: '%%EOF\n', cap: MAX_TAIL_BYTES },
+      { pdf: await makeHostilePDF(), path: '/stamp', type: 'application/pdf', start: '%PDF-1.7\n', end: '', cap: 30 * 1024 * 1024 },
     ];
-    for (const [name, answer] of answers) {
-      app.setPDFInterceptor(async (pathname, forward) => (pathname === '/stamp' ? answer() : forward()));
-      const form = new FormData();
-      form.set('file', pdfBlob(makePlainPDF(1)));
-      form.set('signer[name]', 'Test Signer');
-      const created = await client.post('/v1/signature_requests', { form });
-      expect([created.status, errorCode(created)], name).toEqual([400, 'pdf_unprocessable']);
+    for (const stamp of stamps) {
+      const headers = { 'content-type': stamp.type };
+      const cutOff = () => new Response(new ReadableStream({
+        start: (controller) => {
+          controller.enqueue(new TextEncoder().encode(stamp.start));
+          controller.error(new TypeError('isolate ended'));
+        },
+      }), { headers });
+      // One byte over the cap, and true to its first and last bytes.
+      const oversized = new Uint8Array(stamp.cap + 1).fill(0x20);
+      oversized.set(new TextEncoder().encode(stamp.start));
+      oversized.set(new TextEncoder().encode(stamp.end), oversized.length - stamp.end.length);
+      const answers: ReadonlyArray<readonly [string, () => Response]> = [
+        ['cut off', cutOff],
+        ['oversized', () => new Response(oversized, { headers })],
+        ['not a PDF', () => new Response('<html>not a pdf</html>', { headers })],
+        ['not labeled', () => new Response(`${stamp.start}${stamp.end}`, { headers: { 'content-type': 'text/html' } })],
+        ['a 500', () => new Response(`${stamp.start}${stamp.end}`, { status: 500, headers })],
+      ];
+      for (const [name, answer] of answers) {
+        app.setPDFInterceptor(async (pathname, forward) => (pathname === stamp.path ? answer() : forward()));
+        const form = new FormData();
+        form.set('file', pdfBlob(stamp.pdf));
+        form.set('signer[name]', 'Test Signer');
+        const created = await client.post('/v1/signature_requests', { form });
+        expect([created.status, errorCode(created)], `${stamp.path} ${name}`).toEqual([400, 'pdf_unprocessable']);
+      }
     }
     const counts = 'select (select count(*) from files)::int as files, (select count(*) from requests)::int as requests, (select count(*) from request_charges)::int as charges';
     expect([await app.sql(counts), app.blobs.objects.size]).toEqual([[{ files: 0, requests: 0, charges: 0 }], 0]);
   });
+
 });
 
 // Short runs, each at its own place on the page, as the verifier's probe.
@@ -380,20 +397,30 @@ describe('font data caps', () => {
       makeToUnicodePDF('begincmap 1 begincodespacerange <00000000> <FFFFFFFF> endcodespacerange 1 beginbfrange <00000000> <00FFFFFE> <0041> endbfrange endcmap'),
       // 300,000 codes in all from one shared /W of 60,000: charged per font.
       makeSharedWidthsPDF(),
-      // V9-3: a font program of 70 MB of zeros after "stream" and a lone CR,
-      // which the inflate guard did not see.
-      makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: deflate(new Uint8Array(70_000_000)), afterKeyword: '\r' }]),
       // A kept stream past 2 MiB once decoded: 3 MiB of spaces as a CMap.
       makeToUnicodePDF(' '.repeat(3 * 1024 * 1024)),
       // V9-4: 19.5 MB of forms no Do draws, past the 16 MiB build limit.
       makeUndrawnFormsPDF(),
-      // Zlib starts nested in one stream: refused by the guard's input budget.
-      makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: makeNestedStartsStream() }]),
     ];
     for (const [index, pdf] of refused.entries()) {
       const started = performance.now();
       const response = await upload(client, pdf);
       expect([response.status, errorCode(response), performance.now() - started < 2_000], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true]);
+    }
+
+    // Font programs that cost the inflate guard: V9-3, 70 MB of zeros after
+    // "stream" and a lone CR, and zlib starts nested in one stream. The
+    // survey skips font programs as they pass and the skeleton drops them
+    // (plan 0002, Revision: streaming upload and incremental stamping), so
+    // nothing of ours inflates them and the files are accepted at once.
+    const skipped = [
+      makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: deflate(new Uint8Array(70_000_000)), afterKeyword: '\r' }]),
+      makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: makeNestedStartsStream() }]),
+    ];
+    for (const [index, pdf] of skipped.entries()) {
+      const started = performance.now();
+      const response = await upload(client, pdf);
+      expect([response.status, performance.now() - started < 2_000], `skipped ${String(index)}`).toEqual([201, true]);
     }
 
     // verify-10, V10-2: CMaps of 2 MiB each whose rewrite held strings and
@@ -652,5 +679,215 @@ describe('memory caps', () => {
     const uploaded = await upload(client, makeManyGlyphsPDF(400));
     const request = await client.post('/v1/signature_requests', { json: { file: uploaded.body['id'], signer: { name: 'Test Signer' } } });
     expect([uploaded.status, request.status]).toEqual([201, 201]);
+  }, 60_000);
+});
+
+// Plan 0002, Revision: streaming upload and incremental stamping. Uploads
+// stream through the pipeline; a file only the full rewrite can stamp is
+// taken up to 15 MB.
+const SCRIPT = '<< /S /JavaScript /JS (synthetic-script) >>';
+const grayImage = (bytes: number): RawObject => ({ dictionary: '/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray', data: new Uint8Array(bytes) });
+const BOUNDARY = 'synthetic-boundary';
+const latin1 = new TextDecoder('latin1');
+
+// Parts sent one by one, as a body arrives.
+function chunked(parts: readonly Uint8Array[]): ReadableStream<Uint8Array> {
+  let next = 0;
+  return new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      const part = parts[next];
+      next += 1;
+      if (part === undefined) controller.close();
+      else controller.enqueue(part);
+    },
+  });
+}
+
+async function postMultipart(rawKey: string, body: ReadableStream<Uint8Array>): Promise<Response> {
+  const init: RequestInit & { duplex: 'half' } = {
+    method: 'POST', body, duplex: 'half', headers: { authorization: `Bearer ${rawKey}`, 'content-type': `multipart/form-data; boundary=${BOUNDARY}` },
+  };
+  return app.api.request('https://api.paperfulpost.test/v1/files', init);
+}
+
+const filesState = 'select (select count(*) from files)::int as files, (select count(*) from files where skeleton_object_key is not null)::int as skeletons';
+
+describe('streaming upload', () => {
+  it('takes a clean 16 MB file incrementally, a 2 MB file with a script through the rewrite, and refuses a 16 MB one with nothing stored', async () => {
+    const context = startScenario(app, 94);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    const scripted = makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [SCRIPT, grayImage(16 * 1024 * 1024)]);
+    const refused = await upload(client, scripted);
+    expect([refused.status, errorCode(refused), refused.body['error']]).toMatchObject([400, 'pdf_rewrite_too_large', { param: 'file' }]);
+    expect([await app.sql(filesState), app.blobs.objects.size]).toEqual([[{ files: 0, skeletons: 0 }], 0]);
+
+    const small = makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [SCRIPT, grayImage(2 * 1024 * 1024)]);
+    const large = makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [grayImage(16 * 1024 * 1024)]);
+    for (const pdf of [small, large]) expect((await upload(client, pdf)).status).toBe(201);
+    // The large file also has its skeleton stored; both hashes are the API's own.
+    expect([await app.sql(filesState), app.blobs.objects.size]).toEqual([[{ files: 2, skeletons: 1 }], 3]);
+    const truths = [small, large].map((pdf) => ({ sha256: createHash('sha256').update(pdf).digest('hex'), byte_size: pdf.length }));
+    expect(await app.sql('select sha256, byte_size from files order by byte_size')).toEqual(truths);
+  });
+
+  it('checks fields sent after the file, and removes the stored upload when they are refused', async () => {
+    const context = startScenario(app, 100);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    const form = new FormData();
+    form.set('file', pdfBlob(makePlainPDF(1)));
+    form.set('signer[name]', '');
+    const refused = await client.post('/v1/signature_requests', { form });
+    expect(refused.status).toBe(400);
+    expect([await app.sql(filesState), app.blobs.objects.size]).toEqual([[{ files: 0, skeletons: 0 }], 0]);
+    form.set('signer[name]', 'Test Signer');
+    expect((await client.post('/v1/signature_requests', { form })).status).toBe(201);
+  });
+
+  // verify-21, V21-5: every refusal after the file part was stored.
+  it('removes the stored upload when the body after the file part is refused', async () => {
+    const context = startScenario(app, 102);
+    await seedPriceList(context);
+    const account = await seedAccount(context);
+    const pdf = latin1.decode(makePlainPDF(1));
+    const filePart = `--${BOUNDARY}\r\ncontent-disposition: form-data; name="file"; filename="document.pdf"\r\ncontent-type: application/pdf\r\n\r\n${pdf}\r\n`;
+    const field = (name: string, value: string) => `--${BOUNDARY}\r\ncontent-disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+    const bodies = {
+      secondFile: `${filePart}${filePart}--${BOUNDARY}--\r\n`,
+      noClosingBoundary: `${filePart}${field('purpose', 'synthetic')}`,
+      oversizeField: `${filePart}${field('purpose', 'x'.repeat(300 * 1024))}--${BOUNDARY}--\r\n`,
+      noDisposition: `${filePart}--${BOUNDARY}\r\ncontent-type: text/plain\r\n\r\nsynthetic\r\n--${BOUNDARY}--\r\n`,
+    };
+    const outcomes: Record<string, unknown> = {};
+    for (const [name, body] of Object.entries(bodies)) {
+      const response = await postMultipart(account.testKey.raw, chunked([encodeLatin1(body)]));
+      outcomes[name] = [response.status, app.blobs.objects.size];
+    }
+    expect(outcomes).toEqual({ secondFile: [400, 0], noClosingBoundary: [400, 0], oversizeField: [400, 0], noDisposition: [400, 0] });
+    expect(await app.sql(filesState)).toEqual([{ files: 0, skeletons: 0 }]);
+  });
+
+  // verify-21, V21-4: the multipart reader copies each byte about once,
+  // whatever the chunk sizes the caller sends.
+  it('reads a 200 KB field sent a byte at a time quickly', async () => {
+    const context = startScenario(app, 104);
+    await seedPriceList(context);
+    const account = await seedAccount(context);
+    const field = encodeLatin1(`--${BOUNDARY}\r\ncontent-disposition: form-data; name="purpose"\r\n\r\n${' '.repeat(200 * 1024)}document\r\n`);
+    const filePart = encodeLatin1(`--${BOUNDARY}\r\ncontent-disposition: form-data; name="file"; filename="document.pdf"\r\ncontent-type: application/pdf\r\n\r\n${latin1.decode(makePlainPDF(1))}\r\n--${BOUNDARY}--\r\n`);
+    const started = performance.now();
+    const response = await postMultipart(account.testKey.raw, chunked([...Array.from(field, (byte) => Uint8Array.of(byte)), filePart]));
+    expect([response.status, performance.now() - started < 1500]).toEqual([400, true]);
+  });
+
+  // verify-21, V21-6 (A1): the API's own size cap, not only the pdf
+  // Worker's, refuses an upload past 100 MB.
+  it('refuses an upload past 100 MB by its own count, whatever the pdf Worker reads', async () => {
+    const context = startScenario(app, 103);
+    await seedPriceList(context);
+    const account = await seedAccount(context);
+    // A pdf Worker that reads everything it is sent and then fails.
+    app.setPDFInterceptor(async (pathname, forward, request) => {
+      if (pathname !== '/survey') return forward();
+      const reader = request.body?.getReader();
+      for (let next = await reader?.read(); next !== undefined && !next.done; next = await reader?.read());
+      return new Response('', { status: 503 });
+    });
+    const zeros = new Uint8Array(64 * 1024);
+    const head = encodeLatin1(`--${BOUNDARY}\r\ncontent-disposition: form-data; name="file"; filename="document.pdf"\r\ncontent-type: application/pdf\r\n\r\n%PDF-1.4\n`);
+    const parts = [head, ...Array.from({ length: Math.ceil((100 * 1024 * 1024) / zeros.length) + 16 }, () => zeros), encodeLatin1(`\r\n--${BOUNDARY}--\r\n`)];
+    const response = await postMultipart(account.testKey.raw, chunked(parts));
+    app.setPDFInterceptor(null);
+    expect([response.status, await response.json(), app.blobs.objects.size]).toMatchObject([400, { error: { code: 'file_too_large' } }, 0]);
+  }, 60_000);
+
+  // A breakage alarm: an upload buffered whole again anywhere on its way
+  // stores its first sealed bytes only after the last byte has arrived.
+  it('seals and stores a 40 MB upload while it is still arriving', async () => {
+    const context = startScenario(app, 101);
+    await seedPriceList(context);
+    const account = await seedAccount(context);
+    const pdf = makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [grayImage(40 * 1024 * 1024)]);
+    const events: string[] = [];
+    const putStream = app.blobs.putStream;
+    const spy = vi.spyOn(app.blobs, 'putStream').mockImplementation(async (key, stream, contentType) => {
+      const reader = stream.getReader();
+      let first = true;
+      const watched = new ReadableStream<Uint8Array>({
+        pull: async (controller) => {
+          const next = await reader.read();
+          if (next.done) {
+            controller.close();
+            return;
+          }
+          if (first) events.push(`stored ${key.endsWith('/skeleton') ? 'skeleton' : 'original'}`);
+          first = false;
+          controller.enqueue(next.value);
+        },
+      });
+      return putStream(key, watched, contentType);
+    });
+    const boundary = 'synthetic-boundary';
+    const parts = [encodeLatin1(`--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="document.pdf"\r\ncontent-type: application/pdf\r\n\r\n`), pdf, encodeLatin1(`\r\n--${boundary}--\r\n`)];
+    let part = 0;
+    let at = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull: (controller) => {
+        const current = parts[part];
+        if (current === undefined) {
+          events.push('body ended');
+          controller.close();
+          return;
+        }
+        controller.enqueue(current.slice(at, at + 64 * 1024));
+        at += 64 * 1024;
+        if (at >= current.length) [part, at] = [part + 1, 0];
+      },
+    });
+    const init: RequestInit & { duplex: 'half' } = {
+      method: 'POST', body, duplex: 'half', headers: { authorization: `Bearer ${account.testKey.raw}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
+    };
+    const response = await app.api.request('https://api.paperfulpost.test/v1/files', init);
+    spy.mockRestore();
+    expect(response.status).toBe(201);
+    expect(events).toEqual(['stored original', 'body ended', 'stored skeleton']);
+  }, 60_000);
+
+  // verify-24, V24-6: the regrouping where it is wired in. A body that
+  // arrives 1 KB at a time reaches the fan-out's consumers (here the
+  // vault's seal of the original) in 64 KB chunks.
+  it('hands an upload that arrives in small chunks to the survey and the vault in 64 KB chunks', async () => {
+    const context = startScenario(app, 102);
+    await seedPriceList(context);
+    const account = await seedAccount(context);
+    const pdf = makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [grayImage(1024 * 1024)]);
+    const sizes: number[] = [];
+    const sealDocument = app.vault.sealDocument;
+    const spy = vi.spyOn(app.vault, 'sealDocument').mockImplementation(async (sealing, document) => {
+      if (sealing.document.kind !== 'original') return sealDocument(sealing, document);
+      return sealDocument(sealing, document.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform: (chunk, controller) => {
+          sizes.push(chunk.length);
+          controller.enqueue(chunk);
+        },
+      })));
+    });
+    const boundary = 'synthetic-boundary';
+    const whole = new Uint8Array([...encodeLatin1(`--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="document.pdf"\r\ncontent-type: application/pdf\r\n\r\n`), ...pdf, ...encodeLatin1(`\r\n--${boundary}--\r\n`)]);
+    let at = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull: (controller) => {
+        if (at >= whole.length) controller.close();
+        else controller.enqueue(whole.slice(at, (at += 1024)));
+      },
+    });
+    const init: RequestInit & { duplex: 'half' } = {
+      method: 'POST', body, duplex: 'half', headers: { authorization: `Bearer ${account.testKey.raw}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
+    };
+    const response = await app.api.request('https://api.paperfulpost.test/v1/files', init);
+    spy.mockRestore();
+    expect(response.status).toBe(201);
+    expect([sizes.slice(0, -1).every((size) => size === 64 * 1024), sizes.reduce((sum, size) => sum + size, 0)]).toEqual([true, pdf.length]);
   }, 60_000);
 });

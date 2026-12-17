@@ -1319,6 +1319,9 @@ _None yet._
   This keeps a document's crypto memory to one chunk.
 - PDF upload cap 10 MB pending Rafael's decision on the size card;
   unit 3 measures on a deployed Worker before any raise.
+  Superseded on 2026-12-16 by Rafael's decision "Stream and stamp
+  incrementally": 100 MB for clean files, 15 MB for the full rewrite;
+  see "Revision: streaming upload and incremental stamping" below.
 - Unit 1 choices, each the smallest sound reading of the plan.
   Queue functions: `outbox_pending`, `outbox_targets`, `delivery_record`
   and `outbox_mark_dispatched` are complete, not stubs, because the plan
@@ -2390,6 +2393,991 @@ _None yet._
 - Not run: nothing in the spike was skipped. The limits above (CPU limit and the
   128 MB isolate limit) could not be exercised locally.
 
+## Revision: streaming upload and incremental stamping (Rafael's decision 2026-12-16)
+
+**Decision.** On a decision card on 2026-12-16 Rafael chose "Stream and
+stamp incrementally": uploads stream into R2, and stamps are appended to
+the caller's original as a PDF incremental update. Clean files up to 100
+MB; files with scripts or broken cross-reference indexes get today's full
+rewrite up to 15 MB or are refused. His goal is less Worker CPU and
+memory per PDF request; he rejected a 10 MB cap. Budget about 600k
+tokens. This revision replaces "PDF upload cap 10 MB pending Rafael's
+decision" (Deviations) and the unit 3 entry "the stamped PDF the pdf
+Worker returns is capped at 20 MB" for the incremental path.
+
+**Spike** (2026-12-16, `/tmp/stream-spike`, local workerd, summed RSS of
+the workerd processes and their CPU ticks, as unit 0 measured). Today's
+stamping of a 100 MB, 200-page synthetic image file: 1,510 MB above
+baseline and 6.5 s CPU; today's buffered upload of it: 727 MB. An
+incremental stamp that stores only the appended part: 83 MB and 1.5 s.
+A streamed upload: about 160 MB at 50 and 100 MB, flat. AES-GCM costs
+about 100 ms per 20 MB.
+
+### Data flow
+
+1. **Upload** (`POST /v1/files` multipart or URL; a create with an inline
+   file or URL; a quote). The API Worker never holds the PDF whole. A
+   streaming multipart reader (`src/server/read-upload-stream.ts`) hands
+   the `file` part to the upload pipeline as a stream and buffers only the
+   other fields (256 KB, as today); a URL is fetched through the same
+   fetch guard as a stream (`safeFetchStream`). The pipeline
+   (in `src/files/files-contract.ts`, see Execution) counts bytes (past 100 MB:
+   `file_too_large`), hashes them (SHA-256 with `node:crypto`, which the
+   API Worker has through `nodejs_compat`), keeps a copy only while it is
+   at most 15 MB, and feeds two consumers in lockstep, so neither branch
+   can buffer ahead of the other: the vault's `/documents/seal` (64 KB
+   AES-GCM chunks, the same associated data) into R2, and the pdf
+   Worker's new `/survey` route. R2 takes the sealed stream through
+   `putStream`: one plain put if it ends within 8 MiB, else a multipart
+   upload in 8 MiB parts. A quote runs the same pipeline without the
+   vault and R2 branch.
+2. **Survey** (pdf Worker, `src/pdf-worker/survey-pdf-stream.ts`). One
+   pass over the stream: every top-level object, `xref` section,
+   `trailer` and `startxref` is read where it starts. Dictionaries and
+   object streams are kept (bounded); stream data is kept only for
+   streams analysis can need (not images, font programs, metadata or
+   attachments), up to 8 MiB a stream and 32 MiB in all, and the rest is
+   skipped as it passes. At the end it builds the cross-reference view a
+   viewer builds (the chain from the last `startxref`), checks that every
+   entry points at the object it names, and walks the page tree in that
+   view. From it, it writes the **skeleton**: a small, clean PDF of each
+   page (boxes, `/Rotate`, its resources with images stubbed and font
+   programs dropped, its content), which goes through today's
+   `inspectPDF`, analysis copy and caps unchanged, so every hostile-PDF
+   cap still applies to everything pdfjs and our interpreter read. The
+   answer is either `incremental` (page count, any requested fields, and
+   the skeleton bundle: a framed body of a JSON page map and the skeleton
+   bytes), or `rewrite` with a reason, or a refusal (not a PDF, encrypted,
+   too many pages, unprocessable).
+3. **Stored layout.** For an `incremental` file the API stores the sealed
+   original (kind `original`, under the file key, as today) and the
+   sealed skeleton bundle (new kind `skeleton`, under the file key,
+   object ID the file ID) at `files.skeleton_object_key` (migration
+   `0007_streaming_pdf`). A `rewrite` file stores only the original, as
+   today, and has no skeleton.
+4. **Create on an incremental file.** The API opens only the skeleton
+   bundle (small) and sends it to the pdf Worker's `/skeleton/fields` and
+   `/skeleton/stamp`. The caller's 100 MB original is never read at
+   create. The stamp route rebuilds the analysis from the skeleton,
+   chooses corners, and returns the **tail**: the bytes to append to the
+   original (new objects, page overrides, a new page tree and catalog,
+   and one cross-reference section with `/Prev`). The tail carries each
+   caller page's content in a wrapper form (Security analysis, item 4),
+   at most 12 MiB of it in all, and is capped at 16 MiB. The API seals the tail (kind `stamped`, under the request key, at
+   `requests.stamped_object_key`, as today) and sets
+   `requests.stamped_layout = 'incremental'`.
+5. **Download** (`pdf_url` and the 5-minute link, files Worker).
+   `pdf_resolve` and `files_resolve_download` now also return the
+   request's `stamped_layout` and its file's object key, ID and wrapped
+   key. For `incremental` the files Worker streams the original opened
+   through the vault, then the tail opened through the vault; R2 objects
+   are read as streams (`getStream`), so a 100 MB download holds no more
+   than a chunk. The signed link still names the tail's object key, and
+   every revocation check is unchanged. The signer receives the original
+   bytes followed by the tail, which is a valid PDF.
+6. **Fallback.** A `rewrite` verdict at most 15 MB goes through today's
+   path on the kept copy: `/inspect` or `/fields`, and at create
+   `/stamp` (full rewrite, `stamped_layout = 'whole'`). Over 15 MB it is
+   refused. Files stored before this revision have no skeleton and take
+   the same path (all are at most 10 MB).
+
+**What the API returns.** `sha256` and `size` of a file are those of the
+caller's original, computed by the API while streaming, as before. No API
+response carries a hash of the stamped document, so nothing there
+changes. The page count is the pdf Worker's, bounded to 1 to 30 as now.
+
+### Caps, fallback and refusal
+
+| Case | At most 15 MB | Over 15 MB, at most 100 MB | Over 100 MB |
+|---|---|---|---|
+| Clean (survey says incremental) | incremental | incremental | `file_too_large` |
+| Survey says rewrite (reasons below) | full rewrite (today) | `pdf_rewrite_too_large` (new) | `file_too_large` |
+| Encrypted (`/Encrypt` in any trailer) | `pdf_encrypted` | `pdf_encrypted` | `file_too_large` |
+| Not a PDF, more than 30 pages, refused by a cap | as today | as today | `file_too_large` |
+
+The page cap stays 30 (it is priced); it is not part of the decision.
+Rewrite reasons, each logged by the pdf Worker with its code:
+
+- **Active content**, anywhere in the file, any revision, reachable or
+  not, in any dictionary or object stream: a name `/JavaScript`, `/JS`,
+  `/OpenAction`, `/AA`, `/Launch`, `/SubmitForm`, `/ImportData`, `/GoToR`,
+  `/GoToE`, `/Rendition`, `/Movie`, `/Sound`, `/RichMedia`,
+  `/EmbeddedFile`, `/EmbeddedFiles`, `/FileAttachment`, `/XFA`,
+  `/Collection`, `/PS` (PostScript XObject), `/Ref` (reference XObject),
+  `/OPI`; a stream dictionary with `/F`, `/FFilter` or `/FDecodeParms`
+  (external data). Names are compared after `#xx` decoding.
+- **Signatures**: `/ByteRange`, `/Perms`, `/Sig`. The signed revision would
+  stay in the file under an unsigned one.
+- **Broken or unusual structure**: the header not at byte 0; any
+  `xref` entry whose offset does not hold the object it names, a stream
+  whose data is not followed by `endstream`, or an indirect `/Length`
+  that disagrees with it; text between objects that is not a comment;
+  `startxref` not in the last 1,024 bytes, or not at a section we read;
+  a loop or more than 32 sections in the `/Prev` chain; a hybrid file
+  (`/XRefStm`); an object or cross-reference stream with a filter other
+  than Flate (with PNG predictors); an object stream entry whose number
+  does not match; a page tree loop or more than 32 levels; a page that
+  is also a catalog; `/UserUnit` other than 1; any cross-reference
+  key or unresolved reference that the fail-closed rules under Security
+  analysis refuse.
+- **Content the stamp cannot safely follow** (`content_unbalanced`): a
+  page after which pdf.js, reading the stamped page itself, would not
+  draw the stamp where we draw it with at most 24 pushed states, or which
+  pdf.js cannot be shown to read to its end (Security analysis, item 4;
+  Acrobat's nesting limit is 28). Since verify-25 this is pdf.js's own
+  operator list, not our count. The full rewrite refuses such a page at
+  upload (`ERR_PDF_UNPROCESSABLE`).
+- **Too large to survey**: past any survey cap (500,000 objects, 1 MiB
+  for one object, 16 MiB of dictionaries and object streams, 32 MiB of
+  kept stream data, 8 MiB for one kept stream, 4 MiB for one decoded
+  object stream, 16 MB of decoded cross-reference data, 15 MB of
+  skeleton, 12 MiB of page content and inlined page resources for the
+  tail's wrapper forms, 1 MiB of content a page, forms and tiling cells
+  drawn included, for pdf.js's operator list, and 1.5 million operators
+  in the probe, 500,000 held at once), or a
+  stream the skeleton needs that was not kept.
+
+A URI link annotation, an AcroForm without scripts, comments and other
+annotations are not rewrite reasons: as in the full rewrite, the signer's
+page has no annotations or form, since the page and catalog are replaced.
+
+### Incremental stamp (the tail)
+
+- New objects are drawn with pdf-lib in a scratch document whose object
+  numbers start at the original's next free number, with the same
+  drawing code as the full rewrite (`stamp-sheets.ts`,
+  `stamp-corner.ts`): the cover sheet, the appended signature page, the
+  return sheet, and per caller page one form XObject (`PfpStamp`) holding
+  the tag white-out, the test watermark and the stamp, drawn in
+  displayed space and placed with the inverse of the page's frame
+  matrix.
+- Each caller page is overridden in the tail under its own object number
+  and generation: `/Type /Page`, `/Parent` our page tree, its resolved
+  `/MediaBox`, `/CropBox` and `/Rotate`, `/Group` if present, resources
+  of two names only (`/PfpPage` and `/PfpStamp`), and `/Contents` one new
+  stream: `q`, the 96% shrink `cm` when no corner is free, `q` repeated S
+  times, `/PfpPage Do`, `Q` repeated S + 1 times, then the stamp's
+  `q ... /PfpStamp Do Q`. `/PfpPage` is a new form XObject holding the
+  caller's page content (since verify-24; Security analysis, item 4):
+  `/BBox` the visible area (the CropBox clipped to the MediaBox, as the
+  full rewrite), `/Matrix` identity, `/Resources` the page's effective
+  (inherited) resources written back as the survey read them (the
+  caller's objects by reference), and as stream the page's one content
+  stream as sent, its `/Filter` and `/DecodeParms` copied, or, for a page
+  of several streams, their decoded join (a line feed between, as the
+  full rewrite joins them) compressed with Flate at level 1. S is the
+  number of states pdf.js pops past the form, read from pdf.js's own
+  operator list (Security analysis, item 4). Every other page
+  key (`/Annots`, `/AA`, `/Thumb`, `/B`, `/AF`, `/Metadata`,
+  `/PieceInfo` and the rest) is gone.
+- The catalog is `<< /Type /Catalog /Pages ... >>` and nothing else, and
+  it is written under the object number of every `/Root` named in any
+  trailer of the original, so a viewer that falls back to scanning the
+  file still finds only it. The trailer names that catalog, `/Prev` the
+  original's last section, `/Size`, and the original `/ID`; there is no
+  `/Info`. The section is an xref table if the original's last one is,
+  else an xref stream.
+- The unbranded page is the caller's content untouched, by reference.
+
+### Security analysis
+
+Preserved as they are: all analysis of caller bytes runs in `pfp-pdf`
+(no route, no bindings, `fetch` disabled, no `nodejs_compat`); the API
+parses no PDF (the survey, skeleton and tail writer are pdf Worker
+modules, and dependency-cruiser keeps them out of API code); the API
+computes `sha256` and `size` itself and runs `checkFieldsAnswer` on every
+fields answer, from `/fields`, `/survey` and `/skeleton/fields` alike; the
+vault's chunking and associated data are unchanged; every inspectPDF cap
+(content, strings, font codes, Type3, object streams, memory) applies to
+the skeleton, which is all pdfjs and our corner interpreter read.
+
+What changes, and why it is acceptable:
+
+1. **The caller's bytes are delivered as they were uploaded**, with our
+   tail after them. Objects we unlink (annotations, form fields,
+   bookmarks, the old catalog and page tree, prior revisions, the
+   document information dictionary and XMP metadata) stay in the file,
+   and conforming viewers ignore them (the spike checked Chrome, pdf.js
+   and poppler). Anything that executes (the active-content list) sends
+   the file to the full rewrite, which drops it, or is refused, so the
+   file a signer gets never carries scripts, actions, attachments, XFA or
+   external data, reachable or not. What remains are inert leftovers of
+   the caller's own document: comments, unfilled or filled form values,
+   text removed in a later revision. Today's rewrite strips them;
+   incremental delivery does not. Open question I below.
+2. **A second parser reads caller bytes**: the survey. It runs in the pdf
+   Worker under the same isolation, with its own caps (above) and no
+   recursion past 64 levels. It decides only structure; the page text
+   and drawing still go through the hardened path, on the skeleton.
+3. **Parser differential.** Viewers render the caller's objects as they
+   parse them from the original bytes, not from our skeleton. The survey
+   follows the same cross-reference view a viewer does and refuses any
+   file where that view is ambiguous (every entry checked against the
+   object at its offset, lengths checked against `endstream`, hybrid
+   files and junk between objects refused), so what we analyzed is what
+   the viewer draws. Where a viewer would still repair the file, it finds
+   our catalog under every old root number.
+   Since verify-23 the survey and skeleton fail closed by structure, not
+   by a list of known quirks:
+   - **One role per object.** The skeleton walk gives every dict, array
+     and stream it reaches exactly one role (catalog, page tree, page,
+     content, resources, font, glyph map, glyph, XObject map, XObject,
+     graphics state, soft mask, mask group, pattern, shading, or plain
+     value; `assign-skeleton-roles.ts`). A child's role comes from its
+     parent's role and key alone, never from the object's own `/Type` or
+     `/Subtype`. An object reached in two roles, a container included (a
+     dict that is both an `/XObject` map and a `/CharProcs`), goes to the
+     rewrite (`too_complex`); so does a value whose shape its role does
+     not take (a `/Font` map that is an array, an XObject that is not a
+     stream, or one whose `/Subtype` is neither `/Form` nor `/Image`).
+     Only an object in the XObject role whose own `/Subtype` is `/Image`
+     is stubbed, so nothing stubbed or dropped is drawn some other way.
+   - **Strict cross-reference keys.** `/Size` is required in every
+     section, as a direct non-negative integer that every row of the
+     section is under and no older section's `/Size` exceeds; `/Prev`, if
+     present, is a direct non-negative integer; `/Index`, if present, a
+     direct flat array of non-negative integer pairs, no number listed
+     twice; `/W` three direct widths up to 8, the second not 0;
+     `/DecodeParms` a direct dict of one 8-bit colour whose PNG
+     `/Columns` equal the row width; every `/Root` a reference, the
+     newest trailer's present; `/XRefStm` in any form is a hybrid file.
+     Anything else is `broken_structure`, never a default.
+   - **No silent nulls.** A reference the walk needs must resolve in the
+     view, to an object of the generation it names that is not itself a
+     reference (pdf.js follows one reference, not two); otherwise the
+     file goes to the rewrite, never to a skeleton holding `null`.
+   - **Side content.** Tiling pattern cells and soft mask groups, which
+     viewers draw in their own graphics state, are walked into the
+     skeleton with the resources they reach, kept whole by the survey (8
+     MiB a stream) or the file goes to the rewrite, and decoded under
+     page content's caps: 4 MiB each and 16 MiB in all, Flate only. Since
+     verify-24 (V24-3) so is every form and Type 3 glyph first reached
+     through a pattern's or soft mask's resources, which page-content
+     analysis does not measure. Shadings are walked as plain values.
+   - **What is not walked.** `/ColorSpace`, `/Properties` and
+     `/ProcSet` resources, and the non-drawing keys of fonts, forms and
+     graphics states (functions, halftones, transfer functions, form
+     `/Group` and `/OC`, image masks). None is drawn as content; they
+     reach the signer's viewer as the caller sent them, as the full
+     rewrite copies them by allowlist.
+4. **The caller's content runs in a form; the stamp does not.** Since
+   verify-24 the tail wraps each caller page's content in a form XObject
+   (`/PfpPage`, built from the skeleton's copy of the content streams,
+   `read-form-content.ts`) and draws the stamp after it in the page's own
+   content, which is ours alone. Verify-21 to verify-24 found three
+   rounds of caller content leaking state into a stamp drawn after it on
+   the same page: unbalanced `q`/`Q`, then strings, inline images,
+   arrays and dictionaries left open at the end (which swallowed our
+   operators), then marked and optional content left open (PDFium hid
+   the stamp). A form ends all of them at its end, per ISO 32000-1, 8.10:
+   its content is a separate stream, so no token, string, inline image,
+   array or dictionary continues past it, and viewers end the text
+   object, marked content and graphics states it leaves open. So the
+   guard no longer counts `BT`/`ET`, depth at the end, or marked content.
+   Checked in pdf.js 6.5.438, PDFium (pypdfium2) and poppler 24.02 on
+   every verify-24 probe and on the 15 real-shaped incremental files
+   (Execution, "Verify-24 fixes").
+   One gap remains, in pdf.js alone: it closes the `q` a form leaves
+   open, but sends each surplus `Q` to its canvas, where it pops states
+   saved outside the form (the full rewrite had the same gap). So the
+   tail pushes S states per page, all holding the page's own state (and
+   the shrink), before the form, and restores S + 1 after it.
+   Since verify-25, S is not predicted by a lexer of ours. Four rounds
+   (verify-21 to verify-25) found our reading of the caller's content
+   disagreeing with pdf.js's (inline image ends, repeated forms and
+   glyphs, a bare `ID`), each a stamp lost in pdf.js. Now pdf.js itself
+   reads the stamped page (`check-stamp-order.ts`, `build-stamp-probe.ts`),
+   at upload, on both paths, where the verdict is made:
+   - **The probe.** For each page of the skeleton (incremental) or the
+     original (rewrite), a PDF page with our scaffold: `q`, 24 more `q`,
+     the caller's content in a `/PfpPage` form (decoded, as the tail and
+     the rewrite carry it), 25 `Q`, then where the stamp goes a marker
+     (a transform and a line width of random value). The resources are
+     the document's own objects, copied under the skeleton's role schema
+     (`assign-skeleton-roles.ts`), so a key is dropped only by the role
+     it has, never by its name: a resource map keeps every entry, a font
+     loses `/FontDescriptor`, `/ToUnicode` and `/CIDToGIDMap` and a
+     stream `/Encoding` becomes `/Identity-H` (glyph shapes and codes
+     move no graphics state; without a descriptor pdf.js does not alias
+     two fonts by a hash that `/ToUnicode` was part of, V26-1). A font
+     other than Type 3 also loses `/Widths`, an `/Encoding` dict,
+     `/FontMatrix` and `/FontBBox`, and every font loses `/W`, `/W2` and
+     `/DW2`: pdf.js reads each again for every font dictionary that names
+     it, even when many fonts share one array, and none chooses an
+     operator (V30-1: 199 fonts sharing one `/Differences` of 20,000
+     names, 88 KB, held pdf.js past 128 MB). A Type 3 font keeps its
+     encoding (it chooses the glyph each code runs), widths, matrix and
+     box, and the execution graph charges their lengths per font. Every
+     data stream (font programs, CMaps, colour profiles, functions,
+     shading data) keeps its dictionary and gets no bytes. Every image
+     XObject, image masks and images with a soft mask or mask included,
+     becomes one shared empty form that ends with the sentinel (its soft
+     mask, mask and optional content add only balanced saves and marked
+     content), and pdf.js is told `maxImageSize` 0, so it reads no image
+     data: a Type 3 glyph is built with errors not ignored, and an image
+     there threw and emptied the glyph (V30-2: Chrome's "Save as PDF" and
+     LibreOffice draw a colour emoji as a Type 3 glyph that draws an
+     image, so a letter with an emoji was refused), while a form runs.
+     Inline images are the caller's bytes: pdf.js drops one before its
+     data when width times height is above 0, so the charge refuses any
+     inline image dictionary pdf.js could read past that (a width or
+     height that is not a plain number of at least 1, a reference, a
+     token it cannot follow) or that names an image codec (DCT, JPX,
+     JBIG2), from the first `BI` of a stream on
+     (`find-decodable-image.ts`; V31-1: at `maxImageSize` 1, a 4 KB
+     inline JPEG declared 1 x 1 took 490 MB, and at 0 an image mask with
+     a negative width still read 256 MB of Flate). Every stream pdf.js runs in
+     the page's stack (the page content, forms, soft mask groups, Type 3
+     glyph procedures, tiling pattern cells) gets a sentinel line width
+     of another random value appended. After the caller's pages the
+     probe has cell pages whose forms select every tiling cell node of
+     the execution graph (below) once, under resources that name it, so
+     pdf.js builds it with the resources it runs with in a viewer (a
+     cell's own merged over its selector's, `merge-pattern-resources.ts`).
+     The cells are packed so each cell page stays under the 1 MiB page
+     cap (V28-4); a cell whose content names no resource is one node and
+     is selected once however many pages name it. Which cells pdf.js
+     builds in a page's flow depends on the colour space selected before
+     `scn`, which the probe cannot always reproduce (the skeleton keeps
+     no colour spaces, and an emptied function or profile changes how one
+     parses; V27-1), so every cell is built and walked from those pages
+     whether or not the flow selects it.
+   - **The execution graph** (`build-execution-graph.ts`, since
+     verify-28). Rounds 21 to 28 kept finding that separate walks of
+     where content runs (the cost charge, the cell search, the Type 3
+     context rule, the cell page) disagreed: the charge never entered
+     soft mask groups, so their resources were no font context (V28-1)
+     and their rebuilds went uncharged (V28-2). Now one traversal of the
+     probe builds a graph, and every rule reads it. Its nodes are the
+     streams pdf.js 6.5.438 runs, each with the resources it runs them
+     with: page content (the page's), forms drawn by `Do` (their own or
+     the caller's), soft mask groups run by `gs` (their own or the
+     caller's; pdf.js does not cache a state with `/SMask`, so each `gs`
+     builds the group again), tiling cells selected by `scn` or `SCN`
+     whatever colour space named the pattern (their own merged over the
+     selector's, built once per operator list that selects them), and
+     Type 3 glyph procedures (once per document per font, with the font's
+     own resources or each context that names the font). Its edges are
+     those draws, with multiplicity: a `Do` or `gs` whose operand is a
+     plain name token right before it (only whitespace between) runs the
+     form or group of that name, the name decoded as pdf.js decodes `#xx`
+     escapes (V29-3: LibreOffice gives every page and form one resources
+     dict, and counted edges made two transparency groups that each draw
+     an image a cycle pdf.js never runs, so an offer letter with a faded
+     logo was refused on both paths); any other `Do` or `gs` (glued to
+     other bytes, after a comment, number or bracket, or from an inline
+     image on) may take an operand pdf.js left over from an earlier
+     operator, so it may run any form or group its resources name. A
+     stream that may select a pattern builds every cell its resources
+     name, and a context that names a font loads its glyphs. Content with
+     no solidus names no resource (pdf.js's lexer makes names only from
+     `/`), so it is one node in every context, with no edges. A resource
+     map is read once however many contexts share it (V28-3), but its
+     entries count against the entry cap each time a context reads it, so
+     the cap bounds every node's edges in all (V29-5). The graph is
+     refused as `too_complex` past 8,192 nodes or 262,144 listed entries;
+     past 200 distinct fonts of any type that one page may set (through
+     everything it may run) or 1,000 in all (V29-2: pdf.js translates
+     and keeps each font it sets for the whole document, about 20 KB of
+     heap each with its program emptied, and 10,000 Type 1 fonts on a
+     page took the survey past 128 MB; the real-shaped files reach 4);
+     past 262,144 listed entries counting, per distinct font, the length
+     of its encoding's `/Differences`, its `/Widths`, `/W`, `/W2`,
+     `/DW2`, `/FontMatrix`, `/FontBBox` and its descriptor's `/FontBBox`,
+     and its descendant's (V30-1: pdf.js builds a map, or copies the
+     array, for each font dictionary; on the probe only Type 3 fonts keep
+     them, on the analysis copy every font does, and real files have at
+     most a few hundred a font); and when a stream may select a tiling cell pdf.js 6.5.438 builds and
+     then rejects (`getTilingPatternIR`: a `/BBox` that is not four
+     numbers enclosing an area, an `/XStep` or `/YStep` that is not a
+     number, a `/PaintType` or `/TilingType` that is not an integer) or
+     that its map names other than by reference (V29-1: pdf.js keeps no
+     such cell, so it builds it again at every `scn` and then draws
+     nothing for it; a 900 KiB cell selected 1,000 times took 175 s).
+     On the analysis copy the same caps refuse the file at upload. The
+     charge, the context rule and the cell pages all come from the
+     graph, so a new kind of edge reaches every rule at once.
+   - **The walk.** pdf.js's `getOperatorList` for each page (with
+     `page.cleanup()` after it), and the glyph lists of each Type 3 font
+     the page sets (by `setFont` or by a graphics state's `/Font`, V26-2;
+     a Type 0 font with a Type 3 descendant included) and each tiling
+     pattern's list (each distinct list once, however often pdf.js names
+     its cached copy, V27-3), walked as
+     pdf.js 6.5.438's canvas (`CanvasGraphics`) executes them: `save`
+     pushes the transform, `restore` pops it and does nothing on an empty
+     stack, `transform` multiplies, `paintFormXObjectBegin` saves and
+     applies the form matrix, `paintFormXObjectEnd` restores,
+     `beginGroup` saves and `endGroup` restores. S is how far below its
+     form's own save the caller's content went. Pops inside a plain form
+     nested in it count the same (the canvas pops state and context
+     together). Inside a transparency or soft mask group, a Type 3
+     glyph (run between a save and a restore of the canvas's own) or a
+     pattern cell, a pop past its edge fails the page: there the canvas
+     swaps contexts or keeps context saves of its own, which is not
+     modelled. The skeleton drops a form's `/Group`, so on the
+     incremental path every nested form is held to that rule; on the
+     rewrite path, with the original's `/Group`, plain forms count.
+   - **What fails a page.** S over 24; `beginInlineImage` or
+     `beginImageData` anywhere (the canvas throws "Should not call ...",
+     ending the render before the stamp; V25-4); annotations; a form,
+     glyph or cell that does not end with the sentinel (pdf.js stopped
+     reading it, for example at a resource the skeleton dropped, so its
+     later restores went unseen; also content that ends inside a string
+     or an inline image, which takes the sentinel in); a marker that is
+     not seen exactly once, outside the caller's form (the transform need
+     not be checked: our restores bring back the one our first `q` saved
+     unless the caller pops past it, which is past 24; V27-5); tiling
+     cells nested more than 4 deep (`too_complex`); and a Type 3 font
+     without `/Resources` whose glyph procedures name any resource (a `/`
+     anywhere in them) and that is found with two sets of resources in
+     the execution graph (a page's, a form's, a soft mask group's, a
+     glyph's, or a cell's merged set; V27-2, V28-1): pdf.js builds such a
+     font's glyph lists once per document with the resources of whichever
+     page loads it first, and a viewer loads pages in the order a reader
+     shows them, so no probe order checks every list a viewer could
+     build. Failing sends an incremental file to the rewrite and
+     refuses a rewrite file at upload (`/inspect`, `/fields`).
+     `/fields` returns the pushes, the API validates them (0 to 24, one
+     a page) and hands them to `/stamp`, so the check runs once at
+     upload and once at create.
+   - **Fidelity.** pdf.js's evaluator builds the caller's operators with
+     a state stack of its own per form, so the list does not depend on
+     the pushes around it: S read from the probe (24 pushes) is the S
+     the stamped page needs. With no `/OCProperties` in our catalog
+     pdf.js shows all optional content, so a form's `/OC`, which the
+     skeleton drops, changes nothing there. What the probe drops (font
+     programs, image data, the skeleton's unwalked colour spaces and
+     functions) moves no graphics state; where it makes pdf.js stop
+     reading a stream early, the sentinel is missing and the page fails.
+     What it changes about which cells pdf.js builds is covered by the
+     cell page. Of the caches pdf.js 6.5.438 keeps for a whole document
+     (read in its evaluator: `fontCache`, `globalColorSpaceCache`,
+     `globalImageCache`, the function cache), only a Type 3 font's glyph
+     lists hold operators whose build depends on the context that first
+     loads them; colour spaces cached by reference change colours only
+     (pattern selection is parsed from a name, per operator list), and
+     forms, cells and shadings are built again in each operator list.
+     The font rule above covers the one that matters.
+   - **Cost.** pdf.js now reads the caller's content as sent, not the
+     analysis copy. Its work is bounded before it runs: the probe's
+     content is charged by `measure-content-streams.ts` (every `Do` from
+     the first inline image on counts, as on the copy), with the page cap
+     lowered to 1 MiB a page, tiling cells included, because pdf.js
+     keeps about 540 bytes of heap per operator: a page of 3.9 MiB of
+     short path operators held 157 MB, past the Worker's 128 MB. Its
+     operators are counted as pdf.js would read them (numbers free, each
+     known operator 1, other runs and everything after an inline image
+     by bytes), and the probe is refused past 1.5 million in all (about
+     2.5 s of pdf.js a million) or 500,000 held at once (the largest
+     page plus twice the glyph procedures, which pdf.js keeps for the
+     document). Such a file goes to the rewrite (and is refused there) as
+     `too_complex`. Real pages measured 2 to 520 KB; the dense 30-page
+     file counts 839,000 operators. Emptied shading data leaves pdf.js
+     nothing to parse at `sh`. The charge is taken over the execution
+     graph: each node once per run, each `Do` or `gs` as the form or
+     soft mask group its plain name operand names, or, for one whose
+     operand is not a plain name, the costliest in reach, times the
+     operators counted, each
+     tiling cell inside the charge of each stream whose content may
+     select it (`scn` or `SCN` anywhere in it), so a form's draws
+     multiply its cells and a group's (V27-3, V28-2), and each glyph
+     procedure once at its costliest context. Runs (the product of the
+     multiplicities) are capped at 60,000 a page and 300,000 in all,
+     nesting at 64 streams and 4 cells on any path, and a cycle is
+     refused, except a stream naming itself, which pdf.js does not run
+     inside itself (a circular reference). Our walk of pdf.js's lists is
+     capped at 3 million operators besides.
+   - **Accepted residual risk.** The probe is pdf.js reading a copy of
+     the caller's content, not the signer's file. Every rule takes its
+     inputs from one traversal, the execution graph, which covers the
+     places pdf.js 6.5.438 runs content in a page's graphics state stack:
+     page content, forms, soft mask groups, tiling pattern cells and
+     Type 3 glyph procedures, with the resources each runs with. V28-1
+     was a traversal that missed one of those places, not a cache or a
+     data stream; a pdf.js upgrade must check that list against the new
+     evaluator (a new operator that runs a stream, or a new way to name
+     resources) and rerun the verify-25 to verify-28 probes. Beyond the
+     list, what stays unsimulated is pdf.js behaviour that depends on
+     context the probe does not carry: the bytes of data streams (fonts,
+     images, functions, colour profiles, CMaps), the colour spaces the
+     skeleton drops, and the order in which a viewer loads pages. The
+     rules close those by refusing the constructs (unselected cells are
+     built anyway, context-bound glyphs and deep nests are refused)
+     rather than by simulating pdf.js more closely. What is left is a
+     data stream's bytes or a per-document cache changing which
+     operators pdf.js emits for content it has already read. One such
+     cache is known in 6.5.438 (V29-5): a Type 3 font's glyph lists are
+     built once per document with the ancestor chain (`seenRefs`) of the
+     stream that loads the font first, for a font with resources of its
+     own too, so a glyph that draws the form that first loads its font is
+     cut there and nowhere else. The glyph evaluator does not ignore
+     errors, so a cut empties the whole glyph, never part of it: a viewer
+     draws less, never pops, and the probe, missing the glyph's sentinel,
+     refuses the file. A form that draws itself is refused the same way,
+     by the walk rather than the charge: pdf.js adds the form's begin
+     before the circular reference stops it, so the frame has no end.
+     Another found later is a correctness risk (a stamp pdf.js does not
+     draw goes to `requires_action` at intake), not a disclosure. The
+     same all or nothing rule refuses a Type 3 glyph that draws any inline
+     image (the probe cannot replace inline image bytes without reading
+     the content differently from pdf.js, and any `maxImageSize` above 0
+     lets pdf.js decode inline images it does not charge, V31-1): TeX
+     bitmap fonts written by dvips are refused on both paths. Image
+     XObjects in glyphs, as Chrome and LibreOffice write colour emoji,
+     are not affected (V30-2). The inline image rule (V31-1) refuses an
+     inline image only for what can make pdf.js with `maxImageSize` 0
+     decode it (a width or height that is not a plain number of at least
+     1, a reference, a dictionary it cannot follow); its filters do not
+     matter, so ReportLab's inline JPEGs are stamped (V32-1). It reads
+     the dictionaries pdf.js reads: it walks the content in step with
+     pdf.js's lexer and skips each image's data to where pdf.js's end
+     finders resume (a byte for byte port of `makeInlineImage`'s four
+     finders, including the default finder's second lexer), so a "BI"
+     inside image data is not read (V32-2). Where it cannot be sure to
+     stay in step (a "BI" inside a longer run of regular bytes, an `ID`
+     not followed by whitespace, a dictionary whose first key is no
+     name, a lexer error in the default finder's check, a JPEG walk that
+     would not end, the work budget spent), it falls back, from a place
+     pdf.js cannot resume before, to reading every "BI" byte pair as a
+     dictionary, as in verify-31; only there can image data or text
+     still refuse a page by chance. On ReportLab `drawInlineImage`
+     pages and on random ASCII85 and Flate data from 4 KB to 1 MB the
+     measured false refusal rate is 0 (5,460 pages, against 0.2 to 88
+     percent before); a differential run against pdf.js on 14,300
+     generated hostile pages found no image pdf.js decodes that the
+     rule lets through. A pdf.js upgrade must diff `makeInlineImage`,
+     its finders and `Lexer` against `find-inline-image-end.ts`.
+   A pushed state too many costs only a `q`/`Q` pair; one too few would
+   misplace the stamp in pdf.js, a correctness risk (a misplaced QR goes
+   to `requires_action` at intake), not a disclosure.
+   What can still reach the stamp from outside the form, and why it
+   cannot hide it: the page's `/Group` is kept (it sets how the page is
+   blended, and our stamp is drawn last, opaque, in it; knockout and a
+   CMYK blending space were probed); `/Annots` (and any `/AP` drawn over
+   the content) are not in the override; `/UserUnit` other than 1 is a
+   rewrite reason and is not written; the tail's catalog has no
+   `/OCProperties`, so a caller's default configuration (`/D /OFF`,
+   `/BaseState /OFF`) is not in force, and the stamp uses no optional
+   content itself (no `/OC` on its form, no marked content in our page
+   content). Optional content inside the caller's form is evaluated as
+   before, by each viewer's defaults with no configuration.
+5. **Fonts and images** reach the viewer as the caller sent them, as
+   they do today (the full rewrite also copies them by allowlist without
+   re-encoding). No change in exposure.
+6. **Signatures**: a signed file goes to the rewrite, so no signed
+   revision sits under an unsigned one in what we deliver.
+
+### CPU and memory targets, and how they are tested
+
+`scripts/measure-pdf-memory.mjs` runs against the local stack (`pnpm
+dev`: api, vault and pdf Workers in one workerd session, the files
+Worker in another, local R2), starting it if nothing answers. It sends a
+generated 20 MB and 100 MB, 30-page synthetic image PDF through the
+public API (`POST /v1/files`, a create on that file, a download of
+`pdf_url`) and samples the summed RSS and CPU ticks of the workerd
+processes, as the spike did, after an unreported 5 MB warm-up run. Not
+part of `pnpm test` (it takes about a minute and needs wrangler); run it
+with `pnpm measure:pdf`.
+Targets (summed over all Workers, above a warmed baseline):
+
+| Step at 100 MB | Today (spike) | Target |
+|---|---|---|
+| Upload: stream, hash, seal, store, survey | 727 MB (upload alone, no inspect) | at most 160 MB, and within 25% of the 20 MB run |
+| Create: fields, stamp, seal and store the tail | 1,510 MB, 6.5 s CPU | at most 64 MB and 1 s CPU |
+| Download: original then tail | not measured | at most 160 MB, and within 25% of the 20 MB run |
+
+In `pnpm test`, a breakage alarm (`files-routes.test.ts`, "seals and
+stores a 40 MB upload while it is still arriving") streams a 40 MB
+multipart body into `POST /v1/files` and fails unless the first sealed
+bytes reach the object store before the last byte of the body is read,
+so a change that buffers the whole upload again goes red (checked by
+mutation). A heap-size alarm was tried first and dropped: garbage from
+the streamed chunks made it measure the collector, not the code.
+
+### Tests
+
+- `survey-pdf-stream.test.ts`: a clean file surveys `incremental` with
+  the right page count; each active-content name (also `#xx`-escaped and
+  inside an object stream), external stream data, a signature, a broken
+  xref offset, a wrong indirect `/Length`, junk between objects and a
+  hybrid file each survey `rewrite`; an encrypted file
+  is `pdf_encrypted`. Alarms on a file with scripts reaching the
+  incremental path, and on a broken file whose objects we would misread.
+- `stamp-pdf.test.ts` (existing, run against the new stamper too): the
+  unbalanced q/Q pages, first-free-corner and 96% shrink, watermark,
+  unbranded content kept, QR codes decode; and the stamped file of a
+  hostile-free original opens in pdf.js with our page count, while the
+  original's annotations and catalog entries are not reachable.
+- `files-routes.test.ts`: a 16 MB file with a script is refused with
+  `pdf_rewrite_too_large` and nothing is stored; a 2 MB one with a script
+  is accepted through the rewrite; an upload streams and stores the same
+  `sha256` and `size` as the bytes; a multipart body with fields after
+  the file still validates them.
+- `files-worker` route test: an incremental request's `pdf_url` serves the
+  original followed by the tail, which pdf.js opens; every old-door case
+  still holds.
+- `delete_data` removes the skeleton object too.
+- The upload memory alarm above.
+
+### Migration and generators
+
+Migration `0007_streaming_pdf` (numbered after PR 8's `0006_prototype_loop`, verify-21 V21-9) with its down file: `files.skeleton_object_key`
+(text, null, internal), `requests.stamped_layout` (text, not null, default
+`whole`, check `whole` or `incremental`). `generateFile` and
+`generateRequest` set both (a skeleton key on generated documents half
+the time; `whole` by default, with `generateRequestIncremental`), in the
+same commit. `pdf_resolve`, `files_resolve_download`,
+`request_delete_data` and `request_object_removed` change in
+`signer-functions.sql` and `requests-functions.sql`. Vault document kind
+`skeleton` added. No backfill: existing rows are `whole` with no skeleton.
+
+### Conventions
+
+No waiver expected. The survey reader uses plain functions and closures
+(no class); errors use `createParamError`.
+
+### Open questions for Rafael
+
+- **I.** Inert leftovers (comments, form values, removed revisions) are
+  delivered to the signer on the incremental path, where today they are
+  stripped. Default: deliver, since it is the caller's own file sent to
+  the caller's signer. Alternative: send any file with more than one
+  revision, or with annotations, to the rewrite, which refuses such files
+  over 15 MB.
+- **II.** The 30-page cap stays. A 100 MB scan of 200 pages is still
+  refused with `pdf_too_many_pages`.
+- **IV.** (verify-25) pdf.js's operator list, which now decides where
+  the stamp lands, holds about 540 bytes per operator, so a page whose
+  content (forms and tiling cells drawn included) passes 1 MiB, or a
+  file past 1.5 million operators in all (verify-26), is refused at upload on
+  both paths (`ERR_PDF_UNPROCESSABLE`); before, such pages up to 4 MiB
+  were accepted. So are pages whose content ends inside a string or an
+  inline image, and pages pdf.js would not draw the stamp after (more
+  than 24 surplus restores, a bare `ID`, a glyph or group popping past
+  itself). Real files measured 2 to 520 KB a page. Default: keep these
+  refusals. Alternative: accept such pages without the pdf.js check,
+  stamping blind in pdf.js as before verify-25.
+
+### Token estimate
+
+600k: plan 40k, survey and skeleton 170k, tail writer 90k, API streaming
+(multipart, fan-out, blobs, URL) 90k, files Worker, migration and SQL
+50k, tests 90k, measurement 50k, verification fixes 20k.
+
+### Execution (2026-12-16)
+
+Built on branch `claude/streaming-pdf`. What differs from the design above:
+
+- **The upload pipeline lives in `src/files/files-contract.ts`**, not in
+  its own `store-upload-stream.ts`: dependency-cruiser's
+  one-door-per-feature rule lets the requests feature reach files only
+  through its contract. The lockstep fan-out is `src/files/fan-out-stream.ts`.
+  When either consumer fails, the fan-out aborts the other, which would
+  otherwise wait for it forever.
+- **The survey does not resolve fields.** It answers the verdict, the
+  page count and the bundle; fields always come from `/skeleton/fields`
+  (or `/fields` for a whole file), so a multipart create whose fields
+  follow its file needs no second pass over the upload.
+- **The upload is stored before the Idempotency-Key is checked**, since
+  the key's fingerprint needs the upload's hash. A replay, a reused key
+  and any refusal before the work starts remove the stored objects
+  (`runWithUpload`); work that starts owns them and removes them unless
+  it commits. A multipart body whose fields are refused after the file
+  removes them too.
+- **The survey call's wall-time limit is 300 s** (other pdf Worker calls
+  keep 60 s), since it spans the caller's transfer of up to 100 MB.
+- **Survey hardening found in execution.** Names inside object streams
+  are now checked against the active-content list (the first version
+  checked only `/Encrypt` there; a test caught it). Added caps: 500,000
+  PDF values in all (as inspectPDF caps pdf-lib's objects) and 1 MiB for
+  one object even when the stream delivered more in one chunk, each a
+  rewrite reason, so the files the memory-cap tests build go to the
+  rewrite and are refused there as before. An object that no
+  cross-reference section names, under a number the view resolves
+  elsewhere (verify-08's shadowed content), is `broken_structure`, so
+  pdf-lib and a viewer never read different definitions.
+- **Font programs are no longer inflated at all on the incremental
+  path**: the survey skips them and the skeleton drops them. Two
+  files-routes cases that the inflate guard refused (70 MB of zeros in a
+  `/FontFile2`, nested zlib starts in one) are now accepted at once; they
+  cost our Workers nothing, and reach the signer's viewer as the caller
+  sent them, as other font programs do.
+- **The measurement runs through the public API on the local stack**
+  instead of a separate measurement Worker, so it measures the real
+  routes and service bindings.
+- **No conventions waiver was needed.**
+
+**Measured** (`pnpm measure:pdf`, 2026-12-16, local workerd; "step" is
+how far the step raised the summed RSS from its own start, "peak" its
+high point above the warmed baseline, which includes earlier steps since
+workerd keeps memory it has grown into):
+
+| Step | 20 MB: step / peak / CPU | 100 MB: step / peak / CPU | Today at 100 MB (spike) | Target at 100 MB |
+|---|---|---|---|---|
+| Upload | +118 / +116 MB / 1.24 s | +12 / +186 MB / 5.17 s | 727 MB, 3.3 s | at most 160 MB, within 25% of 20 MB |
+| Create | +8 / +124 MB / 0.27 s | +1 / +178 MB / 0.26 s | 1,510 MB, 6.5 s | at most 64 MB and 1 s |
+| Download | +50 / +174 MB / 0.93 s | +142 / +320 MB / 4.13 s | not measured | at most 160 MB, within 25% of 20 MB |
+
+Reading: create, the step Rafael's decision targets, meets its target
+by a wide margin (about 1 MB and 0.26 s against 1,510 MB and 6.5 s). The
+upload is flat in what each upload adds (+118 MB for the first, +12 MB
+for a 100 MB one after it) but its high point is 186 MB, 26 MB over the
+target; the first large upload grows workerd by about 120 MB that it
+keeps. The download is not flat: it adds about 1.4 MB per MB of file,
+so something on the download path holds the file. The files Worker's
+code only pipes R2's stream through the vault; the suspects are local
+R2's `get` (miniflare's simulator) and the service binding to the vault
+in the files session. Upload and download CPU (about 50 ms per MB) is
+mostly outside our code: in process, the survey of 100 MB takes 77 ms,
+the multipart reader 84 ms and SHA-256 79 ms; the rest is AES-GCM, the
+service bindings and local R2. Open question III below.
+
+**Open question III.** The download's memory grows with the file in
+local workerd, and the upload peak is 26 MB over its target. Default:
+ship, and measure both on a deployed preview (R2 and service bindings
+behave differently from the simulator), with a follow-up if the
+deployed download is not flat. Alternative: hold the merge until the
+download path is profiled locally.
+
+**Verify-21 fixes (2026-12-16).** Verification 21 failed the branch on
+five majors and five minors; the fixes and their tests are listed in
+`verify-21.md`, "Response". In short: the skeleton decides a stream's
+role by the reference that reaches it, so only an XObject that says it
+is an image is stubbed and any other stream the skeleton needs (a page's
+content above all) must have been kept, else the file goes to the
+rewrite; xref tables are read only as 20-byte rows, and a subsection
+`1 N` with a free first row, object 0 in use or a number listed twice
+goes to the rewrite; xref stream rows count against the 500,000-object
+cap across the chain before any data is inflated, and a zero offset
+width is refused; the byte queue and the multipart reader copy each byte
+a bounded number of times whatever the chunk sizes; any multipart
+refusal after the file part removes what was stored; `/Rotate` not a
+multiple of 90 goes to the rewrite and others are written as 0 to 270;
+words past 255 bytes are a parse refusal; the migration is `0007`.
+
+**Measured again** (`pnpm measure:pdf`, 2026-12-16, after the fixes; the
+script now splits RSS and CPU by wrangler session and repeats each step:
+uploads and creates twice, downloads three times):
+
+| Step | 20 MB: step MB per run / CPU s | 100 MB: step MB per run / CPU s | Session that grew |
+|---|---|---|---|
+| Upload | +122, +9 / 1.05, 1.47 | +0, +13 / 4.66, 5.76 | api, vault and pdf |
+| Create | +6, +1 / 0.44, 0.41 | +1, +2 / 0.28, 0.43 | api, vault and pdf |
+| Download | +39, +32, +18 / 0.92, 1.13, 1.11 | +108, +17, +29 / 5.23, 4.12, 5.63 | files (files Worker, its vault copy, local R2 reads) |
+
+Peaks above the warmed baseline: upload 137 MB at 20 MB and 224 MB at
+100 MB, the latter including the download growth of the 20 MB run
+before it (workerd keeps memory it has grown into); download 222 and
+343 MB. Create holds its target (at most 2 MB and 0.43 s at 100 MB).
+
+**Reading of the download growth.** It is the local R2 simulator, not
+our code. verify-21's diagnosis split the sessions and served 100 and
+200 MB four ways in a separate two-Worker wrangler session: a generated
+stream returned by a Worker grew workerd 4 MB; the same through a
+service binding and an AES-GCM `TransformStream` (the vault's shape)
+65 MB on its first large run and 0 after it, 7 MB at 200 MB; local R2's
+`get(key).body` returned directly, with no code of ours on the path,
+54 MB at 100 MB and 162 MB at 200 MB; local R2 through the binding and
+the transform 38 MB, then 7, then 23 MB at 200 MB. So the size-scaling
+part comes from miniflare's R2 `get`, which does not exist in
+production, and repeats show a kept high-water mark rather than memory
+held per download (here: +108, +17, +29 MB at 100 MB). The files
+Worker's own code holds at most one chunk (`concatStreams` pulls one
+read at a time). The process split cannot separate R2 from our Workers
+further, since the simulator runs inside the same workerd.
+
+**Follow-up (open question III's default).** Measure upload and download
+on a deployed preview, where R2 is the real service: the files and pdf
+Workers' isolates through Workers observability (memory and CPU per
+invocation), each step run at least twice, with a follow-up plan if the
+deployed download is not flat in file size.
+
+**Verify-23 fixes (2026-12-16).** Verification 23 failed the branch on
+two majors (V23-1, V23-2) and three minors; the fixes are listed in
+`verify-23.md`, "Response". The survey and skeleton now fail closed by
+structure (Security analysis, item 3): one role per object, strict
+cross-reference keys, no silent nulls, and pattern cells and soft mask
+groups walked and charged. The upload is regrouped into 64 KB chunks
+before the fan-out (`src/files/regroup-stream.ts`). Found while
+measuring the fallback rate: a dropped stream (font program or image)
+with an indirect `/Length` was compared without its end of line, so
+every LibreOffice file and matplotlib file with images went to the
+rewrite as `broken_structure`; the byte queue now reports the last two
+bytes of dropped data.
+
+**Verify-24 fixes (2026-12-16).** Verification 24 failed the branch on
+two majors (V24-1, V24-2: caller content left open at its end, a string,
+inline image or optional content, swallowed or hid the stamp) and four
+minors; the fixes are listed in `verify-24.md`, "Response". The tail
+now wraps each caller page's content in a form XObject and draws the
+stamp after it (Security analysis, item 4), so the stamp guard no
+longer models the caller's syntax; one count remains, for pdf.js's
+surplus `Q`, made conservative. The full rewrite gained the same count,
+since it had the same pdf.js gap. The survey also reads the skeleton's
+text as create will (V24-4), charges forms and glyphs reached through
+patterns and soft masks (V24-3), and finds `endstream` with a Horspool
+search that no longer joins a marker's length at a time (V24-5).
+`@napi-rs/canvas` 1.2.1, already installed as unpdf's peer, is now a
+direct dev dependency: tests render pages with pdf.js's canvas, since
+pdf.js's text layer keeps its own graphics state and does not show a
+state its canvas leaks.
+
+**Measured again** (`pnpm measure:pdf`, after the verify-24 fixes, 30
+pages, the tail now carrying the caller's content in wrapper forms):
+create at 100 MB +4 and +10 MB, 0.27 and 0.26 s CPU (target at most 64
+MB and 1 s), tail 93 KB; at 20 MB +6 and +1 MB, 0.28 and 0.25 s. Upload
+at 100 MB +0 and +30 MB, 3.74 and 4.15 s; download +89, +16 and +18 MB,
+4.1 to 4.6 s, as before (open question III).
+
+**Verify-25 fixes (2026-12-16).** Verification 25 failed the branch on
+four majors (V25-1 to V25-4: our restore count below pdf.js's after an
+inline image and for repeated forms and glyphs, the rewrite losing the
+stamp past 24 pops, a quadratic count, a bare `ID` ending pdf.js's
+render) and three minors; the fixes are listed in `verify-25.md`,
+"Response". `count-surplus-restores.ts` is gone. pdf.js itself reads a
+probe of each stamped page at upload, on both paths, and its operator
+list, walked as its canvas executes it, decides the pushes or sends the
+file to the rewrite or refuses it (Security analysis, item 4). The tail
+cap charges inlined resources (V25-5); the join is deflated at level 1
+(V25-6).
+
+**Why this rule set.** The fewest rules that make pdf.js's own reading
+pass: one count (depth below the caller's form, read from pdf.js), one
+edge rule (no pop past a group, glyph or pattern cell, where pdf.js's
+canvas is not a plain stack), the two operators its canvas throws on,
+and one completeness check (the sentinel). No `q` push count of ours is
+kept for PDFium or poppler: both end a form's states at its end
+(verify-24), so the pushes serve pdf.js alone, and pdf.js now counts
+them.
+
+**Measured** (in process, Node `process.cpuUsage`): the survey of one
+page of 3.9 MiB of path operators with no `Q` (V25-3's worst case, 150 s
+before) 0.57 s, to the rewrite as `too_complex`; 1000 KiB of it, read
+by pdf.js, 0.83 s and incremental. The dense 30-page file: survey 2.3
+s (5.1 s before; pdf.js's check about 1.2 s of it). Create on V25-6's
+adversarial file (30 pages of two Flate streams, 12 MiB joined): 2.3 and
+2.6 s (3.3 and 3.9 s before; storing the join uncompressed measured the
+same as level 1; the rest is the skeleton's inspection and text read).
+`pnpm measure:pdf` at 100 MB: upload +10 and +22 MB, 3.60 and 3.45 s
+CPU; create +1 and +5 MB, 0.24 and 0.21 s (target at most 64 MB and 1
+s); download +98, +12 and +17 MB, 3.5 to 3.6 s (open question III). At
+20 MB: upload +114 and +17 MB, 0.85 and 0.77 s; create +2 and +1 MB, 0.24
+and 0.18 s.
+
+Real-shaped files (the 15 incremental files of verify-23 and verify-24):
+13 stay incremental and draw the stamp in pdf.js's canvas as before; the
+spike's two stamped files with an unbalanced page inside a form
+(`spike-out-unbalanced.current`, `.form`) now go to the rewrite (a nested
+form popping past itself, which the skeleton cannot show is not a
+group), where pdf.js's check on the original passes and the stamp is
+drawn.
+
+**Verify-26 fixes (2026-12-16).** Verification 26 failed the branch on
+three majors (V26-1: the probe dropped keys by name, so a resource named
+`/ToUnicode` or `/FontFile*` vanished there only; V26-2: Type 3 fonts set
+by a graphics state were not walked; V26-3: pdf.js's work on the probe
+unbounded, past a gigabyte from kilobyte uploads) and one minor (V26-4:
+seven rules untested); the fixes are listed in `verify-26.md`,
+"Response". The probe is copied by role with data streams emptied, fonts
+lose their descriptor (closing a font-aliasing hole found on the way),
+`setGState` fonts are walked, each page is cleaned up after its walk,
+cells and glyphs are charged, and an operator budget sits in front of
+pdf.js. The rewrite runs the check at `/inspect` and `/fields` only,
+`/stamp` taking the pushes from `/fields` through the API.
+
+**Measured** (child Node process, 128 MB of heap, CPU a survey): a 3.9
+MiB tiling cell 0.58 s `too_complex`; 6 pages of 1000 KiB of path
+operators 4.6 s incremental; 16 such pages 3.1 s `too_complex`; a 32 MiB
+mesh shading 0.17 s incremental; peak resident 333 MB for all six alarm
+probes (before: out of heap at the first; in process the mesh took +2909
+MB, the 16 pages 634 MB of heap). Real-shaped files: 13 of 15 stay
+incremental, the dense 30-page file 3.4 s. `pnpm measure:pdf` at 100 MB:
+upload +8 and +35 MB, 3.79 and 3.77 s CPU; create +7 and +1 MB, 0.24 and
+0.23 s; download +93, +17 and +20 MB, 3.8 to 4.4 s.
+
+**Verify-27 fixes (2026-12-16).** Verification 27 failed the branch on
+three majors (V27-1: a tiling cell selected through a named colour space,
+which the probe does not keep, never ran there; V27-2: a Type 3 font
+without resources was checked with only the first page's resources;
+V27-3: nested cells and a cell inside a repeated form passed the budget)
+and two minors (V27-4: a 1 s timing; V27-5: the marker transform and
+count unpinned); the fixes are in `verify-27.md`, "Response". The probe
+selects every tiling cell on a page of its own, context-bound Type 3
+fonts and cells nested past 4 are refused on both paths, cells are
+charged per selecting stream and each operator list is walked once.
+Real-shaped files: 13 of 15 stay incremental, as before.
+
+**Verify-28 fixes (2026-12-16).** Verification 28 failed the branch on
+three majors (V28-1: a Type 3 font loaded in a soft mask group escaped
+the context rule; V28-2: soft mask groups rebuilt per `gs` went
+uncharged, a 1 KB upload past 128 MB; V28-3: the analysis copy copied a
+shared resource map once per resources dict, 198 KB out of heap) and
+three minors (V28-4: every cell use on one probe page; V28-5: the cell
+search's paths unpinned; V28-6: the residual risk statement); the fixes
+are in `verify-28.md`, "Response". The analysis copy copies each map
+once (a separate commit, since main's rewrite has the same path). The
+charge, the cell search, the context rule and the cell pages now read
+one execution graph (Security analysis, item 4). Real-shaped files: 13
+of 15 stay incremental; the dense 30-page files survey in 3.2 s.
+
+**Verify-29 fixes (2026-12-16).** Verification 29 failed the branch on
+three majors (V29-1: a tiling cell pdf.js builds and then rejects was
+built again at every `scn`, 175 s of CPU for a small upload; V29-2:
+fonts pdf.js keeps for the probe were not charged, 10,000 Type 1 fonts
+past 128 MB; V29-3: counted `Do` edges made LibreOffice's shared
+resources a false cycle, refusing a letter with a faded logo on both
+paths) and two minors (V29-4: graphics state fonts and cell page packing
+unpinned; V29-5: the plan's listing sentence, the `chargeDocument`
+comment and the residual risk statement); the fixes are in
+`verify-29.md`, "Response". The graph matches a `Do` or `gs` to its
+plain name operand, caps distinct fonts a page and in all, and refuses a
+cell pdf.js would not keep. Real-shaped files: 13 of 15 stay
+incremental, the other two go to the rewrite and are stamped there, and
+the two LibreOffice exports from verify-29 are stamped through the
+rewrite (their `/OpenAction` sends them there); the dense 30-page files
+survey in 2.3 to 2.7 s of wall time and about 2.8 to 3.6 s of CPU
+(process CPU time, all threads; `dense-30` 3.4 to 3.6 s, the object
+stream copy 2.8 to 3.0 s).
+
+**Verify-30 fixes (2026-12-16).** Verification 30 failed the branch on
+two majors (V30-1: fonts under the caps each read one shared
+`/Differences` or `/Widths` again, so an 88 KB upload ran the survey and
+the rewrite out of 128 MB; V30-2: the probe's `maxImageSize` 0 emptied
+every Type 3 glyph that draws an image, refusing Chrome and LibreOffice
+letters with an emoji); the fixes are in `verify-30.md`, "Response". The
+probe leaves those arrays out of fonts other than Type 3 and the graph
+charges what remains per font, on the probe and on the analysis copy;
+image XObjects in the probe are one pixel, which pdf.js draws. Real-shaped
+files: as for verify-29; the two emoji letters and verify-30's heavy
+LibreOffice exports (28 pages, 68 to 75 fonts) are all stamped, Chrome's
+in the tail and the rest through the rewrite (`/OpenAction` or a broken
+xref sends them there); the five with a colour emoji were refused
+before.
+
+**Verify-31 fixes (2026-12-17).** Verification 31 failed the branch on
+one major (V31-1: the probe's `maxImageSize` 1 let pdf.js decode an
+inline image declared 1 x 1 at the size its JPEG data claims, so a 4 KB
+upload took 490 MB and a 1.1 MB one 64 s of CPU); the fix is in
+`verify-31.md`, "Response". The probe is read with `maxImageSize` 0
+again, every image XObject in it is one empty form with the sentinel
+(so Type 3 emoji glyphs still run to their end), and the charge refuses
+inline image dictionaries pdf.js could decode past that limit (a
+negative or tiny width or height, a reference, an image codec). Reading
+pdf.js for this found a second way past the limit, at 0 as at 1: an
+image mask with a negative width reads its whole stream. Real-shaped
+files and producer exports: as for verify-30, none refused.
+
+**Verify-32 fixes (2026-12-17).** Verification 32 passed with two minors,
+both false refusals of the inline image rule; the fix is in
+`verify-32.md`, "Response". The codec part of the rule is gone (V32-1:
+pdf.js never reaches a codec whose declared size is plain, so ReportLab's
+inline JPEGs are now stamped), and the rule skips image data as pdf.js
+does instead of reading every "BI" pair (V32-2), through a port of
+pdf.js's inline image end finders (`find-inline-image-end.ts`). The
+measured false refusal rate on large inline images falls from up to 88
+percent to 0; the verify-31 and verify-32 attack files stay refused or
+cheap, and real-shaped files and producer exports are unchanged.
+
 ## Token actuals
 
 Estimate and ratio use input (incl. cache writes) plus output. Cache reads are
@@ -2403,6 +3391,7 @@ recorded separately. See `docs/process/planning.md`.
 | 3 | Stamping, signer page, PDF link, embedding | 190k | not measured | not measured | not measured | subagent, no counter available |
 | 4 | Events, outbox, webhooks, polling, test helpers | 230k | not measured | not measured | not measured | subagent, no counter available |
 | 5p | Prototype loop: mail stand-in, dev intake Worker, scan simulator, full-loop e2e | 420k | not measured | not measured | not measured | subagent, no counter available |
+| R | Revision: streaming upload and incremental stamping | 600k | not measured | not measured | not measured | subagent, no counter available; one context reset, judged near the estimate |
 
 ## Retrospective
 

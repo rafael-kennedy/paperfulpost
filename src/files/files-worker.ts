@@ -22,7 +22,7 @@ function readFilesDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => 
   return {
     database: database.database,
     vault: createVaultClient(async (request) => vault.fetch(request)),
-    blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list'))),
+    blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list', 'createMultipartUpload'))),
     clock: systemClock,
     rateLimiter: readRateLimitBindings(env, ['RL_FILES_CONNECTION']),
     secrets: {

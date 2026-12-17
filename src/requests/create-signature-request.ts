@@ -20,8 +20,8 @@ import { createPublicID } from '@/crypto/crypto-contract';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { createAppError, createParamError } from '@/errors/app-error';
 import {
-  findAttachableFile, insertStoredFile, loadStoredPDF, preparePDFWithFields, readPDFSource, removeStoredObjects, rethrowFileAlreadyUsed,
-  sealAndStorePDF, sealAndStoreStampedPDF, type AttachableFile, type PDFSource, type PreparedPDF, type StoredFile,
+  findAttachableFile, insertStoredFile, loadSkeletonBundle, loadStoredPDF, readPDFSource, removeStoredObjects, rethrowFileAlreadyUsed,
+  listUploadObjects, receivePDFFromURL, sealAndStoreStampedPDF, type AttachableFile, type PDFSource, type ReceivedDocument, type ReceivedPDF, type StoredFile,
 } from '@/files/files-contract';
 import { issuePageCodes, type IssuedPageCodes } from '@/requests/issue-page-codes';
 import { issueSignerLinks, type IssuedLinkColumns } from '@/requests/issue-signer-links';
@@ -102,6 +102,7 @@ type Written = {
   readonly newFile: StoredFile | null;
   readonly pageCodes: IssuedPageCodes;
   readonly stampedObjectKey: string;
+  readonly stampedLayout: 'whole' | 'incremental';
 };
 
 function isMailed(delivery: CreateRequestInput['delivery']): boolean {
@@ -123,7 +124,7 @@ async function insertRequestRows(tx: AppTransaction, deps: APIDeps, written: Wri
     delivery: input.delivery, branding: input.branding, attestation: input.attestation, disposition: input.original.disposition,
     holdDays: input.original.disposition === 'hold' ? input.original.hold_days : null, scanRetentionDays: input.scan_retention_days,
     keepEnvelopeImage: input.keep_envelope_image, fileID: written.fileID, webhookEndpointID: input.webhook_endpoint ?? null,
-    pageCount: written.pageCount, stampedObjectKey: written.stampedObjectKey, dataKeyWrapped: written.sealing.dataKeyWrapped, keyVersion: written.sealing.keyVersion,
+    pageCount: written.pageCount, stampedObjectKey: written.stampedObjectKey, stampedLayout: written.stampedLayout, dataKeyWrapped: written.sealing.dataKeyWrapped, keyVersion: written.sealing.keyVersion,
     ...written.links, ...written.signer.columns, apiVersion: API_VERSION,
     expiresAt: new Date(now.getTime() + input.expires_in_days * DAY_MS), createdAt: now, updatedAt: now,
   });
@@ -140,42 +141,37 @@ async function insertRequestRows(tx: AppTransaction, deps: APIDeps, written: Wri
 // the same transaction (V4-1), so a retry replays this request and a slow
 // attempt whose claim was taken over rolls back here. A new PDF and the
 // stamped PDF are removed only when this transaction failed (V4-2): once
-// it commits, a charged request points at them.
+// it commits, a charged request points at them (createSignatureRequest).
 async function writeRequest(c: APIContext, written: Written, bind: BindClaim) {
   const deps = c.var.deps;
-  try {
-    return await runAccountTransaction(c, async (tx) => {
-      await bind(tx, written.requestID);
-      await enforceTestDailyLimit(tx, written.sealing.mode, true);
-      if (written.newFile === null) await assertFileUnused(tx, written.fileID);
-      await insertRequestRows(tx, deps, written);
-      const records = await selectRequestRecords(tx, { where: eq(requestsTable.id, written.requestID) });
-      const children = await readRequestChildren(tx, [written.requestID]);
-      const record = records[0];
-      if (record === undefined) throw createAppError('ERR_INTERNAL');
-      const snapshot = await serializeSignatureRequest(deps.vault, record, { children, links: null });
-      const recorded = await recordEvent(tx, deps, {
-        type: 'signature_request.created', owner: written.sealing, objectID: written.requestID, apiVersion: API_VERSION,
-        request: { sealing: written.sealing, snapshot },
-      });
-      return { records, children, recorded };
-    }).catch((error: unknown) => rethrowFileAlreadyUsed(error, 'file'));
-  } catch (error) {
-    await removeStoredObjects(deps, [...(written.newFile === null ? [] : [written.newFile.objectKey]), written.stampedObjectKey]);
-    throw error;
-  }
+  return runAccountTransaction(c, async (tx) => {
+    await bind(tx, written.requestID);
+    await enforceTestDailyLimit(tx, written.sealing.mode, true);
+    if (written.newFile === null) await assertFileUnused(tx, written.fileID);
+    await insertRequestRows(tx, deps, written);
+    const records = await selectRequestRecords(tx, { where: eq(requestsTable.id, written.requestID) });
+    const children = await readRequestChildren(tx, [written.requestID]);
+    const record = records[0];
+    if (record === undefined) throw createAppError('ERR_INTERNAL');
+    const snapshot = await serializeSignatureRequest(deps.vault, record, { children, links: null });
+    const recorded = await recordEvent(tx, deps, {
+      type: 'signature_request.created', owner: written.sealing, objectID: written.requestID, apiVersion: API_VERSION,
+      request: { sealing: written.sealing, snapshot },
+    });
+    return { records, children, recorded };
+  }).catch((error: unknown) => rethrowFileAlreadyUsed(error, 'file'));
 }
 
 // The letter goes out once the request is committed, as a real provider's
 // would (nothing is mailed for a request that failed to write). If the
 // provider or the transition fails, the request stays at printing and the
 // failure is logged; the create itself has succeeded.
-async function mailLetter(c: APIContext, letter: { readonly sealing: SealingContext; readonly bytes: Uint8Array }): Promise<boolean> {
+async function mailLetter(c: APIContext, letter: { readonly sealing: SealingContext; readonly bytes: () => Promise<Uint8Array> }): Promise<boolean> {
   const deps = c.var.deps;
   const requestID = letter.sealing.subjectID;
   let sent: Awaited<ReturnType<APIDeps['mail']['sendLetter']>> | null = null;
   try {
-    const mailed = await deps.mail.sendLetter(letter);
+    const mailed = await deps.mail.sendLetter({ sealing: letter.sealing, bytes: await letter.bytes() });
     sent = mailed;
     const recorded = await runAccountTransaction(c, async (tx) => {
       await tx.update(requestsTable).set({ letterObjectKey: mailed.objectKey, mailTrackingID: mailed.trackingID }).where(eq(requestsTable.id, requestID));
@@ -200,28 +196,65 @@ async function reloadRequest(c: APIContext, requestID: string) {
   }));
 }
 
-type ResolvedDocument = { readonly pageCount: number; readonly prepared: PreparedPDF | null; readonly fields: ResolvedField[]; readonly bytes: Uint8Array };
+type StampBasis = { readonly kind: 'whole'; readonly bytes: Uint8Array } | { readonly kind: 'incremental'; readonly bundle: Uint8Array };
+// pushes: the full rewrite's, from the pdf Worker's fields answer, passed
+// back to its stamp (plan 0002, verify-26, V26-3).
+type ResolvedDocument = { readonly pageCount: number; readonly newFile: StoredFile | null; readonly fields: ResolvedField[]; readonly pushes: readonly number[]; readonly basis: StampBasis };
 
-// The pdf Worker inspects the PDF (the inflate guard first), reads its
-// text from the analysis copy and resolves the fields, in one call. An
-// attached file passed inspection at upload and passes it again there.
-async function resolveDocument(deps: APIDeps, owner: { readonly accountID: string; readonly mode: Mode }, input: { readonly source: PDFSource; readonly preflight: Preflight; readonly requested: readonly RequestedField[] }): Promise<ResolvedDocument> {
-  const { source, preflight, requested } = input;
-  if (preflight.attachFile !== null) {
-    const stored = await loadStoredPDF(deps, owner, preflight.attachFile);
-    const answer = await deps.pdf.resolvePDFFields(stored, { requested, param: 'file' });
-    // The page count priced is the one stored at upload; the same bytes
-    // must still give it.
-    if (answer.inspected.pageCount !== preflight.attachFile.pageCount) throw createParamError('ERR_PDF_UNPROCESSABLE', 'file');
-    return { pageCount: preflight.attachFile.pageCount, prepared: null, fields: answer.fields, bytes: stored };
-  }
-  if ('fileID' in source) throw createAppError('ERR_INTERNAL');
-  const { prepared, fields } = await preparePDFWithFields(deps, source, { requested, param: 'file' });
-  return { pageCount: prepared.inspected.pageCount, prepared, fields, bytes: prepared.bytes };
+function joinBytes(first: Uint8Array, second: Uint8Array): Uint8Array {
+  const joined = new Uint8Array(first.length + second.length);
+  joined.set(first, 0);
+  joined.set(second, first.length);
+  return joined;
 }
 
-// The stamped PDF, from the pdf Worker. The pages returned are the
-// document's and any appended signature page.
+// The file whose original precedes the tail of an incremental request.
+function readOriginalFile(document: ResolvedDocument, attached: AttachableFile | null): AttachableFile | null {
+  if (document.basis.kind === 'whole') return null;
+  if (attached !== null) return attached;
+  if (document.newFile === null) throw createAppError('ERR_INTERNAL');
+  const { fileID, objectKey, dataKeyWrapped, keyVersion } = document.newFile;
+  return { fileID, objectKey, dataKeyWrapped, keyVersion, pageCount: document.pageCount, skeletonObjectKey: null };
+}
+
+type FieldsCall = { readonly requested: readonly RequestedField[]; readonly param: string };
+
+// The pdf Worker inspects the document (the inflate guard first), reads
+// its text from the analysis copy and resolves the fields, in one call: on
+// the skeleton of a file stamped incrementally, else on the PDF itself.
+async function resolveFields(deps: APIDeps, basis: StampBasis, call: FieldsCall) {
+  return basis.kind === 'incremental' ? deps.pdf.resolveSkeletonFields(basis.bundle, call) : deps.pdf.resolvePDFFields(basis.bytes, call);
+}
+
+function toBasis(document: ReceivedDocument): StampBasis {
+  return document.kind === 'incremental' ? { kind: 'incremental', bundle: document.bundle } : { kind: 'whole', bytes: document.bytes };
+}
+
+// An attached file passed inspection at upload and passes it again here.
+// The page count priced is the one stored at upload; the same bytes must
+// still give it.
+async function resolveAttachedFile(deps: APIDeps, owner: { readonly accountID: string; readonly mode: Mode }, input: { readonly file: AttachableFile; readonly requested: readonly RequestedField[] }): Promise<ResolvedDocument> {
+  const { file } = input;
+  const basis: StampBasis = file.skeletonObjectKey === null
+    ? { kind: 'whole', bytes: await loadStoredPDF(deps, owner, file) }
+    : { kind: 'incremental', bundle: await loadSkeletonBundle(deps, owner, { ...file, skeletonObjectKey: file.skeletonObjectKey }) };
+  const answer = await resolveFields(deps, basis, { requested: input.requested, param: 'file' });
+  if (answer.inspected.pageCount !== file.pageCount) throw createParamError('ERR_PDF_UNPROCESSABLE', 'file');
+  return { pageCount: file.pageCount, newFile: null, fields: answer.fields, pushes: answer.pushes, basis };
+}
+
+async function resolveReceived(deps: APIDeps, received: ReceivedPDF, requested: readonly RequestedField[]): Promise<ResolvedDocument> {
+  const basis = toBasis(received.document);
+  const answer = await resolveFields(deps, basis, { requested, param: 'file' });
+  const { pageCount } = answer.inspected;
+  if (received.stored === null || (received.document.kind === 'incremental' && received.document.pageCount !== pageCount)) throw createParamError('ERR_PDF_UNPROCESSABLE', 'file');
+  const newFile = { ...received.stored, inspected: { pageCount, sha256: received.sha256, byteSize: received.byteSize } };
+  return { pageCount, newFile, fields: answer.fields, pushes: answer.pushes, basis };
+}
+
+// The stamped PDF, from the pdf Worker: the whole stamped PDF, or the tail
+// appended to the original. The pages returned are the document's and any
+// appended signature page.
 async function stampDocument(c: APIContext, request: { readonly requestID: string; readonly input: CreateRequestInput; readonly document: ResolvedDocument }) {
   const deps = c.var.deps;
   const key = readAPIKey(c);
@@ -229,30 +262,46 @@ async function stampDocument(c: APIContext, request: { readonly requestID: strin
   const returnedPages = document.pageCount + (document.fields[0]?.source === 'appended' ? 1 : 0);
   const pageCodes = await issuePageCodes(deps, { requestID: request.requestID, accountID: key.accountID, mode: key.mode, branding: input.branding, returnedPages });
   const instructions = { mode: key.mode, branding: input.branding, requested: input.signature_fields ?? [], codes: pageCodes.codes, reference: pageCodes.reference };
-  const stamped = await deps.pdf.stampPDF(document.bytes, { instructions, param: 'file' });
+  const { basis } = document;
+  const stamped = basis.kind === 'incremental'
+    ? await deps.pdf.stampSkeleton(basis.bundle, { instructions, param: 'file' })
+    : await deps.pdf.stampPDF(basis.bytes, { instructions, pushes: document.pushes, param: 'file' });
   return { pageCodes, stamped };
 }
 
-type Mailing = { readonly delivery: CreateRequestInput['delivery']; readonly sealing: SealingContext; readonly bytes: Uint8Array; readonly requestID: string };
+type CreateBody = { readonly input: CreateRequestInput; readonly upload: ReceivedPDF | null };
+
+// Stored objects to remove if the request is not committed: the uploaded
+// file's and the stamped PDF.
+type Cleanup = { keys: string[] };
+
+type Mailing = { readonly delivery: CreateRequestInput['delivery']; readonly sealing: SealingContext; readonly letter: () => Promise<Uint8Array>; readonly requestID: string };
 
 // A mailed request goes to the mail provider after the create commits;
 // once the letter is recorded the request is read again for the 201.
 async function mailIfMailed<T>(c: APIContext, created: T, mailing: Mailing): Promise<T | Awaited<ReturnType<typeof reloadRequest>>> {
   if (!isMailed(mailing.delivery)) return created;
-  return (await mailLetter(c, { sealing: mailing.sealing, bytes: mailing.bytes })) ? reloadRequest(c, mailing.requestID) : created;
+  return (await mailLetter(c, { sealing: mailing.sealing, bytes: mailing.letter })) ? reloadRequest(c, mailing.requestID) : created;
 }
 
-export async function createSignatureRequest(
-  c: APIContext, body: { readonly input: CreateRequestInput; readonly upload: Uint8Array | null }, bind: BindClaim,
-): Promise<IdempotentOutcome<SignatureRequestObject>> {
+
+async function createAndWrite(c: APIContext, body: CreateBody, at: { readonly bind: BindClaim; readonly cleanup: Cleanup }) {
   const deps = c.var.deps;
   const key = readAPIKey(c);
   const { input } = body;
   const source = readPDFSource(input.file, body.upload, 'file');
   const preflight = await runAccountTransaction(c, async (tx) => readPreflight(tx, key, { source, webhookEndpoint: input.webhook_endpoint }));
   checkRequestOptions(input, { mode: key.mode, features: preflight.features });
-  const document = await resolveDocument(deps, key, { source, preflight, requested: input.signature_fields ?? [] });
-  const { fields } = document;
+  const requested = input.signature_fields ?? [];
+  let document: ResolvedDocument;
+  if (preflight.attachFile === null) {
+    if ('fileID' in source) throw createAppError('ERR_INTERNAL');
+    const received = 'received' in source ? source.received : await receivePDFFromURL(deps, source.url, { owner: key, param: 'file' });
+    at.cleanup.keys.push(...listUploadObjects(received.stored));
+    document = await resolveReceived(deps, received, requested);
+  } else {
+    document = await resolveAttachedFile(deps, key, { file: preflight.attachFile, requested });
+  }
   const price = priceRequest(preflight.priceList, { pageCount: document.pageCount, branding: input.branding });
   const requestID = createPublicID('sr');
   const { pageCodes, stamped } = await stampDocument(c, { requestID, input, document });
@@ -261,19 +310,36 @@ export async function createSignatureRequest(
   const signer = await sealSignerAndMetadata(deps.vault, { sealing, indexKey: preflight.indexKey }, input);
   const issued = await issueSignerLinks(deps);
   const stampedObjectKey = await sealAndStoreStampedPDF(deps, sealing, stamped);
-  let newFile: StoredFile | null;
+  at.cleanup.keys.push(stampedObjectKey);
+  const fileID = document.newFile?.fileID ?? preflight.attachFile?.fileID;
+  if (fileID === undefined) throw createAppError('ERR_INTERNAL');
+  const written: Written = {
+    requestID, input, sealing, signer, links: issued.columns, price, pageCount: document.pageCount, fields: document.fields, fileID, newFile: document.newFile, pageCodes,
+    stampedObjectKey, stampedLayout: document.basis.kind,
+  };
+  const loaded = await writeRequest(c, written, at.bind);
+  // Committed: a charged request points at the objects now.
+  at.cleanup.keys = [];
+  // The letter is the whole stamped PDF: for an incremental file, its
+  // original followed by the tail, as the files Worker serves it.
+  const original = readOriginalFile(document, preflight.attachFile);
+  const letter = async () => (original === null ? stamped : joinBytes(await loadStoredPDF(deps, key, original), stamped));
+  return { loaded, issued, sealing, letter };
+}
+
+export async function createSignatureRequest(c: APIContext, body: CreateBody, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
+  const deps = c.var.deps;
+  const cleanup: Cleanup = { keys: listUploadObjects(body.upload?.stored ?? null) };
+  let created;
   try {
-    newFile = document.prepared === null ? null : await sealAndStorePDF(deps, key, document.prepared);
+    created = await createAndWrite(c, body, { bind, cleanup });
   } catch (error) {
-    await removeStoredObjects(deps, [stampedObjectKey]);
+    await removeStoredObjects(deps, cleanup.keys);
     throw error;
   }
-  const fileID = newFile?.fileID ?? preflight.attachFile?.fileID;
-  if (fileID === undefined) throw createAppError('ERR_INTERNAL');
-  const written: Written = { requestID, input, sealing, signer, links: issued.columns, price, pageCount: document.pageCount, fields, fileID, newFile, pageCodes, stampedObjectKey };
-  const created = await writeRequest(c, written, bind);
-  await enqueueOutboxRows(deps.queue, [created.recorded.outboxID]);
-  const loaded = await mailIfMailed(c, created, { delivery: input.delivery, sealing, bytes: stamped, requestID });
+  const { issued, sealing, letter } = created;
+  await enqueueOutboxRows(deps.queue, [created.loaded.recorded.outboxID]);
+  const loaded = await mailIfMailed(c, created.loaded, { delivery: body.input.delivery, sealing, letter, requestID: sealing.subjectID });
   const record = loaded.records[0];
   if (record === undefined) throw createAppError('ERR_INTERNAL');
   const body201 = await serializeSignatureRequest(deps.vault, record, { children: loaded.children, links: issued.links });

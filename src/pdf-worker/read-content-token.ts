@@ -89,3 +89,38 @@ export function readContentToken(content: Uint8Array, start: number): ContentTok
   if (byte === LESS_THAN) return token('hex_string', skipHexString(content, start));
   return token('bracket', start + 1);
 }
+
+const NUMBER_SIGN = 0x23;
+
+function readHexDigit(byte: number | undefined): number {
+  if (byte === undefined) return -1;
+  if (byte >= 0x30 && byte <= 0x39) return byte - 0x30;
+  if ((byte >= 0x41 && byte <= 0x46) || (byte >= 0x61 && byte <= 0x66)) return (byte & 0x0f) + 9;
+  return -1;
+}
+
+// A name's bytes after the solidus, up to end (where the name token
+// ends), as pdf.js 6.5.438's Lexer.getName decodes them: #xx is one
+// byte; after a # that is not followed by two hex digits, the bytes it
+// was followed by are kept as written, up to two, whatever they are
+// (verify-29, V29-3).
+export function decodeNameBytes(bytes: ArrayLike<number>, range: { readonly start: number; readonly end: number }): string {
+  let decoded = '';
+  for (let index = range.start; index < range.end;) {
+    const byte = bytes[index] ?? 0;
+    if (byte !== NUMBER_SIGN) {
+      decoded += String.fromCharCode(byte);
+      index += 1;
+      continue;
+    }
+    // How many bytes after the # pdf.js reads: the first if there is one,
+    // the second only if the first is a hex digit.
+    const high = index + 1 < range.end ? readHexDigit(bytes[index + 1]) : -1;
+    const taken = Math.min(range.end - index - 1, high === -1 ? 1 : 2);
+    const low = taken === 2 ? readHexDigit(bytes[index + 2]) : -1;
+    if (high !== -1 && low !== -1) decoded += String.fromCharCode((high << 4) | low);
+    else decoded += String.fromCharCode(NUMBER_SIGN, ...Array.from({ length: taken }, (_, offset) => bytes[index + 1 + offset] ?? 0));
+    index += 1 + taken;
+  }
+  return decoded;
+}

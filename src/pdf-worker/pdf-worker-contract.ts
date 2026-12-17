@@ -15,12 +15,15 @@
 // stores itself.
 import { z } from 'zod';
 import { createAppError, createParamError } from '@/errors/app-error';
-import { MAX_PDF_BYTES, MAX_PDF_PAGES, MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
+import { MAX_PDF_PAGES, MAX_REWRITE_PDF_BYTES, MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
 import { MODES } from '@/accounts/accounts-shared';
 import { BRANDING_STYLES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
 import { logEvent } from '@/server/log-event';
 
-export const PDF_WORKER_PATHS = { inspect: '/inspect', fields: '/fields', stamp: '/stamp', scanInspect: '/scan/inspect', scanResult: '/scan/result' } as const;
+export const PDF_WORKER_PATHS = {
+  inspect: '/inspect', fields: '/fields', stamp: '/stamp', survey: '/survey', skeletonFields: '/skeleton/fields', skeletonStamp: '/skeleton/stamp',
+  scanInspect: '/scan/inspect', scanResult: '/scan/result',
+} as const;
 // A returned scan's files and the pages to build its result from (unit
 // 5p): the files travel as one body, in order, and this header says how
 // long each is and what it is.
@@ -50,6 +53,8 @@ export function readScanHeader(text: string | undefined): ScanInstructions {
 // PDF as the body; so do the stamp's instructions.
 export const PDF_FIELDS_HEADER = 'x-pdf-fields';
 export const PDF_STAMP_HEADER = 'x-pdf-stamp';
+// The full rewrite's pushes, as /fields answered them, back to /stamp.
+export const PDF_PUSHES_HEADER = 'x-pdf-pushes';
 // The param the pdf Worker names for an error about the PDF itself; the
 // caller puts its own in its place.
 export const PDF_PARAM = 'file';
@@ -67,12 +72,15 @@ const MAX_ANSWER_BYTES = 1024 * 1024;
 // stamp, cover sheet and any appended page or return sheet, which add
 // well under a megabyte. Twice the upload cap leaves room for a page
 // split over several streams, which is joined and compressed again.
-const MAX_STAMPED_BYTES = 2 * MAX_PDF_BYTES;
+const MAX_STAMPED_BYTES = 2 * MAX_REWRITE_PDF_BYTES;
 // A result file holds at most the scan's pages again.
 const MAX_SCAN_RESULT_BYTES = 2 * MAX_SCAN_BYTES;
 // Wall time the API waits. The pdf Worker's own CPU limit ends a costly
 // parse sooner; this ends a call that hangs for any other reason.
 const PDF_WORKER_TIMEOUT_MS = 60_000;
+// The survey reads the upload as the caller sends it, so its wall time
+// includes the caller's transfer of up to 100 MB.
+const PDF_SURVEY_TIMEOUT_MS = 300_000;
 
 // Only what parsing finds. The API computes the hash and size of the
 // bytes it stores itself (verify-11, V11-1).
@@ -109,8 +117,19 @@ const resolvedFieldSchema = rectSchema.extend({
 });
 export type ResolvedField = z.infer<typeof resolvedFieldSchema>;
 
+// The most graphics states a page's content may pop beyond its own pushes
+// in pdf.js (check-stamp-order.ts) before the states the tail pushes for
+// it go past Acrobat's nesting limit of 28.
+export const MAX_SURPLUS_RESTORES = 24;
+// The states the full rewrite pushes before each page's form, read from
+// pdf.js's own operator list at /fields and passed back to /stamp by the
+// API, so the check runs once at create (verify-26, V26-3). Only where
+// pdf.js draws the stamp depends on them; the API checks there is one
+// per page and each is within the limit.
+const pushesSchema = z.array(z.number().int().min(0).max(MAX_SURPLUS_RESTORES)).max(MAX_PDF_PAGES);
+
 const inspectAnswerSchema = z.object({ inspected: inspectedPDFSchema });
-const fieldsAnswerSchema = z.object({ inspected: inspectedPDFSchema, fields: z.array(resolvedFieldSchema).min(1).max(100) });
+const fieldsAnswerSchema = z.object({ inspected: inspectedPDFSchema, fields: z.array(resolvedFieldSchema).min(1).max(100), pushes: pushesSchema });
 export type PDFFieldsAnswer = z.infer<typeof fieldsAnswerSchema>;
 
 // The appended signature page's one field (unit 2b), on US Letter. It is
@@ -137,6 +156,92 @@ const stampInstructionsSchema = z.object({
 });
 export type StampInstructions = z.infer<typeof stampInstructionsSchema>;
 
+// ---- The streaming path (plan 0002, Revision: streaming upload and
+// incremental stamping) ----
+
+// Why the survey sent a file to the full rewrite; logged, never shown.
+export const REWRITE_REASONS = [
+  'active_content', 'external_data', 'signature', 'encrypted', 'broken_structure', 'hybrid_xref', 'unsupported_filter', 'content_unbalanced', 'too_complex', 'user_unit',
+] as const;
+export type RewriteReason = (typeof REWRITE_REASONS)[number];
+
+const objectRefSchema = z.tuple([z.number().int().min(1).max(10_000_000), z.number().int().min(0).max(65_535)]);
+const boxSchema = z.array(z.number()).length(4);
+// One caller page as the tail writer overrides it: its own objects by
+// reference, written back as the survey read them.
+const skeletonPageSchema = z.object({
+  ref: objectRefSchema,
+  mediaBox: boxSchema,
+  cropBox: boxSchema.nullable(),
+  rotate: z.number(),
+  group: z.string().max(64 * 1024).nullable(),
+  resources: z.string().max(256 * 1024),
+  xobjects: z.string().max(256 * 1024),
+  stampName: z.string().regex(/^PfpStamp\d{0,4}$/u),
+  contents: z.array(objectRefSchema).max(4096),
+  surplus: z.number().int().min(0).max(MAX_SURPLUS_RESTORES),
+});
+export type SkeletonPage = z.infer<typeof skeletonPageSchema>;
+const skeletonPageMapSchema = z.object({
+  size: z.number().int().min(1),
+  startxref: z.number().int().min(0),
+  lastKind: z.enum(['table', 'stream']),
+  nextObject: z.number().int().min(1).max(10_000_000),
+  roots: z.array(objectRefSchema).min(1).max(32),
+  id: z.string().max(1024).nullable(),
+  pages: z.array(skeletonPageSchema).min(1).max(MAX_PDF_PAGES),
+});
+export type SkeletonPageMap = z.infer<typeof skeletonPageMapSchema>;
+
+const FRAME_HEADER_BYTES = 4;
+
+// [4-byte big-endian length][JSON][bytes]: one JSON value beside bytes.
+function encodeFrame(json: unknown, bytes: Uint8Array): Uint8Array {
+  const head = new TextEncoder().encode(JSON.stringify(json));
+  const framed = new Uint8Array(FRAME_HEADER_BYTES + head.length + bytes.length);
+  new DataView(framed.buffer).setUint32(0, head.length);
+  framed.set(head, FRAME_HEADER_BYTES);
+  framed.set(bytes, FRAME_HEADER_BYTES + head.length);
+  return framed;
+}
+
+function decodeFrame(framed: Uint8Array): { readonly json: unknown; readonly bytes: Uint8Array } | null {
+  if (framed.length < FRAME_HEADER_BYTES) return null;
+  const length = new DataView(framed.buffer, framed.byteOffset, framed.length).getUint32(0);
+  if (FRAME_HEADER_BYTES + length > framed.length) return null;
+  try {
+    return { json: JSON.parse(new TextDecoder().decode(framed.subarray(FRAME_HEADER_BYTES, FRAME_HEADER_BYTES + length))), bytes: framed.subarray(FRAME_HEADER_BYTES + length) };
+  } catch {
+    return null;
+  }
+}
+
+// The skeleton bundle: the page map and the skeleton PDF, stored sealed
+// beside an incremental file (kind skeleton) and sent back to the pdf
+// Worker at create. The pdf Worker reads it as untrusted input.
+export function encodeSkeletonBundle(pageMap: SkeletonPageMap, skeleton: Uint8Array): Uint8Array {
+  return encodeFrame(pageMap, skeleton);
+}
+
+export function decodeSkeletonBundle(bundle: Uint8Array): { readonly pageMap: SkeletonPageMap; readonly skeleton: Uint8Array } {
+  const frame = decodeFrame(bundle);
+  const parsed = skeletonPageMapSchema.safeParse(frame?.json);
+  if (frame === null || !parsed.success) throw createAppError('ERR_INVALID_REQUEST');
+  return { pageMap: parsed.data, skeleton: frame.bytes };
+}
+
+export function readPushesHeader(text: string | undefined): readonly number[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text ?? '');
+  } catch {
+    throw createAppError('ERR_INVALID_REQUEST');
+  }
+  const parsed = pushesSchema.safeParse(raw);
+  if (!parsed.success) throw createAppError('ERR_INVALID_REQUEST');
+  return parsed.data;
+}
+
 export function readStampHeader(text: string | undefined): StampInstructions {
   let raw: unknown;
   try {
@@ -162,6 +267,33 @@ export function readRequestedFieldsHeader(text: string | undefined): RequestedFi
   return parsed.data;
 }
 
+const surveyVerdictSchema = z.union([
+  z.object({ verdict: z.literal('incremental'), inspected: inspectedPDFSchema }),
+  z.object({ verdict: z.literal('rewrite'), reason: z.enum(REWRITE_REASONS) }),
+]);
+export type SurveyVerdict = z.infer<typeof surveyVerdictSchema>;
+export type SurveyAnswer = Extract<SurveyVerdict, { verdict: 'rewrite' }> | (Extract<SurveyVerdict, { verdict: 'incremental' }> & { readonly bundle: Uint8Array });
+
+// The survey's answer: its verdict, and for an incremental file the
+// skeleton bundle the API stores.
+export function encodeSurveyAnswer(verdict: SurveyVerdict, bundle: Uint8Array): Uint8Array {
+  return encodeFrame(verdict, bundle);
+}
+
+// A survey answer holds the skeleton (at most the rewrite cap) and the
+// page map.
+const MAX_SURVEY_ANSWER_BYTES = MAX_REWRITE_PDF_BYTES + 2 * 1024 * 1024;
+// The caller's content the tail carries in its wrapper forms, in all (a
+// larger file goes to the rewrite). Real content is far smaller: 2 to 520
+// KB in the files the survey was tried on.
+export const MAX_TAIL_CONTENT_BYTES = 12 * 1024 * 1024;
+// The tail: that content, new objects, page overrides and one xref
+// section; a QR code, logo and watermark a page, three sheets, and the
+// fonts.
+export const MAX_TAIL_BYTES = MAX_TAIL_CONTENT_BYTES + 4 * 1024 * 1024;
+export const SURVEY_ANSWER_TYPE = 'application/x-pfp-survey';
+export const TAIL_TYPE = 'application/x-pfp-tail';
+
 export type PDFWorkerClient = {
   // The checks before a PDF is stored or charged: a PDF, within the caps,
   // not encrypted, and readable by the analysis in bounded time.
@@ -173,7 +305,17 @@ export type PDFWorkerClient = {
   // The stamped PDF the signer gets (unit 3), built from the original the
   // pdf Worker inspects again. The API trusts it no further than its size
   // and that it is a PDF: it cannot check what it does not parse.
-  readonly stampPDF: (bytes: Uint8Array, call: { readonly instructions: StampInstructions; readonly param: string }) => Promise<Uint8Array>;
+  // pushes: resolvePDFFields's answer for the same bytes.
+  readonly stampPDF: (bytes: Uint8Array, call: { readonly instructions: StampInstructions; readonly pushes: readonly number[]; readonly param: string }) => Promise<Uint8Array>;
+  // The streaming survey of an upload: an incremental verdict with the
+  // page count, the fields when requested is not null (checked as for
+  // resolvePDFFields) and the skeleton bundle, or a rewrite verdict.
+  readonly surveyPDF: (body: ReadableStream<Uint8Array>, param: string) => Promise<SurveyAnswer>;
+  // resolvePDFFields and stampPDF for a stored incremental file, from its
+  // skeleton bundle alone. The stamp is the tail to append to the
+  // original, which the API never parses either.
+  readonly resolveSkeletonFields: (bundle: Uint8Array, call: { readonly requested: readonly RequestedField[]; readonly param: string }) => Promise<PDFFieldsAnswer>;
+  readonly stampSkeleton: (bundle: Uint8Array, call: { readonly instructions: StampInstructions; readonly param: string }) => Promise<Uint8Array>;
   // A scanned PDF's page count, through the same guard and bounded parse
   // (unit 5p's intake upload).
   readonly countScanPages: (bytes: Uint8Array, param: string) => Promise<number>;
@@ -212,13 +354,18 @@ async function readBounded(response: Response): Promise<string> {
   return new TextDecoder().decode(await readBoundedBytes(response, MAX_ANSWER_BYTES));
 }
 
-type Call = { readonly path: string; readonly bytes: Uint8Array; readonly headers: Readonly<Record<string, string>>; readonly param: string };
+type Call = {
+  readonly path: string; readonly bytes: Uint8Array | ReadableStream<Uint8Array>; readonly headers: Readonly<Record<string, string>>; readonly param: string; readonly timeoutMs?: number;
+};
 type Answer = { readonly status: number; readonly body: unknown };
 
 async function sendCall(fetcher: (request: Request) => Promise<Response>, call: Call): Promise<Response> {
-  return fetcher(new Request(`https://pdf.internal${call.path}`, {
-    method: 'POST', headers: { 'content-type': 'application/pdf', ...call.headers }, body: new Uint8Array(call.bytes), signal: AbortSignal.timeout(PDF_WORKER_TIMEOUT_MS),
-  }));
+  // Node's fetch needs duplex for a streamed body; Workers ignore it.
+  const init: RequestInit & { duplex: 'half' } = {
+    method: 'POST', headers: { 'content-type': 'application/pdf', ...call.headers }, duplex: 'half',
+    body: call.bytes instanceof Uint8Array ? new Uint8Array(call.bytes) : call.bytes, signal: AbortSignal.timeout(call.timeoutMs ?? PDF_WORKER_TIMEOUT_MS),
+  };
+  return fetcher(new Request(`https://pdf.internal${call.path}`, init));
 }
 
 // null when the call failed in any way: thrown, aborted, cut off, too
@@ -235,26 +382,49 @@ async function fetchAnswer(fetcher: (request: Request) => Promise<Response>, cal
 
 const PDF_MAGIC = '%PDF-';
 
-// The stamped PDF or a scan's result, or the refusal as for the other
-// calls. Its bytes are read under their own cap and must start as a PDF.
-async function fetchPDF(fetcher: (request: Request) => Promise<Response>, call: Call, maxBytes: number): Promise<Uint8Array> {
+// The stamped PDF, or the refusal as for the other calls. Its bytes are
+// read under their own cap and must start as a PDF.
+type BinaryAnswer = { readonly type: string; readonly maxBytes: number; readonly accept: (bytes: Uint8Array) => boolean };
+
+async function fetchBinary(fetcher: (request: Request) => Promise<Response>, call: Call, expected: BinaryAnswer): Promise<Uint8Array> {
   let response: Response;
   try {
     response = await sendCall(fetcher, call);
   } catch {
     return failPDFWorker(call);
   }
-  if (response.status !== 200 || response.headers.get('content-type') !== 'application/pdf') {
+  if (response.status !== 200 || response.headers.get('content-type') !== expected.type) {
     const answer = await readJSONAnswer(response);
     return answer === null ? failPDFWorker(call) : refuseOrFail(answer, call);
   }
   try {
-    const bytes = await readBoundedBytes(response, maxBytes);
-    if (new TextDecoder().decode(bytes.subarray(0, PDF_MAGIC.length)) === PDF_MAGIC) return bytes;
+    const bytes = await readBoundedBytes(response, expected.maxBytes);
+    if (expected.accept(bytes)) return bytes;
   } catch {
     // Cut off or too large: a failure, below.
   }
   return failPDFWorker(call);
+}
+
+const STAMPED_ANSWER: BinaryAnswer = {
+  type: 'application/pdf', maxBytes: MAX_STAMPED_BYTES, accept: (bytes) => new TextDecoder().decode(bytes.subarray(0, PDF_MAGIC.length)) === PDF_MAGIC,
+};
+const TAIL_END = '%%EOF\n';
+// A tail starts a new line after the original and ends the file.
+const TAIL_ANSWER: BinaryAnswer = {
+  type: TAIL_TYPE, maxBytes: MAX_TAIL_BYTES, accept: (bytes) => bytes[0] === 0x0a && new TextDecoder().decode(bytes.subarray(bytes.length - TAIL_END.length)) === TAIL_END,
+};
+const SCAN_RESULT_ANSWER: BinaryAnswer = { ...STAMPED_ANSWER, maxBytes: MAX_SCAN_RESULT_BYTES };
+const SURVEY_ANSWER: BinaryAnswer = { type: SURVEY_ANSWER_TYPE, maxBytes: MAX_SURVEY_ANSWER_BYTES, accept: () => true };
+
+function readSurveyAnswer(framed: Uint8Array, call: Call): SurveyAnswer {
+  const frame = decodeFrame(framed);
+  const parsed = surveyVerdictSchema.safeParse(frame?.json);
+  if (frame === null || !parsed.success) return failPDFWorker(call);
+  const verdict = parsed.data;
+  if (verdict.verdict === 'rewrite') return verdict;
+  if (frame.bytes.length === 0) return failPDFWorker(call);
+  return { ...verdict, bundle: frame.bytes };
 }
 
 async function readJSONAnswer(response: Response): Promise<Answer | null> {
@@ -330,6 +500,10 @@ function findsEveryAnchor(fields: readonly ResolvedField[], anchors: readonly Re
 // at least once; tag boxes only on tags; and the appended page's field
 // only alone, with nothing requested, exactly where the pdf Worker puts it.
 function checkFieldsAnswer(answer: PDFFieldsAnswer, requested: readonly RequestedField[]): boolean {
+  return answer.pushes.length === answer.inspected.pageCount && checkFields(answer, requested);
+}
+
+function checkFields(answer: PDFFieldsAnswer, requested: readonly RequestedField[]): boolean {
   const { fields, inspected } = answer;
   if (fields.some((field) => field.source !== 'tag' && field.tagBoxes.length > 0)) return false;
   const [first] = fields;
@@ -359,7 +533,22 @@ export function createPDFWorkerClient(fetcher: (request: Request) => Promise<Res
       const answer = await callPDFWorker(fetcher, call, fieldsAnswerSchema);
       return checkFieldsAnswer(answer, requested) ? answer : failPDFWorker(call);
     },
-    stampPDF: async (bytes, { instructions, param }) => fetchPDF(fetcher, { path: PDF_WORKER_PATHS.stamp, bytes, headers: { [PDF_STAMP_HEADER]: JSON.stringify(instructions) }, param }, MAX_STAMPED_BYTES),
+    stampPDF: async (bytes, { instructions, pushes, param }) => {
+      const headers = { [PDF_STAMP_HEADER]: JSON.stringify(instructions), [PDF_PUSHES_HEADER]: JSON.stringify(pushes) };
+      return fetchBinary(fetcher, { path: PDF_WORKER_PATHS.stamp, bytes, headers, param }, STAMPED_ANSWER);
+    },
+    surveyPDF: async (body, param) => {
+      const call = { path: PDF_WORKER_PATHS.survey, bytes: body, headers: {}, param, timeoutMs: PDF_SURVEY_TIMEOUT_MS };
+      return readSurveyAnswer(await fetchBinary(fetcher, call, SURVEY_ANSWER), call);
+    },
+    resolveSkeletonFields: async (bundle, { requested, param }) => {
+      const call = { path: PDF_WORKER_PATHS.skeletonFields, bytes: bundle, headers: { [PDF_FIELDS_HEADER]: JSON.stringify(requested) }, param };
+      const answer = await callPDFWorker(fetcher, call, fieldsAnswerSchema);
+      return checkFieldsAnswer(answer, requested) ? answer : failPDFWorker(call);
+    },
+    stampSkeleton: async (bundle, { instructions, param }) => fetchBinary(fetcher, {
+      path: PDF_WORKER_PATHS.skeletonStamp, bytes: bundle, headers: { [PDF_STAMP_HEADER]: JSON.stringify(instructions) }, param,
+    }, TAIL_ANSWER),
     countScanPages: async (bytes, param) => (await callPDFWorker(fetcher, { path: PDF_WORKER_PATHS.scanInspect, bytes, headers: {}, param }, scanAnswerSchema)).pageCount,
     buildScanResult: async (sources, pages) => {
       const body = new Uint8Array(sources.reduce((sum, source) => sum + source.bytes.length, 0));
@@ -369,7 +558,7 @@ export function createPDFWorkerClient(fetcher: (request: Request) => Promise<Res
         offset += source.bytes.length;
       }
       const instructions: ScanInstructions = { sources: sources.map((source) => ({ kind: source.kind, length: source.bytes.length })), pages: [...pages] };
-      return fetchPDF(fetcher, { path: PDF_WORKER_PATHS.scanResult, bytes: body, headers: { [PDF_SCAN_HEADER]: JSON.stringify(instructions) }, param: PDF_PARAM }, MAX_SCAN_RESULT_BYTES);
+      return fetchBinary(fetcher, { path: PDF_WORKER_PATHS.scanResult, bytes: body, headers: { [PDF_SCAN_HEADER]: JSON.stringify(instructions) }, param: PDF_PARAM }, SCAN_RESULT_ANSWER);
     },
   };
 }

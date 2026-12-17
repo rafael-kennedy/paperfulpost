@@ -31,7 +31,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
   const vault = readBinding<Fetcher>(env, 'VAULT', hasMethods('fetch'));
   const pdf = readBinding<Fetcher>(env, 'PDF', hasMethods('fetch'));
   const vaultClient = createVaultClient(async (request) => vault.fetch(request));
-  const blobs = createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list')));
+  const blobs = createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list', 'createMultipartUpload')));
   return {
     database: database.database,
     publicDatabase: publicDatabase.database,

@@ -27,7 +27,8 @@
     "check:trailers": "node scripts/check-trailers.mjs",
     "check:glossary": "cspell --no-progress --no-summary --report flagged \"src/**\" \"scripts/**\" \"e2e/**\" \"docs/**/*.md\" \"*.md\"",
     "report:duplication": "jscpd src --min-lines 8 --reporters console",
-    "hooks:install": "git config core.hooksPath .githooks"
+    "hooks:install": "git config core.hooksPath .githooks",
+    "measure:pdf": "node scripts/measure-pdf-memory.mjs"
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.4",
@@ -52,6 +53,7 @@
     "@electric-sql/pglite": "^0.6.3",
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
     "@eslint/js": "^10.0.1",
+    "@napi-rs/canvas": "1.2.1",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.12",

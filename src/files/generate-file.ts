@@ -5,20 +5,27 @@ import { daysAfterSeed } from '@/seed/seed-instant';
 
 export type FileRow = typeof filesTable.$inferInsert & { readonly id: string };
 
-// Plan 0002 working cap: 10 MB until Rafael decides the size card.
-const MAX_GENERATED_BYTES = 10 * 1024 * 1024;
+// Plan 0002, Revision: streaming upload and incremental stamping. A file
+// with a skeleton may be up to 100 MB; one without took the full rewrite,
+// which takes at most 15 MB.
+const MAX_INCREMENTAL_BYTES = 100 * 1024 * 1024;
+const MAX_REWRITE_BYTES = 15 * 1024 * 1024;
 
 export function generateFile(overrides: Partial<FileRow> & { readonly accountID: string }, rng: Rng): FileRow {
   const id = overrides.id ?? generateTypedID(rng, 'file');
   const pageCount = rng.integer(1, 30);
+  const purpose = overrides.purpose ?? (rng.chance(0.85) ? 'document' : 'scan');
+  // About half of uploaded documents can be stamped incrementally.
+  const incremental = purpose === 'document' && rng.chance(0.5);
   return {
     id,
     mode: 'test',
-    purpose: rng.chance(0.85) ? 'document' : 'scan',
+    purpose,
     objectKey: `files/${id}`,
+    skeletonObjectKey: incremental ? `files/${id}/skeleton` : null,
     sha256: generateHex(rng, 64),
     pageCount,
-    byteSize: Math.min(MAX_GENERATED_BYTES, pageCount * rng.integer(20_000, 300_000)),
+    byteSize: Math.min(incremental ? MAX_INCREMENTAL_BYTES : MAX_REWRITE_BYTES, pageCount * rng.integer(20_000, incremental ? 3_000_000 : 300_000)),
     dataKeyWrapped: generateOpaqueText(rng, 80),
     keyVersion: 1,
     metadataSealed: null,
@@ -43,6 +50,7 @@ export function generateFileWithDeletedData(overrides: Partial<FileRow> & { read
     dataKeyWrapped: null,
     metadataSealed: null,
     objectKey: rng.chance(0.9) ? null : file.objectKey,
+    skeletonObjectKey: file.skeletonObjectKey === null || rng.chance(0.9) ? null : file.skeletonObjectKey,
     deletedAt: daysAfterSeed(0),
     ...overrides,
   };
