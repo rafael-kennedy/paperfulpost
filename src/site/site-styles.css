@@ -1,0 +1,47 @@
+/* The marketing site's stylesheet (plan 0003): the app's tokens plus a few
+   page rules. Colours come only from tokens.css. */
+@import '../ui/tokens.css';
+@source '../site';
+@source '../ui';
+
+@layer base {
+  code, pre, kbd {
+    font-family: var(--font-mono);
+  }
+  h1 {
+    letter-spacing: -0.015em;
+  }
+}
+
+/* Copy that is still a placeholder: visible as a draft in previews. */
+.copy-placeholder {
+  background: var(--color-paper-deep);
+  outline: 1px dashed var(--color-rule-strong);
+  outline-offset: 2px;
+  color: var(--color-ink-faint);
+}
+
+/* The thin green rule under the logo's script, reused as a section mark. */
+.brand-rule {
+  display: block;
+  width: 3rem;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--color-brand);
+}
+
+.skip-link {
+  position: absolute;
+  left: -999px;
+}
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+  background: var(--color-paper);
+  padding: 0.5rem 1rem;
+  z-index: 10;
+}
+
+@utility grid-cols-hero {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+}

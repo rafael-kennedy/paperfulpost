@@ -1,6 +1,7 @@
-// The docs site (vitepress). Built by pnpm docs:build into dist-docs/ for
-// /docs; until decision 10 gives a domain it is served from R2 behind the
-// API Worker, which is plan B's first-deploy runbook (plan 0002, Deviations).
+// The docs site (vitepress). Built by pnpm docs:build into dist-docs/ and
+// served at paperfulpost.com/docs by the site Worker, which copies it into
+// dist-site/docs/ (plan 0003, open decision 4; this replaces plan 0002's
+// R2-behind-the-API arrangement).
 import { defineConfig } from 'vitepress';
 
 // Rule 5 waiver: vitepress requires a default export.
@@ -11,6 +12,9 @@ export default defineConfig({
   srcDir: '.',
   outDir: '../dist-docs',
   cleanUrls: true,
+  // Light and dark follow the system, with no stored preference: VitePress
+  // writes nothing to the visitor's browser (plan 0003, R4-2).
+  appearance: 'force-auto',
   srcExclude: ['README.md'],
   markdown: {
     // Inline code may hold double braces ({{sign}}, the text tag); Vue

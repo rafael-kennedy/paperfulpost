@@ -63,6 +63,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
+      - run: pnpm site:build
       - run: pnpm test:concurrency
       - name: Duplication report (not a gate)
         run: pnpm -s report:duplication || true

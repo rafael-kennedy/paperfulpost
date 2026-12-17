@@ -1,0 +1,36 @@
+// The marketing site and docs on paperfulpost.com (plan 0003). Static
+// assets from dist-site/ (pnpm site:build --production only). The Worker
+// runs first only for pages, to negotiate Markdown, add headers and rate
+// limit; fonts, styles and images are served without it. No route until
+// decision 10 registers the domain (plan 0003, Runbook).
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "pfp-site",
+  "main": "../../src/site/site-worker.ts",
+  "dev": {
+    "port": 8790
+  },
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "assets": {
+    "directory": "../../dist-site",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/*", "!/assets/*", "!/fonts/*", "!/brand/*", "!/docs/assets/*", "!/favicon*", "!/apple-touch-icon.png", "!/icon-*"]
+  },
+  "ratelimits": [
+    {
+      "name": "RL_SITE_CONNECTION",
+      "namespace_id": "2006",
+      "simple": {
+        "limit": 600,
+        "period": 60
+      }
+    }
+  ]
+}

@@ -175,3 +175,7 @@ __pycache__/
 docs-site/reference/
 docs-site/errors.md
 dist-docs/
+
+# Marketing site (plan 0003)
+dist-site/
+dist-site-preview/

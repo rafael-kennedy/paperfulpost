@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | With Rafael after ASR round 4 (revision 5) |
+| Status | Executing (revision 5; built on the recommended options while Rafael reviews) |
 | Requested by | Rafael |
 | Author | Claude (Opus) |
 | Date | 2026-12-17 |
@@ -355,5 +355,22 @@ These supersede earlier text where they differ.
 - R1-2: fixed with asset globs, `RL_SITE` and the named alert.
 
 ## Deviations
+
+- The build entry is `scripts/build-site.ts`, not `src/site/build-site-main.ts`:
+  scripts may write to the console, and Vite bundles it the same way.
+- `Accept` ties go to Markdown (`text/markdown` named with q equal to HTML's).
+  Browsers never name it, and coding agents often list it beside
+  `text/html` at the same q; the stricter rule would never serve them.
+- The rate limit rule is `RL_SITE_CONNECTION` in `rate-limits-contract.ts`,
+  with the other connection rules, so `worker-config.test.ts` checks it.
+- Terms and privacy pages use a hero section so each page has an `h1`
+  (axe `page-has-heading-one`). Step numbers use `ink-green`, since
+  `manila-edge` failed contrast at 14px (4.07:1).
+- `listCopyKeys()` added to `copy-shared.ts` for the production gate.
+- CI runs `pnpm site:build` after `pnpm test`.
+- Checked once, not committed: axe over all 12 pages and 404 (clean); under
+  `wrangler dev` with the real Worker, every marketing and docs page loads
+  with no CSP console error, fonts load, and nothing is written to
+  localStorage. The docs keep VitePress's own look (Inter) for now.
 
 ## Token actuals
