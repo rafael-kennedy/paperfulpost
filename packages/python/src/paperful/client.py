@@ -6,8 +6,10 @@ generated model classes."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -22,6 +24,20 @@ from ._multipart import to_upload_source
 from ._transport import API_VERSION, DEFAULT_BASE_URL, Transport
 from .pagination import PagedList
 from .webhooks import verify_webhook
+
+
+_REFUSED_IN_ID = re.compile(r"[/?#%\s]")
+
+
+def _id(value: str) -> str:
+    """An ID as one path segment, the rule the TypeScript and Rust SDKs share.
+    Empty, "." and ".." are refused because URL parsing drops or collapses
+    them (an update would become a create), and "/", "?", "#", "%" and
+    whitespace because they would be read as path, query, fragment or an
+    escape. Anything else is percent-encoded. Raised before any request."""
+    if value in ("", ".", "..") or _REFUSED_IN_ID.search(value):
+        raise ValueError("An ID is not empty, . or .., and has no /, ?, #, % or whitespace.")
+    return quote(value, safe="")
 
 
 class _Resource:
@@ -66,24 +82,24 @@ class SignatureRequests(_Resource):
         return SignatureRequest.from_dict(body)
 
     def retrieve(self, request_id: str) -> SignatureRequest:
-        return SignatureRequest.from_dict(self._transport.request("GET", f"/v1/signature_requests/{request_id}"))
+        return SignatureRequest.from_dict(self._transport.request("GET", f"/v1/signature_requests/{_id(request_id)}"))
 
     def list(self, **params: Any) -> PagedList[SignatureRequest]:
         """Filters: status, created={"gte": ...}, updated={"gte": ...}, metadata={...}."""
         return self._paged("/v1/signature_requests", SignatureRequest.from_dict, params)
 
     def cancel(self, request_id: str) -> SignatureRequest:
-        return SignatureRequest.from_dict(self._transport.request("POST", f"/v1/signature_requests/{request_id}/cancel"))
+        return SignatureRequest.from_dict(self._transport.request("POST", f"/v1/signature_requests/{_id(request_id)}/cancel"))
 
     def issue_signer_link(self, request_id: str) -> SignatureRequest:
         """New signer_url and pdf_url; the old ones stop working."""
-        return SignatureRequest.from_dict(self._transport.request("POST", f"/v1/signature_requests/{request_id}/signer_link"))
+        return SignatureRequest.from_dict(self._transport.request("POST", f"/v1/signature_requests/{_id(request_id)}/signer_link"))
 
     def delete_data(self, request_id: str) -> SignatureRequest:
-        return SignatureRequest.from_dict(self._transport.request("POST", f"/v1/signature_requests/{request_id}/delete_data"))
+        return SignatureRequest.from_dict(self._transport.request("POST", f"/v1/signature_requests/{_id(request_id)}/delete_data"))
 
     def update_metadata(self, request_id: str, metadata: Mapping[str, Any]) -> SignatureRequest:
-        body = self._transport.request("POST", f"/v1/signature_requests/{request_id}/metadata", json={"metadata": dict(metadata)})
+        body = self._transport.request("POST", f"/v1/signature_requests/{_id(request_id)}/metadata", json={"metadata": dict(metadata)})
         return SignatureRequest.from_dict(body)
 
 
@@ -99,7 +115,7 @@ class Files(_Resource):
         return File.from_dict(body)
 
     def retrieve(self, file_id: str) -> File:
-        return File.from_dict(self._transport.request("GET", f"/v1/files/{file_id}"))
+        return File.from_dict(self._transport.request("GET", f"/v1/files/{_id(file_id)}"))
 
 
 class WebhookEndpoints(_Resource):
@@ -109,16 +125,16 @@ class WebhookEndpoints(_Resource):
         return WebhookEndpoint.from_dict(body)
 
     def retrieve(self, endpoint_id: str) -> WebhookEndpoint:
-        return WebhookEndpoint.from_dict(self._transport.request("GET", f"/v1/webhook_endpoints/{endpoint_id}"))
+        return WebhookEndpoint.from_dict(self._transport.request("GET", f"/v1/webhook_endpoints/{_id(endpoint_id)}"))
 
     def list(self, **params: Any) -> PagedList[WebhookEndpoint]:
         return self._paged("/v1/webhook_endpoints", WebhookEndpoint.from_dict, params)
 
     def update(self, endpoint_id: str, **params: Any) -> WebhookEndpoint:
-        return WebhookEndpoint.from_dict(self._transport.request("POST", f"/v1/webhook_endpoints/{endpoint_id}", json=params))
+        return WebhookEndpoint.from_dict(self._transport.request("POST", f"/v1/webhook_endpoints/{_id(endpoint_id)}", json=params))
 
     def delete(self, endpoint_id: str) -> dict[str, Any]:
-        return self._transport.request("DELETE", f"/v1/webhook_endpoints/{endpoint_id}")
+        return self._transport.request("DELETE", f"/v1/webhook_endpoints/{_id(endpoint_id)}")
 
 
 class Events(_Resource):
@@ -127,10 +143,10 @@ class Events(_Resource):
         return self._paged("/v1/events", Event.from_dict, params)
 
     def retrieve(self, event_id: str) -> Event:
-        return Event.from_dict(self._transport.request("GET", f"/v1/events/{event_id}"))
+        return Event.from_dict(self._transport.request("GET", f"/v1/events/{_id(event_id)}"))
 
     def resend(self, event_id: str) -> Event:
-        return Event.from_dict(self._transport.request("POST", f"/v1/events/{event_id}/resend"))
+        return Event.from_dict(self._transport.request("POST", f"/v1/events/{_id(event_id)}/resend"))
 
 
 class RequestLogs(_Resource):
@@ -143,7 +159,7 @@ class _TestHelperRequests(_Resource):
         body = {"status": status, "status_detail": status_detail, "outcome": outcome}
         payload = {key: value for key, value in body.items() if value is not None}
         return SignatureRequest.from_dict(
-            self._transport.request("POST", f"/v1/test_helpers/signature_requests/{request_id}/advance", json=payload)
+            self._transport.request("POST", f"/v1/test_helpers/signature_requests/{_id(request_id)}/advance", json=payload)
         )
 
 

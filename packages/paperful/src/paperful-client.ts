@@ -48,6 +48,16 @@ export type PaperfulOptions = {
 
 type Send = <T>(spec: Parameters<typeof sendRequest>[1]) => Promise<T>;
 
+// An ID as one path segment, the rule the Python and Rust SDKs share.
+// Empty, `.` and `..` are refused because URL parsing drops or collapses
+// them (an update would become a create), and `/`, `?`, `#`, `%` and
+// whitespace because they would be read as path, query, fragment or an
+// escape. Anything else is percent-encoded. Thrown before any request.
+function idSegment(id: string): string {
+  if (id === '' || id === '.' || id === '..' || /[/?#%\s]/u.test(id)) throw new TypeError('An ID is not empty, . or .., and has no /, ?, #, % or whitespace.');
+  return encodeURIComponent(id);
+}
+
 function createSignatureRequests(send: Send) {
   const post = async <T>(path: string, options: RequestOptions | undefined, json?: unknown): Promise<T> =>
     send<T>({ method: 'POST', path, ...(json === undefined ? {} : { json }), ...(options?.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }) });
@@ -55,15 +65,15 @@ function createSignatureRequests(send: Send) {
     // file: a file_ ID, an https URL, or the PDF itself (Blob, bytes,
     // stream, or uploadFromPath from paperful/node), streamed to the API.
     create: async (params: CreateSignatureRequestParams, options?: RequestOptions): Promise<SignatureRequest> => sendWithFile(send, { path: '/v1/signature_requests', params, options }),
-    retrieve: async (id: string): Promise<SignatureRequest> => send<SignatureRequest>({ method: 'GET', path: `/v1/signature_requests/${id}` }),
+    retrieve: async (id: string): Promise<SignatureRequest> => send<SignatureRequest>({ method: 'GET', path: `/v1/signature_requests/${idSegment(id)}` }),
     list: (params: ListSignatureRequestsParams = {}): PagedList<SignatureRequest> => createPagedList(
       async (cursor) => send<ListPage<SignatureRequest>>({ method: 'GET', path: '/v1/signature_requests', query: { ...params, ...(cursor === undefined ? {} : { starting_after: cursor }) } }), params.starting_after),
-    cancel: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${id}/cancel`, options),
+    cancel: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/cancel`, options),
     // Issues new signer_url and pdf_url and revokes the old ones.
-    issueSignerLink: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${id}/signer_link`, options),
-    deleteData: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${id}/delete_data`, options),
+    issueSignerLink: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/signer_link`, options),
+    deleteData: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/delete_data`, options),
     updateMetadata: async (id: string, metadata: Schemas['SignatureRequestMetadataUpdate']['metadata'], options?: RequestOptions): Promise<SignatureRequest> =>
-      post<SignatureRequest>(`/v1/signature_requests/${id}/metadata`, options, { metadata }),
+      post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/metadata`, options, { metadata }),
   };
 }
 
@@ -78,7 +88,7 @@ async function sendWithFile<T>(send: Send, call: FileCall): Promise<T> {
 }
 
 function createWebhookEndpoints(send: Send) {
-  const idPath = (id: string): string => `/v1/webhook_endpoints/${id}`;
+  const idPath = (id: string): string => `/v1/webhook_endpoints/${idSegment(id)}`;
   return {
     // The signing secret is in this response only; keep it.
     create: async (params: Schemas['WebhookEndpointCreate'], options?: RequestOptions): Promise<WebhookEndpoint> =>
@@ -97,8 +107,8 @@ function createEvents(send: Send) {
     // event seen.
     list: (params: ListParams = {}): PagedList<PaperfulEvent> => createPagedList(
       async (cursor) => send<ListPage<PaperfulEvent>>({ method: 'GET', path: '/v1/events', query: { ...params, ...(cursor === undefined ? {} : { starting_after: cursor }) } }), params.starting_after),
-    retrieve: async (id: string): Promise<PaperfulEvent> => send<PaperfulEvent>({ method: 'GET', path: `/v1/events/${id}` }),
-    resend: async (id: string): Promise<PaperfulEvent> => send<PaperfulEvent>({ method: 'POST', path: `/v1/events/${id}/resend` }),
+    retrieve: async (id: string): Promise<PaperfulEvent> => send<PaperfulEvent>({ method: 'GET', path: `/v1/events/${idSegment(id)}` }),
+    resend: async (id: string): Promise<PaperfulEvent> => send<PaperfulEvent>({ method: 'POST', path: `/v1/events/${idSegment(id)}/resend` }),
   };
 }
 
@@ -125,7 +135,7 @@ export function createPaperful(apiKey: string, options: PaperfulOptions = {}) {
     },
     files: {
       create: async (params: CreateFileParams, requestOptions?: RequestOptions): Promise<PaperfulFile> => sendWithFile<PaperfulFile>(send, { path: '/v1/files', params, options: requestOptions }),
-      retrieve: async (id: string): Promise<PaperfulFile> => send<PaperfulFile>({ method: 'GET', path: `/v1/files/${id}` }),
+      retrieve: async (id: string): Promise<PaperfulFile> => send<PaperfulFile>({ method: 'GET', path: `/v1/files/${idSegment(id)}` }),
     },
     webhookEndpoints: createWebhookEndpoints(send),
     events: createEvents(send),
@@ -138,7 +148,7 @@ export function createPaperful(apiKey: string, options: PaperfulOptions = {}) {
     testHelpers: {
       signatureRequests: {
         advance: async (id: string, params: Schemas['SignatureRequestAdvance']): Promise<SignatureRequest> =>
-          send<SignatureRequest>({ method: 'POST', path: `/v1/test_helpers/signature_requests/${id}/advance`, json: params }),
+          send<SignatureRequest>({ method: 'POST', path: `/v1/test_helpers/signature_requests/${idSegment(id)}/advance`, json: params }),
       },
     },
     webhooks: {

@@ -1,7 +1,8 @@
 // Generated artifacts come from the API's own route definitions and may
 // not drift (plan 0002, unit 16): openapi.json is checked in
-// openapi.test.ts; here the TypeScript SDK's types and the Python SDK's
-// generated package must equal a fresh render of it, and the TypeScript
+// openapi.test.ts; here the TypeScript SDK's types, the Python SDK's
+// generated package and the Rust SDK's types must equal a fresh render of
+// it, and the TypeScript
 // package must build and run as published (relative .ts imports rewritten
 // to .js, the shebang kept). Breaks when a route changes and
 // pnpm openapi:emit and pnpm sdks:generate are not both run.
@@ -11,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PYTHON_CLIENT_PATH, renderPythonClient } from '@scripts/render-python-client';
+import { renderRustTypes, RUST_TYPES_PATH } from '@scripts/render-rust-types';
 import { renderSDKTypes, SDK_TYPES_PATH } from '@scripts/render-sdk-types';
 
 function listFiles(directory: string): string[] {
@@ -34,6 +36,14 @@ describe('generated SDK code', () => {
     const changed = committed.filter((path) => readFileSync(join(fresh, path), 'utf8') !== readFileSync(join(PYTHON_CLIENT_PATH, path), 'utf8'));
     expect(changed, 'changed generated files: run pnpm sdks:generate').toEqual([]);
   }, 120_000);
+
+  // The first run compiles the generator (typify); pnpm test:rust, run
+  // before pnpm test in CI, has built it already.
+  it('the Rust types equal a fresh render of openapi.json', () => {
+    const fresh = join(mkdtempSync(join(tmpdir(), 'paperful-rust-')), 'api_types.rs');
+    renderRustTypes(fresh);
+    expect(readFileSync(fresh, 'utf8') === readFileSync(RUST_TYPES_PATH, 'utf8'), `${RUST_TYPES_PATH} is stale: run pnpm sdks:generate`).toBe(true);
+  }, 600_000);
 });
 
 describe('the TypeScript package as published', () => {

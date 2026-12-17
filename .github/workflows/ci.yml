@@ -51,6 +51,13 @@ jobs:
           uv sync --frozen --project packages/python
           pnpm test:python
           uv run --frozen --project packages/python pip-audit --skip-editable
+      # The Rust SDK (plan 0002, Unit 16 addendum). Before pnpm test, whose
+      # drift and end-to-end tests run the generator and the example it builds.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Rust SDK
+        run: pnpm test:rust
       - name: Trailers
         run: node scripts/check-trailers.mjs "origin/${{ github.base_ref || 'main' }}..HEAD"
         if: github.event_name == 'pull_request'

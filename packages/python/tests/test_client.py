@@ -55,6 +55,24 @@ def test_a_refusal_is_not_retried_and_maps_the_error():
     assert len(seen) == 1
 
 
+# Breaks when an ID can change the route: "." and ".." collapsed by URL
+# parsing (an update would become a create), or "/", "?", "#", "%" and
+# whitespace read as syntax. Refused before any request; any other ID is one
+# percent-encoded segment.
+def test_an_id_cannot_change_the_route():
+    seen = []
+    client = make_client([httpx.Response(200, json=REQUEST)], seen)
+    for bad in ["", ".", "..", "sr_1/cancel", "sr_1?x=1", "sr_1#x", "%2E%2E", "sr 1", "sr_1\n"]:
+        with pytest.raises(ValueError, match="^An ID is not empty"):
+            client.webhook_endpoints.update(bad, url="https://example.test/h")
+        with pytest.raises(ValueError, match="^An ID is not empty"):
+            client.signature_requests.retrieve(bad)
+    assert seen == []
+    # A server's URL parser reads a backslash as a slash; encoded, it stays in the ID.
+    client.signature_requests.retrieve("sr_1\\cancel")
+    assert seen[0].url.raw_path == b"/v1/signature_requests/sr_1%5Ccancel"
+
+
 def test_an_upload_streams_as_multipart_and_is_retried_only_when_it_can_be_reopened(tmp_path):
     pdf = tmp_path / "agreement.pdf"
     pdf.write_bytes(b"%PDF-1.4 synthetic")

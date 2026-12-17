@@ -1,16 +1,22 @@
-// Plan 0002, Tests, SDKs and CLI (unit 16): the TypeScript SDK, the CLI and
-// the MCP server run against the real API app (real database, vault, pdf
+// Plan 0002, Tests, SDKs and CLI (unit 16): the TypeScript SDK, the CLI,
+// the MCP server and the Rust SDK (Unit 16 addendum) run against the real
+// API app (real database, vault, pdf
 // and webhooks consumers; src/test-utils/setup-app.ts). A test request is
 // created from a PDF on disk (streamed), polled, advanced, and its webhook
 // is received and verified with the SDK. Breaks when an API change leaves
 // the SDK, the CLI or the MCP tools behind, or when the API signs
 // differently from the way the SDK verifies.
+import { spawn } from 'node:child_process';
 import { mkdtemp, stat, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { Readable } from 'node:stream';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { createMCPServer } from '@mcp/create-mcp-server';
 import { signStandardWebhook } from '@/crypto/crypto-contract';
 import { seedAccount, seedPriceList, type SeededAccount } from '@/seed/scenarios/scenario-builders';
@@ -209,4 +215,109 @@ describe('MCP server against the API', () => {
     const missing = await client.callTool({ name: 'get_signature_request', arguments: { id: 'sr_doesnotexist' } });
     expect([missing.isError, text(missing)]).toEqual([true, expect.stringContaining('resource_missing')]);
   });
+});
+
+// The Rust SDK is a separate program, so the API app is served on a local
+// port for it: each request is handed to the in-process app as it
+// arrives (the upload body streamed through). /deliveries runs the
+// webhooks consumer and returns what reached the receiver, with the test
+// clock's time, for the program to verify.
+type Bridge = { readonly server: Server; readonly url: string };
+
+async function answerFromApp(incoming: IncomingMessage, outgoing: ServerResponse, url: string): Promise<void> {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(incoming.headers)) if (typeof value === 'string') headers.set(name, value);
+  const hasBody = incoming.method !== 'GET' && incoming.method !== 'HEAD';
+  const body = hasBody ? (Readable.toWeb(incoming) as ReadableStream<Uint8Array>) : null;
+  const response = await app.api.request(new Request(url, { method: incoming.method ?? 'GET', headers, body, ...(hasBody ? { duplex: 'half' } : {}) }));
+  outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+  outgoing.end(new Uint8Array(await response.arrayBuffer()));
+}
+
+async function startBridge(deliveries: Delivery[]): Promise<Bridge> {
+  const server = createServer((incoming, outgoing) => {
+    const url = `http://127.0.0.1${incoming.url ?? '/'}`;
+    const answer = async (): Promise<void> => {
+      if (incoming.url !== '/deliveries') return answerFromApp(incoming, outgoing, url);
+      await app.webhooks.drain();
+      const nowSeconds = Math.floor(app.clock.now().getTime() / 1000);
+      outgoing.writeHead(200, { 'content-type': 'application/json' });
+      outgoing.end(JSON.stringify({ now_seconds: nowSeconds, deliveries: deliveries.map((delivery) => ({ headers: Object.fromEntries(delivery.headers), body: delivery.text })) }));
+    };
+    answer().catch((error: unknown) => {
+      outgoing.writeHead(500);
+      outgoing.end(String(error));
+    });
+  });
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  return { server, url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}` };
+}
+
+type ProgramRun = { readonly code: number | null; readonly stdout: string; readonly stderr: string };
+
+// Asynchronous: the bridge answers in this process while the program runs.
+async function runRustProgram(env: Record<string, string>): Promise<ProgramRun> {
+  const child = spawn('cargo', ['run', '--quiet', '--locked', '--manifest-path', 'packages/rust/Cargo.toml', '--example', 'devtools_end_to_end'], { env: { ...process.env, ...env } });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (chunk: string) => { stdout += chunk; });
+  child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+  const code = await new Promise<number | null>((resolve) => { child.on('close', resolve); });
+  return { code, stdout, stderr };
+}
+
+const rustSummarySchema = z.object({
+  endpoint_secret_prefix: z.string(),
+  created: z.object({ id: z.string(), status: z.string(), metadata: z.record(z.string(), z.unknown()), currency: z.string(), signer_url: z.boolean() }),
+  retrieved_status: z.string(),
+  advanced: z.object({ status: z.string(), outcome: z.string().nullable() }),
+  event_types: z.array(z.string()),
+  listed: z.number(),
+  missing: z.unknown(),
+  empty_events: z.unknown(),
+  verified: z.array(z.object({ type: z.string(), object_id: z.string().nullable(), tampered: z.string().nullable() })),
+  last: z.object({ id: z.string(), timestamp: z.number(), body: z.string(), rust_signature: z.string() }),
+  balance: z.string(),
+});
+
+describe('Rust SDK against the API', () => {
+  // Breaks when the Rust SDK falls behind the API (types, multipart,
+  // pagination, errors) or verifies differently from the way the API and
+  // the TypeScript SDK sign. The first run compiles the program; pnpm
+  // test:rust, run before pnpm test in CI, has built it already.
+  it('creates a request from a file on disk, polls it, and receives and verifies the webhook', async () => {
+    const { account, pdfPath } = await arrange(1605);
+    const deliveries = receiveAt(RECEIVER_URL);
+    const bridge = await startBridge(deliveries);
+    try {
+      const run = await runRustProgram({
+        PAPERFUL_KEY: account.testKey.raw, PAPERFUL_API_URL: bridge.url, PAPERFUL_PDF: pdfPath,
+        PAPERFUL_RECEIVER_URL: RECEIVER_URL, PAPERFUL_DELIVERIES_URL: `${bridge.url}/deliveries`,
+      });
+      expect(run.code, run.stderr).toBe(0);
+      const summary = rustSummarySchema.parse(JSON.parse(run.stdout));
+      expect(summary.endpoint_secret_prefix).toBe('whsec_');
+      expect(summary.created).toMatchObject({ status: 'awaiting_signer', metadata: { ref: 'rust-e2e' }, currency: 'usd', signer_url: true });
+      expect([summary.retrieved_status, summary.advanced]).toEqual(['awaiting_signer', { status: 'completed', outcome: 'signed' }]);
+      expect(summary.event_types).toEqual(['signature_request.created', 'signature_request.updated', 'signature_request.completed']);
+      expect(summary.listed).toBe(1);
+      expect(summary.missing).toEqual({ status: 404, code: 'resource_missing', known: true });
+      // An empty enabled_events reaches the API as [] and is refused; sent
+      // as no field, the create would subscribe to every event type.
+      const emptyRefused = { status: 400, code: 'parameter_invalid', param: 'enabled_events' };
+      expect(summary.empty_events).toEqual({ create: emptyRefused, update: emptyRefused });
+      expect(summary.verified).toEqual(['signature_request.created', 'signature_request.updated', 'signature_request.completed'].map((type) => ({ type, object_id: summary.created.id, tampered: 'no_matching_signature' })));
+      // What the Rust SDK signs is what the API signed (the TypeScript
+      // SDK's own test checks it against the API the same way, and the
+      // Rust unit tests against a TypeScript signature).
+      const last = deliveries.at(-1);
+      expect([summary.last.id, summary.last.body]).toEqual([last?.headers.get('webhook-id'), last?.text]);
+      expect(summary.last.rust_signature).toBe(last?.headers.get('webhook-signature'));
+      expect(summary.balance).toBe('balance');
+    } finally {
+      await new Promise((resolve) => { bridge.server.close(resolve); });
+    }
+  }, 600_000);
 });

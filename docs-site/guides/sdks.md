@@ -1,6 +1,8 @@
 # SDKs
 
-Both SDKs are generated from the API's OpenAPI spec (`openapi.json`, emitted from the routes) plus a thin hand-written client. A check fails the build when either drifts from the spec. They are not published to a package registry yet.
+Each SDK is generated from the API's OpenAPI spec (`openapi.json`, emitted from the routes) plus a thin hand-written client. A check fails the build when any of them drifts from the spec. They are not published to a package registry yet.
+
+**IDs.** Every SDK refuses an ID that is empty, `.` or `..`, or holds `/`, `?`, `#`, `%` or whitespace, before anything is sent (TypeScript throws a `TypeError`, Python raises `ValueError`, Rust returns `Error::InvalidParams`), and percent-encodes any other ID as one path segment, so an ID from user input cannot reach another route.
 
 ## TypeScript: `paperful`
 
@@ -47,3 +49,50 @@ for item in pf.signature_requests.list(status="completed"):
 ```
 
 `file` takes a `file_` ID or an `https` URL as a `str`, or the PDF itself as bytes, a `pathlib.Path` (any `os.PathLike`), an open binary file or an iterator of bytes; everything but a `str` is streamed in 1 MB chunks. A `str` is always sent to the API as an ID or URL and never opened as a local path, so text from a user cannot name a file on your server. Retries, idempotency keys and pagination behave as in TypeScript. Methods are synchronous. Errors: `PaperfulError`, `PaperfulConnectionError`, `PaperfulWebhookError`.
+
+## Rust: `paperful`
+
+Crate `paperful` in `packages/rust/`, not published to crates.io; depend on it by path (`paperful = { path = "packages/rust" }`). Async on tokio, HTTP by `reqwest` with rustls (no OpenSSL). The request and response types are in `paperful::types`, generated from the spec by typify; each has a `builder()`. Methods take the type or its builder.
+
+```rust
+use paperful::{ListSignatureRequests, Paperful, TryStreamExt, Upload, metadata, types};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let pf = Paperful::builder(std::env::var("PAPERFUL_KEY")?)
+        .webhook_secret(std::env::var("PAPERFUL_WEBHOOK_SECRET")?)
+        .build()?;
+    let request = pf
+        .signature_requests()
+        .create_with_upload(
+            types::SignatureRequestCreate::builder()
+                .signer(types::SignatureRequestCreateSigner::builder().name("Example Holdings Test Co"))
+                .metadata(metadata([("ref", "agreement-1")])),
+            Upload::from_path("agreement.pdf"),
+        )
+        .await?;
+    let params =
+        ListSignatureRequests { status: Some(types::SignatureRequestStatus::Completed), ..Default::default() };
+    let mut completed = pf.signature_requests().list(params).stream();
+    while let Some(item) = completed.try_next().await? {
+        println!("{}", item.id);
+    }
+    Ok(())
+}
+```
+
+Builder options: `base_url`, `api_version`, `max_retries` (default 2), `timeout` (60 s), `upload_timeout` (10 min), `webhook_secret` (call again to add a rotated one), `http_client` (your own `reqwest::Client`).
+
+**Uploads stream.** `create_with_upload` takes an `Upload`: `Upload::from_path(path)` (anything `AsRef<Path>`), `Upload::from_bytes(bytes)` or `Upload::from_reader(reader)` (any `tokio::io::AsyncRead`). It is sent as multipart, read in 64 KB chunks as the network takes them. A path or bytes are retried; a reader is sent once, and a failure is returned for you to retry with a new reader and the same idempotency key. `file` in the params is a `file_` ID or an `https` URL; setting it and passing an upload is refused before anything is sent.
+
+**Retries.** As in TypeScript: network failures, 408, 429, 5xx and `idempotency_key_in_use`, with backoff, honoring `Retry-After` up to 30 s, one `Idempotency-Key` per call. Set your own on the handle: `pf.signature_requests().idempotency_key("order-42").create(...)`.
+
+**Pagination.** `list(...)` returns a `Paged`: `.stream()` is a `Stream` of every item across pages, `.page()` one page.
+
+**Lists in params.** A list you leave unset is not sent, so the API applies its default; a list you set is sent as written, so an empty `enabled_events` reaches the API as `[]` and is refused, as from TypeScript and Python. The `"*"` event type (every event type) is the variant `All`: `types::WebhookEndpointCreateEnabledEventsItem::All`.
+
+**Errors.** `paperful::Error`: `Api` (the API's error body, `code` as `ApiErrorCode::Known(types::ErrorErrorCode::...)`), `Connection`, `Upload`, `InvalidParams`, `Decode`, `Webhook`.
+
+**Webhooks.** `pf.webhooks().verify(&raw_body, &headers)` checks the delivery against the client's secrets and returns `WebhookDelivery::Event`, `Doorbell` or, for a shape this version does not know, `Other`. `headers` is an `http::HeaderMap` (axum, hyper, reqwest), a map or a list of pairs. `paperful::webhooks` also has `verify_webhook`, `sign_webhook` and `create_webhook_headers`. A refusal is a `WebhookError`.
+
+**Keys and secrets.** The API key, webhook secrets and the `signer_url`, `pdf_url` and `secret` fields of responses are `SecretText`, whose `Debug` output is redacted; read one with `expose_secret()`.

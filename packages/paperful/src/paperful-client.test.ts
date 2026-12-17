@@ -49,6 +49,22 @@ describe('paperful client', () => {
     expect(seen).toHaveLength(1);
   });
 
+  // Breaks when an ID can change the route: `.` and `..` collapsed by URL
+  // parsing (an update would become a create), or `/`, `?`, `#`, `%` and
+  // whitespace read as syntax. Refused before any request; any other ID is
+  // one percent-encoded segment.
+  it('refuses an ID that could change the route and encodes the rest', async () => {
+    const { client, seen } = setup([() => json(200, REQUEST)]);
+    for (const id of ['', '.', '..', 'sr_1/cancel', 'sr_1?x=1', 'sr_1#x', '%2E%2E', 'sr 1', 'sr_1\n']) {
+      await expect(client.webhookEndpoints.update(id, { url: 'https://example.test/h' })).rejects.toThrow(/^An ID is not empty/u);
+      await expect(client.signatureRequests.retrieve(id)).rejects.toThrow(/^An ID is not empty/u);
+    }
+    expect(seen).toHaveLength(0);
+    // URL parsing reads a backslash as a slash; encoded, it stays in the ID.
+    await client.signatureRequests.retrieve('sr_1\\cancel');
+    expect(seen[0]?.url.pathname).toBe('/v1/signature_requests/sr_1%5Ccancel');
+  });
+
   it('retries a key still in use and honors Retry-After', async () => {
     const inUse = { error: { type: 'invalid_request_error', code: 'idempotency_key_in_use', message: 'wait', param: null, doc_url: '', request_id: 'r' } };
     const { client, waits } = setup([() => json(409, inUse, { 'retry-after': '3' }), () => json(200, REQUEST)]);

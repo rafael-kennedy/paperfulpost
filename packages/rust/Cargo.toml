@@ -1,0 +1,35 @@
+# The Rust SDK `paperful` (plan 0002, Unit 16 addendum: Rust SDK). Not
+# published; publishing waits for Rafael's approval.
+[workspace]
+members = [".", "codegen"]
+resolver = "3"
+
+[package]
+name = "paperful"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Rust SDK for the paperfulpost API. Not published; publishing waits for Rafael's approval."
+license = "UNLICENSED"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hmac = "0.12"
+json-serde = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2.6"
+tokio = { version = "1", features = ["fs", "io-util", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
