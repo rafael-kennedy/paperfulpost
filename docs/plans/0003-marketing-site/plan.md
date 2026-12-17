@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR (revision 2) |
+| Status | In ASR (revision 3) |
 | Requested by | Rafael |
 | Author | Claude (Opus) |
 | Date | 2026-12-17 |
@@ -63,7 +63,9 @@ Nothing is deployed by this plan.
    page, and the favicon set and logo committed to `site-public/`.
 6. `pnpm site:build` builds the docs too and copies them to `dist-site/docs/`,
    so one Worker serves the whole public origin.
-7. `pnpm site:build --production` fails while any rendered copy key lacks an
+7. `pnpm site:build` writes a preview to `dist-site-preview/`. Only
+   `pnpm site:build --production` writes `dist-site/`, the directory the
+   Worker config deploys, and it fails while any rendered copy key lacks an
    approval record. No approval record exists yet, so today it always fails
    and names the keys: the cheap enforcement of rule 32.
 
@@ -94,12 +96,12 @@ tiny Cloudflare program serves them. It costs nothing when no one visits.
   `SiteSection` union, `SitePage` type, `SITE_ORIGIN` and route path
   constants. `list-site-pages.ts` (build-time, not browser code) builds the
   page list, including price rows from `priceRequest` and `LIST_PRICES`.
-  `site-page.tsx` renders a `SitePage` with an exhaustive switch over
+  `site-page-view.tsx` renders a `SitePage` with an exhaustive switch over
   sections, and imports only types and `-shared` values, per rule 31.
   `render-site-markdown.ts` does the same for Markdown, so a new section type
   breaks typecheck in both.
 - Build: `vite.site.config.ts` makes an SSR build of
-  `src/site/build-site-main.tsx` into `tmp/site-build/`; `pnpm site:build`
+  `src/site/build-site-main.ts` into `tmp/site-build/`; `pnpm site:build`
   runs `docs:build`, that Vite build, then `node tmp/site-build/build-site-main.js`.
   All imports are static, so rule 6 holds. Styles are imported as
   `site-styles.css?inline` (Tailwind with `src/ui/tokens.css`), hashed and
@@ -107,7 +109,7 @@ tiny Cloudflare program serves them. It costs nothing when no one visits.
   page, writes `index.html` and `.md` twins, `llms.txt`, `llms-full.txt`,
   `sitemap.xml`, `robots.txt`, `404.html`, copies `site-public/` and
   `dist-docs/` (to `dist-site/docs/`). `writeSite(outDir, options)` in
-  `site-contract.ts` is the door the entry and the test use.
+  `write-site.ts` is what the entry and the test call (no other feature imports `src/site`, so no contract file yet).
 - Worker: `workers/site/wrangler.jsonc`, `src/site/site-worker.ts`. Static
   assets with `run_worker_first` as globs: pages only, never `/assets/*`,
   `/fonts/*`, `/docs/assets/*` or images, so a page view is one Worker
@@ -121,7 +123,7 @@ tiny Cloudflare program serves them. It costs nothing when no one visits.
   API), `X-Frame-Options: DENY`, and a CSP of `default-src 'self';
   script-src 'none'; style-src 'self'; frame-ancestors 'none'` on marketing
   pages. `/docs/*` gets `script-src 'self'` because VitePress hydrates; its
-  config sets `appearance: false` so it has no inline script. Both CSPs are
+  config sets `metaChunk: true` so it has no inline script. Both CSPs are
   checked against the built pages in tests. No inline styles in site pages.
   Observability off; Cloudflare's own edge logs are the only request record.
 - Fonts: `@fontsource-variable/newsreader`, `@fontsource-variable/source-serif-4`
@@ -143,13 +145,13 @@ no tokens, drifts from the app).
 |---|---|
 | `src/billing/billing-shared.ts` | `LIST_PRICES` |
 | `src/site/site-shared.ts` | `SiteSection`, `SitePage`, `SITE_ORIGIN` |
-| `src/site/site-contract.ts` | `writeSite` |
+| `src/site/write-site.ts` | `writeSite` |
 | `src/site/list-site-pages.ts` | `listSitePages` |
-| `src/site/site-page.tsx` | `SitePage` component as `SitePageView` |
+| `src/site/site-page-view.tsx` | `SitePageView` |
 | `src/site/render-site-markdown.ts` | `renderSiteMarkdown` |
 | `src/site/site-headers.ts` | `buildSiteHeaders` |
 | `src/site/site-worker.ts` | Worker default export |
-| `src/site/build-site-main.tsx` | none (entry) |
+| `src/site/build-site-main.ts` | none (entry) |
 | `vite.site.config.ts`, `workers/site/wrangler.jsonc`, `site-public/` | config, brand files |
 
 ## Work units
@@ -176,7 +178,7 @@ live mode (plan C).
   twin; an internal `href` in any page or twin that resolves to no file
   (docs links checked against `docs-site` sources); `llms.txt` or
   `sitemap.xml` missing a page; a page with no `<title>` or canonical; any
-  `<script>` or `style=` in a marketing page (the CSP would block it); a
+  `<script>` other than JSON-LD, or `style=`, in a marketing page; any inline script in a built docs page; a
   `<` inside JSON-LD; the production gate not failing while drafts are
   rendered.
 - `src/site/list-site-pages.test.ts`: the pricing page's worked examples
@@ -227,11 +229,45 @@ placeholders and must have his or counsel's text before deploy, which goal
 ## Runbook (for Rafael, when going live)
 
 1. Register `paperfulpost.com` (decision 10).
-2. Approve the copy (goal 7 then passes).
-3. `pnpm site:build --production`, then `pnpm exec wrangler deploy -c
+2. Approve Cloudflare in `docs/compliance/processors.md` (decision 14).
+3. Approve the copy (goal 7 then passes).
+4. `pnpm site:build --production`, then `pnpm exec wrangler deploy -c
    workers/site/wrangler.jsonc` with a custom domain route for
    `paperfulpost.com`.
-4. Usage notification as in the parking-pages runbook, step 5.
+5. At dash.cloudflare.com select **Notifications > Add**, choose **Billing >
+   Usage Based Billing**, product Workers, threshold $10, sent to Rafael.
+
+## Revision 3 amendments (ASR round 2)
+
+These supersede the text above where they differ.
+
+- R2-1: VitePress `metaChunk: true`; the write-site test fails on any inline
+  `<script>` in built docs pages.
+- R2-2: previews go to `dist-site-preview/`; only the production build
+  writes `dist-site/`, which `workers/site/wrangler.jsonc` serves.
+- R2-3: `LIST_PRICES` entries are `{ code, cents, per }` with `per` one of
+  `page`, `request`, `year_first`, `year_further`, `plus_postage`.
+  `priceRequest` computes the pages and unbranded worked examples; add-on
+  rows show list prices. `TEST_PRICE_LINES` derives from `LIST_PRICES`.
+- R2-4: `prices.md` in this folder records the decided list with date and
+  source. Plan 0001's decision 12 row stays as it is (it also covers Stripe,
+  still open); `prices.md` records the price half.
+- R2-5: the entry is `src/site/build-site-main.ts` (server code, uses
+  `createElement`); `writeSite` lives in `write-site.ts`; knip entries added
+  for the entry, the Worker and `vite.site.config.ts`.
+- R2-6: Runbook step 2 requires decision 14 before deploy.
+- R2-7: JSON-LD `<script type="application/ld+json">` is allowed; it is data,
+  and `script-src 'none'` does not block it.
+- R2-8: CSP adds `base-uri 'none'; form-action 'none'`; `Permissions-Policy`
+  denies camera, microphone, geolocation and payment; a `_headers` file gives
+  assets nosniff and HSTS.
+- R2-9: `RL_SITE` is declared in the config and typed as required; the
+  alert steps are inline in Runbook step 5.
+- R2-10: the view is `SitePageView` in `site-page-view.tsx`. `LIST_PRICES`
+  stays in `billing-shared.ts` as a runtime value build and browser code both
+  need (rule 31).
+- R2-11: `/docs/*` answers `Accept: text/markdown` from the twins
+  `build-docs.ts` already writes.
 
 ## Open decisions for Rafael
 
@@ -247,6 +283,7 @@ placeholders and must have his or counsel's text before deploy, which goal
 | Round | File | Verdict |
 |---|---|---|
 | 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED (1 blocker, 8 major, 4 minor); all addressed in revision 2 |
+| 2 | [asr-02.md](asr-02.md) | CHANGES REQUIRED (0 blocker, 6 major, 5 minor); all addressed in revision 3 |
 
 ### Rebuttals
 
