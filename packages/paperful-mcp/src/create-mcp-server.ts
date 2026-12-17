@@ -20,7 +20,7 @@ const signerSchema = z.object({
 
 const documentShape = {
   file: z.string().max(2048).optional().describe('A file_ ID from an earlier upload, or an https URL of the PDF. Give this or file_path.'),
-  file_path: z.string().max(4096).optional().describe('Path of a PDF inside the directory this server is allowed to read (PAPERFUL_MCP_FILES_DIR, or the directory it was started in), relative to it or absolute. A regular file of at most 100 MB and 30 pages, starting with %PDF-. It is streamed from disk.'),
+  file_path: z.string().max(4096).optional().describe('Path of a PDF inside the directory this server is allowed to read (PAPERFUL_MCP_FILES_DIR; refused when that is not set), relative to it or absolute. A regular file of at most 100 MB and 30 pages, starting with %PDF-. It is streamed from disk.'),
   signer: signerSchema,
   delivery: z.enum(['link', 'mail', 'mail_with_return_envelope', 'email']).optional().describe('Default link: the response has a signer_url to give the signer.'),
   branding: z.enum(['standard', 'unbranded']).optional(),
@@ -45,7 +45,7 @@ type PickedFile = { readonly fields: { readonly file?: string | ConfinedPDF['fil
 const NOTHING_TO_CLOSE = async (): Promise<void> => undefined;
 
 // Exactly one of file and file_path. A refusal is a string for the model.
-async function pickFile(input: { readonly file?: string | undefined; readonly file_path?: string | undefined }, options: { readonly allowNone: boolean; readonly filesDirectory: string }): Promise<PickedFile | string> {
+async function pickFile(input: { readonly file?: string | undefined; readonly file_path?: string | undefined }, options: { readonly allowNone: boolean; readonly filesDirectory: string | undefined }): Promise<PickedFile | string> {
   if (input.file !== undefined && input.file_path !== undefined) return 'Give file or file_path, not both.';
   if (input.file_path !== undefined) {
     const opened = await openConfinedPDF(options.filesDirectory, input.file_path);
@@ -63,8 +63,9 @@ function dropUndefined(input: object): unknown {
 }
 
 export type MCPServerOptions = {
-  // The one directory file_path may name a file in.
-  readonly filesDirectory: string;
+  // The one directory file_path may name a file in. Undefined (the
+  // variable unset) turns file_path off; the other tools still work.
+  readonly filesDirectory: string | undefined;
 };
 
 export function createMCPServer(client: Paperful, options: MCPServerOptions): McpServer {

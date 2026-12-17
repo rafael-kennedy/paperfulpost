@@ -1,7 +1,8 @@
 // The lint rules that hold the SDK, CLI and MCP packages (verify-33,
 // V33-5). Breaks when the package exception lets classes outside the SDK's
-// error module, lets the console into SDK library code (it ships to
-// integrators and holds keys and webhook secrets), or when Workers code
+// error module, lets the console or process.stdout and process.stderr
+// into SDK library code (it ships to integrators and holds keys and webhook
+// secrets; verify-34, V34-6), or when Workers code
 // under src/ may import packages/ or scripts/.
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -22,6 +23,7 @@ async function ruleIDs(code: string, filePath: string): Promise<string[]> {
 
 const CLASS = 'export class ProbeError extends Error {}\n';
 const CONSOLE = 'export function reportProbe(secret: string): void {\n  console.log(secret);\n}\n';
+const PROCESS_WRITES = 'export function reportProbe(secret: string): void {\n  process.stdout.write(secret);\n  process.stderr.write(secret);\n}\n';
 
 describe('package lint rules', () => {
   it('allows classes only in the SDK error module', async () => {
@@ -31,10 +33,14 @@ describe('package lint rules', () => {
     }
   });
 
-  it('bans the console in package code except the two binaries', async () => {
-    for (const file of ['packages/paperful/src/cli-main.ts', 'packages/paperful-mcp/src/mcp-main.ts']) expect(await ruleIDs(CONSOLE, file), file).toEqual([]);
+  it('bans the console and process.stdout and process.stderr in package code except the two binaries', async () => {
+    for (const file of ['packages/paperful/src/cli-main.ts', 'packages/paperful-mcp/src/mcp-main.ts']) {
+      expect(await ruleIDs(CONSOLE, file), file).toEqual([]);
+      expect(await ruleIDs(PROCESS_WRITES, file), file).toEqual([]);
+    }
     for (const file of ['packages/paperful/src/verify-webhook.ts', 'packages/paperful/src/probe-module.ts', 'packages/paperful-mcp/src/create-mcp-server.ts']) {
       expect(await ruleIDs(CONSOLE, file), file).toEqual([expect.stringMatching(/^no-restricted-properties: /u)]);
+      expect(await ruleIDs(PROCESS_WRITES, file), file).toEqual([expect.stringMatching(/^no-restricted-properties: 'process.stdout' is restricted/u), expect.stringMatching(/^no-restricted-properties: 'process.stderr' is restricted/u)]);
     }
   });
 

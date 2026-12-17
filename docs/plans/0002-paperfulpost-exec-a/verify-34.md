@@ -319,3 +319,34 @@ confinement race and two silent guards (V34-2), no alarm on the
 transaction timeouts (V34-3), the unmeasured instance-wide horizon
 (V34-4), expired rows scanned from the start of the log (V34-5) and
 `process` writes in package code (V34-6).
+
+## Response
+
+All six findings are fixed. Each fix has a test that went red with the
+fix reverted and green with it restored. Postgres 16 was started for
+the runs and stopped after.
+
+| Finding | Fix | Test, and the mutation that turns it red |
+|---|---|---|
+| V34-1 | `mcp-main.ts` has no default: `filesDirectory` is the variable or undefined. `openConfinedPDF` refuses every `file_path` when it is unset or empty (`file_path is off: PAPERFUL_MCP_FILES_DIR is not set ...`), and refuses a directory whose real path is a filesystem root, the home directory or a folder that holds it (so a link to one of them too). The server still starts; `file` and `get_signature_request` work. `docs-site/guides/mcp.md` says `file_path` is off until the variable is set. | `create-mcp-server.test.ts`, "refuses every file_path with no files directory, or one that is a filesystem root, the home directory or holds it, and still sends file" (unset, empty, `/`, home, its parent, a link to home): red with the old `open-confined-pdf.ts`, and red with only the root and home check disabled. |
+| V34-2 | After the open, on Linux the handle's `/proc/self/fd/N` link must be inside the directory. Elsewhere Node has neither that nor `openat`, and a re-`realpath` plus `stat` comparison can be raced the same way (forced on Linux, it leaked 1 in a few hundred tries), so `file_path` must name a file directly in the directory, whose only folder is then the directory itself, and the handle's device and inode must match `lstat` of that name. A file with `nlink > 1` is refused. Reads stop at the size checked at open (as before, now tested). The guide and the module comment say the directory and its parents must not be writable by untrusted processes. | `open-confined-pdf.test.ts`: the race probe, with the swapper in a child process and at most 4,000 attempts (red within about 100 attempts with the handle check removed, three runs out of three; green in about 0.5 s with it); the hard link (red with the link count check off); a file grown after the check (red with `end: Infinity`). `/tmp/v34/tools/probe.mts` now prints refusals for the hard link and for `/`, and no outside read in 3,000 swaps. The non-Linux branch is not run by CI; forced on Linux by hand it refused every nested path and passed the other MCP tests. |
+| V34-3 | No code change. | `src/database/database-contract.test.ts`: inside `runInTransaction`, for every request role, `statement_timeout` and `idle_in_transaction_session_timeout` are `30s`, and the session's own value is back to `0` after. Red with the two `set_config` calls removed. |
+| V34-4 | New `src/database/bound-login-sessions.sql`, run by `applyRoles` after the role files: `ALTER ROLE ... SET statement_timeout = '30s'` and `idle_in_transaction_session_timeout = '30s'` on every login that is a member of a `pfp_` role without a login. That is cluster-level role setup, so no migration. Role settings apply to the login that connects, not to a role it switches to. Checked on Postgres 16: a `pfp_app_login` session shows both at `30s`. The list logs `{"level":"info","metric":"METRIC_EVENTS_HORIZON_HELD","seconds":N}` through `logEvent` when a caught-up list finds a committed event of the account that has waited above the horizon for a minute or more. That is one indexed query, only when there are no more pages, and no new service. `pg_stat_activity`'s instance-wide age is hidden from the request roles without `pg_read_all_stats`, which they should not get. The plan records `transaction_timeout` on Postgres 17, the runbook step for production logins, and the alert in plan B's monitoring. | `database-contract.test.ts`: every `pfp_*_login` has exactly both settings (red with the file left out of `applyRoles`). `events.test.ts`, "logs how long an event has waited above the horizon, past a minute" (red with the log call removed). |
+| V34-5 | Every list is bounded below in log order: `transaction_id >` the ID of the account's newest event created a day before the retention window (one row from `events_account_idx` under row security; `'0'` when there is none). That transaction took its ID before it ended, so before the window opened; a retained event's transaction began inside the window and took its ID later. The argument assumes no event-writing transaction lasts a day. The plan records that the 30-day purge stays plan B's fix. | Concurrency suite (Postgres 16), "starts near the retention window": 50,000 expired and 2,000 retained events, `ANALYZE`d. The first page lists the 10 oldest retained events and reads under 100 blocks of `events_position_idx` (`pg_statio_user_indexes`, flushed when its own pool closes): 1 with the bound, 573 without (red). There is no EXPLAIN and no timing. The PGlite suite cannot show it: PGlite's newer index scans skip ahead over the expired range (`Index Searches: 2`), so the test is on Postgres 16 only. |
+| V34-6 | `process.stdout` and `process.stderr` join the console in the package `no-restricted-properties` list. The two binaries keep the rule off. | `package-lint-rules.test.ts`: a probe writing to both is clean in `cli-main.ts` and `mcp-main.ts`, and flagged twice in `verify-webhook.ts`, a new SDK file and `create-mcp-server.ts`. Red with the old `eslint.config.mjs`. |
+
+Runs on the fix commit:
+
+| Command | Result |
+|---|---|
+| `pnpm typecheck` | exit 0 |
+| `pnpm lint` | exit 0 (the same two knip configuration hints) |
+| `pnpm test` | exit 0, 62 files, 421 tests, 57.8 s |
+| `pnpm test:concurrency` | exit 0, 6 files, 8 tests |
+| `pnpm test:python` | exit 0, 11 tests |
+| `pnpm test:e2e --trace off` (headless shell 1243) | exit 0, 7 of 7 |
+
+Left as recorded in the plan: `transaction_timeout` waits for Postgres
+17 on every server; the events purge after 30 days stays plan B's work;
+production logins get the session limits when the runbook runs
+`bound-login-sessions.sql` after creating them.

@@ -22,6 +22,7 @@ export async function applyRoles(runner: SQLRunner, options: { local: boolean })
   if (options.local) {
     await runner.exec(await readRepoFile('src/database/create-local-roles.sql'));
   }
+  await runner.exec(await readRepoFile('src/database/bound-login-sessions.sql'));
 }
 
 export async function applyMigrations(runner: SQLRunner): Promise<void> {

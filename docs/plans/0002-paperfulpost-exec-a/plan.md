@@ -1405,6 +1405,41 @@ _None yet._
     `pnpm test:concurrency` 7 of 7 (the two new cases red on the old
     query, and each red with only its part removed); `pnpm test:python`
     11 of 11; `pnpm test:e2e --trace off` 7 of 7.
+  - verify-34 follow-ups (V34-3 to V34-5). A database test now holds the
+    30 s `statement_timeout` and `idle_in_transaction_session_timeout`
+    inside `runInTransaction` for every request role. The same limits are
+    set with `ALTER ROLE` on every login that is a member of a request
+    role, by `src/database/bound-login-sessions.sql`, which
+    `applyRoles` runs after the role files on every database server (a
+    cluster-level role setting, so no migration). Role settings apply to
+    the login that connects, not to a role it switches to, hence the
+    logins. Plan B's first-deploy runbook must run it after creating the
+    production logins, as a role with `CREATEROLE` and admin option on
+    them. The list logs `METRIC_EVENTS_HORIZON_HELD` (seconds) through
+    `logEvent` when a caught-up list finds a committed event of the
+    account that has waited above the horizon for a minute or more: one
+    indexed query, only on a list with no more pages, no new service.
+    Plan B's monitoring alerts on it. `pg_stat_activity` would give the
+    instance-wide age, but its transaction columns are hidden from the
+    request roles without `pg_read_all_stats`, which they should not
+    hold. Every list is also bounded below in log order (V34-5): only
+    events above the transaction ID of the account's newest event
+    created a day before the retention window, one row read from
+    `events_account_idx` under row security. That transaction took its ID
+    before it ended, so before the window; a retained event's
+    transaction began inside the window and took its ID after. The
+    argument assumes no event-writing transaction runs a day, which the
+    30 s limits make far from tight. On Postgres 16, with 50,000 expired
+    and 2,000 retained events, the first page reads 1 block of
+    `events_position_idx` against 573 without the bound (concurrency
+    suite). PGlite's newer index scans skip ahead and never showed the
+    cost, so that test runs on Postgres 16 only.
+  - Still open. **`transaction_timeout`** (Postgres 17, which Neon
+    offers) would bound a whole transaction, not each statement and
+    idle gap; set it on the logins and in `runInTransaction` once the
+    local, CI and Neon servers are 17. **The events purge after 30 days**
+    (plan B's purge jobs) remains the real fix for expired rows; the
+    bound above only keeps them out of the scan.
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.
@@ -3582,14 +3617,31 @@ and where it departs from the unit text (each departure has its reason):
   at start (printing `Ready.` after it) and then forwards every event the
   cursor yields, with no clock comparison, and does not follow redirects.
   The MCP `file_path` reads only a regular file of at most 100 MB starting
-  with `%PDF-` inside `PAPERFUL_MCP_FILES_DIR` (default the server's
-  working directory), resolved with `realpath`; `docs-site/guides/mcp.md`
+  with `%PDF-` inside `PAPERFUL_MCP_FILES_DIR` (no default since
+  verify-34: unset, `file_path` is refused), resolved with `realpath`; `docs-site/guides/mcp.md`
   states the boundary and the prompt-injection risk. The Python SDK sends
   every `str` file as an ID or URL; a local file is an `os.PathLike` or a
   file object. The CLI exits 1 when the API does not answer, never prints
   a key given as an argument, refuses an `http:` API URL other than
   localhost, and `logs tail --follow` uses `listen`'s schedule. The
   repository runs the CLI as `pnpm -s paperful` until it is published.
+- **verify-34 fixes.** `PAPERFUL_MCP_FILES_DIR` has no default: unset or
+  empty, every `file_path` is a tool error naming it, and the server still
+  starts for `file` IDs, URLs and `get_signature_request`; a directory
+  that is a filesystem root, the home directory or a folder holding it
+  (or a link to one) is refused the same way (V34-1). After the open, on
+  Linux the handle's `/proc/self/fd` path must be inside the directory;
+  on other systems, where neither that nor `openat` is available to Node,
+  `file_path` must name a file directly in the directory (its only folder
+  is then the directory itself) and the handle's device and inode must
+  match that name. A file with more than one hard link is refused, and
+  only the size checked at open is sent; the guide says the directory
+  must not be writable by untrusted processes (V34-2). The non-Linux path
+  is not run by CI (Linux only); forced on Linux by hand it refused every
+  nested path and passed the other MCP tests. `process.stdout` and
+  `process.stderr` are banned in package library code with the console
+  (V34-6). The event list's changes are under Deviations, "Event log
+  position", verify-34 follow-ups.
 
 ## Token actuals
 
@@ -3607,6 +3659,7 @@ recorded separately. See `docs/process/planning.md`.
 | R | Revision: streaming upload and incremental stamping | 600k | not measured | not measured | not measured | subagent, no counter available; one context reset, judged near the estimate |
 | 16 | OpenAPI, SDKs, CLI, MCP server, docs site | 650k | not measured | not measured | not measured | subagent, no counter available |
 | 4f | Event log position (deviation, fixes unit 4's polling) | not estimated | not measured | not measured | not measured | subagent, no counter available |
+| 16v34 | verify-34 fixes (MCP files directory and handle check, timeouts, list bound, package lint) | not estimated | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 

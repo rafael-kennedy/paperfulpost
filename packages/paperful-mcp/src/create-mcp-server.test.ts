@@ -2,12 +2,14 @@
 // boundary) and a real MCP client. A model picks the path and text it has
 // read can steer it, so the server must read only a regular PDF of at most
 // 100 MB inside its files directory. Breaks when a path, a symlink or a
-// special file outside that rule reaches the API (verify-33, V33-2), or
-// when a missing file is retried as a connection failure.
+// special file outside that rule reaches the API (verify-33, V33-2), when
+// file_path reads anything with PAPERFUL_MCP_FILES_DIR unset or set to a
+// filesystem root or the home directory (verify-34, V34-1), or when a
+// missing file is retried as a connection failure.
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, symlink, truncate, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
@@ -16,7 +18,17 @@ import { createMCPServer } from './create-mcp-server.ts';
 
 const SECRET = 'SECRET_VALUE=not-for-upload';
 
-async function arrange(): Promise<{ root: string; outside: string; bodies: string[]; call: (filePath: string) => Promise<{ isError: boolean; text: string }> }> {
+type Arranged = {
+  root: string; outside: string; bodies: string[];
+  call: (filePath: string) => Promise<{ isError: boolean; text: string }>;
+  callWithFile: (file: string) => Promise<{ isError: boolean; text: string }>;
+};
+
+// The files directory the server gets, from the arranged folders; the
+// allowed folder by default.
+type PickDirectory = (folders: { readonly root: string; readonly base: string }) => string | undefined;
+
+async function arrange(pickDirectory: PickDirectory = ({ root }) => root): Promise<Arranged> {
   const base = await mkdtemp(join(tmpdir(), 'paperful-mcp-'));
   const root = join(base, 'allowed');
   const outside = join(base, 'outside');
@@ -41,15 +53,15 @@ async function arrange(): Promise<{ root: string; outside: string; bodies: strin
     },
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await createMCPServer(client, { filesDirectory: root }).connect(serverSide);
+  await createMCPServer(client, { filesDirectory: pickDirectory({ root, base }) }).connect(serverSide);
   const mcp = new Client({ name: 'test-agent', version: '0.0.0' });
   await mcp.connect(clientSide);
-  const call = async (filePath: string): Promise<{ isError: boolean; text: string }> => {
-    const result = await mcp.callTool({ name: 'create_signature_request', arguments: { file_path: filePath, signer: { name: 'Example Signer' } } });
+  const callWith = async (document: Record<string, string>): Promise<{ isError: boolean; text: string }> => {
+    const result = await mcp.callTool({ name: 'create_signature_request', arguments: { ...document, signer: { name: 'Example Signer' } } });
     const content = result.content as { text: string }[];
     return { isError: result.isError === true, text: content[0]?.text ?? '' };
   };
-  return { root, outside, bodies, call };
+  return { root, outside, bodies, call: async (filePath) => callWith({ file_path: filePath }), callWithFile: async (file) => callWith({ file }) };
 }
 
 describe('MCP file_path', () => {
@@ -82,5 +94,28 @@ describe('MCP file_path', () => {
       expect([filePath, result.isError, result.text]).toEqual([filePath, true, expect.stringContaining(reason)]);
     }
     expect(bodies).toEqual([]);
+  });
+
+  it('refuses every file_path with no files directory, or one that is a filesystem root, the home directory or holds it, and still sends file', async () => {
+    const home = homedir();
+    const directories: [string, PickDirectory][] = [
+      ['unset', () => undefined],
+      ['empty', () => ''],
+      ['filesystem root', () => '/'],
+      ['home', () => home],
+      ['parent of home', () => dirname(home)],
+      ['link to home', ({ base }) => join(base, 'home-link')],
+    ];
+    for (const [label, pickDirectory] of directories) {
+      const { root, outside, bodies, call, callWithFile } = await arrange(pickDirectory);
+      await symlink(home, join(dirname(root), 'home-link'));
+      for (const filePath of [join(root, 'agreement.pdf'), join(outside, 'elsewhere.pdf'), 'agreement.pdf']) {
+        const result = await call(filePath);
+        expect([label, filePath, result.isError, result.text]).toEqual([label, filePath, true, expect.stringMatching(/^file_path is off: PAPERFUL_MCP_FILES_DIR /u)]);
+      }
+      expect([label, bodies]).toEqual([label, []]);
+      expect([label, (await callWithFile('file_abc123')).isError]).toEqual([label, false]);
+      expect([label, bodies.length]).toEqual([label, 1]);
+    }
   });
 });

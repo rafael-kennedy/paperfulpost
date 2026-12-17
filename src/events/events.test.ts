@@ -1,7 +1,10 @@
 // Plan 0002 Tests, Events and webhooks (unit 4): polling with
-// starting_after reads every event once, in order, and resend sends an
-// event again to its endpoints as they are now.
-import { describe, expect, it } from 'vitest';
+// starting_after reads every event once, in order, an event held above
+// the horizon for over a minute is logged (verify-34, V34-4), and resend
+// sends an event again to its endpoints as they are now. The expired-rows
+// scan (V34-5) is tested on Postgres 16 in the concurrency suite: PGlite's
+// newer index scans skip ahead and never show it.
+import { describe, expect, it, vi } from 'vitest';
 import { seedAccount, seedPriceList, type SeededAccount } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
@@ -40,6 +43,28 @@ describe('GET /v1/events', () => {
     expect(seen).toEqual(expected);
     // Polling again from the last one seen finds nothing new.
     expect((await client.get(`/v1/events?starting_after=${String(after)}`)).body['data']).toEqual([]);
+  });
+});
+
+describe('GET /v1/events and the horizon', () => {
+  it('logs how long an event has waited above the horizon, past a minute', async () => {
+    const { client } = await arrange(434);
+    await createRequestThroughAPI(client);
+    // As if a transaction that began before this event's is still open: the
+    // event's ID is put above the oldest running one.
+    await app.sql(`update events set transaction_id = (pg_current_xact_id()::text::bigint + 1000)::text::xid8, created_at = $1`,
+      [new Date(app.clock.now().getTime() - 5 * 60 * 1000).toISOString()]);
+    const lines: unknown[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+      lines.push(line);
+    });
+    try {
+      const response = await client.get('/v1/events');
+      expect(response.body['data']).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(lines).toEqual([JSON.stringify({ level: 'info', metric: 'METRIC_EVENTS_HORIZON_HELD', seconds: 300 })]);
   });
 });
 

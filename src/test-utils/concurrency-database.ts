@@ -41,6 +41,9 @@ export type RaceDatabase = {
   // A pooled database as a login role, for running the Workers' own code
   // (runInTransaction) on parallel connections.
   readonly openDatabase: (login: string) => AppDatabase;
+  // The same, on a pool of its own; close ends its connections, which
+  // flushes their statistics to pg_stat_* views.
+  readonly openSeparateDatabase: (login: string) => { readonly database: AppDatabase; readonly close: () => Promise<void> };
   readonly close: () => Promise<void>;
 };
 
@@ -99,6 +102,10 @@ export async function openRaceDatabase(): Promise<RaceDatabase> {
       }
     },
     openDatabase: (login) => drizzle({ client: poolFor(login) }),
+    openSeparateDatabase: (login) => {
+      const pool = new pg.Pool({ connectionString: loginURL(login), max: 1 });
+      return { database: drizzle({ client: pool }), close: async () => pool.end() };
+    },
     close: async () => {
       await Promise.all([...pools.values()].map(async (pool) => pool.end()));
       await superuser.end();

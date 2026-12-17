@@ -4,11 +4,14 @@
 // position. On real Postgres, transaction A records an event and stays
 // open while B records one and commits; a poll then, and a poll from its
 // cursor once A commits, together list every event once, A before B.
+// Also on Postgres 16 (whose index scans cannot skip ahead the way later
+// versions' can): a list from the start of the log does not walk the
+// account's expired events (verify-34, V34-5).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createMemoryBlobStore } from '@/blobs/blobs-contract';
 import { systemClock } from '@/clock/clock-contract';
-import { runInTransaction } from '@/database/database-contract';
+import { runInTransaction, type AppDatabase } from '@/database/database-contract';
 import { createMemoryMarkerStore, recordEvent, type EventDeps } from '@/events/events-contract';
 import { createFakeMailProvider } from '@/mail/mail-contract';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
@@ -31,13 +34,12 @@ afterAll(async () => {
   await race.close();
 });
 
-async function buildAPI(): Promise<{ readonly api: API; readonly deps: EventDeps }> {
+async function buildAPI(database: AppDatabase = race.openDatabase('pfp_app_login')): Promise<{ readonly api: API; readonly deps: EventDeps }> {
   const vaultKeys = await importTestVaultKeys({ document: 1, account: 2, webhook: 3 });
   const vaultApp = createVaultApp({ resolveKeys: async () => vaultKeys });
   const vault = createVaultClient(async (request) => vaultApp.fetch(request));
   const blobs = createMemoryBlobStore();
   const outboxMarker = createMemoryMarkerStore();
-  const database = race.openDatabase('pfp_app_login');
   const api = createAPIApp({
     resolveDeps: () => ({
       database, publicDatabase: database, assets: fetchTestAssets, vault, blobs, clock: systemClock, outboxMarker,
@@ -151,6 +153,41 @@ describe('GET /v1/events with a transaction that writes late', () => {
     const after = await poll(api, account, before.at(-1));
     // Ordered by (created_at, id), A would sort before B and be skipped.
     expect([...before, ...after]).toEqual([earlyID, lateID]);
+  });
+});
+
+// Blocks of the event list's position index read so far, as flushed by
+// backends that have ended.
+async function readPositionBlocks(): Promise<number> {
+  const rows = await race.owner(`select (idx_blks_hit + idx_blks_read)::int as n from pg_statio_user_indexes where indexrelname = 'events_position_idx'`);
+  return z.object({ n: z.number() }).parse(rows[0]).n;
+}
+
+describe('GET /v1/events from the start of the log', () => {
+  it('starts near the retention window: the account\'s expired events are not read', async () => {
+    const account = await seedAccount(race.context);
+    const insertEvents = async (label: string, count: number, daysAgo: number): Promise<void> => {
+      await race.owner(`insert into events (id, account_id, mode, type, object_id, api_version, created_at)
+        select 'evt_${label}' || n, $1, 'test', 'signature_request.created', 'sr_${label}' || n, '2027-01-15', now() - make_interval(days => $2) + n * interval '1 millisecond'
+        from generate_series(1, $3) as n`, [account.accountID, daysAgo, count]);
+    };
+    // Each insert is its own transaction, so expired rows sit below the
+    // retained ones in log order, as they do in a real log.
+    await insertEvents('expired', 50000, 40);
+    await insertEvents('retained', 2000, 1);
+    await race.owner('analyze events');
+    const separate = race.openSeparateDatabase('pfp_app_login');
+    const { api } = await buildAPI(separate.database);
+    const before = await readPositionBlocks();
+    const listed = await poll(api, account, undefined);
+    await separate.close();
+    let read = 0;
+    await waitFor(async () => {
+      read = (await readPositionBlocks()) - before;
+      return read > 0;
+    });
+    expect(listed).toEqual(Array.from({ length: 10 }, (_, index) => `evt_retained${String(index + 1)}`));
+    expect(read).toBeLessThan(100);
   });
 });
 
