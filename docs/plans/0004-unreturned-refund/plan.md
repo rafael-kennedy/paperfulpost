@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR |
+| Status | Approved |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-17 |
@@ -196,6 +196,7 @@ Refund terms in Rafael's published terms must match; flagged to him.
 |---|---|---|
 | 1 | asr-01.md | CHANGES REQUIRED; all findings fixed in text |
 | 2 | asr-02.md | CHANGES REQUIRED; all findings fixed in text |
+| 3 | asr-03.md | APPROVED; minors R3-1 to R3-4 handled in execution |
 
 ### Rebuttals
 
