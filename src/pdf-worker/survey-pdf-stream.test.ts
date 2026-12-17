@@ -7,6 +7,7 @@ import { deflate } from 'pako';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient, type SurveyAnswer } from '@/pdf-worker/pdf-worker-contract';
+import { cpuBudget, measureCPUSeconds } from '@/test-utils/cpu-budget';
 import { makeOneFontPDF, makeRawPDF } from '@/test-utils/make-font-pdf';
 
 const pdfApp = createPDFApp();
@@ -331,13 +332,10 @@ describe('the survey', () => {
     ];
     const kept = clean([{ dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 1 1]', data: new Uint8Array(8 * 1024 * 1024 - 1024).fill(0x20) }]);
     const rss = process.memoryUsage().rss;
-    const started = performance.now();
-    const verdicts = await Promise.all(probes.map(async (bytes) => verdictOf(bytes)));
-    const keptVerdict = await verdictOf(kept, 512);
-    const elapsed = performance.now() - started;
-    expect([...verdicts, keptVerdict]).toEqual(['broken_structure', 'broken_structure', 'too_complex', 'broken_structure', 'incremental 1']);
+    const { value: verdicts, seconds } = await measureCPUSeconds(async () => [...await Promise.all(probes.map(async (bytes) => verdictOf(bytes))), await verdictOf(kept, 512)]);
+    expect(verdicts).toEqual(['broken_structure', 'broken_structure', 'too_complex', 'broken_structure', 'incremental 1']);
     expect(probes[0]?.length).toBeLessThan(250);
-    expect(elapsed).toBeLessThan(2000);
+    expect(seconds).toBeLessThan(cpuBudget(1.5));
     expect(process.memoryUsage().rss - rss).toBeLessThan(256 * 1024 * 1024);
   });
 
@@ -380,11 +378,11 @@ describe('the survey', () => {
     const almost = encodeLatin1('endstrea');
     const repeated = new Uint8Array(length);
     for (let at = 0; at < length; at += almost.length) repeated.set(almost.subarray(0, Math.min(almost.length, length - at)), at);
-    const started = performance.now();
-    const verdicts = [await verdictOf(withImage(new Uint8Array(length).fill(0x65)), 64 * 1024), await verdictOf(withImage(repeated), 64 * 1024)];
-    const elapsed = performance.now() - started;
+    const plain = withImage(new Uint8Array(length).fill(0x65));
+    const almostMatching = withImage(repeated);
+    const { value: verdicts, seconds } = await measureCPUSeconds(async () => [await verdictOf(plain, 64 * 1024), await verdictOf(almostMatching, 64 * 1024)]);
     expect(verdicts).toEqual(['incremental 1', 'incremental 1']);
-    expect(elapsed).toBeLessThan(4000);
+    expect(seconds).toBeLessThan(cpuBudget(3));
   });
 
   // verify-25, V25-3: the old restore count was quadratic in a page's
@@ -398,15 +396,12 @@ describe('the survey', () => {
       return makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>',
         { dictionary: '/Filter /FlateDecode', data: deflate(line.repeat(Math.floor(bytes / line.length))) }]);
     };
-    let started = performance.now();
-    const large = await verdictOf(paths(3.9 * 1024 * 1024), 64 * 1024);
-    const largeElapsed = performance.now() - started;
-    started = performance.now();
-    const small = await verdictOf(paths(1000 * 1024), 64 * 1024);
-    const smallElapsed = performance.now() - started;
-    expect([large, small]).toEqual(['too_complex', 'incremental 1']);
-    expect(largeElapsed).toBeLessThan(2000);
-    expect(smallElapsed).toBeLessThan(4000);
+    const [largeFile, smallFile] = [paths(3.9 * 1024 * 1024), paths(1000 * 1024)];
+    const large = await measureCPUSeconds(async () => verdictOf(largeFile, 64 * 1024));
+    const small = await measureCPUSeconds(async () => verdictOf(smallFile, 64 * 1024));
+    expect([large.value, small.value]).toEqual(['too_complex', 'incremental 1']);
+    expect(large.seconds).toBeLessThan(cpuBudget(6));
+    expect(small.seconds).toBeLessThan(cpuBudget(3));
   });
 
   // verify-25, V25-5 and V25-7: each wrapper form carries its page's

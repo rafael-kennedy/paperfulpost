@@ -15,6 +15,7 @@ import { buildStampProbe, PROBE_MARKER_MATRIX, PROBE_PUSHES } from '@/pdf-worker
 import { checkPageList, checkStampOrder } from '@/pdf-worker/check-stamp-order';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
+import { cpuBudget, readCPUSeconds } from '@/test-utils/cpu-budget';
 import { makeRawPDF } from '@/test-utils/make-font-pdf';
 
 const pdfApp = createPDFApp();
@@ -224,17 +225,26 @@ function surveyInChild(probes: readonly Uint8Array[]): { readonly status: number
     });
     const run = spawnSync(process.execPath, [
       '--max-old-space-size=128', '--experimental-strip-types', '--no-warnings', '--import', './scripts/register-alias.mjs', '--input-type=module', '-e', SURVEY_FILES, ...files,
-    ], { cwd: REPOSITORY, encoding: 'utf8', timeout: 120_000 });
+    ], { cwd: REPOSITORY, encoding: 'utf8', timeout: CHILD_TEST_TIMEOUT - 30_000 });
     return { status: run.status, stderr: run.stderr, lines: run.stdout.trim().split('\n').filter((line) => line !== '').map((line) => readChildLine(line)) };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
 }
 
-function readCPUSeconds(since: NodeJS.CpuUsage): number {
-  const used = process.cpuUsage(since);
-  return (used.user + used.system) / 1e6;
+// Each probe's CPU time in the child against its budget in seconds on
+// the reference machine (src/test-utils/cpu-budget.ts): 'ok', or what it
+// cost. CPU time, not wall time, so a loaded runner moves it little.
+function checkBudgets(lines: readonly ChildLine[], budgets: readonly number[]): string[] {
+  return budgets.map((budget, index) => {
+    const seconds = lines[index]?.seconds ?? Number.POSITIVE_INFINITY;
+    return seconds < cpuBudget(budget) ? 'ok' : `${seconds.toFixed(2)} s against ${cpuBudget(budget).toFixed(2)} s`;
+  });
 }
+
+// Wall time for a test that surveys in a child: several times what the
+// probes cost a loaded 2-vCPU runner. The CPU budgets are the alarm.
+const CHILD_TEST_TIMEOUT = 180_000;
 
 describe('the stamp probe', () => {
   // verify-26, V26-3: uploads of kilobytes took pdf.js past a gigabyte:
@@ -243,7 +253,7 @@ describe('the stamp probe', () => {
   // 128 MB of heap, as workerd holds it (old space: operator lists), and
   // its peak resident size bounds what it holds outside the heap (mesh
   // data).
-  it('surveys 6 and 16 pages of path operators, a 3.9 MiB pattern cell, a 32 MiB mesh shading, Type 3 glyphs, nested cells, a cell in a repeated form, repeated soft mask groups and a shared resource map within 128 MB of heap and in bounded time', () => {
+  it('surveys 6 and 16 pages of path operators, a 3.9 MiB pattern cell, a 32 MiB mesh shading, Type 3 glyphs, nested cells, a cell in a repeated form, repeated soft mask groups and a shared resource map within 128 MB of heap and their CPU budgets', () => {
     const pathPages = (count: number) => pagesPDF(Array.from({ length: count }, () => ({ dictionary: '/Filter /FlateDecode', data: paths(1000 * 1024) })));
     const cell = pagesPDF([{ dictionary: '', data: encodeLatin1('/Pattern cs /P1 scn 0 0 612 792 re f') }], '<< /Pattern << /P1 6 0 R >> >>', [
       { dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >> /Filter /FlateDecode', data: paths(3.9 * 1024 * 1024) }]);
@@ -268,17 +278,18 @@ describe('the stamp probe', () => {
     expect(run.status, run.stderr.slice(-400)).toBe(0);
     const { lines } = run;
     expect(lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'incremental', 'too_complex', 'incremental', 'incremental', 'too_complex', 'too_complex', 'too_complex', 'incremental', 'incremental', 'too_complex', 'too_complex', 'too_complex']);
-    // Before: 2.3, 3.4, 9.0 and 2.9 s.
-    expect(lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 8)).toEqual(probes.map(() => true));
-    // The soft mask groups and the shared map (before: out of heap; with
-    // more heap 4.1 s, 3.5 s and 15 s); the four cells deep, each list
-    // walked once (with a walk per naming, 6 million operators);
-    // before: 24 s and 233 s for the deeper nests, 9.8 s and 3 GB for
-    // the form.
-    expect(lines.slice(-8, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.slice(-7).map(() => true));
+    // The first six were out of heap before (with more heap 2.3, 3.4, 9.0
+    // and 2.9 s), which the status and peak catch; their budgets, about 3x
+    // their cost now, catch a read that stops being bounded. The soft
+    // mask groups and the shared map (before: out of heap; with more heap
+    // 4.1 s, 3.5 s and 15 s); the four cells deep, each list walked once
+    // (with a walk per naming, 6 million operators); before: 24 s and
+    // 233 s for the deeper nests, 9.8 s and 3 GB for the form.
+    const budgets = [3, 20, 20, 1, 6, 4, 0.5, 0.5, 3, 0.5, 0.5, 0.5, 0.5];
+    expect(checkBudgets(lines, budgets)).toEqual(probes.map(() => 'ok'));
     // Before: past 3 GB with the mesh.
     expect(lines.at(-1)?.peakMB).toBeLessThan(512);
-  });
+  }, CHILD_TEST_TIMEOUT);
 
   // verify-29: a 900 KiB cell pdf.js rebuilt at each of 1,000 scn (V29-1;
   // before: 175 s), 10,000 fonts pdf.js keeps, 1.1 MB or 190 KB with
@@ -286,7 +297,7 @@ describe('the stamp probe', () => {
   // #xx-escaped name 300 times that selects a 70 KiB cell each time
   // (V29-3: the escape decoded as pdf.js does, or the draws go
   // uncharged).
-  it('surveys a rejected cell selected 1,000 times, 10,000 fonts and a form drawn by an escaped name within 128 MB of heap and 2 s', async () => {
+  it('surveys a rejected cell selected 1,000 times, 10,000 fonts and a form drawn by an escaped name within 128 MB of heap and their CPU budgets', async () => {
     const fonts = manyFonts(10_000);
     const packed = await (await PDFDocument.load(fonts)).save({ useObjectStreams: true });
     const probes = [rejectedCell({ kiB: 900, selections: 1000, dictionary: `${CELL_PARTS.box} ${CELL_PARTS.types}` }), fonts, packed, cellInForm(300, '/#46')];
@@ -296,8 +307,9 @@ describe('the stamp probe', () => {
     const run = surveyInChild(probes);
     expect(run.status, run.stderr.slice(-400)).toBe(0);
     expect(run.lines.slice(0, -1).map((line) => line.verdict)).toEqual(['too_complex', 'ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE', 'too_complex']);
-    expect(run.lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.map(() => true));
-  });
+    // The fonts were out of heap before, which the status catches.
+    expect(checkBudgets(run.lines, [2, 4, 4, 0.5])).toEqual(probes.map(() => 'ok'));
+  }, CHILD_TEST_TIMEOUT);
 
   // verify-30, V30-1: 199 fonts naming one /Differences of 20,000 names
   // (88 KB) or one /Widths of 100,000 (433 KB), which pdf.js read again
@@ -305,7 +317,7 @@ describe('the stamp probe', () => {
   // and 2.6 to 3.0 s with more heap). The execution graph charges each
   // font's entries on the analysis copy before pdf.js reads it, and the
   // same arrays a little under its entry cap pass.
-  it('surveys fonts sharing one large /Differences or /Widths within 128 MB of heap and 2 s', () => {
+  it('surveys fonts sharing one large /Differences or /Widths within 128 MB of heap and their CPU budgets', () => {
     const probes = [
       sharedFontArrays({ array: 'differences', entries: 20_000, fonts: 199 }), sharedFontArrays({ array: 'widths', entries: 100_000, fonts: 199 }),
       sharedFontArrays({ array: 'differences', entries: 20_000, fonts: 199, type3: true }), sharedFontArrays({ array: 'widths', entries: 100_000, fonts: 199, type3: true }),
@@ -316,8 +328,8 @@ describe('the stamp probe', () => {
     expect(run.status, run.stderr.slice(-400)).toBe(0);
     const refused = 'ERR_PDF_UNPROCESSABLE';
     expect(run.lines.slice(0, -1).map((line) => line.verdict)).toEqual([refused, refused, refused, refused, 'incremental', 'incremental']);
-    expect(run.lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.map(() => true));
-  });
+    expect(checkBudgets(run.lines, [1.5, 1.5, 1.5, 1.5, 4, 4])).toEqual(probes.map(() => 'ok'));
+  }, CHILD_TEST_TIMEOUT);
 
   // verify-31, V31-1: with maxImageSize 1, pdf.js decoded an inline image
   // declared 1 x 1 at the size its JPEG frame claims (before: sb16k-10,
@@ -329,7 +341,7 @@ describe('the stamp probe', () => {
   // mask 1 x 1) is dropped by pdf.js unread, so they stay incremental
   // (verify-32, V32-1; at maxImageSize 1 the mask took 740 MB). The heap
   // and time bounds are the alarm, whatever the verdicts.
-  it('surveys inline images pdf.js would decode past their declared size within 128 MB of heap and 2 s', () => {
+  it('surveys inline images pdf.js would decode past their declared size within 128 MB of heap and their CPU budgets', () => {
     const jpeg = '/W 1 /H 1 /CS /G /BPC 8 /F /DCT';
     const probes = [
       inlineImagePDF({ dictionary: jpeg, data: scanBomb(16_000, 10) }), inlineImagePDF({ dictionary: jpeg, data: scanBomb(7000, 1000) }),
@@ -340,9 +352,9 @@ describe('the stamp probe', () => {
     const run = surveyInChild(probes);
     expect(run.status, run.stderr.slice(-400)).toBe(0);
     expect(run.lines.slice(0, -1).map((line) => line.verdict)).toEqual(['incremental', 'incremental', 'incremental', 'too_complex', 'incremental']);
-    expect(run.lines.slice(0, -1).map((line) => (line.seconds ?? 0) < 2)).toEqual(probes.map(() => true));
+    expect(checkBudgets(run.lines, [0.5, 0.5, 0.5, 0.5, 0.5])).toEqual(probes.map(() => 'ok'));
     expect(run.lines.at(-1)?.peakMB).toBeLessThan(320);
-  }, 180_000);
+  }, CHILD_TEST_TIMEOUT);
 
   // verify-30, V30-1: the probe keeps an encoding and /Widths only in a
   // Type 3 font, whose encoding chooses the glyph each code runs, and the
@@ -412,7 +424,7 @@ describe('the stamp probe', () => {
     const page = { dictionary: '', data: encodeLatin1('q Q '.repeat(100_000)) };
     const started = process.cpuUsage();
     expect(await verdictOf(pagesPDF(Array.from({ length: 8 }, () => page)))).toBe('too_complex');
-    expect(readCPUSeconds(started)).toBeLessThan(4);
+    expect(readCPUSeconds(started)).toBeLessThan(cpuBudget(4));
   });
 
   // The marker is drawn once, at the page's own level, under exactly our

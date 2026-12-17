@@ -17,6 +17,7 @@ import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type TestClient } from '@/test-utils/test-client';
 import { deflate, Deflate } from 'pako';
 import { makeHostilePDF, makePDF, makePlainPDF, pdfBlob, type SyntheticPage, type SyntheticText } from '@/test-utils/make-documents';
+import { checkCPUBudget } from '@/test-utils/cpu-budget';
 import { makeNestedSubroutineCFF, makeOneFontPDF, makeRawPDF, type RawObject } from '@/test-utils/make-font-pdf';
 
 const app = useTestApp();
@@ -292,9 +293,9 @@ describe('page content caps', () => {
       makePDF([{ form: { ...form, draws: 2_000, drawWith: '<</A(>%)>>/Fm0 Do\n' } }], { compress: true }),
     ];
     for (const [index, pdf] of [manyRuns, manyStrings, manyDraws, ...hiddenDraws].entries()) {
-      const started = performance.now();
+      const started = process.cpuUsage();
       const refused = await upload(client, pdf);
-      expect([refused.status, errorCode(refused), performance.now() - started < 2_000], `case ${String(index)}`).toEqual([400, 'pdf_unprocessable', true]);
+      expect([refused.status, errorCode(refused), checkCPUBudget(started, 2)], `case ${String(index)}`).toEqual([400, 'pdf_unprocessable', true]);
     }
     expect(await app.sql('select id from files')).toEqual([]);
 
@@ -310,10 +311,10 @@ describe('page content caps', () => {
     // one, which took pdfjs 12 s. Now pdfjs reads the analysis copy built
     // from pdf-lib's view, so the file is accepted and costs nothing.
     const shadowed = appendText(makePDF([{ form: { ...form, draws: 2_000 } }], { compress: true }), '6 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n');
-    const started = performance.now();
+    const started = process.cpuUsage();
     const uploaded = await upload(client, shadowed);
     const request = await client.post('/v1/signature_requests', { json: { file: uploaded.body['id'], signer: { name: 'Test Signer' } } });
-    expect([uploaded.status, request.status, performance.now() - started < 2_000]).toEqual([201, 201, true]);
+    expect([uploaded.status, request.status, checkCPUBudget(started, 2)]).toEqual([201, 201, true]);
   }, 60_000);
 });
 
@@ -402,10 +403,13 @@ describe('font data caps', () => {
       // V9-4: 19.5 MB of forms no Do draws, past the 16 MiB build limit.
       makeUndrawnFormsPDF(),
     ];
+    // CPU seconds on the reference machine (src/test-utils/cpu-budget.ts).
+    // The undrawn forms cost about 1.3 s; their alarm is the build limit.
+    const budgets = [2, 2, 2, 2, 4];
     for (const [index, pdf] of refused.entries()) {
-      const started = performance.now();
+      const started = process.cpuUsage();
       const response = await upload(client, pdf);
-      expect([response.status, errorCode(response), performance.now() - started < 2_000], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true]);
+      expect([response.status, errorCode(response), checkCPUBudget(started, budgets[index] ?? 0)], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true]);
     }
 
     // Font programs that cost the inflate guard: V9-3, 70 MB of zeros after
@@ -418,9 +422,9 @@ describe('font data caps', () => {
       makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: makeNestedStartsStream() }]),
     ];
     for (const [index, pdf] of skipped.entries()) {
-      const started = performance.now();
+      const started = process.cpuUsage();
       const response = await upload(client, pdf);
-      expect([response.status, performance.now() - started < 2_000], `skipped ${String(index)}`).toEqual([201, true]);
+      expect([response.status, checkCPUBudget(started, 2)], `skipped ${String(index)}`).toEqual([201, true]);
     }
 
     // verify-10, V10-2: CMaps of 2 MiB each whose rewrite held strings and
@@ -434,10 +438,10 @@ describe('font data caps', () => {
     for (const [index, makeFile] of heavyCMaps.entries()) {
       const pdf = makeFile();
       const peakBefore = process.resourceUsage().maxRSS;
-      const started = performance.now();
+      const started = process.cpuUsage();
       const response = await upload(client, pdf);
       const grewKB = process.resourceUsage().maxRSS - peakBefore;
-      expect([response.status, errorCode(response), performance.now() - started < 1_000, grewKB < 80 * 1024], `heavy CMap ${String(index)}`).toEqual([400, 'pdf_unprocessable', true, true]);
+      expect([response.status, errorCode(response), checkCPUBudget(started, 1), grewKB < 80 * 1024], `heavy CMap ${String(index)}`).toEqual([400, 'pdf_unprocessable', true, true]);
     }
 
     // V9-2 and V9-1: a 5-glyph CFF program whose charstrings cost pdfjs
@@ -453,10 +457,10 @@ describe('font data caps', () => {
       ]),
     ];
     for (const [index, pdf] of dropped.entries()) {
-      const started = performance.now();
+      const started = process.cpuUsage();
       const uploaded = await upload(client, pdf);
       const request = await client.post('/v1/signature_requests', { json: { file: uploaded.body['id'], signer: { name: 'Test Signer' } } });
-      expect([uploaded.status, request.status, performance.now() - started < 2_000], `dropped ${String(index)}`).toEqual([201, 201, true]);
+      expect([uploaded.status, request.status, checkCPUBudget(started, 2)], `dropped ${String(index)}`).toEqual([201, 201, true]);
     }
   }, 60_000);
 });
@@ -535,10 +539,10 @@ describe('strict Flate', () => {
     for (const [index, makeFile] of refused.entries()) {
       const pdf = makeFile();
       const peakBefore = process.resourceUsage().maxRSS;
-      const started = performance.now();
+      const started = process.cpuUsage();
       const response = await upload(client, pdf);
       const grewKB = process.resourceUsage().maxRSS - peakBefore;
-      expect([response.status, errorCode(response), performance.now() - started < 1_000, grewKB < 200 * 1024], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true, true]);
+      expect([response.status, errorCode(response), checkCPUBudget(started, 1), grewKB < 200 * 1024], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true, true]);
     }
 
     // Data that decodes cleanly to its end stays accepted: a checksum
@@ -664,13 +668,17 @@ describe('memory caps', () => {
       // them took 3.6 s, accepted).
       () => makeManyObjectStreamsPDF(6),
     ];
+    // CPU seconds on the reference machine (src/test-utils/cpu-budget.ts).
+    // The numbers cost up to 1 s to parse up to their cap; their alarm is
+    // the memory bound.
+    const budgets = [1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 1.5, 1.5, 1];
     for (const [index, makeFile] of refused.entries()) {
       const pdf = makeFile();
       const peakBefore = process.resourceUsage().maxRSS;
-      const started = performance.now();
+      const started = process.cpuUsage();
       const response = await upload(client, pdf);
       const grewKB = process.resourceUsage().maxRSS - peakBefore;
-      expect([response.status, errorCode(response), performance.now() - started < 1_000, grewKB < 80 * 1024], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true, true]);
+      expect([response.status, errorCode(response), checkCPUBudget(started, budgets[index] ?? 0), grewKB < 80 * 1024], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true, true]);
     }
 
     // 400 glyph procedures, each its own Flate stream: the inflate guard
@@ -776,9 +784,9 @@ describe('streaming upload', () => {
     const account = await seedAccount(context);
     const field = encodeLatin1(`--${BOUNDARY}\r\ncontent-disposition: form-data; name="purpose"\r\n\r\n${' '.repeat(200 * 1024)}document\r\n`);
     const filePart = encodeLatin1(`--${BOUNDARY}\r\ncontent-disposition: form-data; name="file"; filename="document.pdf"\r\ncontent-type: application/pdf\r\n\r\n${latin1.decode(makePlainPDF(1))}\r\n--${BOUNDARY}--\r\n`);
-    const started = performance.now();
+    const started = process.cpuUsage();
     const response = await postMultipart(account.testKey.raw, chunked([...Array.from(field, (byte) => Uint8Array.of(byte)), filePart]));
-    expect([response.status, performance.now() - started < 1500]).toEqual([400, true]);
+    expect([response.status, checkCPUBudget(started, 1.5)]).toEqual([400, true]);
   });
 
   // verify-21, V21-6 (A1): the API's own size cap, not only the pdf
