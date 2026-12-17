@@ -310,3 +310,37 @@ are unsatisfiable (V33-4). Six minors: lint scope (V33-5), `npx` in the
 quickstart (V33-6), missing alarms on `listen` (V33-7), redirects in
 `listen` (V33-8), example and claim errors (V33-9) and CLI edges
 (V33-10).
+
+## Response
+
+All ten fixed, each as suggested. Each new or changed test was run
+against the code before the fix (fix reverted, test red) and after it
+(green).
+
+| Finding | Fix | Test |
+|---|---|---|
+| V33-1 | `listen` reads to the newest event once at start, forwarding nothing, and prints `Ready.` after that; every later pass forwards each event after the event ID cursor in the API's list order. `created` is never compared with the local clock; `lastEventAt` paces polling only. | `packages/paperful/src/listen-command.test.ts`, over a fake `/v1/events`: local clock 1 s ahead, equal, and 1 s behind; two events from before start are not forwarded; an event whose `created` is earlier than the local time of the previous forward but which sorts after the cursor (a late commit) is forwarded. |
+| V33-2 | `open-confined-pdf.ts` in the MCP package: `file_path` is resolved against `PAPERFUL_MCP_FILES_DIR` (default the server's working directory), `realpath`ed and required inside it; opened with `O_NOFOLLOW` and `O_NONBLOCK`; the open handle must be a regular file of at most 100 MB whose first bytes are `%PDF-`; the upload streams from that handle, bounded by the checked size. A refusal or a missing file is a tool error and nothing is sent. `docs-site/guides/mcp.md` states what `file_path` can read, the prompt-injection risk, and that results carry bearer links. | `packages/paperful-mcp/src/create-mcp-server.test.ts`, a real MCP client and a fake API: absolute, relative and in-directory link paths are sent; a path outside, `../`, a symlink out, `/dev/zero`, `/etc/hostname`, a FIFO, a directory, a non-PDF, a 100 MB + 1 byte file and a missing file are refused with no request. |
+| V33-3 | `_create` sends every `str` as JSON; `to_upload_source` takes `os.PathLike`, not `str`, and raises on a `str`. | `test_a_str_file_is_always_sent_as_json_never_read_as_a_path`: a real file path as `str`, `http://`, `file_` and `https://` are all JSON and the file's contents are not sent. |
+| V33-4 | `renderOpenAPISpec` strips a trailing `/flags` from every `pattern`; `openapi.json` re-emitted (34 patterns); both SDKs regenerated (no change: neither generator reads `pattern`). Recorded in the plan's Deviations. | `openapi.test.ts`: every pattern compiles with and without the `u` flag and accepts one example (`sr_abc`, `12345`, `CA`, `-1`, `1.5`, and so on); a new pattern without an example fails. |
+| V33-5 | `ClassDeclaration` allowed in `packages/paperful/src/paperful-error.ts` only; `console.*` banned in `packages/*/src/**` except `cli-main.ts` and `mcp-main.ts`; dependency-cruiser rule `packages-and-scripts-stay-out-of-src`: under `src/`, only `src/devtools/` and test files may import `packages/` or `scripts/`. | `src/devtools/package-lint-rules.test.ts`: ESLint on probe sources at package paths, and dependency-cruiser with the rule on a probe tree. |
+| V33-6 | Root script `pnpm -s paperful` runs the CLI from source; the quickstart and CLI guide use it. | `docs-site.test.ts`, "has examples that run as written": no `npx paperful` in any guide or reference page while `packages/paperful` is private. |
+| V33-7 | Tests added. | `listen-command.test.ts`: `https://example.com/x`, `http://localhost.example.com/x`, `http://localhost@example.com/x` and `http://127.0.0.1:80@example.com/` exit 2 and forward nothing; the pre-start case above. `devtools-end-to-end.test.ts` now triggers an event before `listen` starts, so its "not replayed" check is no longer empty. |
+| V33-8 | `forwardFetch` is called with `redirect: 'manual'`; a 3xx is printed as `answered 307 (a redirect, not followed)`. | `listen-command.test.ts`: a fake handler that redirects unless told `manual`; the redirect target is never reached. |
+| V33-9 | Python examples import `os` and `Path` (quickstart, SDK guide, `scripts/docs-examples.ts`); `webhooks.verify` ignores an override that is `undefined`, falling back to `webhookSecret`, and with neither throws `PaperfulWebhookError`; the SDK guide says uploads need a runtime that sends streamed request bodies and names the browsers that do not. | `paperful-client.test.ts`, "ignores an undefined secret override"; `docs-site.test.ts` checks that every complete Python example imports `os` and `Path` when it uses them. The browser sentence has no test. |
+| V33-10 | `guardAPI` maps `PaperfulConnectionError` to exit 1, and any other run-time error exits 1; `parseArgs` errors never print a positional and redact `pfp_` keys; `login` refuses a positional key with a fixed message; `logs tail --follow` uses `decidePoll` (its own `GET /v1/request_logs` polls are not activity) and stops after 8 idle hours; `login` and every command refuse an `http:` API URL other than `localhost`, `127.0.0.1` or `[::1]`. The CLI's API retries now sleep through the CLI environment, so Ctrl-C ends them. | `packages/paperful/src/run-cli.test.ts`. |
+
+Left, outside this unit: `/v1/events` pages by `(created, id)`, and
+`created` is the transaction start. An event whose transaction starts
+before another event's and commits after a poll has already passed that
+other event sorts before the cursor, so `starting_after` never returns
+it. This affects every poller of the API, not only `listen`; `listen` now
+forwards everything the cursor yields. Fixing it needs an ordering key
+assigned at commit (unit 4's events route), so it is a finding for the
+events API rather than for unit 16.
+
+Runs after the fixes, Postgres 16 started for the runs and stopped after:
+`pnpm typecheck` exit 0; `pnpm lint` exit 0; `pnpm test` 60 files, 414
+tests, all pass; `pnpm test:concurrency` 5 of 5; `pnpm test:python` 11
+of 11; `pnpm test:e2e --trace off` (headless shell 1243) 7 of 7. No
+wrangler, workerd, webhook-receiver or vite process left running.
