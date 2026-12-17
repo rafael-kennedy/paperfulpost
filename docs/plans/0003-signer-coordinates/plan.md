@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR |
+| Status | In ASR (escalated) |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-17 |
@@ -37,7 +37,7 @@ now, so callers and SDKs need no later change.
 To show where a local franchise would pay, each request with a postal
 address also keeps the signer's city and state in plain columns that can be
 queried directly. They are erased with the rest of the request's personal
-data. No vendor, no idle cost. Estimate: 360k tokens.
+data. No vendor, no idle cost. Estimate: 410k tokens.
 
 ## Goals
 
@@ -90,7 +90,8 @@ Engineering:
   field text, the mailed-delivery rule and the not-stored note live there.
   `numberParam` accepts numeric strings, so multipart
   `signer[coordinates][latitude]` works. Its string pattern widens to
-  accept exponent notation (`5e-05`), because Python's `str(float)` and
+  exactly `^-?\d+(\.\d+)?([eE][-+]?\d+)?$`, accepting exponent notation
+  (`5e-05`, `1e-7`; R4-9), because Python's `str(float)` and
   JavaScript's `String(number)` write small values that way (R2-6). This
   also fixes the same latent bug for rectangle fields.
 - **Partial coordinates**: latitude without longitude gets whatever the
@@ -115,15 +116,20 @@ Engineering:
     fingerprint (R2-4). Fix, with no cron (R3-5):
     - `request_delete_data` sets `request_sha256` to the fixed sentinel
       `'deleted'` on its existing three-ID match, keeping the row so a
-      same-key retry still cannot create a second request (R3-3). A retry
-      then fails the fingerprint compare with `idempotency_key_reused`.
-    - Claiming a key also deletes up to 20 expired rows of the same
-      account, in the same statement path the claim already uses for its
-      own expired row. Cleanup runs only when the database is already
-      awake, so scale to zero holds. Bound: an account that stops sending
-      requests keeps its expired fingerprints until its next request or
-      account deletion; those requests still hold the sealed name and
-      address anyway.
+      same-key retry still cannot create a second request (R3-3). `replay`
+      gains an explicit sentinel branch: sentinel with `requestID` set
+      renders the current (deleted) object, as a same-body retry gets
+      today, so `docs/api/errors.md` stays true (R4-4).
+    - Claiming a key first runs `delete from idempotency_keys where id in
+      (select id from idempotency_keys where expires_at < now() limit
+      20)`, in the claim's transaction, so RLS scopes it to the key's
+      account and mode (R4-5). The existing `expires_at` index serves it;
+      if none exists, migration 0009 adds `(account_id, mode,
+      expires_at)`, with its down and snapshot. Cleanup runs only when the
+      database is already awake, so scale to zero holds. Bound: expired
+      rows of an account and mode go at that account and mode's next keyed
+      request; an idle account keeps them until then or until account
+      deletion. Those requests still hold the sealed name and address.
   - Event snapshots and webhook payloads serialize the stored row, which
     has no coordinates.
   - Error responses name the parameter, never its value. A test pins this
@@ -136,11 +142,21 @@ Engineering:
 - **City and state** (Rafael, 2026-12-17).
   - Columns `requests.signer_city text null` and `requests.signer_state
     char(2) null`, filled from `signer.address.city` (trimmed, as given)
-    and `signer.address.state` when an address is sent, in both modes.
-    Rafael filters by `mode = 'live'` when querying.
-  - Classification `internal`: a city and state alone do not identify a
-    person, and the full address stays sealed. Tenant-scoped by the
-    existing `requests` RLS policy; not in responses, logs or events.
+    and `signer.address.state` when an address is sent, on live requests
+    only (asr-04 R4-7). Test-mode signers are fake, so their rows hold
+    nothing useful for planning.
+  - Classification `confidential` (R4-1): the city is free caller text and
+    sits on a row the account links to a named signer, matching the
+    precedent of `signature_fields.label` and `anchor_text`. The
+    confidential rules are met: tenant-scoped by the existing `requests`
+    RLS policy; never in logs, URLs, events, webhooks, responses or error
+    reports; read outside the tenant only by Rafael as owner. The
+    `requests-schema.ts` header comment changes from "stored only sealed"
+    to say the address is sealed and its city and state are kept in plain
+    columns for planning.
+  - The `signer.address` field description gains one sentence: city and
+    state are kept with the request until its data is deleted (R4-7).
+  - No backfill: existing rows stay null (R4-8).
   - Erasure: `request_delete_data` nulls both, and the
     `requests_deleted_data` check requires both null once
     `data_deleted_at` is set.
@@ -186,15 +202,15 @@ Engineering:
 | 2 | City and state: columns, migration 0009, check constraint, `request_delete_data`, generators, tests | Opus | Migration and erasure logic | 60k |
 | 3 | Idempotency sentinel in `request_delete_data`, expired-row cleanup on claim, tests | Opus | Retention and replay logic | 40k |
 | 4 | Regenerate TS, Python, Rust SDKs (codegen change); MCP schemas; docs; glossary | Sonnet | Follows existing patterns | 60k |
-| 5 | ASR rounds (3 done, expect 1 more) | Opus | Review | 80k |
+| 5 | ASR rounds (4 done, escalated to Rafael) | Opus | Review | 130k |
 | 6 | Verification rounds (expect 1 to 2) | Opus | Review | 70k |
-| | **Total** | | | **360k** |
+| | **Total** | | | **410k** |
 
 ## Data model changes
 
 | Change | Generator change (same commit) | Migration and rollback |
 |---|---|---|
-| `requests.signer_city text null`, `requests.signer_state char(2) null`; `requests_deleted_data` check gains both null | `src/requests/generate-request.ts` fills both from `pickFakeAddress(rng)` on rows with an address and nulls them on deleted rows; `src/seed/scenarios/scenario-builders.ts` stores the fake address's city and state | `0009_signer_city_state.sql` adds the columns and drops and re-adds the check; `down/0009` restores the old check and drops the columns. `request_delete_data` changes only in `requests-functions.sql`; rolling back 0009 means reverting the code commit too |
+| `requests.signer_city text null`, `requests.signer_state char(2) null`; `requests_deleted_data` check gains both null | `src/requests/generate-request.ts` fills both from `pickFakeAddress(rng)` on live rows with an address, including the in-mail variant; the draw happens after all existing draws so other fields keep their seeded values (R4-8); deleted rows null them. `src/seed/scenarios/scenario-builders.ts` stores the fake address's city and state | `0009_signer_city_state.sql` adds the columns and drops and re-adds the check, with the Drizzle snapshot `meta/0009_snapshot.json` and the `meta/_journal.json` entry (R4-8); `down/0009` restores the old check and drops the columns. `request_delete_data` changes only in `requests-functions.sql`; rolling back 0009 means reverting the code commit too |
 | `request_delete_data` overwrites `request_sha256` with `'deleted'` | None (no schema change) | Edited in `requests-functions.sql`, the canonical definition |
 | Expired idempotency cleanup on claim | None | Code change in the idempotency claim path |
 
@@ -217,10 +233,17 @@ All vitest integration tests, colocated.
   filled from coordinates.
 - `request_delete_data` nulls both, and the database refuses a deleted
   row that keeps either. Alarms on: city and state outliving erasure.
+- With a distinctive fake city, the create response, a retrieve, the
+  opened event snapshot and the webhook payload do not contain it (R4-6).
+- Test-mode create with an address stores neither column.
+- Hand-written deletion fixtures in `audit-triggers.test.ts`,
+  `metadata-delete-race.concurrency.test.ts`, `signer-functions.test.ts`
+  and `intake.test.ts` gain `signer_city = null, signer_state = null`
+  where they set `data_deleted_at` directly (R4-2).
 - Generator test: generated rows satisfy every check constraint.
 - Idempotency: create with a key, cancel, delete data, retry the same
   create with the same key and body: one request, one charge, and the
-  retry gets `idempotency_key_reused` (R3-3). The stored fingerprint is
+  retry replays the current deleted object (R3-3, R4-4). The stored fingerprint is
   the sentinel after deletion. A claim deletes expired rows of the same
   account and leaves unexpired ones. Alarms on: fingerprints outliving
   deletion, or duplicate creates.
@@ -246,11 +269,12 @@ No Playwright tests: no UI changes.
 | Data | Classification | Read by | Written by | Logged? | Retention |
 |---|---|---|---|---|---|
 | Signer coordinates (request body only) | confidential in transit | zod validation | Caller | No | None: discarded after validation |
-| Signer city and state | internal | Owner role (SQL console); tenant via RLS | API on create | No | Until the request's data is deleted |
+| Signer city and state (live requests) | confidential | Owner role (SQL console); tenant via RLS | API on create | No | Until the request's data is deleted |
 
 - New input: two numbers, range-checked by zod.
-- New privilege: api role gets execute on one definer function, no table
-  access. No new external calls, secrets or roles.
+- No new role, function or grant. `pfp_app` writes and reads the two
+  columns through existing grants, held to its account and mode by RLS
+  (R4-3). No new external calls or secrets.
 
 ## Compliance impact
 
@@ -277,7 +301,7 @@ No Playwright tests: no UI changes.
 | # | Decision | Kind | Recommended default | Tradeoff | Gates units |
 |---|---|---|---|---|---|
 | D1 | Store coordinates before local PO boxes exist | answered: accept, check, do not store | | | |
-| D2 | Terms line covering use of signer city and state for planning | default-proceeds | Rafael writes it; storage proceeds now | His wording | none |
+| D2 | Terms line covering use of signer city and state for planning | default-proceeds | Rafael writes it; storage proceeds now | His wording | the live launch (plan C), not this plan (R4-7) |
 
 "Local po boxes" has two readings: boxes near the signer for return mail
 (this plan's reading), or boxes near the caller. Coordinates on the signer
@@ -291,6 +315,7 @@ account, and D1's answer still holds.
 | 1 | asr-01.md | CHANGES REQUIRED |
 | 2 | asr-02.md | CHANGES REQUIRED |
 | 3 | asr-03.md | CHANGES REQUIRED |
+| 4 | asr-04.md | CHANGES REQUIRED; escalated to Rafael per asr.md after 4 rounds |
 
 ### Rebuttals
 
@@ -304,7 +329,9 @@ Round 3: R3-1 (aggregate counts not de-identified) is moot: the counts
 table is replaced by per-request city and state, as Rafael asked, erased
 with request data. R3-2 fixed by dropping the grid. R3-4, R3-8 and R3-9
 are moot with the counts table gone. R3-3, R3-5, R3-6, R3-7, R3-10 and
-R3-11 fixed in text. R2-1
+R3-11 fixed in text.
+Round 4: R4-1 fixed (confidential). R4-2 to R4-9 fixed in text. No
+rebuttals. The reviewer noted fixing R4-1 alone suffices for approval. R2-1
 item 4 (coordinates accepted worldwide): moot, since coordinates are
 neither stored nor counted.
 
