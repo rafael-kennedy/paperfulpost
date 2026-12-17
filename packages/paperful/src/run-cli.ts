@@ -1,5 +1,6 @@
-// The CLI's command table. runCLI returns the exit code: 0, 1 for an API
-// refusal, 2 for a usage mistake.
+// The CLI's command table. runCLI returns the exit code: 0; 1 for an API
+// refusal, no answer from the API, or any other failure at run time; 2 for
+// a usage mistake.
 import type { CLIEnvironment, CLIFailure } from './cli-environment.ts';
 import { runEventsResend } from './events-command.ts';
 import { runListen } from './listen-command.ts';
@@ -53,7 +54,28 @@ export async function runCLI(argv: readonly string[], environment: CLIEnvironmen
     environment.err(failure.message);
     return failure.kind === 'usage' ? 2 : 1;
   } catch (error) {
-    environment.err(error instanceof Error ? error.message : 'The command failed.');
-    return 2;
+    if (isParseError(error)) {
+      environment.err(describeParseError(error));
+      return 2;
+    }
+    environment.err(error instanceof Error ? hideKeys(error.message) : 'The command failed.');
+    return 1;
   }
+}
+
+type ParseError = Error & { readonly code: string };
+
+// node:util parseArgs throws with a code; its message quotes the argument,
+// which may be a key typed in the wrong place, so a key is never printed.
+function isParseError(error: unknown): error is ParseError {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string' && error.code.startsWith('ERR_PARSE_ARGS');
+}
+
+function describeParseError(error: ParseError): string {
+  if (error.code === 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL') return 'Unexpected argument. Run `paperful --help`.';
+  return hideKeys(error.message);
+}
+
+function hideKeys(text: string): string {
+  return text.replace(/pfp_(test|live)_\S*/gu, '[a key, not shown]');
 }

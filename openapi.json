@@ -513,11 +513,11 @@
                   },
                   "state": {
                     "type": "string",
-                    "pattern": "^[A-Z]{2}$/u"
+                    "pattern": "^[A-Z]{2}$"
                   },
                   "postal_code": {
                     "type": "string",
-                    "pattern": "^\\d{5}(-\\d{4})?$/u"
+                    "pattern": "^\\d{5}(-\\d{4})?$"
                   }
                 },
                 "required": [
@@ -602,7 +602,7 @@
                       },
                       {
                         "type": "string",
-                        "pattern": "^-?\\d+$/u"
+                        "pattern": "^-?\\d+$"
                       }
                     ]
                   }
@@ -624,7 +624,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+$/u"
+                "pattern": "^-?\\d+$"
               }
             ],
             "default": 60
@@ -636,7 +636,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+$/u"
+                "pattern": "^-?\\d+$"
               }
             ],
             "default": 365
@@ -673,7 +673,7 @@
           },
           "webhook_endpoint": {
             "type": "string",
-            "pattern": "^we_[A-Za-z0-9]{1,64}$/u"
+            "pattern": "^we_[A-Za-z0-9]{1,64}$"
           },
           "metadata": {
             "$ref": "#/components/schemas/Metadata"
@@ -693,7 +693,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+$/u"
+                "pattern": "^-?\\d+$"
               }
             ]
           },
@@ -704,7 +704,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                "pattern": "^-?\\d+(\\.\\d+)?$"
               }
             ]
           },
@@ -715,7 +715,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                "pattern": "^-?\\d+(\\.\\d+)?$"
               }
             ]
           },
@@ -726,7 +726,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                "pattern": "^-?\\d+(\\.\\d+)?$"
               }
             ]
           },
@@ -737,7 +737,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                "pattern": "^-?\\d+(\\.\\d+)?$"
               }
             ]
           },
@@ -778,7 +778,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                "pattern": "^-?\\d+(\\.\\d+)?$"
               }
             ],
             "default": 0
@@ -790,7 +790,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+(\\.\\d+)?$/u"
+                "pattern": "^-?\\d+(\\.\\d+)?$"
               }
             ],
             "default": 0
@@ -914,7 +914,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+$/u"
+                "pattern": "^-?\\d+$"
               }
             ]
           },
@@ -945,11 +945,11 @@
                   },
                   "state": {
                     "type": "string",
-                    "pattern": "^[A-Z]{2}$/u"
+                    "pattern": "^[A-Z]{2}$"
                   },
                   "postal_code": {
                     "type": "string",
-                    "pattern": "^\\d{5}(-\\d{4})?$/u"
+                    "pattern": "^\\d{5}(-\\d{4})?$"
                   }
                 },
                 "required": [
@@ -1034,7 +1034,7 @@
                       },
                       {
                         "type": "string",
-                        "pattern": "^-?\\d+$/u"
+                        "pattern": "^-?\\d+$"
                       }
                     ]
                   }
@@ -1056,7 +1056,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+$/u"
+                "pattern": "^-?\\d+$"
               }
             ],
             "default": 60
@@ -1068,7 +1068,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^-?\\d+$/u"
+                "pattern": "^-?\\d+$"
               }
             ],
             "default": 365
@@ -1105,7 +1105,7 @@
           },
           "webhook_endpoint": {
             "type": "string",
-            "pattern": "^we_[A-Za-z0-9]{1,64}$/u"
+            "pattern": "^we_[A-Za-z0-9]{1,64}$"
           },
           "metadata": {
             "$ref": "#/components/schemas/Metadata"
@@ -1711,7 +1711,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$",
               "example": "sr_2MqT8wY4hFz"
             },
             "required": true,
@@ -1765,7 +1765,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$",
               "example": "sr_2MqT8wY4hFz"
             },
             "required": true,
@@ -1819,7 +1819,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$",
               "example": "sr_2MqT8wY4hFz"
             },
             "required": true,
@@ -1873,7 +1873,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$",
               "example": "sr_2MqT8wY4hFz"
             },
             "required": true,
@@ -1926,7 +1926,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$",
               "example": "sr_2MqT8wY4hFz"
             },
             "required": true,
@@ -1990,7 +1990,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$",
               "example": "sr_2MqT8wY4hFz"
             },
             "required": true,
@@ -2044,7 +2044,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$",
               "example": "sr_2MqT8wY4hFz"
             },
             "required": true,
@@ -2098,7 +2098,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^sr_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$",
               "example": "sr_2MqT8wY4hFz"
             },
             "required": true,
@@ -2272,7 +2272,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^file_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^file_[A-Za-z0-9]{1,64}$",
               "example": "file_2MqT8wY4hFz"
             },
             "required": true,
@@ -2468,7 +2468,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^we_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^we_[A-Za-z0-9]{1,64}$",
               "example": "we_2MqT8wY4hFz"
             },
             "required": true,
@@ -2519,7 +2519,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^we_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^we_[A-Za-z0-9]{1,64}$",
               "example": "we_2MqT8wY4hFz"
             },
             "required": true,
@@ -2580,7 +2580,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^we_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^we_[A-Za-z0-9]{1,64}$",
               "example": "we_2MqT8wY4hFz"
             },
             "required": true,
@@ -2728,7 +2728,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^evt_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^evt_[A-Za-z0-9]{1,64}$",
               "example": "evt_2MqT8wY4hFz"
             },
             "required": true,
@@ -2782,7 +2782,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^evt_[A-Za-z0-9]{1,64}$/u",
+              "pattern": "^evt_[A-Za-z0-9]{1,64}$",
               "example": "evt_2MqT8wY4hFz"
             },
             "required": true,

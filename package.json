@@ -17,6 +17,7 @@
     "simulate:scan": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/simulate-scan.ts",
     "openapi:emit": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/emit-openapi.ts",
     "sdks:generate": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/generate-sdks.ts",
+    "paperful": "node --experimental-strip-types --no-warnings packages/paperful/src/cli-main.ts",
     "docs:build": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/build-docs.ts",
     "docs:dev": "vitepress dev docs-site",
     "db:generate": "drizzle-kit generate",

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // The `paperful-mcp` binary: an MCP server on stdio. PAPERFUL_KEY (a test
-// key) is required; PAPERFUL_API_URL points it at a local API.
+// key) is required; PAPERFUL_API_URL points it at a local API;
+// PAPERFUL_MCP_FILES_DIR is the one directory file_path may read from
+// (default: the directory the server starts in).
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createPaperful } from 'paperful';
 import { createMCPServer } from './create-mcp-server.ts';
@@ -12,4 +14,5 @@ if (!apiKey.startsWith('pfp_test_')) {
 }
 const baseURL = process.env['PAPERFUL_API_URL'];
 const client = createPaperful(apiKey, baseURL === undefined ? {} : { baseURL });
-await createMCPServer(client).connect(new StdioServerTransport());
+const filesDirectory = process.env['PAPERFUL_MCP_FILES_DIR'] ?? process.cwd();
+await createMCPServer(client, { filesDirectory }).connect(new StdioServerTransport());

@@ -92,8 +92,8 @@ test('@critical @devtools the SDK, the CLI and embedSigner work against the loca
   listener.stdout.on('data', (chunk: Buffer) => { listenerOutput += chunk.toString('utf8'); });
   try {
     await expect.poll(() => listenerOutput, { timeout: 30_000 }).toContain('Ready.');
-    // Events are stamped to the millisecond; listen skips older ones.
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    // Ready is printed once listen has moved its cursor to the newest
+    // event; every event after it is forwarded.
     const triggered = runCLI(['trigger', 'signature_request.completed'], env);
     expect(triggered.status, triggered.stderr).toBe(0);
     await expect.poll(() => forwarded.length, { timeout: 60_000 }).toBeGreaterThanOrEqual(3);

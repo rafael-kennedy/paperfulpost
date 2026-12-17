@@ -2,7 +2,8 @@
 // reading the code. The real API is exercised in src/devtools.
 import { describe, expect, it } from 'vitest';
 import { createPaperful, type PaperfulOptions } from './paperful-client.ts';
-import { PaperfulConnectionError, PaperfulError } from './paperful-error.ts';
+import { PaperfulConnectionError, PaperfulError, PaperfulWebhookError } from './paperful-error.ts';
+import { createWebhookHeaders } from './verify-webhook.ts';
 
 type Seen = { readonly url: URL; readonly method: string; readonly headers: Headers; readonly body: string };
 
@@ -83,5 +84,19 @@ describe('paperful client', () => {
     expect(seen[0]?.url.search).toBe('?status=completed&created%5Bgte%5D=2027-01-01&metadata%5Bref%5D=a+b&limit=2');
     expect(seen[1]?.url.searchParams.get('starting_after')).toBe('sr_2');
     expect(seen.every((call) => call.method === 'GET' && call.headers.get('idempotency-key') === null)).toBe(true);
+  });
+
+  // The quickstart passes { secret: process.env.PAPERFUL_LOCAL_SECRET }; an
+  // unset variable must not replace the client's secret with nothing and
+  // turn a verification into a TypeError (verify-33, V33-9).
+  it('ignores an undefined secret override', async () => {
+    const secret = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+    const body = '{"id":"evt_1"}';
+    const nowSeconds = 1_800_000_000;
+    const headers = await createWebhookHeaders(secret, { id: 'evt_1', timestamp: nowSeconds, body });
+    const withSecret = createPaperful('pfp_test_example', { webhookSecret: secret });
+    expect(await withSecret.webhooks.verify(body, headers, { secret: undefined, nowSeconds })).toEqual({ id: 'evt_1' });
+    const without = createPaperful('pfp_test_example');
+    await expect(without.webhooks.verify(body, headers, { secret: undefined, nowSeconds })).rejects.toBeInstanceOf(PaperfulWebhookError);
   });
 });

@@ -7,7 +7,7 @@
 // differently from the way the SDK verifies.
 import { mkdtemp, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
@@ -131,7 +131,10 @@ describe('CLI against the API', () => {
     expect(login.code, login.err.join('\n')).toBe(0);
     expect((await stat(join(configDirectory, 'config.json'))).mode & 0o777).toBe(0o600);
 
-    // listen: events made after it starts are forwarded, signed with the printed secret.
+    // listen: events made after it starts are forwarded, signed with the
+    // printed secret; the one made before it starts is not.
+    const before = await runWith(['trigger', 'signature_request.created'], configDirectory);
+    expect(before.code, before.err.join('\n')).toBe(0);
     app.clock.advance(5000);
     const forwarded: { url: string; headers: Headers; body: string }[] = [];
     const abort = new AbortController();
@@ -187,7 +190,7 @@ describe('MCP server against the API', () => {
   it('lists three tools, and creates, quotes and retrieves through them', async () => {
     const { pf, pdfPath } = await arrange(1604);
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    await createMCPServer(pf).connect(serverSide);
+    await createMCPServer(pf, { filesDirectory: dirname(pdfPath) }).connect(serverSide);
     const client = new Client({ name: 'test-agent', version: '0.0.0' });
     await client.connect(clientSide);
     expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(['create_quote', 'create_signature_request', 'get_signature_request']);

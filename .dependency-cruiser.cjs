@@ -109,6 +109,13 @@ module.exports = {
       to: { path: '^(cloudflare:sockets|(node:)?(net|tls|http|https|http2|dgram))$' },
     },
     {
+      name: 'packages-and-scripts-stay-out-of-src',
+      comment: 'verify-33, V33-5: the SDK, CLI, MCP server (packages/) and local tooling (scripts/) are Node code that never runs in a Worker. Only the devtools tests in src/devtools/ and test files may import them, through the @sdk, @mcp, @scripts and paperful aliases.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: ['^src/devtools/', '\\.test\\.tsx?$'] },
+      to: { path: ['^packages/', '^scripts/'] },
+    },
+    {
       name: 'radix-only-in-ui',
       comment: 'Rule 30: Radix is imported only inside src/ui/.',
       severity: 'error',

@@ -1,9 +1,10 @@
 // The docs site (plan 0002, unit 16): every route in the spec has a
 // reference section with a curl, TypeScript and Python example (a new
 // route without an example in scripts/docs-examples.ts fails here), and
-// the built site has llms.txt and a markdown twin for every page.
+// the built site has llms.txt and a markdown twin for every page. The
+// examples run as written (verify-33, V33-6 and V33-9).
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { renderReferencePages } from '@scripts/render-reference-docs';
 
@@ -17,6 +18,26 @@ describe('docs site', () => {
     for (const id of operationIDs) expect(text, id).toContain(`{#${id}}`);
     expect(text.match(/```bash \[curl\]/gu)).toHaveLength(operationIDs.length);
     expect(text.match(/```python \[Python\]/gu)).toHaveLength(operationIDs.length);
+  });
+
+  it('has examples that run as written', () => {
+    const guides = readdirSync('docs-site', { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.md') && !name.startsWith('reference'));
+    const pages = [...guides.map((name) => readFileSync(`docs-site/${name}`, 'utf8')), ...renderReferencePages(spec).map((page) => page.markdown)];
+    expect(guides.length).toBeGreaterThanOrEqual(6);
+    // Unpublished: npx would fetch whatever package of that name a registry
+    // holds, and the reader would type a key into it.
+    expect(JSON.parse(readFileSync('packages/paperful/package.json', 'utf8'))).toMatchObject({ private: true });
+    for (const page of pages) {
+      const npx = page.split('\n').filter((line) => line.includes('npx paperful'));
+      expect(npx).toEqual([]);
+    }
+    // A complete Python program (one with an import) imports what it uses.
+    const programs = pages.flatMap((page) => [...page.matchAll(/```python[^\n]*\n([\s\S]*?)```/gu)].map((match) => match[1] ?? '')).filter((code) => /^(import|from) /mu.test(code));
+    expect(programs.length).toBeGreaterThanOrEqual(3);
+    for (const code of programs) {
+      if (/\bos\./u.test(code)) expect(code, code).toMatch(/^import os$/mu);
+      if (/\bPath\(/u.test(code)) expect(code, code).toMatch(/^from pathlib import Path$/mu);
+    }
   });
 
   it('builds with llms.txt and a .md twin for every page', () => {

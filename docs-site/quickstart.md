@@ -42,7 +42,9 @@ const request = await pf.signatureRequests.create({
 Python:
 
 ```python
+import os
 from pathlib import Path
+
 from paperful import Paperful
 
 pf = Paperful(os.environ["PAPERFUL_KEY"], base_url=os.environ["PAPERFUL_API_URL"])
@@ -63,18 +65,18 @@ Every status and outcome is reachable this way, firing the same events a real re
 
 ## 5. Hear about it
 
-Webhooks need a public URL. Without one, listen from your machine:
+Webhooks need a public URL. Without one, listen from your machine. From the repository root (the CLI is not published yet):
 
 ```bash
-npx paperful login
-npx paperful listen --forward-to http://localhost:3000/webhooks/paperful
+pnpm -s paperful login
+pnpm -s paperful listen --forward-to http://localhost:3000/webhooks/paperful
 ```
 
-`listen` prints a local signing secret. Put it in your handler, which verifies each delivery:
+`listen` prints a local signing secret. Put it in your handler (here as `PAPERFUL_LOCAL_SECRET`), which verifies each delivery. If the variable is unset, the client's `webhookSecret` is used, and with neither the delivery is refused:
 
 ```ts
 const event = await pf.webhooks.verify(rawBody, headers, { secret: process.env.PAPERFUL_LOCAL_SECRET });
 if (event.type === 'signature_request.completed') { /* event.data.object.result */ }
 ```
 
-Fire events on demand with `npx paperful trigger signature_request.completed`. See [webhooks](/guides/webhooks) and [CLI](/guides/cli).
+Fire events on demand with `pnpm -s paperful trigger signature_request.completed`. See [webhooks](/guides/webhooks) and [CLI](/guides/cli).

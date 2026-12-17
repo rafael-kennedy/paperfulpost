@@ -1296,6 +1296,17 @@ _None yet._
     duplicate attempt message through after a failed attempt (a null
     `claimed_at` made its guard null), and the `static_ip` trigger could
     not raise as `pfp_app`.
+- Unit 16, verify-33 V33-4: the emitted `openapi.json` changes. Every
+  `pattern` (34, on IDs, `state`, `postal_code` and the integer and
+  decimal strings) was written by `@asteasolutions/zod-to-openapi` as the
+  regex source plus the JavaScript flag (`^sr_[A-Za-z0-9]{1,64}$/u`),
+  which matches nothing. `renderOpenAPISpec` now strips a trailing
+  `/flags` from every `pattern`, so the spec states what the routes
+  already enforce; the zod sources keep the `u` flag. This corrects the
+  emitted contract to the intended one; no route, request or response
+  changes. `openapi.test.ts` compiles every pattern (with and without the
+  `u` flag) and matches one valid example per pattern. Both SDKs were
+  regenerated and did not change (neither generator reads `pattern`).
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.
@@ -3440,7 +3451,11 @@ and where it departs from the unit text (each departure has its reason):
   gives `packages/*/src/**` three recorded exceptions: `./name.ts`
   imports (rewritten to `.js` at build; `../` stays banned), boundary
   rules for `as` and `JSON.parse` (all of it talks to the network, a file
-  or the terminal), and classes for error subtypes (`paperful-error.ts`).
+  or the terminal), and classes for error subtypes, in
+  `packages/paperful/src/paperful-error.ts` only. The console is banned in
+  package code except `cli-main.ts` and `mcp-main.ts`, and a
+  dependency-cruiser rule lets only `src/devtools/` and test files under
+  `src/` import `packages/` or `scripts/` (verify-33, V33-5).
   Each package has its own `tsconfig.json` (DOM and node types, not the
   Workers types), and `pnpm typecheck` runs all three. The CLI files sit
   flat in `src/` to avoid `../`. `knip.json` now has a `workspaces` block.
@@ -3462,11 +3477,21 @@ and where it departs from the unit text (each departure has its reason):
   `vitepress`, `@modelcontextprotocol/sdk` (root dev and the MCP
   package), and for Python `openapi-python-client`, `httpx`, `pytest`,
   `pip-audit`.
-- **Spec observation, left.** The emitted patterns for `state` and
-  `postal_code` end in `/u` (for example `^\d{5}(-\d{4})?$/u`), a
-  JavaScript flag written inside a JSON Schema pattern, which strict
-  validators reject. It comes from the zod schemas' `u` flag; not changed
-  here, since it alters unit 2's emitted contract.
+- **Spec patterns, fixed after verify-33.** Every emitted pattern ended in
+  `/u` and matched nothing (V33-4); `renderOpenAPISpec` strips the flag.
+  Recorded under Deviations.
+- **verify-33 fixes.** `listen` moves its cursor to the newest event once
+  at start (printing `Ready.` after it) and then forwards every event the
+  cursor yields, with no clock comparison, and does not follow redirects.
+  The MCP `file_path` reads only a regular file of at most 100 MB starting
+  with `%PDF-` inside `PAPERFUL_MCP_FILES_DIR` (default the server's
+  working directory), resolved with `realpath`; `docs-site/guides/mcp.md`
+  states the boundary and the prompt-injection risk. The Python SDK sends
+  every `str` file as an ID or URL; a local file is an `os.PathLike` or a
+  file object. The CLI exits 1 when the API does not answer, never prints
+  a key given as an argument, refuses an `http:` API URL other than
+  localhost, and `logs tail --follow` uses `listen`'s schedule. The
+  repository runs the CLI as `pnpm -s paperful` until it is published.
 
 ## Token actuals
 

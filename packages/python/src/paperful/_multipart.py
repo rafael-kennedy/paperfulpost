@@ -36,13 +36,16 @@ def _read_chunks(stream: BinaryIO) -> Iterator[bytes]:
 
 
 def to_upload_source(file: Any) -> UploadSource:
-    """bytes, a path, an open binary file, or an iterator of bytes."""
+    """bytes, an os.PathLike path, an open binary file, or an iterator of
+    bytes. A str is refused: it is an ID or a URL, not a path."""
     if isinstance(file, UploadSource):
         return file
+    if isinstance(file, str):
+        raise TypeError("A str file is a file_ ID or a URL. Pass a local file as pathlib.Path or an open binary file.")
     if isinstance(file, (bytes, bytearray, memoryview)):
         data = bytes(file)
         return UploadSource("file.pdf", lambda: iter([data]), True)
-    if isinstance(file, (str, os.PathLike)):
+    if isinstance(file, os.PathLike):
         path = os.fspath(file)
 
         def open_path() -> Iterator[bytes]:

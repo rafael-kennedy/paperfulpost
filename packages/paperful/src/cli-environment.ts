@@ -17,5 +17,6 @@ export type CLIEnvironment = {
   readonly signal: AbortSignal;
 };
 
-// A usage mistake: printed, exit code 2.
+// A failure the command reports: printed; exit code 2 for a usage
+// mistake, 1 for an API refusal or no answer from the API.
 export type CLIFailure = { readonly kind: 'usage' | 'api'; readonly message: string };

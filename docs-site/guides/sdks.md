@@ -4,7 +4,7 @@ Both SDKs are generated from the API's OpenAPI spec (`openapi.json`, emitted fro
 
 ## TypeScript: `paperful`
 
-Zero runtime dependencies; uses `fetch` and WebCrypto, so it runs on Node 22, Workers, Deno and browsers.
+Zero runtime dependencies; uses `fetch` and WebCrypto. It runs on Node 22, Workers and Deno. Uploads send a streamed request body (`duplex: 'half'`), which Firefox and Safari do not send and Chrome sends only over HTTP/2, so in a browser pass a `file_` ID or an `https` URL instead of the file. Calls without a file and `webhooks.verify` work in browsers, but an API key does not belong in browser code.
 
 ```ts
 import { createPaperful } from 'paperful';
@@ -35,7 +35,9 @@ Options: `baseURL`, `apiVersion`, `maxRetries` (default 2), `timeoutMs` (60 s), 
 Managed with `uv`; depends on `httpx` and `attrs`. The generated package is `paperful._generated` (models and low-level endpoint functions); the client returns its model classes.
 
 ```python
+import os
 from pathlib import Path
+
 from paperful import Paperful
 
 pf = Paperful(os.environ["PAPERFUL_KEY"], webhook_secret=os.environ.get("PAPERFUL_WEBHOOK_SECRET"))
@@ -44,4 +46,4 @@ for item in pf.signature_requests.list(status="completed"):
     print(item.id)
 ```
 
-`file` takes a `file_` ID, an `https` URL, bytes, a path, an open binary file or an iterator of bytes; everything but an ID or URL is streamed in 1 MB chunks. Retries, idempotency keys and pagination behave as in TypeScript. Methods are synchronous. Errors: `PaperfulError`, `PaperfulConnectionError`, `PaperfulWebhookError`.
+`file` takes a `file_` ID or an `https` URL as a `str`, or the PDF itself as bytes, a `pathlib.Path` (any `os.PathLike`), an open binary file or an iterator of bytes; everything but a `str` is streamed in 1 MB chunks. A `str` is always sent to the API as an ID or URL and never opened as a local path, so text from a user cannot name a file on your server. Retries, idempotency keys and pagination behave as in TypeScript. Methods are synchronous. Errors: `PaperfulError`, `PaperfulConnectionError`, `PaperfulWebhookError`.

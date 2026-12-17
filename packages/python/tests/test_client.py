@@ -104,3 +104,15 @@ def test_pagination_walks_every_page_and_filters_use_brackets():
     assert seen[0].url.params["created[gte]"] == "2027-01-01" and seen[0].url.params["status"] == "completed"
     assert seen[1].url.params["starting_after"] == "sr_2"
     assert all(request.method == "GET" and "idempotency-key" not in request.headers for request in seen)
+
+
+def test_a_str_file_is_always_sent_as_json_never_read_as_a_path(tmp_path):
+    secret = tmp_path / "dot-env"
+    secret.write_text("SECRET=do-not-upload")
+    for given in [str(secret), "http://example.test/doc.pdf", "file_1", "https://example.test/doc.pdf"]:
+        seen = []
+        client = make_client([httpx.Response(201, json=REQUEST)], seen)
+        client.signature_requests.create(file=given, signer={"name": "Example Signer"})
+        assert seen[0].headers["content-type"] == "application/json"
+        body = seen[0].read().decode()
+        assert '"file":' in body and "do-not-upload" not in body

@@ -6,6 +6,7 @@ import { createPaperful } from './paperful-client.ts';
 import { DEFAULT_BASE_URL } from './http-transport.ts';
 import { PaperfulError } from './paperful-error.ts';
 import { writeConfig } from './cli-config.ts';
+import { checkAPIURL } from './cli-client.ts';
 import type { CLIEnvironment, CLIFailure } from './cli-environment.ts';
 
 const TEST_KEY = /^pfp_test_[A-Za-z0-9_-]{8,}$/u;
@@ -23,16 +24,23 @@ async function verifyKey(environment: CLIEnvironment, apiKey: string, apiURL: st
     await createPaperful(apiKey, { baseURL: apiURL ?? DEFAULT_BASE_URL, fetch: environment.fetch, maxRetries: 0 }).balance.retrieve();
     return null;
   } catch (error) {
-    return { kind: 'api', message: `The API refused the key${error instanceof PaperfulError ? ` (${error.code})` : ''}. Nothing was saved.` };
+    if (!(error instanceof PaperfulError)) return { kind: 'api', message: 'No response from the API, so the key was not checked. Nothing was saved.' };
+    return { kind: 'api', message: `The API refused the key (${error.code}). Nothing was saved.` };
   }
 }
 
+async function readKey(environment: CLIEnvironment, flag: string | undefined): Promise<string | null> {
+  return flag ?? environment.env['PAPERFUL_KEY'] ?? environment.readSecretLine('Test API key (pfp_test_...): ');
+}
+
 export async function runLogin(args: readonly string[], environment: CLIEnvironment): Promise<CLIFailure | null> {
-  const { values } = parseArgs({ args: [...args], options: { key: { type: 'string' }, 'api-url': { type: 'string' }, 'no-verify': { type: 'boolean' } } });
-  const given = values.key ?? environment.env['PAPERFUL_KEY'] ?? (await environment.readSecretLine('Test API key (pfp_test_...): '));
-  const apiKey = checkKey(given);
-  if (typeof apiKey !== 'string') return apiKey;
+  const { values, positionals } = parseArgs({ args: [...args], allowPositionals: true, options: { key: { type: 'string' }, 'api-url': { type: 'string' }, 'no-verify': { type: 'boolean' } } });
+  if (positionals.length > 0) return { kind: 'usage', message: 'login takes no arguments. Pass the key with --key, set PAPERFUL_KEY, or type it when asked.' };
   const apiURL = values['api-url'] ?? environment.env['PAPERFUL_API_URL'];
+  const urlRefusal = checkAPIURL(apiURL ?? DEFAULT_BASE_URL);
+  if (urlRefusal !== null) return urlRefusal;
+  const apiKey = checkKey(await readKey(environment, values.key));
+  if (typeof apiKey !== 'string') return apiKey;
   const refusal = values['no-verify'] === true ? null : await verifyKey(environment, apiKey, apiURL);
   if (refusal !== null) return refusal;
   const path = await writeConfig(environment.configDirectory, { apiKey, ...(apiURL === undefined ? {} : { apiURL }) });

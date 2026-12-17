@@ -102,6 +102,8 @@ function createEvents(send: Send) {
   };
 }
 
+type VerifyOverrides = { readonly [Key in keyof VerifyWebhookOptions]?: VerifyWebhookOptions[Key] | undefined };
+
 export type Paperful = ReturnType<typeof createPaperful>;
 
 export function createPaperful(apiKey: string, options: PaperfulOptions = {}) {
@@ -141,9 +143,15 @@ export function createPaperful(apiKey: string, options: PaperfulOptions = {}) {
     },
     webhooks: {
       // Throws PaperfulWebhookError unless the delivery is signed with the
-      // secret (options.webhookSecret, or overrides.secret) and recent.
-      verify: async (payload: string | Uint8Array, headers: WebhookHeaders, overrides: Partial<VerifyWebhookOptions> = {}): Promise<WebhookDelivery> =>
-        verifyWebhook(payload, headers, { secret: options.webhookSecret ?? [], ...overrides }),
+      // secret (overrides.secret, else options.webhookSecret) and recent.
+      // An override that is undefined (an unset environment variable) is
+      // ignored rather than replacing the secret with nothing.
+      verify: async (payload: string | Uint8Array, headers: WebhookHeaders, overrides: VerifyOverrides = {}): Promise<WebhookDelivery> =>
+        verifyWebhook(payload, headers, {
+          secret: overrides.secret ?? options.webhookSecret ?? [],
+          ...(overrides.toleranceSeconds === undefined ? {} : { toleranceSeconds: overrides.toleranceSeconds }),
+          ...(overrides.nowSeconds === undefined ? {} : { nowSeconds: overrides.nowSeconds }),
+        }),
     },
   };
 }

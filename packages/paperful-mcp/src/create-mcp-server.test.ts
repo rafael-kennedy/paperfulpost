@@ -1,0 +1,86 @@
+// The MCP server's file_path boundary over a fake API (the network
+// boundary) and a real MCP client. A model picks the path and text it has
+// read can steer it, so the server must read only a regular PDF of at most
+// 100 MB inside its files directory. Breaks when a path, a symlink or a
+// special file outside that rule reaches the API (verify-33, V33-2), or
+// when a missing file is retried as a connection failure.
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, symlink, truncate, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { describe, expect, it } from 'vitest';
+import { createPaperful } from 'paperful';
+import { createMCPServer } from './create-mcp-server.ts';
+
+const SECRET = 'SECRET_VALUE=not-for-upload';
+
+async function arrange(): Promise<{ root: string; outside: string; bodies: string[]; call: (filePath: string) => Promise<{ isError: boolean; text: string }> }> {
+  const base = await mkdtemp(join(tmpdir(), 'paperful-mcp-'));
+  const root = join(base, 'allowed');
+  const outside = join(base, 'outside');
+  await mkdir(root);
+  await mkdir(outside);
+  await writeFile(join(root, 'agreement.pdf'), '%PDF-1.4 synthetic test document');
+  await writeFile(join(root, 'dot-env'), SECRET);
+  await writeFile(join(outside, 'elsewhere.pdf'), `%PDF-1.4 ${SECRET}`);
+  await symlink(join(outside, 'elsewhere.pdf'), join(root, 'looks-like.pdf'));
+  await symlink(join(root, 'agreement.pdf'), join(root, 'alias.pdf'));
+  await mkdir(join(root, 'folder.pdf'));
+  execFileSync('mkfifo', [join(root, 'pipe.pdf')]);
+  await writeFile(join(root, 'huge.pdf'), '%PDF-1.4 ');
+  await truncate(join(root, 'huge.pdf'), 100 * 1024 * 1024 + 1);
+
+  const bodies: string[] = [];
+  const client = createPaperful('pfp_test_example', {
+    baseURL: 'https://api.example.test', sleep: async () => undefined,
+    fetch: async (input, init) => {
+      bodies.push(await new Request(input, init).text());
+      return Response.json({ id: 'sr_1', object: 'signature_request', status: 'awaiting_signer' }, { status: 201 });
+    },
+  });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await createMCPServer(client, { filesDirectory: root }).connect(serverSide);
+  const mcp = new Client({ name: 'test-agent', version: '0.0.0' });
+  await mcp.connect(clientSide);
+  const call = async (filePath: string): Promise<{ isError: boolean; text: string }> => {
+    const result = await mcp.callTool({ name: 'create_signature_request', arguments: { file_path: filePath, signer: { name: 'Example Signer' } } });
+    const content = result.content as { text: string }[];
+    return { isError: result.isError === true, text: content[0]?.text ?? '' };
+  };
+  return { root, outside, bodies, call };
+}
+
+describe('MCP file_path', () => {
+  it('streams a PDF inside the files directory, by relative or absolute path or a link inside it', async () => {
+    const { root, bodies, call } = await arrange();
+    for (const filePath of ['agreement.pdf', join(root, 'agreement.pdf'), 'alias.pdf']) {
+      const result = await call(filePath);
+      expect([filePath, result.isError]).toEqual([filePath, false]);
+    }
+    expect(bodies).toHaveLength(3);
+    expect(bodies.every((body) => body.includes('%PDF-1.4 synthetic test document'))).toBe(true);
+  });
+
+  it('refuses paths outside the directory, links out of it, special files, non-PDFs and files over 100 MB, before any request', async () => {
+    const { outside, bodies, call } = await arrange();
+    const refused = [
+      [join(outside, 'elsewhere.pdf'), 'outside'],
+      ['../outside/elsewhere.pdf', 'outside'],
+      ['looks-like.pdf', 'outside'],
+      ['/dev/zero', 'outside'],
+      ['/etc/hostname', 'outside'],
+      ['pipe.pdf', 'not a regular file'],
+      ['folder.pdf', 'not a regular file'],
+      ['dot-env', 'not a PDF'],
+      ['huge.pdf', 'larger than 100 MB'],
+      ['missing.pdf', 'No file at missing.pdf'],
+    ] as const;
+    for (const [filePath, reason] of refused) {
+      const result = await call(filePath);
+      expect([filePath, result.isError, result.text]).toEqual([filePath, true, expect.stringContaining(reason)]);
+    }
+    expect(bodies).toEqual([]);
+  });
+});

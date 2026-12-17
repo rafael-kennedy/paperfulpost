@@ -1,8 +1,12 @@
 // paperful listen --forward-to URL: polls /v1/events and replays each new
 // event to a local handler, signed with a local secret printed at start,
 // as Stripe's CLI does. The developer puts that secret in their handler;
-// it is not the endpoint's real secret. Events from before the command
-// started are skipped.
+// it is not the endpoint's real secret. At start the cursor moves to the
+// newest event once, so events from before the command started are not
+// replayed; after that every event the cursor yields is forwarded, in the
+// API's order, with no clock comparison (verify-33, V33-1): the server's
+// `created` and the local clock are never compared, so clock skew and an
+// event that commits late cannot drop an event.
 import { parseArgs } from 'node:util';
 import { PaperfulError } from './paperful-error.ts';
 import type { Paperful, PaperfulEvent } from './paperful-client.ts';
@@ -27,26 +31,34 @@ async function forwardEvent(forwarding: Forwarding, event: PaperfulEvent): Promi
   const body = JSON.stringify(event);
   const headers = await createWebhookHeaders(secret, { id: event.id, timestamp: Math.floor(environment.nowMilliseconds() / 1000), body });
   try {
-    const response = await environment.forwardFetch(target, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body });
-    environment.out(`  --> ${event.type} [${event.id}] answered ${String(response.status)}`);
+    // A redirect is reported, not followed: following it would send the
+    // signed body past the localhost rule (verify-33, V33-8).
+    const response = await environment.forwardFetch(target, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body, redirect: 'manual' });
+    const redirected = response.status >= 300 && response.status < 400 ? ' (a redirect, not followed)' : '';
+    environment.out(`  --> ${event.type} [${event.id}] answered ${String(response.status)}${redirected}`);
   } catch {
     environment.out(`  --> ${event.type} [${event.id}] not delivered: nothing is answering at ${target}`);
   }
 }
 
-type ListenState = { cursor: string | undefined; lastEventAt: number };
+type ListenState = { cursor: string | undefined; skippedToNewest: boolean; lastEventAt: number };
 
-// One pass over the events after the cursor. Events from before the
-// command started only move the cursor.
+function listAfter(client: Paperful, cursor: string | undefined): AsyncIterable<PaperfulEvent> {
+  return client.events.list(cursor === undefined ? { limit: 100 } : { limit: 100, starting_after: cursor });
+}
+
+// The first pass only moves the cursor to the newest event. Every later
+// pass forwards each event after the cursor. lastEventAt paces polling
+// only (poll-schedule.ts).
 async function pollOnce(client: Paperful, forwarding: Forwarding, state: ListenState): Promise<void> {
-  const startedAt = state.lastEventAt;
-  const events = client.events.list(state.cursor === undefined ? { limit: 100 } : { limit: 100, starting_after: state.cursor });
-  for await (const event of events) {
+  for await (const event of listAfter(client, state.cursor)) {
+    if (state.skippedToNewest) {
+      state.lastEventAt = forwarding.environment.nowMilliseconds();
+      await forwardEvent(forwarding, event);
+    }
     state.cursor = event.id;
-    if (Date.parse(event.created) < startedAt) continue;
-    state.lastEventAt = forwarding.environment.nowMilliseconds();
-    await forwardEvent(forwarding, event);
   }
+  state.skippedToNewest = true;
 }
 
 function describePollFailure(error: unknown): CLIFailure | string {
@@ -64,12 +76,14 @@ export async function runListen(args: readonly string[], environment: CLIEnviron
   if (isFailure(connection)) return connection;
 
   const forwarding: Forwarding = { environment, target, secret: createLocalSecret() };
-  environment.out(`Ready. Forwarding events to ${target}`);
   environment.out(`Local signing secret (put it in your handler): ${forwarding.secret}`);
-  const state: ListenState = { cursor: undefined, lastEventAt: environment.nowMilliseconds() };
+  const state: ListenState = { cursor: undefined, skippedToNewest: false, lastEventAt: environment.nowMilliseconds() };
   while (!environment.signal.aborted) {
     try {
+      const wasReady = state.skippedToNewest;
       await pollOnce(connection.client, forwarding, state);
+      // Every event after this line is forwarded.
+      if (!wasReady) environment.out(`Ready. Forwarding events to ${target}`);
     } catch (error) {
       const problem = describePollFailure(error);
       if (typeof problem !== 'string') return problem;

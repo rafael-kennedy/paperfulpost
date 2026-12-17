@@ -39,7 +39,10 @@ class _Resource:
         """JSON, or streamed multipart when file is the PDF itself."""
         file = body.get("file")
         fields = {key: value for key, value in body.items() if key != "file" and value is not None}
-        if file is None or isinstance(file, str) and file.startswith(("file_", "https://")):
+        # Every str is a file_ ID or a URL and goes to the API as JSON,
+        # never a local path: a path is a pathlib.Path (os.PathLike) or an
+        # open file, so untrusted text cannot name a file on this machine.
+        if file is None or isinstance(file, str):
             payload = fields if file is None else {**fields, "file": file}
             return self._transport.request("POST", path, json=payload, idempotency_key=idempotency_key)
         return self._transport.request("POST", path, upload=(fields, to_upload_source(file)), idempotency_key=idempotency_key)
@@ -54,8 +57,9 @@ class SignatureRequests(_Resource):
         idempotency_key: str | None = None,
         **options: Any,
     ) -> SignatureRequest:
-        """file: a file_ ID, an https URL, or the PDF itself (bytes, a path,
-        an open binary file), streamed to the API. options: delivery,
+        """file: a file_ ID or an https URL (a str, sent as is), or the PDF
+        itself (bytes, a pathlib.Path, an open binary file), streamed to the
+        API. A str is never read as a local path. options: delivery,
         branding, attestation, original, expires_in_days, signature_fields,
         webhook_endpoint, metadata, and the other create fields."""
         body = self._create("/v1/signature_requests", {"file": file, "signer": dict(signer), **options}, idempotency_key)

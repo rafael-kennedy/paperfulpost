@@ -24,6 +24,10 @@ const restrictedSyntax = [
   { selector: "TSAsExpression:not([typeAnnotation.type='TSTypeReference'][typeAnnotation.typeName.name='const'])", message: `\`as\` only inside boundary validators (files named *-shared.ts, *-contract.ts, env, database). Narrow with a schema instead. See ${RULES}#code rule 20.` },
 ];
 
+// Package code: boundary rules for `as` and JSON.parse lifted, and an
+// error thrown is a PaperfulError subtype, not createAppError.
+const packageSyntax = restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'") && !rule.selector.startsWith('ThrowStatement'));
+
 export default tseslint.config(
   { ignores: ['.dependency-cruiser.cjs', 'scripts/*.cjs', 'dist/**', 'dist-intake/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'dist-docs/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
   js.configs.recommended,
@@ -91,13 +95,31 @@ export default tseslint.config(
     // the repo's @/ alias: ./ imports with the .ts extension are allowed
     // (rewritten at build), ../ stays banned. Everything in it talks to the
     // network, a file or the terminal, so it is boundary code (rules 17 and
-    // 20), and the CLI and MCP server write to the console, not logEvent.
+    // 20). Classes stay banned except in paperful-error.ts (below), and the
+    // console stays banned in library code, which ships to integrators and
+    // holds keys and webhook secrets (verify-33, V33-5): the CLI writes
+    // through its CLIEnvironment, which only cli-main.ts and mcp-main.ts
+    // wire to the process.
     files: ['packages/*/src/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: [{ group: ['../*'], message: `Import from the same folder with ./name.ts, or from another package by its name. See ${RULES}#greppability rule 8.` }] }],
-      'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'") && rule.selector !== 'ClassDeclaration' && !rule.selector.startsWith('ThrowStatement'))],
-      'no-restricted-properties': 'off',
+      'no-restricted-syntax': ['error', ...packageSyntax],
+      'no-restricted-properties': ['error', ...['log', 'error', 'warn', 'info', 'debug', 'trace', 'dir', 'table'].map((property) => ({
+        object: 'console', property,
+        message: 'No console in the SDK library: it ships to integrators and holds keys and webhook secrets. The CLI writes through CLIEnvironment.out and err (verify-33, V33-5).',
+      }))],
     },
+  },
+  {
+    // The error module of the SDK, the one package file with classes (for
+    // instanceof checks in integrators' code).
+    files: ['packages/paperful/src/paperful-error.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...packageSyntax.filter((rule) => rule.selector !== 'ClassDeclaration')] },
+  },
+  {
+    // The two binaries own the process.
+    files: ['packages/paperful/src/cli-main.ts', 'packages/paperful-mcp/src/mcp-main.ts'],
+    rules: { 'no-restricted-properties': 'off' },
   },
   {
     // Test files in packages follow the test rules above.
