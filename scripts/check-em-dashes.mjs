@@ -2,7 +2,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const SKIP = new Set(['node_modules', '.git', 'dist', 'tmp', '.wrangler', 'drizzle']);
+const SKIP = new Set(['node_modules', '.git', 'dist', 'tmp', '.wrangler', 'drizzle', '.venv', '.vitepress', 'dist-docs']);
 
 function listFiles(directory) {
   return readdirSync(directory).flatMap((name) => {

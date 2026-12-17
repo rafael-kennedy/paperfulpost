@@ -3378,6 +3378,96 @@ measured false refusal rate on large inline images falls from up to 88
 percent to 0; the verify-31 and verify-32 attack files stay refused or
 cheap, and real-shaped files and producer exports are unchanged.
 
+### Unit 16 execution (2026-12-17)
+
+Built as the unit says, from the committed `openapi.json`. What exists,
+and where it departs from the unit text (each departure has its reason):
+
+- **OpenAPI** was already emitted and checked (`openapi.test.ts`, pulled
+  forward). This unit adds an `operationId` to every route (the generators
+  name functions from it), and the `secret` description on a webhook
+  endpoint now says a replayed create returns `secret: null` (verify-05
+  V5-1, as the unit 2 deviation promised).
+- **TypeScript SDK and CLI**, one package `paperful` in
+  `packages/paperful/` (the unit gives both the name `paperful`, so one
+  package carries the `paperful` bin). Types from `openapi-typescript`
+  (`pnpm sdks:generate`, `defaultNonNullable` off so a field with a default
+  is optional to send). A factory, `createPaperful(apiKey, options)`,
+  replaces api.md's `new Paperful(key)`: conventions rule 19 allows classes
+  only for errors. Auto-pagination, retries with one automatic
+  idempotency key per call, `webhooks.verify` (WebCrypto, Standard
+  Webhooks, tested on the standard's published vector), `testHelpers`,
+  and `embedSigner` (the unit's `embed()`; verb-first name) for the signer
+  page. **Uploads stream**: a file is sent as multipart read chunk by chunk
+  (`multipart-stream.ts`, pull based; a test reads a 100 MB source and
+  asserts it never runs more than two chunks ahead of the consumer), from a
+  path, `Blob`, bytes, stream or async iterable. A source that can be
+  reopened is retried; a one-shot stream is sent once.
+- **CLI** commands `login`, `listen --forward-to`, `trigger`, `logs tail`,
+  `events resend`, as the unit lists. `listen` polls on the unit's
+  schedule (2 s, 30 s after 5 idle minutes, exit after 8 hours,
+  `poll-schedule.ts`). The local secret is `whsec_local` plus 31 base64
+  characters, not `whsec_local_...`: an underscore is not base64, and
+  Standard Webhooks libraries decode everything after `whsec_`. It
+  forwards rich bodies only. `trigger` covers the six
+  `signature_request.*` events; the other three have no test helper.
+  `login` refuses live keys.
+- **Python SDK** `packages/python/` (uv, `uv.lock`, pytest, pip-audit in
+  CI): the `openapi-python-client` package in
+  `src/paperful/_generated/` plus a thin synchronous wrapper with the
+  same features (streamed uploads in 1 MB chunks, retries, idempotency,
+  pagination, `webhooks.verify`, test helpers). The generator drops the
+  create schemas when a `oneOf` property has a default, so
+  `scripts/render-python-client.ts` removes that one default from the copy
+  it reads and fails if any endpoint is dropped. No async client yet.
+- **MCP server** `packages/paperful-mcp/` (`@paperful/mcp`, stdio):
+  `create_quote`, `create_signature_request`, `get_signature_request`.
+  A local PDF is passed as `file_path` and streamed, never read whole or
+  sent through the model. Test keys only.
+- **Docs site**: vitepress in `docs-site/`, `pnpm docs:build` writes
+  `dist-docs/` (base `/docs/`): guides, reference pages rendered from the
+  spec with curl, TypeScript and Python examples (a route with no example
+  in `scripts/docs-examples.ts` fails the test), the errors page from
+  `docs/api/errors.md`, a `.md` twin per page and `llms.txt`. **Not done:**
+  serving it from R2 behind the API Worker at `/docs`. That needs the R2
+  bucket and the Worker route, which are deploys, and plan A has no deploy
+  (Non-goals); it goes into plan B's first-deploy runbook. Guide text is
+  reference only; the landing page copy is a marked placeholder.
+- **Not published.** Both `package.json` files are `private: true`; nothing
+  goes to npm or PyPI without Rafael (Non-goals).
+- **Packages and the conventions.** A package is compiled by plain `tsc`
+  and shipped, so it cannot use the repo's `@/` alias. `eslint.config.mjs`
+  gives `packages/*/src/**` three recorded exceptions: `./name.ts`
+  imports (rewritten to `.js` at build; `../` stays banned), boundary
+  rules for `as` and `JSON.parse` (all of it talks to the network, a file
+  or the terminal), and classes for error subtypes (`paperful-error.ts`).
+  Each package has its own `tsconfig.json` (DOM and node types, not the
+  Workers types), and `pnpm typecheck` runs all three. The CLI files sit
+  flat in `src/` to avoid `../`. `knip.json` now has a `workspaces` block.
+- **Drift checks.** `src/devtools/sdk-drift.test.ts` fails when the
+  TypeScript types or the Python package differ from a fresh render of
+  `openapi.json`, and builds the TypeScript package with `tsc` and runs
+  its binary as it would ship.
+- **Tests.** `src/devtools/devtools-end-to-end.test.ts` runs the SDK, CLI
+  and MCP tools against the real API app (database, vault, pdf and
+  webhooks consumers): a request is created from a file on disk, polled,
+  advanced, its webhook received and verified, and `listen` replays
+  events signed under its printed secret. `e2e/devtools.e2e.ts` (tag
+  `@critical @devtools`) does the same against the full wrangler stack and
+  frames the real signer page with `embedSigner` in a browser; vitest cannot
+  cover that (workerd, the receiver on 8790 and a browser). Package tests
+  cover the webhook vector, multipart streaming, retries and pagination in
+  both languages. `pnpm test:python` runs pytest.
+- **Dependencies added** as the unit's table lists: `openapi-typescript`,
+  `vitepress`, `@modelcontextprotocol/sdk` (root dev and the MCP
+  package), and for Python `openapi-python-client`, `httpx`, `pytest`,
+  `pip-audit`.
+- **Spec observation, left.** The emitted patterns for `state` and
+  `postal_code` end in `/u` (for example `^\d{5}(-\d{4})?$/u`), a
+  JavaScript flag written inside a JSON Schema pattern, which strict
+  validators reject. It comes from the zod schemas' `u` flag; not changed
+  here, since it alters unit 2's emitted contract.
+
 ## Token actuals
 
 Estimate and ratio use input (incl. cache writes) plus output. Cache reads are
@@ -3392,6 +3482,7 @@ recorded separately. See `docs/process/planning.md`.
 | 4 | Events, outbox, webhooks, polling, test helpers | 230k | not measured | not measured | not measured | subagent, no counter available |
 | 5p | Prototype loop: mail stand-in, dev intake Worker, scan simulator, full-loop e2e | 420k | not measured | not measured | not measured | subagent, no counter available |
 | R | Revision: streaming upload and incremental stamping | 600k | not measured | not measured | not measured | subagent, no counter available; one context reset, judged near the estimate |
+| 16 | OpenAPI, SDKs, CLI, MCP server, docs site | 650k | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 
