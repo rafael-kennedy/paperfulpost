@@ -368,6 +368,9 @@ These supersede earlier text where they differ.
   `manila-edge` failed contrast at 14px (4.07:1).
 - `listCopyKeys()` added to `copy-shared.ts` for the production gate.
 - CI runs `pnpm site:build` after `pnpm test`.
+- CI checkout: the repository uses SHA-256 object IDs and `actions/checkout@v4`
+  failed on every branch, so no check could run. The workflow now checks out
+  with plain git. Carried in this PR so its checks can run.
 - Checked once, not committed: axe over all 12 pages and 404 (clean); under
   `wrangler dev` with the real Worker, every marketing and docs page loads
   with no CSP console error, fonts load, and nothing is written to
