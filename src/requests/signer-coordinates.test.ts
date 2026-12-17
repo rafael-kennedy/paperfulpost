@@ -6,6 +6,7 @@
 // either string can only be this test's input.
 import { describe, expect, it } from 'vitest';
 import { readSignerPlace } from '@/requests/seal-signer-and-metadata';
+import { toRequestSealing } from '@/requests/serialize-signature-request';
 import { seedAccount, seedAPIKey, seedPriceList, seedRequest } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
@@ -40,23 +41,36 @@ function expectNoneOf(texts: readonly string[], value: unknown): void {
   for (const needle of texts) expect(text).not.toContain(needle);
 }
 
+// The sealed signer columns, opened with the test vault (V1-3): a
+// regression that sealed the whole signer object would show here only.
+async function openSignerColumns(requestID: string): Promise<Record<string, string>> {
+  const [row] = await app.sql<{ account_id: string; data_key_wrapped: string; key_version: number; name: string; address: string | null }>(
+    `select account_id, data_key_wrapped, key_version, signer_name_sealed as name, signer_address_sealed as address from requests where id = $1 and mode = 'test'`, [requestID]);
+  if (row?.address == null) throw new TypeError('the request has a sealed address');
+  const sealing = toRequestSealing({ id: requestID, accountID: row.account_id, mode: 'test', dataKeyWrapped: row.data_key_wrapped, keyVersion: row.key_version });
+  return app.vault.openFields(sealing, { signer_name: row.name, signer_address: row.address });
+}
+
 function expectParamError(response: APIResponse, code: string, param: string): void {
   const error = response.body['error'] as Record<string, unknown> | undefined;
   expect([response.status, errorCode(response), error?.['param']]).toEqual([400, code, param]);
 }
 
 describe('signer coordinates', () => {
-  it('are accepted on a JSON create and kept nowhere: row, event, webhook or saved response', async () => {
+  it('are accepted on a JSON create and kept nowhere: row, sealed signer, event, webhook or saved response', async () => {
     const { client, uploadFile } = await arrange(301);
     const receiver = await registerReceiver(app, client, { url: 'https://hooks.caller-fixture.net/ocean' });
-    const body = { file: await uploadFile(), delivery: 'link', signer: { name: 'Test Signer', coordinates: OCEAN } };
+    const body = { file: await uploadFile(), delivery: 'link', signer: { name: 'Test Signer', address: ADDRESS, coordinates: OCEAN } };
     const created = await client.post('/v1/signature_requests', { json: body, idempotencyKey: 'ocean-1' });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     await app.webhooks.drain();
 
     const replayed = await client.post('/v1/signature_requests', { json: body, idempotencyKey: 'ocean-1' });
     expect(replayed.headers.get('idempotent-replayed')).toBe('true');
+    const signer = await openSignerColumns(String(created.body['id']));
+    expect([signer['signer_name'], signer['signer_address']?.includes(CITY)]).toEqual(['Test Signer', true]);
     expectNoneOf(OCEAN_TEXTS, [
+      signer,
       created.body, replayed.body, (await client.get('/v1/events')).body, receiver.received.map((delivery) => delivery.text),
       await app.sql('select * from requests'), await app.sql('select * from request_logs'), await app.sql('select * from custody_events'),
     ]);
@@ -119,17 +133,30 @@ describe('signer city and state', () => {
     expect(readSignerPlace(signer, 'test')).toEqual({ signerCity: null, signerState: null });
   });
 
-  it('are not stored for a test-mode create, and the city reaches no response, event or webhook', async () => {
+  it('are not stored for a test-mode create', async () => {
     const { client, uploadFile } = await arrange(307);
-    const receiver = await registerReceiver(app, client, { url: 'https://hooks.caller-fixture.net/city' });
     const created = await client.post('/v1/signature_requests', { json: { file: await uploadFile(), signer: { name: 'Test Signer', address: ADDRESS, coordinates: OCEAN } } });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
-    await app.webhooks.drain();
     expect(await app.sql('select signer_city, signer_state from requests')).toEqual([{ signer_city: null, signer_state: null }]);
-    expect(receiver.received).toHaveLength(1);
+  });
+
+  // V1-1: the columns are set directly, since live creates cannot run
+  // yet, so the alarm rings if a serializer ever selects them.
+  it('never reach a response, list, event or webhook when stored', async () => {
+    const { client, uploadFile } = await arrange(309);
+    const receiver = await registerReceiver(app, client, { url: 'https://hooks.caller-fixture.net/city' });
+    const created = await client.post('/v1/signature_requests', { json: { file: await uploadFile(), signer: { name: 'Test Signer', coordinates: OCEAN } } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const id = String(created.body['id']);
+    await app.sql(`update requests set signer_city = $2, signer_state = 'KY' where id = $1`, [id, CITY]);
+
+    const canceled = await client.post(`/v1/signature_requests/${id}/cancel`);
+    expect(canceled.status, JSON.stringify(canceled.body)).toBe(200);
+    await app.webhooks.drain();
+    expect(receiver.received.length).toBeGreaterThanOrEqual(2);
     expectNoneOf([CITY], [
-      created.body, (await client.get(`/v1/signature_requests/${String(created.body['id'])}`)).body, (await client.get('/v1/events')).body,
-      receiver.received.map((delivery) => delivery.text),
+      canceled.body, (await client.get(`/v1/signature_requests/${id}`)).body, (await client.get('/v1/signature_requests')).body,
+      (await client.get('/v1/events')).body, receiver.received.map((delivery) => delivery.text),
     ]);
   });
 
