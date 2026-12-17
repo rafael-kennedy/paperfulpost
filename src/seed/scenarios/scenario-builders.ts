@@ -133,7 +133,7 @@ async function issueLinks(context: ScenarioContext, status: RequestStatus) {
 
 // A request with every field sealed under its own data key, index HMACs
 // under the account's key, one signature field, a page code per page and
-// its base charge. Links are issued for statuses that allow them.
+// its charges. Links are issued for statuses that allow them.
 export async function seedRequest(context: ScenarioContext, account: SeededAccount, options: RequestOptions): Promise<SeededRequest> {
   const mode = options.mode ?? 'test';
   const requestID = generateTypedID(context.rng, 'sr');
@@ -157,6 +157,7 @@ export async function seedRequest(context: ScenarioContext, account: SeededAccou
   }, context.rng);
   await insertGeneratedRow(context.sql, requestsTable, row);
   await seedRequestChildren(context, { requestID, accountID: account.accountID, mode }, hmacs.metadataHMACs);
+  await seedRequestCharges(context, { requestID, accountID: account.accountID, mode }, row);
   return { requestID, mode, context: sealing, ...links.tokens };
 }
 
@@ -169,9 +170,38 @@ async function seedRequestChildren(context: ScenarioContext, parent: { requestID
     const codeHMAC = await context.deps.hashLinkToken(generateOpaqueText(context.rng, 26));
     await insertGeneratedRow(context.sql, pageCodesTable, generatePageCode({ ...parent, page, codeHMAC, createdAt: context.now }, context.rng));
   }
-  await insertGeneratedRow(context.sql, requestChargesTable, generateRequestCharge({
-    ...parent, line: 'pages', quantity: 3, unitCents: 50, cents: 200, state: 'refundable', settledAt: null, refundedAt: null, createdAt: context.now,
-  }, context.rng));
+}
+
+type SeededChargeState = 'refundable' | 'settled' | 'refunded';
+
+// The states the shared transition leaves at the seeded status (plan
+// 0004): open requests keep both lines refundable; a return settles both;
+// a cancel or expiry refunds pages and settles the fee on a caller end.
+function pickSeededChargeStates(request: Pick<RequestRow, 'status' | 'statusDetail'>): { pages: SeededChargeState; fee: SeededChargeState } {
+  switch (request.status) {
+    case 'awaiting_signer':
+    case 'requires_action':
+      return { pages: 'refundable', fee: 'refundable' };
+    case 'processing':
+    case 'completed':
+      return { pages: 'settled', fee: 'settled' };
+    case 'expired':
+      return { pages: 'refunded', fee: 'settled' };
+    case 'canceled':
+      return { pages: 'refunded', fee: request.statusDetail === 'by_caller' || request.statusDetail === 'account_closed' ? 'settled' : 'refunded' };
+  }
+}
+
+// The charges a 3 page standard create makes at the test prices: pages
+// and the creation fee carved out of it (generate-request-charge.ts).
+async function seedRequestCharges(context: ScenarioContext, parent: { requestID: string; accountID: string; mode: Mode }, request: Pick<RequestRow, 'status' | 'statusDetail'>) {
+  const states = pickSeededChargeStates(request);
+  for (const [line, state] of [['creation_fee', states.fee], ['pages', states.pages]] as const) {
+    await insertGeneratedRow(context.sql, requestChargesTable, generateRequestCharge({
+      ...parent, line, ...(line === 'pages' ? { quantity: 3 } : {}), state, settledAt: state === 'settled' ? context.now : null,
+      refundedAt: state === 'refunded' ? context.now : null, createdAt: context.now,
+    }, context.rng));
+  }
 }
 
 // The pricing thread's test numbers (generate-price-line.ts), in effect

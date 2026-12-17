@@ -118,7 +118,9 @@ export const priceSchema = z.object({
     state: z.enum(['refundable', 'settled', 'refunded']),
     settles_on: z.string(),
   })),
-}).openapi('Price');
+}).openapi('Price', {
+  description: 'Charged at create, in cents. A line stays refundable until its settles_on event. pages settles when the first return is received; creation_fee (part of the pages price, not added to it) settles on caller_end: a return, a caller cancel or an expiry. A cancel or an expiry with nothing returned refunds every other line still refundable. A request we end (the letter was rejected for mailing, or staff canceled it) refunds every line, the creation fee included. amount may differ from quantity times unit_amount (the minimum, and the creation fee carved out of pages). total excludes refunded lines.',
+});
 
 export const signatureRequestSchema = z.object({
   id: z.string(),

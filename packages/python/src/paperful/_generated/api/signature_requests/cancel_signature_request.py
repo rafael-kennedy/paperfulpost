@@ -79,8 +79,9 @@ def sync_detailed(
 ) -> Response[Error | SignatureRequest]:
     """ Cancel a signature request
 
-     Revokes the signer and PDF links and refunds lines not yet settled. Only while awaiting the signer
-    or requiring action.
+     Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee,
+    which settles. Only while awaiting the signer or requiring action. A request that expires with
+    nothing returned is refunded the same way.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -113,8 +114,9 @@ def sync(
 ) -> Error | SignatureRequest | None:
     """ Cancel a signature request
 
-     Revokes the signer and PDF links and refunds lines not yet settled. Only while awaiting the signer
-    or requiring action.
+     Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee,
+    which settles. Only while awaiting the signer or requiring action. A request that expires with
+    nothing returned is refunded the same way.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -142,8 +144,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SignatureRequest]:
     """ Cancel a signature request
 
-     Revokes the signer and PDF links and refunds lines not yet settled. Only while awaiting the signer
-    or requiring action.
+     Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee,
+    which settles. Only while awaiting the signer or requiring action. A request that expires with
+    nothing returned is refunded the same way.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -176,8 +179,9 @@ async def asyncio(
 ) -> Error | SignatureRequest | None:
     """ Cancel a signature request
 
-     Revokes the signer and PDF links and refunds lines not yet settled. Only while awaiting the signer
-    or requiring action.
+     Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee,
+    which settles. Only while awaiting the signer or requiring action. A request that expires with
+    nothing returned is refunded the same way.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
