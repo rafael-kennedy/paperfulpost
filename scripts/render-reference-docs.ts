@@ -116,7 +116,7 @@ function renderResponses(spec: Spec, operation: Operation): string {
 function renderExample(operation: Operation): string {
   const example = DOCS_EXAMPLES[operation.operationId];
   if (example === undefined) throw new TypeError(`scripts/docs-examples.ts has no example for ${operation.operationId}; add one.`);
-  return `::: code-group\n\n\`\`\`bash [curl]\n${example.curl}\n\`\`\`\n\n\`\`\`ts [TypeScript]\n${example.typescript}\n\`\`\`\n\n\`\`\`python [Python]\n${example.python}\n\`\`\`\n\n:::\n`;
+  return `::: code-group\n\n\`\`\`bash [curl]\n${example.curl}\n\`\`\`\n\n\`\`\`ts [TypeScript]\n${example.typescript}\n\`\`\`\n\n\`\`\`python [Python]\n${example.python}\n\`\`\`\n\n\`\`\`rust [Rust]\n${example.rust}\n\`\`\`\n\n:::\n`;
 }
 
 function renderOperation(spec: Spec, route: { readonly method: string; readonly path: string }, operation: Operation): string {

@@ -1468,6 +1468,141 @@ _None yet._
     local, CI and Neon servers are 17. **The events purge after 30 days**
     (plan B's purge jobs) remains the real fix for expired rows; the
     bound above only keeps them out of the scan.
+- **Unit 16 addendum: Rust SDK** (new scope, requested by Rafael on
+  2026-12-17: "Add a rust sdk as well please"). A third SDK with the
+  TypeScript and Python SDKs' scope, built after unit 16 merged.
+  - **Crate** `paperful` in `packages/rust/` (a cargo workspace with the
+    generator `packages/rust/codegen`; `publish = false`, license
+    `UNLICENSED` as the other packages; `Cargo.lock` committed). Async on
+    tokio; HTTP by `reqwest` 0.13 with rustls, no OpenSSL. New
+    dependencies (rule 23): `reqwest`, `tokio`, `tokio-util`,
+    `futures-util`, `bytes`, `serde`, `serde_json`, `uuid` (idempotency
+    keys), `hmac`, `sha2`, `base64`, `subtle` (constant-time compare),
+    `json-serde` (typify's runtime helper the generated types name); for
+    tests `hyper`, `hyper-util`, `http-body-util` (already in the tree
+    through reqwest); for the generator `typify`, `schemars` 0.8, `syn`,
+    `prettyplease`. Nothing goes to crates.io.
+  - **Generator: typify, not progenitor.** progenitor reads the spec
+    through the `openapiv3` crate, which models OpenAPI 3.0 only; our
+    spec is 3.1 and does not parse (`type: ["string", "null"]` is
+    refused at the first nullable field). A 3.1 spec's component schemas
+    are JSON Schema, so `codegen/src/main.rs` (about 100 lines) hands
+    them to typify as definitions with refs rewritten to
+    `#/definitions/`, and writes `src/generated/api_types.rs` with a
+    header, `#[rustfmt::skip]` and lints allowed (rule 15). Before
+    generation it drops `pattern`, `minLength`, `maxLength`, `format` and
+    `default`: the API enforces them, and with them typify makes a
+    checked newtype for every bounded string (and needs `regress` for
+    patterns) and a required field for every default, so a caller would
+    write `"Example".try_into()?` for each name and fill every defaulted
+    field. Without them a field with a default is optional to send, as
+    in the TypeScript types (`defaultNonNullable` off). An optional
+    array is typed `["array", "null"]` before typify, so it renders as
+    `Option<Vec<T>>` skipped only when `None`: `Some(vec![])` is sent as
+    `[]` and the API refuses it as from the other SDKs, where typify's
+    plain `Vec` skipped when empty would have sent no field and let the
+    API apply its default (`["*"]` for `enabled_events`, V36-1). That
+    covers `enabled_events` on webhook endpoint create and update and
+    `signature_fields` on signature request and quote create, every
+    optional array in the spec. The `"*"` member of the two
+    enabled-events enums is renamed from typify's `X` to `All` on the
+    parsed file (the serde rename keeps the wire value, V36-5). The three
+    credential fields of responses (`secret`, `signer_url`, `pdf_url`)
+    are typed `SecretText`, whose `Debug` is redacted. Every type gets a
+    typify builder; methods take the type or its builder. Client methods
+    are hand written over these types, as in the other SDKs.
+  - **Drift.** `pnpm sdks:generate` also renders the Rust types
+    (`scripts/render-rust-types.ts`, `cargo run -p paperful-codegen`) and
+    the docs examples program (below); `sdk-drift.test.ts` fails when the
+    Rust types differ from a fresh render, as for TypeScript and Python.
+  - **Client**, matching the others: `Paperful::new(key)` or
+    `Paperful::builder(key)` with `base_url`, `api_version`,
+    `max_retries` (2), `timeout` (60 s), `upload_timeout` (10 min),
+    `webhook_secret` (repeatable, for rotation), `http_client`, `sleep`.
+    One idempotency key per call, reused across retries, settable per
+    call with `.idempotency_key(...)` on the resource handle; retries on
+    network failures, 408, 429, 5xx and `idempotency_key_in_use`;
+    backoff 0.5 s doubling to 8 s with 25% jitter and `Retry-After` at
+    most 30 s, the TypeScript and Python caps. Path IDs are checked,
+    then encoded as single path segments: an ID that is empty, `.` or
+    `..`, or holds `/`, `?`, `#`, `%` or whitespace, is refused with
+    `InvalidParams` before anything is sent (URL parsing drops `.` and
+    `..`, so `update("..")` would otherwise reach the create route,
+    V36-2), and any other ID is percent-encoded. The TypeScript SDK
+    (`TypeError`) and the Python SDK (`ValueError`) apply the same rule
+    and encode with `encodeURIComponent` and `quote(id, safe="")`.
+    Resources:
+    signature requests (create, `create_with_upload`, retrieve, list,
+    cancel, `issue_signer_link`, `delete_data`, `update_metadata`),
+    quotes and files (create, `create_with_upload`; files retrieve),
+    webhook endpoints, events (list, retrieve, resend), balance, request
+    logs, `test_helpers().signature_requests().advance`. Lists return
+    `Paged`: `.stream()` is a `Stream` of every item, `.page()` one page.
+    Errors are one enum: `Api` (status, `code` as the generated
+    `ErrorErrorCode` or `Other` text, type, message, param, doc URL,
+    request ID), `Connection`, `Upload`, `InvalidParams`, `Decode`,
+    `Webhook`. Keys and webhook secrets are held as `SecretText`, and
+    the client's and handles' `Debug` print neither. Key mode: as in
+    the TypeScript and Python SDKs, the client sends any key and the API
+    decides (test helpers answer 404 to a live key); only the CLI's
+    `login` and the MCP server refuse live keys.
+  - **Uploads stream.** `Upload::from_path` (anything `AsRef<Path>`,
+    reopened for each retry), `from_bytes`, `from_reader` (any
+    `AsyncRead`, sent once, never retried), read in 64 KB chunks by a
+    pull-based multipart body. A fake-server test uploads 64 MB from a
+    counting reader and from a path (a named pipe, so the bytes the SDK
+    reads are counted) through the client to a raw socket server that
+    waits before reading, and asserts the source is never more than
+    16 MB ahead of what the server has received (about 4.5 MB is in
+    flight in socket and client buffers); a reader or path read whole,
+    or the multipart body collected by the transport, puts it 64 MB
+    ahead (V36-3). `file` in
+    the params plus an upload is refused before sending.
+  - **Webhooks.** Standard Webhooks with constant-time compare
+    (`subtle`, every secret against every signature, no early exit),
+    300 s tolerance, several signatures and rotated secrets, `whsec_`
+    decoding that accepts the local `whsec_local...` format. Tested on
+    the standard's published vector and on a signature the TypeScript
+    SDK's `signWebhook` produced; the end-to-end test also checks the
+    Rust signature of a real delivery equals the one the API sent.
+    A delivery parses as `Event`, `Doorbell`, or `Other` JSON.
+  - **Tests.** `cargo test`: unit tests (webhooks, field flattening,
+    backoff caps), `tests/client_against_fake_server.rs` against a hyper
+    server on a local port (idempotency key across retries and the
+    `Retry-After` cap, error mapping and no retry on a refusal, refused
+    and encoded IDs, an empty `enabled_events` sent as `[]` with the
+    refusal returned, the handle's own key on every attempt through a
+    dropped connection and a 409 `idempotency_key_in_use`, multipart
+    upload retried from a path but not from a reader, uploads streamed
+    to the socket from a reader and a path, pagination and bracket
+    filters, redacted `Debug`). The
+    in-process end-to-end test `devtools-end-to-end.test.ts` gains "Rust
+    SDK against the API": it serves the real API app on a local port
+    and runs `examples/devtools_end_to_end.rs`, which creates a request
+    from a file on disk, polls, advances, lists, maps a 404, has an
+    empty `enabled_events` refused on create and update, and
+    verifies the three webhook deliveries (and refuses a changed byte).
+    The full-stack Playwright test is unchanged: the in-process test
+    covers the same path without wrangler. `pnpm test:rust` runs `cargo
+    test`, `cargo clippy -D warnings` and `cargo fmt --check`; CI runs it
+    before `pnpm test`, so the generator and the example are already
+    built when vitest runs them (the first local run compiles them, a
+    minute or two, past the 60 s suite target once).
+  - **Docs.** Every reference example has a Rust tab
+    (`scripts/docs-examples.ts`; the docs test now counts four examples
+    per route); the SDK guide has a Rust section and the quickstart a
+    Rust snippet; README lists the crate. Every Rust example is rendered
+    into `packages/rust/examples/docs_snippets.rs`, which `pnpm
+    test:rust` compiles and lints, and the docs test fails when that
+    file is stale, so an example that does not compile cannot ship. The
+    harness adds no imports: each example carries its own `use` lines,
+    so it compiles when pasted where a client `pf` is in scope (V36-6).
+  - **Conventions.** Rust requires snake_case module files, so rule 1's
+    kebab-case does not apply in `packages/rust/`; types with methods
+    (`Paperful`, `Upload`, `SecretText`) are Rust's plain structs with
+    `impl` blocks, with no inheritance (rule 19's intent). No other
+    exception. No `docs/process`, `docs/architecture` or
+    `docs/compliance` change.
 - Unit 2 verify-05 minor V5-1, left: an endpoint create replayed after a
   lost response carries `secret: null`; the caller deletes and recreates
   the endpoint. Unit 16's docs say so in the `secret` description.
@@ -3695,6 +3830,7 @@ recorded separately. See `docs/process/planning.md`.
 | 4f | Event log position (deviation, fixes unit 4's polling) | not estimated | not measured | not measured | not measured | subagent, no counter available |
 | 16v34 | verify-34 fixes (MCP files directory and handle check, timeouts, list bound, package lint) | not estimated | not measured | not measured | not measured | subagent, no counter available |
 | 16v35 | verify-35 fixes (login limits scope, list bound as index condition and inclusive, MCP files directory read) | not estimated | not measured | not measured | not measured | subagent, no counter available |
+| 16r | Unit 16 addendum: Rust SDK (Rafael's request) | not estimated | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 

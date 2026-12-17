@@ -1,23 +1,30 @@
 // The docs site (plan 0002, unit 16): every route in the spec has a
-// reference section with a curl, TypeScript and Python example (a new
-// route without an example in scripts/docs-examples.ts fails here), and
-// the built site has llms.txt and a markdown twin for every page. The
-// examples run as written (verify-33, V33-6 and V33-9).
+// reference section with a curl, TypeScript, Python and Rust example (a
+// new route without an example in scripts/docs-examples.ts fails here),
+// and the built site has llms.txt and a markdown twin for every page. The
+// examples run as written (verify-33, V33-6 and V33-9); the Rust ones are
+// compiled by pnpm test:rust from a program checked here.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { renderReferencePages } from '@scripts/render-reference-docs';
+import { renderRustSnippets, RUST_SNIPPETS_PATH } from '@scripts/render-rust-snippets';
 
 const spec = readFileSync('openapi.json', 'utf8');
 const operationIDs = Object.values((JSON.parse(spec) as { paths: Record<string, Record<string, { operationId: string }>> }).paths).flatMap((methods) => Object.values(methods).map((operation) => operation.operationId));
 
 describe('docs site', () => {
-  it('documents every operation with three examples', () => {
+  it('documents every operation with four examples', () => {
     const text = renderReferencePages(spec).map((page) => page.markdown).join('\n');
     expect(operationIDs.length).toBeGreaterThan(20);
     for (const id of operationIDs) expect(text, id).toContain(`{#${id}}`);
     expect(text.match(/```bash \[curl\]/gu)).toHaveLength(operationIDs.length);
     expect(text.match(/```python \[Python\]/gu)).toHaveLength(operationIDs.length);
+    expect(text.match(/```rust \[Rust\]/gu)).toHaveLength(operationIDs.length);
+  });
+
+  it('compiles every Rust example: the program pnpm test:rust builds is current', () => {
+    expect(readFileSync(RUST_SNIPPETS_PATH, 'utf8') === renderRustSnippets(), `${RUST_SNIPPETS_PATH} is stale: run pnpm sdks:generate`).toBe(true);
   });
 
   it('has examples that run as written', () => {

@@ -55,6 +55,23 @@ request = pf.signature_requests.create(
 )
 ```
 
+Rust (inside an async function returning a `Result`):
+
+```rust
+use paperful::{Paperful, Upload, metadata, types};
+
+let pf = Paperful::builder(std::env::var("PAPERFUL_KEY")?).base_url(std::env::var("PAPERFUL_API_URL")?).build()?;
+let request = pf
+    .signature_requests()
+    .create_with_upload(
+        types::SignatureRequestCreate::builder()
+            .signer(types::SignatureRequestCreateSigner::builder().name("Example Holdings Test Co"))
+            .metadata(metadata([("ref", "agreement-1")])),
+        Upload::from_path("agreement.pdf"),
+    )
+    .await?;
+```
+
 ## 4. Finish it in test mode
 
 ```ts
