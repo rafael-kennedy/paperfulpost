@@ -231,3 +231,52 @@ retained events that share the bound's transaction ID, with no test
 alarming on a bound that hides listable events (V35-3); and the MCP
 binary's no-default has no alarm (V35-4). I found no way for a request
 path to make the bound skip a retained event.
+
+## Response
+
+Fixed in the commit after `925b374` on `claude/unit-16-devtools`, each as
+suggested above. Every new test was confirmed red with its fix reverted,
+then the fix restored.
+
+- **V35-1 (major).** `bound-login-sessions.sql` now picks only logins
+  named `pfp\_%\_login` that hold a membership without admin option in a
+  `pfp_` role with no login, and are not superuser, `CREATEROLE` or
+  `BYPASSRLS` logins. New test in `src/database/apply-database.test.ts`
+  (PGlite, which expresses it): a `CREATEROLE` login, not a superuser,
+  runs `applyRoles` itself, as the runbook's owner would; afterwards it
+  has no role settings and each of the six `pfp_*_login` roles has both
+  limits. Red on the old file (the owner gets both). The duplicate check
+  of the logins' settings in `database-contract.test.ts` is removed: the
+  new test fails for the same breakages and more. `/tmp/v35/owner-probe.sql`
+  on Postgres 16 now leaves `v35_owner` with no settings.
+- **V35-2 (minor).** The bound is `transaction_id >= (select
+  coalesce((select ...), '0'::xid8))`. The concurrency test now seeds
+  300,000 expired and 30,000 retained events, records the statement the
+  route sends, runs `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` on it as
+  `pfp_app_login` with `set local role pfp_app` and the account's key,
+  and asserts one `events_position_idx` scan with `transaction_id >= $n`
+  in its Index Cond and under 200 buffers. Measured: 40 buffers, 0.6 ms
+  (the bound read from `events_account_idx` in 20 of them). With the
+  bare `coalesce` the bound is a Filter and the page reads 3,516 buffers,
+  18 ms: red. Red too on `925b374`'s query.
+- **V35-3 (minor).** The bound is inclusive, and the comment and the
+  plan (Deviations, "Event log position", verify-35 follow-ups) state the
+  assumption that no transaction that writes events stays open for a
+  day. Two PGlite tests in `src/events/events.test.ts`: events 29.5 and
+  28.5 days old, each in its own transaction after one 31.5 days old,
+  are both listed (red with `RETAINED_MARGIN_MS = -2 * DAY_MS`; the 28.5
+  day event is there because an inclusive bound on the 29.5 day event
+  alone would still list it); and a 31.5 and a 29.5 day old event
+  written by one statement, so one transaction ID, list the younger one
+  (red with `>`). `/tmp/v35/span.sql`'s case is the second test.
+- **V35-4 (minor).** `readFilesDirectory(env)` is exported from
+  `create-mcp-server.ts` and used by `mcp-main.ts`; unset or empty gives
+  undefined. The MCP test's unset and empty cases are built with it, so
+  they assert the `file_path is off` refusal through the binary's own
+  read. Red with `?? process.cwd()` put back.
+
+Runs, Postgres 16 started for them and stopped after: `pnpm typecheck`
+and `pnpm lint` exit 0 (the same two knip hints); `pnpm test` 62 files,
+423 tests; `pnpm test:concurrency` 6 files, 8 tests; `pnpm test:python`
+11; `pnpm test:e2e --trace off` 7 of 7. No wrangler, workerd,
+webhook-receiver or vite process left running.

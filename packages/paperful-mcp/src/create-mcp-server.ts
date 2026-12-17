@@ -68,6 +68,15 @@ export type MCPServerOptions = {
   readonly filesDirectory: string | undefined;
 };
 
+// PAPERFUL_MCP_FILES_DIR from the environment, with no default: unset or
+// empty is undefined, which turns file_path off (verify-35, V35-4). A
+// default such as the working directory would let a client that starts
+// the server in a project folder hand that folder to the model.
+export function readFilesDirectory(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  const directory = env['PAPERFUL_MCP_FILES_DIR'];
+  return directory === undefined || directory === '' ? undefined : directory;
+}
+
 export function createMCPServer(client: Paperful, options: MCPServerOptions): McpServer {
   const server = new McpServer({ name: 'paperful', version: '0.1.0' });
 

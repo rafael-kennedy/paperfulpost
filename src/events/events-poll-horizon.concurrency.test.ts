@@ -6,7 +6,9 @@
 // cursor once A commits, together list every event once, A before B.
 // Also on Postgres 16 (whose index scans cannot skip ahead the way later
 // versions' can): a list from the start of the log does not walk the
-// account's expired events (verify-34, V34-5).
+// account's expired events (verify-34, V34-5), because its lower bound is
+// an index condition on events_position_idx under row security
+// (verify-35, V35-2).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createMemoryBlobStore } from '@/blobs/blobs-contract';
@@ -156,15 +158,14 @@ describe('GET /v1/events with a transaction that writes late', () => {
   });
 });
 
-// Blocks of the event list's position index read so far, as flushed by
-// backends that have ended.
-async function readPositionBlocks(): Promise<number> {
-  const rows = await race.owner(`select (idx_blks_hit + idx_blks_read)::int as n from pg_statio_user_indexes where indexrelname = 'events_position_idx'`);
-  return z.object({ n: z.number() }).parse(rows[0]).n;
+type PlanNode = { readonly 'Node Type': string; readonly 'Index Name'?: string; readonly 'Index Cond'?: string; readonly 'Shared Hit Blocks': number; readonly 'Shared Read Blocks': number; readonly Plans?: readonly PlanNode[] };
+
+function listNodes(node: PlanNode): PlanNode[] {
+  return [node, ...(node.Plans ?? []).flatMap(listNodes)];
 }
 
 describe('GET /v1/events from the start of the log', () => {
-  it('starts near the retention window: the account\'s expired events are not read', async () => {
+  it('starts near the retention window: the bound is an index condition under row security, and the account\'s expired events are not read', async () => {
     const account = await seedAccount(race.context);
     const insertEvents = async (label: string, count: number, daysAgo: number): Promise<void> => {
       await race.owner(`insert into events (id, account_id, mode, type, object_id, api_version, created_at)
@@ -172,22 +173,29 @@ describe('GET /v1/events from the start of the log', () => {
         from generate_series(1, $3) as n`, [account.accountID, daysAgo, count]);
     };
     // Each insert is its own transaction, so expired rows sit below the
-    // retained ones in log order, as they do in a real log.
-    await insertEvents('expired', 50000, 40);
-    await insertEvents('retained', 2000, 1);
+    // retained ones in log order, as they do in a real log. With this many
+    // retained rows the planner keeps the position index (with 2,000 it
+    // took events_account_idx and a sort, which hid a bound applied as a
+    // filter, verify-35 V35-2).
+    await insertEvents('expired', 300000, 40);
+    await insertEvents('retained', 30000, 1);
     await race.owner('analyze events');
-    const separate = race.openSeparateDatabase('pfp_app_login');
-    const { api } = await buildAPI(separate.database);
-    const before = await readPositionBlocks();
+    const recorded = race.openRecordedDatabase('pfp_app_login');
+    const { api } = await buildAPI(recorded.database);
     const listed = await poll(api, account, undefined);
-    await separate.close();
-    let read = 0;
-    await waitFor(async () => {
-      read = (await readPositionBlocks()) - before;
-      return read > 0;
-    });
     expect(listed).toEqual(Array.from({ length: 10 }, (_, index) => `evt_retained${String(index + 1)}`));
-    expect(read).toBeLessThan(100);
+
+    // The list statement the route sent, explained as it ran: as pfp_app,
+    // under row security, with the same parameters.
+    const statement = recorded.statements.find((sent) => sent.text.includes('pg_snapshot_xmin') && sent.text.includes(' limit '));
+    if (statement === undefined) throw new TypeError('no list statement was sent');
+    const rows = await race.queryAs({ login: 'pfp_app_login', role: 'pfp_app', apiKeyHMAC: account.testKey.hmac, text: `explain (analyze, buffers, format json) ${statement.text}`, params: statement.params });
+    const plan = z.array(z.object({ Plan: z.custom<PlanNode>() })).parse(rows[0]?.['QUERY PLAN'])[0]?.Plan;
+    if (plan === undefined) throw new TypeError('no plan');
+    const scans = listNodes(plan).filter((node) => node['Index Name'] === 'events_position_idx');
+    expect(scans.map((node) => /transaction_id >= \$\d+/u.test(node['Index Cond'] ?? ''))).toEqual([true]);
+    const buffers = plan['Shared Hit Blocks'] + plan['Shared Read Blocks'];
+    expect(buffers).toBeLessThan(200);
   });
 });
 

@@ -6,7 +6,7 @@
 // it, and the file_id, URL and get tools still work (verify-34, V34-1).
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createPaperful } from 'paperful';
-import { createMCPServer } from './create-mcp-server.ts';
+import { createMCPServer, readFilesDirectory } from './create-mcp-server.ts';
 
 const apiKey = process.env['PAPERFUL_KEY'] ?? '';
 if (!apiKey.startsWith('pfp_test_')) {
@@ -15,5 +15,5 @@ if (!apiKey.startsWith('pfp_test_')) {
 }
 const baseURL = process.env['PAPERFUL_API_URL'];
 const client = createPaperful(apiKey, baseURL === undefined ? {} : { baseURL });
-const filesDirectory = process.env['PAPERFUL_MCP_FILES_DIR'];
+const filesDirectory = readFilesDirectory(process.env);
 await createMCPServer(client, { filesDirectory }).connect(new StdioServerTransport());

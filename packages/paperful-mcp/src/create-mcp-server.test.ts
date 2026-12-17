@@ -4,7 +4,8 @@
 // 100 MB inside its files directory. Breaks when a path, a symlink or a
 // special file outside that rule reaches the API (verify-33, V33-2), when
 // file_path reads anything with PAPERFUL_MCP_FILES_DIR unset or set to a
-// filesystem root or the home directory (verify-34, V34-1), or when a
+// filesystem root or the home directory (verify-34, V34-1), or the
+// binary's read of the variable gains a default (verify-35, V35-4), or when a
 // missing file is retried as a connection failure.
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, symlink, truncate, writeFile } from 'node:fs/promises';
@@ -14,7 +15,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
 import { createPaperful } from 'paperful';
-import { createMCPServer } from './create-mcp-server.ts';
+import { createMCPServer, readFilesDirectory } from './create-mcp-server.ts';
 
 const SECRET = 'SECRET_VALUE=not-for-upload';
 
@@ -99,8 +100,9 @@ describe('MCP file_path', () => {
   it('refuses every file_path with no files directory, or one that is a filesystem root, the home directory or holds it, and still sends file', async () => {
     const home = homedir();
     const directories: [string, PickDirectory][] = [
-      ['unset', () => undefined],
-      ['empty', () => ''],
+      // As the binary reads the environment (verify-35, V35-4).
+      ['unset', () => readFilesDirectory({})],
+      ['empty', () => readFilesDirectory({ PAPERFUL_MCP_FILES_DIR: '' })],
       ['filesystem root', () => '/'],
       ['home', () => home],
       ['parent of home', () => dirname(home)],

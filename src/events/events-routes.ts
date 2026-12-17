@@ -96,16 +96,24 @@ function retentionStart(c: APIContext): Date {
 // walking every expired event of the account. Take the transaction ID of
 // the newest event created a day before the window (one row from
 // events_account_idx, read under the same row security, so of this
-// account and mode), and list only above it. That transaction took its
+// account and mode), and list only from it. That transaction took its
 // ID before it ended, so before the window opened; every retained event's
 // transaction began inside the window and took its ID later. So no
-// retained event is at or below the bound, and the scan starts at most a
-// day of events before the window. A purge after 30 days (plan B) remains
-// the fix for the table.
+// retained event is below the bound, and the scan starts at most a day of
+// events before the window. This assumes no transaction that writes
+// events stays open for a day (app transactions run under 30 s limits).
+// The bound is inclusive (verify-35, V35-3): one transaction that wrote
+// events on both sides of it (a backfill or bulk import) costs a few
+// extra rows read, not hidden events. It is a scalar subquery
+// (verify-35, V35-2): a bare coalesce is not leakproof, so under row
+// security Postgres would apply it as a filter after walking the expired
+// rows; a subquery is a parameter, and so an index condition on
+// events_position_idx. A purge after 30 days (plan B) remains the fix
+// for the table.
 function retainedFrom(c: APIContext): SQL {
   const before = new Date(retentionStart(c).getTime() - RETAINED_MARGIN_MS);
-  return sql`${eventsTable.transactionID} > coalesce((select older.transaction_id from ${eventsTable} as older
-    where older.created_at < ${before.toISOString()}::timestamptz order by older.created_at desc, older.id desc limit 1), '0'::xid8)`;
+  return sql`${eventsTable.transactionID} >= (select coalesce((select older.transaction_id from ${eventsTable} as older
+    where older.created_at < ${before.toISOString()}::timestamptz order by older.created_at desc, older.id desc limit 1), '0'::xid8))`;
 }
 
 // How long the oldest committed event of this account and mode has waited

@@ -1434,6 +1434,34 @@ _None yet._
     `events_position_idx` against 573 without the bound (concurrency
     suite). PGlite's newer index scans skip ahead and never showed the
     cost, so that test runs on Postgres 16 only.
+  - verify-35 follow-ups (V35-1 to V35-3). `bound-login-sessions.sql`
+    now sets the limits only on application logins: named
+    `pfp_<role>_login`, holding a membership without admin option in a
+    `pfp_` role that has no login, and not a superuser, `CREATEROLE` or
+    `BYPASSRLS` login. On Postgres 16 a `CREATEROLE` login is granted
+    every role it creates with admin option, so the runbook's owner,
+    which also runs migrations, matched the old rule and would have had
+    long migration statements cancelled at 30 s (V35-1). A test has a
+    `CREATEROLE` login apply the roles and holds that it keeps no
+    settings while every `pfp_*_login` has both. The list's lower bound
+    is now `transaction_id >= (select coalesce(...))`: a bare `coalesce`
+    is not leakproof, so under row security it was a filter applied after
+    the scan had walked the account's expired rows; as a scalar subquery
+    it is a parameter and an Index Cond on `events_position_idx` (V35-2).
+    The concurrency test explains the statement the route sent, as
+    `pfp_app` with its parameters, on 300,000 expired and 30,000 retained
+    events: the bound is in the Index Cond and the page reads 40 buffers,
+    against 3,516 with the bare `coalesce`. The bound is inclusive
+    (V35-3), so a transaction that wrote events on both sides of it (the
+    migration 0008 backfill, a bulk import) costs a few extra rows read
+    and hides nothing. **Assumption: no transaction that writes events
+    stays open for a day** (the margin before the window); the 30 s
+    limits on every request login make this far from tight, and a purge
+    or import that breaks it must write in shorter transactions. PGlite
+    tests hold that events 29.5 and 28.5 days old, each written after one
+    31.5 days old, are listed (red with the margin two days inside the
+    window) and that a retained event sharing the bound event's
+    transaction ID is listed (red with a strict bound).
   - Still open. **`transaction_timeout`** (Postgres 17, which Neon
     offers) would bound a whole transaction, not each statement and
     idle gap; set it on the logins and in `runInTransaction` once the
@@ -3642,6 +3670,12 @@ and where it departs from the unit text (each departure has its reason):
   `process.stderr` are banned in package library code with the console
   (V34-6). The event list's changes are under Deviations, "Event log
   position", verify-34 follow-ups.
+- **verify-35 fixes.** The MCP binary reads `PAPERFUL_MCP_FILES_DIR`
+  through the exported `readFilesDirectory(env)`, which gives undefined
+  (file_path off) when it is unset or empty; the MCP test builds its
+  unset and empty cases with it, so a default such as the working
+  directory goes red (V35-4). The database and event list changes are
+  under Deviations, "Event log position", verify-35 follow-ups.
 
 ## Token actuals
 
@@ -3660,6 +3694,7 @@ recorded separately. See `docs/process/planning.md`.
 | 16 | OpenAPI, SDKs, CLI, MCP server, docs site | 650k | not measured | not measured | not measured | subagent, no counter available |
 | 4f | Event log position (deviation, fixes unit 4's polling) | not estimated | not measured | not measured | not measured | subagent, no counter available |
 | 16v34 | verify-34 fixes (MCP files directory and handle check, timeouts, list bound, package lint) | not estimated | not measured | not measured | not measured | subagent, no counter available |
+| 16v35 | verify-35 fixes (login limits scope, list bound as index condition and inclusive, MCP files directory read) | not estimated | not measured | not measured | not measured | subagent, no counter available |
 
 ## Retrospective
 

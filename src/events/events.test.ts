@@ -1,6 +1,7 @@
 // Plan 0002 Tests, Events and webhooks (unit 4): polling with
 // starting_after reads every event once, in order, an event held above
-// the horizon for over a minute is logged (verify-34, V34-4), and resend
+// the horizon for over a minute is logged (verify-34, V34-4), the lower
+// bound in log order hides no retained event (verify-35, V35-3), and resend
 // sends an event again to its endpoints as they are now. The expired-rows
 // scan (V34-5) is tested on Postgres 16 in the concurrency suite: PGlite's
 // newer index scans skip ahead and never show it.
@@ -65,6 +66,44 @@ describe('GET /v1/events and the horizon', () => {
       spy.mockRestore();
     }
     expect(lines).toEqual([JSON.stringify({ level: 'info', metric: 'METRIC_EVENTS_HORIZON_HELD', seconds: 300 })]);
+  });
+});
+
+// The list's lower bound (verify-35, V35-3): the transaction ID of the
+// newest event a day before the 30-day window. Breaks when the bound moves
+// inside the window (it would hide an event of an earlier transaction) or
+// becomes strict (it would hide a retained event written by the same
+// transaction as the bound event, as a backfill or bulk import does).
+describe('GET /v1/events and its lower bound', () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  // One statement, so one transaction: an event per age in days.
+  async function insertEvents(account: SeededAccount, label: string, ages: readonly number[]): Promise<void> {
+    const now = app.clock.now().getTime();
+    await app.sql(`insert into events (id, account_id, mode, type, object_id, api_version, created_at)
+      select 'evt_' || $2 || n, $1, 'test', 'signature_request.created', 'sr_' || $2 || n, '2027-01-15', created
+      from unnest($3::timestamptz[]) with ordinality as aged(created, n)`,
+    [account.accountID, label, ages.map((age) => new Date(now - age * DAY_MS).toISOString())]);
+  }
+
+  async function listIDs(client: TestClient): Promise<string[]> {
+    const response = await client.get('/v1/events');
+    expect(response.status).toBe(200);
+    return (response.body['data'] as { id: string }[]).map((event) => event.id);
+  }
+
+  it('lists events 29.5 and 28.5 days old, each written after one 31.5 days old', async () => {
+    const { account, client } = await arrange(435);
+    await insertEvents(account, 'expired', [31.5]);
+    await insertEvents(account, 'older', [29.5]);
+    await insertEvents(account, 'newer', [28.5]);
+    expect(await listIDs(client)).toEqual(['evt_older1', 'evt_newer1']);
+  });
+
+  it('lists a retained event written by the same transaction as the bound event', async () => {
+    const { account, client } = await arrange(436);
+    await insertEvents(account, 'shared', [31.5, 29.5]);
+    expect(await listIDs(client)).toEqual(['evt_shared2']);
   });
 });
 
