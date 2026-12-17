@@ -1,4 +1,16 @@
 # Fingerprints of findings that are known not to be secrets, one per line,
-# each with a comment naming the file and why. Empty: the test secrets in
+# each with a comment naming the file and why. The test secrets in
 # src/test-utils/setup-app.ts are built from repeated characters at run time,
 # so no literal key is committed. .dev.vars files are gitignored.
+# packages/paperful/src/paperful-client.test.ts: the published Standard Webhooks test vector secret (whsec_MfKQ9r8...), not ours.
+9c806ec1bca061ac8a7597342724058c2989e2a794a8961dbf5c4fd58131bc14:packages/paperful/src/paperful-client.test.ts:generic-api-key:93
+# packages/paperful/src/verify-webhook.test.ts: the published Standard Webhooks test vector secret (whsec_MfKQ9r8...), not ours.
+1fc3a9ad0b637e55c66f7485b67bb7bba14786669b4c9cb70f5b9d36228d280b:packages/paperful/src/verify-webhook.test.ts:generic-api-key:9
+# docs-site/quickstart.md: curl -u "$PAPERFUL_KEY:", an environment variable reference, no key.
+29e2e87223a1b44e7e309957cfcb5f93ced26561bedbb1ac83fce2bf477f85db:docs-site/quickstart.md:curl-auth-user:14
+# packages/python/tests/test_webhooks.py: the published Standard Webhooks test vector secret (whsec_MfKQ9r8...), not ours.
+262b4c957d64b47c263b58cc8be413974672f22f0fd7ca553e27b1a2b35d03e9:packages/python/tests/test_webhooks.py:generic-api-key:8
+# src/site/list-site-pages.ts: curl -u "$PAPERFUL_KEY:", an environment variable reference, no key.
+afcebd1a1ad45a69df20b0c914086b8a66e3cac4d4b167c1ffaa49afec62a322:src/site/list-site-pages.ts:curl-auth-user:49
+# src/crypto/crypto-contract.test.ts: the published Standard Webhooks test vector secret (whsec_MfKQ9r8...), not ours.
+72d2e7d25e300a09c71b52a31d49e8b2843778af2e16bc0c1f169cb778905965:src/crypto/crypto-contract.test.ts:generic-api-key:9
