@@ -264,7 +264,6 @@ export function listSitePages(day: string): readonly SitePage[] {
           { titleKey: 'COPY_SITE_CHECKPOINTS_TITLE', bodyKey: 'COPY_SITE_CHECKPOINTS_CARD', href: '/use-cases/agent-checkpoints/' },
         ] },
         { kind: 'code', headingKey: 'COPY_SITE_HOME_CODE_HEADING', bodyKey: 'COPY_SITE_HOME_CODE_BODY', samples: [CREATE_TS, WEBHOOK_TS, MCP_CONFIG] },
-        { kind: 'prose', headingKey: 'COPY_SITE_NOT_IDENTITY_HEADING', bodyKeys: ['COPY_SITE_NOT_IDENTITY_BODY'] },
         { kind: 'call', headingKey: 'COPY_SITE_CALL_HEADING', bodyKey: 'COPY_SITE_CALL_BODY', actions: [READ_DOCS, SEE_PRICING] },
       ],
     },
@@ -292,7 +291,6 @@ export function listSitePages(day: string): readonly SitePage[] {
           { titleKey: 'COPY_SITE_TOOL_TEST_MODE', bodyKey: 'COPY_SITE_TOOL_TEST_MODE_BODY', href: '/docs/quickstart' },
           { titleKey: 'COPY_SITE_TOOL_EMBED', bodyKey: 'COPY_SITE_TOOL_EMBED_BODY', href: '/docs/guides/sdks' },
         ] },
-        { kind: 'prose', headingKey: 'COPY_SITE_NOT_IDENTITY_HEADING', bodyKeys: ['COPY_SITE_NOT_IDENTITY_BODY'] },
         { kind: 'call', headingKey: 'COPY_SITE_CALL_HEADING', bodyKey: 'COPY_SITE_CALL_BODY', actions: [READ_DOCS, SEE_PRICING] },
       ],
     },
@@ -339,7 +337,6 @@ export function listSitePages(day: string): readonly SitePage[] {
       sections: [
         { kind: 'hero', headingKey: 'COPY_SITE_SECURITY_HEADING', bodyKey: 'COPY_SITE_SECURITY_LEAD', actions: [READ_DOCS] },
         { kind: 'list', headingKey: 'COPY_SITE_SECURITY_FACTS_HEADING', itemKeys: ['COPY_SITE_SECURITY_FACT_ENCRYPTION', 'COPY_SITE_SECURITY_FACT_SIGNER_DATA', 'COPY_SITE_SECURITY_FACT_SCANS', 'COPY_SITE_SECURITY_FACT_DELETE', 'COPY_SITE_SECURITY_FACT_CUSTODY'] },
-        { kind: 'prose', headingKey: 'COPY_SITE_NOT_IDENTITY_HEADING', bodyKeys: ['COPY_SITE_NOT_IDENTITY_BODY'] },
       ],
     },
     { path: '/legal/terms/', titleKey: 'COPY_SITE_TERMS_TITLE', descriptionKey: 'COPY_SITE_TERMS_DESCRIPTION', sections: [{ kind: 'hero', headingKey: 'COPY_SITE_TERMS_TITLE', bodyKey: 'COPY_SITE_TERMS_BODY', actions: [] }] },
