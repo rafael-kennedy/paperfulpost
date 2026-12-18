@@ -423,6 +423,14 @@ These supersede earlier text where they differ.
   domains, and the Worker answers www with a 301 to the bare host, so
   there is one canonical address.
 
+- **Deploy from GitHub Actions (2026-12-18).** Runbook step 4 now runs in
+  `.github/workflows/deploy-site.yml` on each push to main that touches the
+  site, or by hand. It needs one secret, `CLOUDFLARE_API_TOKEN` (Workers
+  Scripts: Edit), and the `CLOUDFLARE_ACCOUNT_ID` variable; without the
+  token the job skips. Running `wrangler deploy` from Rafael's machine
+  stays possible. A dry run against the preview build uploads 410 files
+  (786 KiB).
+
 ## Verification
 
 | Round | File | Verdict |
