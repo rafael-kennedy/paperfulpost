@@ -12,6 +12,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { listCopyKeys } from '@/copy/copy-shared';
 import drafts from '@/copy/copy-drafts.json';
+import approvals from '@/copy/copy-approvals.json';
+import { listApprovedCopyKeys } from '@/copy/read-copy-approvals';
 import { NOT_FOUND_PAGE, SITE_FOOTER, SITE_NAV, listSitePages } from '@/site/list-site-pages';
 import { SitePageView } from '@/site/site-page-view';
 import type { SitePage } from '@/site/site-shared';
@@ -20,7 +22,7 @@ import { FONTS, markdownPathOf } from '@/site/write-site';
 
 type ReviewItem = {
   key: string; group: string; role: string; text: string; hint: string; variables: string[];
-  limit: number | null; page: string | null; shot: string | null; alsoOn: string[];
+  limit: number | null; page: string | null; shot: string | null; alsoOn: string[]; tacit: boolean;
 };
 
 const OUT = 'tmp/copy-review';
@@ -91,6 +93,12 @@ function variablesOf(text: string): string[] {
 }
 
 const hints = await readHints();
+// Keys Claude approved under Rafael's tacit-approval instruction, still
+// matching their text. The page lists them apart so he can skip or
+// override them.
+const approvedNow = listApprovedCopyKeys();
+const approvalRecords: Readonly<Record<string, { readonly basis?: string }>> = approvals.en;
+const tacitKeys = new Set([...approvedNow].filter((key) => approvalRecords[key]?.basis === 'tacit'));
 const text = drafts.en as Readonly<Record<string, string>>;
 const items = new Map<string, ReviewItem>();
 const pages = [...listSitePages(new Date().toISOString().slice(0, 10)), NOT_FOUND_PAGE];
@@ -104,7 +112,7 @@ function addItem(key: string, fields: Partial<ReviewItem> & { readonly group: st
     return;
   }
   const value = text[key] ?? '';
-  items.set(key, { key, text: value, hint: hints[key] ?? (value.startsWith('[Placeholder') ? value : ''), variables: variablesOf(value), limit: null, page: null, shot: null, alsoOn: [], ...fields });
+  items.set(key, { key, text: value, hint: hints[key] ?? (value.startsWith('[Placeholder') ? value : ''), variables: variablesOf(value), limit: null, page: null, shot: null, alsoOn: [], tacit: tacitKeys.has(key), ...fields });
 }
 
 for (const page of pages) {

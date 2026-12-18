@@ -7,7 +7,11 @@ import { createHash } from 'node:crypto';
 import approvals from '@/copy/copy-approvals.json';
 import drafts from '@/copy/copy-drafts.json';
 
-export type CopyApproval = { readonly sha256: string; readonly approvedAt: string };
+// basis 'tacit': Claude approved a low-impact string under Rafael's
+// standing instruction (2026-12-18 22:14 UTC: "Give tacit approval to
+// anything that seems uncontroversial and low impact"). The review page
+// shows these apart from his own approvals, and he can override any.
+export type CopyApproval = { readonly sha256: string; readonly approvedAt: string; readonly basis?: string | undefined };
 
 export type CopyApprovals = { readonly en: Readonly<Record<string, CopyApproval>> };
 

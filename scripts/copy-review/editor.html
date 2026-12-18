@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light only">
 <title>paperfulpost copy review</title>
 <!-- The copy review page (plan 0003). scripts/build-copy-review.ts fills in
      the inventory and writes it to tmp/copy-review/index.html. Rafael's
@@ -11,6 +12,8 @@
 <style>
   :root { --paper:#fbf8f2; --deep:#f1ece1; --ink:#1d1b17; --soft:#55504a; --faint:#8a847b; --rule:#ddd5c6; --green:#1f8a5f; --brand:#2bb57e; --amber:#9a6b00; --red:#a33a2b; }
   * { box-sizing: border-box; }
+  html { color-scheme: light only; }
+  button, select, textarea, input { color: var(--ink); font: inherit; }
   body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.45 Georgia, 'Source Serif 4', serif; }
   button, select, textarea, input { font: inherit; }
   header { position:sticky; top:0; z-index:3; background:var(--paper); border-bottom:1px solid var(--rule); padding:8px 12px; display:grid; gap:6px; }
@@ -34,7 +37,7 @@
   .head { display:block; width:100%; text-align:left; border:0; background:none; padding:8px 10px; cursor:pointer; color:inherit; }
   .meta { font-size:12px; color:var(--faint); display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
   .status { font-size:11px; border-radius:999px; padding:1px 7px; border:1px solid currentColor; }
-  .s-proposed { color:var(--faint); } .s-note { color:var(--amber); } .s-edited { color:#2a5db0; } .s-approved { color:var(--green); }
+  .s-proposed { color:var(--faint); } .s-note { color:var(--amber); } .s-edited { color:#2a5db0; } .s-approved { color:var(--green); } .s-tacit { color:#5d6b2f; border-style:dashed !important; }
   .text { margin-top:2px; white-space:pre-wrap; }
   .card:not(.active) .text { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
   .body { display:none; padding:0 10px 10px; gap:8px; }
@@ -47,7 +50,7 @@
   .actions { display:flex; gap:6px; flex-wrap:wrap; }
   .actions button { border:1px solid var(--rule); background:white; border-radius:6px; padding:6px 12px; }
   .actions .approve { background:var(--green); border-color:var(--green); color:white; }
-  .actions button:disabled { opacity:.5; }
+  button:disabled { opacity:1; color:var(--soft) !important; background:var(--deep) !important; border:1px dashed var(--faint) !important; }
   #banner { font-size:13px; padding:6px 12px; background:#fff4d6; color:#6b4a00; display:none; }
   .empty { color:var(--faint); font-size:14px; padding:20px 0; }
 </style>
@@ -61,6 +64,7 @@
     <button data-filter="todo" aria-pressed="true">To review</button>
     <button data-filter="note" aria-pressed="false">Notes</button>
     <button data-filter="approved" aria-pressed="false">Approved</button>
+    <button data-filter="tacit" aria-pressed="false">Tacit OK</button>
     <button data-filter="all" aria-pressed="false">All</button>
   </div>
 </header>
@@ -90,28 +94,31 @@ const $ = (id) => document.getElementById(id);
 const frame = $('frame');
 const shot = $('shot');
 
-function statusOf(key) { return saved.get(key)?.status ?? 'proposed'; }
+function statusOf(key) { return saved.get(key)?.status ?? (byKey.get(key).tacit ? 'tacit' : 'proposed'); }
+function isDone(key) { const s = statusOf(key); return s === 'approved' || s === 'tacit'; }
 function textOf(key) { const s = saved.get(key); return s && typeof s.text === 'string' ? s.text : byKey.get(key).text; }
 function varsOf(text) { return [...text.matchAll(/\{([a-z]+)\}/g)].map((m) => m[1]).sort().join(','); }
-const STATUS_LABEL = { proposed: 'Proposed', note: 'Note for Claude', edited: 'Edited', approved: 'Approved' };
+const STATUS_LABEL = { proposed: 'Proposed', note: 'Note for Claude', edited: 'Edited', approved: 'Approved', tacit: 'Tacit OK (Claude)' };
 
 function matchesFilter(key) {
   const status = statusOf(key);
   if (filter === 'all') return true;
   if (filter === 'approved') return status === 'approved';
+  if (filter === 'tacit') return status === 'tacit';
   if (filter === 'note') return status === 'note';
-  return status !== 'approved';
+  return !isDone(key);
 }
 
 function showBanner(text) { const b = $('banner'); b.textContent = text; b.style.display = text ? 'block' : 'none'; }
 
 function renderProgress() {
   const approved = items.filter((item) => statusOf(item.key) === 'approved').length;
+  const tacit = items.filter((item) => statusOf(item.key) === 'tacit').length;
   const notes = items.filter((item) => statusOf(item.key) === 'note').length;
-  $('progress').textContent = approved + ' of ' + items.length + ' approved' + (notes ? ', ' + notes + ' notes' : '');
+  $('progress').textContent = approved + ' approved, ' + tacit + ' tacit, of ' + items.length + (notes ? ', ' + notes + ' notes' : '');
   for (const option of $('group').options) {
     const inGroup = items.filter((item) => item.group === option.value);
-    const done = inGroup.filter((item) => statusOf(item.key) === 'approved').length;
+    const done = inGroup.filter((item) => isDone(item.key)).length;
     option.textContent = option.value + '  (' + done + '/' + inGroup.length + ')';
   }
 }
@@ -180,7 +187,7 @@ function render() {
   list.replaceChildren();
   const inGroup = items.filter((item) => item.group === group);
   const shown = inGroup.filter((item) => matchesFilter(item.key));
-  const remaining = inGroup.filter((item) => statusOf(item.key) !== 'approved' && !textOf(item.key).includes('[Placeholder'));
+  const remaining = inGroup.filter((item) => !isDone(item.key) && !textOf(item.key).includes('[Placeholder'));
   const bulk = el('button', { type: 'button', text: 'Approve all ' + remaining.length + ' as shown' });
   bulk.disabled = !canWrite || remaining.length === 0;
   let armed = false;
@@ -263,7 +270,7 @@ async function clear(item) {
 function advance(item) {
   const inGroup = items.filter((other) => other.group === group && matchesFilter(other.key));
   const index = inGroup.findIndex((other) => other.key === item.key);
-  const next = inGroup.slice(index + 1).find((other) => statusOf(other.key) !== 'approved') || null;
+  const next = inGroup.slice(index + 1).find((other) => !isDone(other.key)) || null;
   if (next) select(next.key, false); else { activeKey = null; render(); }
 }
 

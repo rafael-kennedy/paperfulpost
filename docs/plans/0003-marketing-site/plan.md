@@ -431,6 +431,17 @@ These supersede earlier text where they differ.
   stays possible. A dry run against the preview build uploads 410 files
   (786 KiB).
 
+- **Discouraging copy cut, tacit approvals (2026-12-18).** At Rafael's
+  direction the "A person, not an identity" block and three limiting
+  sentences were removed. He then asked Claude to give tacit approval to
+  uncontroversial, low-impact copy: 166 labels, units, link text, app and
+  printed-sheet strings and technical facts now have approval records
+  with `basis: "tacit"`. The 58 positioning strings (headlines, leads,
+  descriptions, use-case prose, security facts) stay for him. The review
+  page shows tacit items apart and he can override any; an edit or note
+  from him drops the tacit record on sync. The editor is pinned to a
+  light colour scheme with readable disabled buttons.
+
 ## Verification
 
 | Round | File | Verdict |

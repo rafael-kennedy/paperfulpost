@@ -13,7 +13,7 @@ if (reviewPath === undefined) {
 const draftsPath = 'src/copy/copy-drafts.json';
 const approvalsPath = 'src/copy/copy-approvals.json';
 const drafts = z.object({ en: z.record(z.string(), z.string()) }).parse(JSON.parse(readFileSync(draftsPath, 'utf8')));
-const approvals = z.object({ en: z.record(z.string(), z.object({ sha256: z.string(), approvedAt: z.string() })) }).parse(JSON.parse(readFileSync(approvalsPath, 'utf8')));
+const approvals = z.object({ en: z.record(z.string(), z.object({ sha256: z.string(), approvedAt: z.string(), basis: z.string().optional() })) }).parse(JSON.parse(readFileSync(approvalsPath, 'utf8')));
 const review = copyReviewSchema.parse(JSON.parse(readFileSync(reviewPath, 'utf8')));
 const result = applyCopyReview({ review, drafts: drafts.en, approvals: approvals.en, day: new Date().toISOString().slice(0, 10) });
 writeFileSync(draftsPath, `${JSON.stringify({ en: result.drafts }, null, 2)}\n`);
