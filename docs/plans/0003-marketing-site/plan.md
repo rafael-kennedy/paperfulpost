@@ -229,7 +229,7 @@ placeholders and must have his or counsel's text before deploy, which goal
 ## Runbook (for Rafael, when going live)
 
 1. Register `paperfulpost.com` (decision 10). Done 2026-12-17.
-2. Approve Cloudflare in `docs/compliance/processors.md` (decision 14).
+2. Approve Cloudflare in `docs/compliance/processors.md` (decision 14). Done 2026-12-18.
 3. Approve the copy (goal 7 then passes).
 4. `pnpm site:build --production`, then `pnpm exec wrangler deploy -c
    workers/site/wrangler.jsonc`. The config carries custom domain routes
