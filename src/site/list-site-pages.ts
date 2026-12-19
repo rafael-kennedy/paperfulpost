@@ -256,7 +256,7 @@ export function listSitePages(day: string): readonly SitePage[] {
     {
       path: '/', titleKey: 'COPY_SITE_HOME_TITLE', descriptionKey: 'COPY_SITE_HOME_DESCRIPTION',
       sections: [
-        { kind: 'hero', headingKey: 'COPY_SITE_HOME_HEADING', markKey: 'COPY_SITE_HOME_MARK', bodyKey: 'COPY_SITE_HOME_LEAD', actions: [READ_DOCS, SEE_PRICING], samples: [APPLY_TS, CREATE_CURL, CREATE_PYTHON] },
+        { kind: 'hero', headingKey: 'COPY_SITE_HOME_HEADING', bodyKey: 'COPY_SITE_HOME_LEAD', actions: [READ_DOCS, SEE_PRICING], samples: [APPLY_TS, CREATE_CURL, CREATE_PYTHON] },
         REQUEST_STATES,
         { kind: 'cards', headingKey: 'COPY_SITE_USE_CASES_HEADING', cards: [
           { titleKey: 'COPY_SITE_HIRING_TITLE', bodyKey: 'COPY_SITE_HIRING_CARD', href: '/use-cases/hiring/' },

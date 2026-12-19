@@ -117,7 +117,6 @@
     "COPY_SITE_HOME_HEADING": "A step every applicant takes",
     "COPY_SITE_HOME_LEAD": "When one form can draw ten thousand AI-written submissions, ask for the one thing software can't send at scale: a page printed, signed in ink and mailed back. paperfulpost adds that step to your intake with one API call.",
     "COPY_SITE_HOME_LINK": "paperfulpost home",
-    "COPY_SITE_HOME_MARK": "by hand",
     "COPY_SITE_HOME_TITLE": "paperfulpost: a pen-and-paper step bots can't fake",
     "COPY_SITE_IMMIGRATION_CARD": "USCIS now requires handwritten signatures on benefit requests. Collect the wet-signed original and a clean scan of it.",
     "COPY_SITE_IMMIGRATION_DESCRIPTION": "Collect handwritten signatures for USCIS benefit requests. Wet-signed originals by mail, matched and scanned, with webhooks to your case system.",
