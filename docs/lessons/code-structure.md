@@ -27,11 +27,12 @@ Lesson: the bugs were not in the hard code (the pdf parsers, the vault).
 They were where one path was a near copy of another, or where an
 asynchronous call had nowhere to send its failure. Review the seams.
 
-One proposed fix was withdrawn. Following an error's cause chain in
-`isRetryable` looked right, but retries are nested (the SDK retries, and
-a cause may come from an inner call that already retried), so the change
-would have multiplied attempts. Two plausible fixes can disagree; the
-review loop caught it before code was written.
+One proposed fix was withdrawn. Retrying a deadlock that an inner call
+had wrapped in another error looked right: walk the cause chain and
+retry. But transactions nest. An inner `runInTransaction` that had already
+used up its retries would be retried again by the outer one, so the
+change would have multiplied attempts. Two plausible fixes can disagree;
+the review loop caught it before code was written.
 
 ## 2. Dead code that the tool could not see
 

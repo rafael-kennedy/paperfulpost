@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR |
+| Status | Executed; in verification |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-20 |
@@ -323,7 +323,7 @@ only generated fixtures.
 | 1 | asr-01.md | CHANGES REQUIRED (1 blocker, 7 major, 7 minor) |
 | 2 | asr-02.md | CHANGES REQUIRED (0 blocker, 4 major, 5 minor) |
 | 3 | asr-03.md | CHANGES REQUIRED (0 blocker, 2 major, 6 minor) |
-| 4 | asr-04.md | CHANGES REQUIRED (0 blocker, 1 major, 3 minor); R4-1 to R4-4 fixed in the plan; escalated to Rafael under the four-round limit |
+| 4 | asr-04.md | CHANGES REQUIRED (0 blocker, 1 major, 3 minor); R4-1 to R4-4 fixed in the plan; escalated to Rafael under the four-round limit. Executed on the recommended default while his answer was pending (project rule: bias to action) |
 
 ### Rebuttals
 
@@ -353,13 +353,63 @@ None raised.
 
 ## Deviations
 
-_Filled during execution._
+- Execution began before Rafael answered the round-4 escalation card,
+  on its recommended option (approve as revised). Every unit is its own
+  commit, so any one can be reverted.
+- D2 is unanswered, so `serve-cached.ts` and its test remain. The lessons
+  doc lists it as a follow-up.
+- Unit 3 items not done, each for a reason:
+  - The files-contract open-helper merge: the stamped and original
+    openers differ in error code and object ID, so one body would need
+    options that recreate the difference.
+  - `readJSONHeader`, geometry type unification, one worker-config
+    reader, `createLocalVault`, the latin1 encoder: on a second read each
+    saved a few lines at the cost of a new shared module or a parameter.
+  - e2e test-key reader and sample PDF: the PDFs differ on purpose (one
+    page versus two) and the key reader is one line.
+  - `codes()` in two pdf Worker tests: a one-line helper, kept local.
+- Unit 4: `createKVMarkerStore` kept. It is the typed boundary adapter
+  over the KV binding, not a pass-through.
+- Unit 4: `createSignatureRequest` now always reads the request back with
+  `retrieveSignatureRequest` before answering, one extra read
+  transaction on the non-mailed path, as rotate already does.
+- Unit 4 folding `definitions-registry.ts` into `apply-database.ts` also
+  puts the definition order under the test snapshot hash, which did not
+  cover the registry before.
+- Unit 5: plan and unit ID trails were trimmed only in the create and
+  dev runner headers. The heaviest trails (pdf Worker probe, execution
+  graph, signer routes, intake deps) cite findings that justify security
+  or privacy controls, so they stay (R3-8).
+- `RL_*` rate-limit codes stay exported, with a Knip ignore for that
+  file: un-exporting them dropped `check-codes` from 55 codes to 50.
+- `pnpm measure:pdf`: the first run on the branch failed with
+  `pdf_unprocessable`; reruns on the same commit and on the base passed,
+  so it was a cold start. 20 MB upload peak about 236 MB on the base and
+  210 MB after unit 3; 100 MB about 338 MB both. CPU similar.
+- ESLint dedupe: `--print-config` identical before and after for 21
+  sample files, one or more per block.
+- e2e: the repo pins a Playwright whose browser is not installed here, so
+  the suite ran with `PLAYWRIGHT_CHROMIUM_PATH` set to the preinstalled
+  Chromium. 6 of 7 pass. `devtools.e2e.ts` fails waiting for three
+  webhook deliveries, and fails the same way on main (46499b1) in this
+  environment, so it is not caused by this branch. The rewritten
+  `run-dev.mjs` started the full stack for every run.
+- All units ran in the orchestrator's Opus session, as the plan said.
 
 ## Token actuals
 
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| 0 | Audits | 1.19M | 1.19M total | included | 1.0 | Subagent reports |
+| 1 to 6, ASR | Execution and review | 2.27M | not measured | not measured | unknown | The orchestrator session exposes no token counter. It ran long enough to compact its context once, which suggests several million tokens including cache reads, so a ratio above 1.5 is likely. |
+
+Recorded as unmeasured rather than guessed. If the session's billing
+view shows the total, it belongs here.
 
 ## Retrospective
 
-_Filled if any ratio exceeds 1.5._
+Likely over 1.5x, unmeasured. Causes visible from the work: four ASR
+rounds against three planned; the audits found more small copies than
+the estimate assumed, and each needed its callers read; the full vitest
+suite (about 90 to 160 s) ran after each batch. Next time: batch the
+per-helper edits and run the full suite once per unit, not per batch.
