@@ -1,6 +1,6 @@
 // POST /v1/files and GET /v1/files/{id} (api.md: a PDF up to the cap,
 // kept until its request is closed). The PDF streams through the upload
-// pipeline (store-upload-stream.ts) as it arrives. Upload as multipart file, or send a
+// pipeline (receivePDF in files-contract.ts) as it arrives. Upload as multipart file, or send a
 // JSON url we fetch once through the fetch guard. metadata (V3-6) is
 // sealed under the file's own key, and so is a saved idempotent response
 // that holds it; delete_data drops that key, and replays then show the

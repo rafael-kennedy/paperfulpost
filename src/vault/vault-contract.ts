@@ -42,8 +42,6 @@ export const indexLabelSchema = z.union([
 ]);
 export const fieldMapSchema = z.record(z.string().min(1).max(64), z.string().max(64 * 1024));
 
-// Document routes carry their context in this header; the body is the
-// document stream.
 // A delivery body is at most 256 KB, as is the webhook response read.
 export const webhookSignatureRequestSchema = z.object({
   endpoint: sealingSubjectSchema,
@@ -53,6 +51,8 @@ export const webhookSignatureRequestSchema = z.object({
 });
 type WebhookSignatureRequest = z.infer<typeof webhookSignatureRequestSchema>;
 
+// Document routes carry their context in this header; the body is the
+// document stream.
 export const VAULT_CONTEXT_HEADER = 'x-vault-context';
 
 // The sealing context travels as JSON in one header, beside a streamed body.

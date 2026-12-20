@@ -63,8 +63,8 @@ export type StoredFile = {
   readonly purpose?: 'document' | 'scan';
 };
 
-// An uploaded PDF as a file to insert: the pipeline stored its objects
-// (store-upload-stream.ts). The page count of a whole file is the pdf
+// An uploaded PDF as a file to insert: the upload pipeline (receivePDF,
+// below) stored its objects. The page count of a whole file is the pdf
 // Worker's /inspect answer on the kept copy.
 export async function toStoredFile(deps: APIDeps, received: ReceivedPDF, param: string): Promise<StoredFile> {
   if (received.stored === null) throw createAppError('ERR_INTERNAL');

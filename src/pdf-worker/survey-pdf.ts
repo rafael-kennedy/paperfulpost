@@ -15,7 +15,7 @@ import { readCheckedLayout } from '@/pdf-worker/read-pdf-layout';
 import {
   encodeSkeletonBundle, encodeSurveyAnswer, MAX_TAIL_CONTENT_BYTES, PDF_PARAM, type RewriteReason, type SkeletonPageMap,
 } from '@/pdf-worker/pdf-worker-contract';
-import { createNameCheck, surveyPass } from '@/pdf-worker/survey-pdf-stream';
+import { createNameCheck, surveyPass } from '@/pdf-worker/survey-pass';
 import { buildXrefView } from '@/pdf-worker/survey-xref-view';
 import { createParamError } from '@/errors/app-error';
 

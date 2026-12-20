@@ -18,7 +18,7 @@ import type { RewriteReason } from '@/pdf-worker/pdf-worker-contract';
 import { acceptsShape, assignChildRole, assignElementRole, type SkeletonRole, type ValueShape } from '@/pdf-worker/assign-skeleton-roles';
 import { inflateBounded } from '@/pdf-worker/decode-stream-bounded';
 import { MAX_PAGE_CONTENT_BYTES } from '@/pdf-worker/measure-content-streams';
-import type { SurveyStream } from '@/pdf-worker/survey-pdf-stream';
+import type { SurveyStream } from '@/pdf-worker/survey-pass';
 import type { XrefView } from '@/pdf-worker/survey-xref-view';
 import { concatBytes } from '@/bytes/bytes-contract';
 

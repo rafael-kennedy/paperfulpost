@@ -1,5 +1,5 @@
 // PDF object syntax (ISO 32000-1, 7.3) over one buffer, for the streaming
-// survey (survey-pdf-stream.ts). Values are plain data. A value that runs
+// survey (survey-pass.ts). Values are plain data. A value that runs
 // off the end of a buffer that is not yet complete throws NEED_MORE, and
 // the survey reads more and tries again; anything malformed throws
 // PDF_MALFORMED, which the survey treats as a damaged file. Every name is

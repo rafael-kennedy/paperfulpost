@@ -1,17 +1,12 @@
-// POST /v1/signature_requests (api.md; plan 0006, API). Order matters:
-// everything that can refuse the request (options, the daily test cap, the
-// endpoint, the file, the address) runs before anything is stored or
-// charged, and the rows are written in one transaction that re-checks the
-// cap under a lock. Signature fields (unit 2b) are resolved from the PDF
-// before anything is stored, so a tag or anchor that cannot be placed
-// costs nothing. The pdf Worker then stamps the PDF (unit 3) with the
-// request's page codes, still before anything is stored, and the stamped
-// PDF is sealed under the request key and named by stamped_object_key in
-// the same transaction as the request, which also records
-// signature_request.created (unit 4); its outbox row is sent to the queue
-// once the transaction commits. A mailed test request then goes to the
-// fake mail provider (unit 5p, R4-6), which keeps the letter, and moves to
-// in_mail through the shared transition before the answer is built.
+// POST /v1/signature_requests (api.md). Order matters: everything that can
+// refuse the request (options, the daily test cap, the endpoint, the file,
+// the address, a signature field that cannot be placed) runs before
+// anything is charged. The pdf Worker stamps the PDF with the request's
+// page codes, and the stamped PDF is sealed under the request key and
+// stored. One transaction then writes the request, re-checks the cap
+// under a lock and records signature_request.created; its outbox row goes
+// to the queue once it commits. A mailed request then goes to the mail
+// provider and moves to in_mail through the shared transition.
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';

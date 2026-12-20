@@ -1,14 +1,14 @@
 // pnpm dev: builds the signer page into dist/ and the dev intake page
-// into dist-intake/, then wrangler dev runs plan A's Workers (api, vault
+// into dist-intake/, then wrangler dev runs the API Workers (api, vault
 // and pdf) in one local workerd session on port 8787 (the app origin,
 // which serves the built page); a second wrangler dev runs the files
 // Worker on 8789 (the files origin), sharing the first one's local R2
-// state; the local-only intake-dev Worker (unit 5p) runs on 8788 in its
+// state; the local-only intake-dev Worker runs on 8788 in its
 // own session with its own vault and pdf copies, sharing the same state.
 // Vite serves the stand-in embedder (e2e/embed-example.html) on 5173.
 // Ctrl-C stops them all. Restart after changing either page.
 //
-// Webhooks (unit 4): the local receiver (scripts/webhook-receiver.ts)
+// Webhooks: the local receiver (scripts/webhook-receiver.ts)
 // listens on 8790, and a fourth wrangler dev runs the webhooks Worker on
 // 8791 with its own vault copy, consuming the pfp-webhooks queue the API
 // sends to (wrangler's dev registry connects the two sessions' queue) and
@@ -25,7 +25,7 @@
 // once every origin answers.
 //
 // pnpm manual (--manual) runs the same stack with its local R2 and KV
-// state in .wrangler/manual/ instead (plan 0002, unit 5p, R4-7), and on
+// state in .wrangler/manual/ instead, and on
 // its own database, paperfulpost_manual, set up and seeded fresh at each
 // start (verify-20, V20-10), so a scan of a real signature and its
 // signer's details never sit in the state agents use; pnpm manual:wipe

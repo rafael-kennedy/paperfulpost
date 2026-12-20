@@ -93,8 +93,6 @@ function pickPlace(row: RequestRow, rng: Rng): { signerCity: string | null; sign
   return { signerCity: place.city, signerState: place.state };
 }
 
-// After delete_data (R3-2): no documents, signer fields, metadata, links
-// or index HMACs remain. Only canceled or final requests get here.
 // A request stamped incrementally (plan 0002, Revision: streaming upload
 // and incremental stamping): its stamped object is the tail appended to
 // its file's original, so it always names a file.
@@ -102,6 +100,8 @@ export function generateRequestIncremental(overrides: Partial<RequestRow> & { re
   return generateRequest({ stampedLayout: 'incremental', ...overrides }, rng);
 }
 
+// After delete_data (R3-2): no documents, signer fields, metadata, links
+// or index HMACs remain. Only canceled or final requests get here.
 export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
   return generateRequest({
     status: rng.pick(['completed', 'canceled', 'expired'] as const),

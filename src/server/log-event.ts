@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import type { ErrorCode } from '@/errors/errors-shared';
 
-const DEBUG_FLAG = z.object({ OH_DEBUG: z.literal(true) });
+const DEBUG_FLAG = z.object({ PFP_DEBUG: z.literal(true) });
 
 // Seconds the oldest committed event of a polled account has waited above
 // the event list's horizon, logged past a minute (verify-34, V34-4).
@@ -22,7 +22,7 @@ export function logEvent(event: LogEvent): void {
   else console.log(line);
 }
 
-// Tests set OH_DEBUG to see the cause of a 500, which there holds fake data
+// Tests set PFP_DEBUG to see the cause of a 500, which there holds fake data
 // only. Nothing in a Worker sets it.
 export function logDebugCause(error: unknown): void {
   if (!DEBUG_FLAG.safeParse(globalThis).success) return;
