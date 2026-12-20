@@ -394,6 +394,11 @@ None raised.
   webhook deliveries, and fails the same way on main (46499b1) in this
   environment, so it is not caused by this branch. The rewritten
   `run-dev.mjs` started the full stack for every run.
+- After the `run-dev.mjs` session list, Knip no longer saw `wrangler`
+  used (it reads literal spawn arguments) and lint failed from commit
+  04c014a. A piped gate check hid the exit code until the final run.
+  `wrangler` is now in Knip's `ignoreDependencies`; it is used by
+  `pnpm dev`.
 - All units ran in the orchestrator's Opus session, as the plan said.
 
 ## Token actuals

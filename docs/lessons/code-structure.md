@@ -177,6 +177,11 @@ the person changing the code below it will also change it.
   memory for a 20 MB upload went from about 236 to 210 MB; 100 MB was
   unchanged at about 338 MB. A one-off failure is worth a rerun on the
   base before any conclusion.
+- Pipe a gate into `grep` and you lose its exit code. A Knip failure
+  from the dev runner change went unnoticed for two commits that way.
+  The same change shows the cost of indirection to tools: once the spawn
+  arguments came from a helper, Knip could no longer see `wrangler` in
+  use, and it now needs an ignore entry.
 - Every config dedupe was checked by its effect, not its text: `eslint
   --print-config` for 21 sample files resolved identically before and
   after.
