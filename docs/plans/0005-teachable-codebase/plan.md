@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Executed; in verification |
+| Status | Verified; awaiting merge |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-20 |
@@ -346,6 +346,7 @@ three rounds and four ran.
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | verify-01.md | PASS (0 blocker, 0 major, 3 minor; all three fixed) |
 
 ## Concerns
 
@@ -399,6 +400,12 @@ None raised.
   04c014a. A piped gate check hid the exit code until the final run.
   `wrangler` is now in Knip's `ignoreDependencies`; it is used by
   `pnpm dev`.
+- The CLI's loopback check now parses the URL instead of matching a
+  regex, so `listen --forward-to` also accepts other spellings of
+  loopback (`http://LOCALHOST/`, `http://127.1/`, userinfo on localhost).
+  All are still this machine (verify-01, V1-1).
+- `containers/relay/Dockerfile` now pins `node:22.18-slim`, since its
+  command relies on default type stripping (V1-3).
 - All units ran in the orchestrator's Opus session, as the plan said.
 
 ## Token actuals

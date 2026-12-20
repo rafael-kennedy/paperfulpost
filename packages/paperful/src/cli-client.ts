@@ -41,9 +41,8 @@ export function checkAPIURL(apiURL: string): CLIFailure | null {
   return { kind: 'usage', message: 'The API URL must be https, or http to localhost: the key is not sent in the clear.' };
 }
 
-// An http or https URL whose host is this machine. Parsed, not matched,
-// so userinfo such as http://localhost@example.com is read as the URL
-// parser reads it: host example.com.
+// An http or https URL whose host is this machine, as the URL parser
+// reads the host (so LOCALHOST and 127.1 count, and userinfo does not).
 export function isLoopbackURL(text: string): boolean {
   if (!URL.canParse(text)) return false;
   const url = new URL(text);

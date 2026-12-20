@@ -5,7 +5,7 @@
 # the repository root: docker build -f containers/relay/Dockerfile .
 # STATIC_IP_RELAY_SECRET is a runtime secret, never baked into the image.
 # Node 22.18 or later strips TypeScript types without a flag.
-FROM node:22-slim
+FROM node:22.18-slim
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml ./

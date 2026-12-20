@@ -6,14 +6,16 @@ was found, why each pattern grew, and what was done, with file references
 a reader can follow. It is not policy. Proposed policy changes are at the
 end, for Rafael to accept or reject.
 
-The branch changed 116 source files for a net 139 fewer lines. That number
+Outside `docs/` the branch changed 136 files for a net 67 fewer lines
+(111 files and 78 fewer lines in `src/` alone). That number
 is small on purpose: most of the work was removing a second way of doing
 something, not removing features. The plan, its four review rounds and
 its verification are in `docs/plans/0005-teachable-codebase/`.
 
 ## 1. Bugs hide where two paths almost agree
 
-Five bugs were real. Each now has a test that failed before the fix.
+Five bugs were real. Four now have a test that failed before the fix;
+the dev runner fix (B5) has none, since it only changes a local script.
 
 | Bug | Where | The shape of the mistake |
 |---|---|---|
