@@ -3,8 +3,7 @@
 import type { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
 import { fingerprintRequest, readIdempotencyKey, runIdempotent, type BindClaim, type IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { readRequestSealing } from '@/requests/requests-contract';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
+import { readAPIKey, runAccountTransaction, type APIContext } from '@/api-kit/api-context';
 import type { SealingContext } from '@/vault/vault-contract';
 
 export type IdempotentRoute<Body> = {
@@ -16,9 +15,9 @@ export type IdempotentRoute<Body> = {
   // whose work committed but whose response was never saved, and for a
   // request whose saved response delete_data removed.
   readonly renderCurrent?: (objectID: string) => Promise<IdempotentOutcome<Body>>;
-  // The key a sealed saved response opens under, for routes whose subject
-  // is not a request (a file or an endpoint with metadata, V3-6).
-  readonly readSealing?: (subjectID: string) => Promise<SealingContext>;
+  // The key a sealed saved response opens under: the subject's own (a
+  // request, a file, an endpoint with metadata).
+  readonly readSealing: (subjectID: string) => Promise<SealingContext>;
 };
 
 export async function runIdempotentRoute<Body>(c: APIContext, route: IdempotentRoute<Body>, work: (bind: BindClaim) => Promise<IdempotentOutcome<Body>>): Promise<Body> {
@@ -33,11 +32,7 @@ export async function runIdempotentRoute<Body>(c: APIContext, route: IdempotentR
     vault: deps.vault,
     responseSchema: route.responseSchema,
     renderCurrent: route.renderCurrent ?? (async () => Promise.reject(createAppError('ERR_INTERNAL'))),
-    readSealing: route.readSealing ?? (async (requestID) => {
-      const sealing = await runAccountTransaction(c, async (tx) => readRequestSealing(tx, requestID));
-      if (sealing === null) throw createAppError('ERR_INTERNAL');
-      return sealing;
-    }),
+    readSealing: route.readSealing,
   }, route.status, work);
   if (result.replayed) c.header('Idempotent-Replayed', 'true');
   return result.body;

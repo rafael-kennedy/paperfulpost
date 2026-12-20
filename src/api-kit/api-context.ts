@@ -51,10 +51,6 @@ export type APIDeps = {
 // database derived from that HMAC.
 export type AuthenticatedKey = { readonly keyID: string; readonly keyHMAC: string; readonly accountID: string; readonly mode: Mode };
 
-// The one dated version (api.md, Versioning). A Paperful-Version header
-// may name it; any other value is refused.
-export const API_VERSION = '2027-01-15';
-
 export type APIHonoEnv = { Variables: { deps: APIDeps; requestRef: string; apiKey: AuthenticatedKey | undefined } };
 
 export type APIContext = Context<APIHonoEnv>;

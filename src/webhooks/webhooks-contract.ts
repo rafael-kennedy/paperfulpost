@@ -5,7 +5,7 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import type { QueueProducer } from '@/queues/queues-contract';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import type { AppTransaction } from '@/database/database-contract';
 import { createParamError } from '@/errors/app-error';
 import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';

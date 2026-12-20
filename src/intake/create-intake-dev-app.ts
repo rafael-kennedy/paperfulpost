@@ -18,8 +18,8 @@ import { discardIntake, matchCrops, matchHint } from '@/intake/match-intake';
 import { decodeUploadBase64, openIntake } from '@/intake/open-intake';
 import { readIntake } from '@/intake/read-intake';
 import { listLetters, readLetter } from '@/intake/read-letters';
-import { checkCSRF } from '@/server/http-security';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { checkCSRF } from '@/http/http-contract';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 
 type IntakeHonoEnv = { Variables: { deps: IntakeDeps } };
 type IntakeContext = Context<IntakeHonoEnv>;

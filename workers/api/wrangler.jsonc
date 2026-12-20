@@ -11,7 +11,7 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "pfp-api",
-  "main": "../../src/server/api-worker.ts",
+  "main": "../../src/api/api-worker.ts",
   "dev": {
     "port": 8787
   },

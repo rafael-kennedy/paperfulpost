@@ -10,7 +10,7 @@
 // stays an opaque URL (api.md).
 import { computeHMAC, generateRandomToken } from '@/crypto/crypto-contract';
 import type { IssuedLinks } from '@/requests/serialize-signature-request';
-import type { APIDeps } from '@/server/api-context';
+import type { APIDeps } from '@/api-kit/api-context';
 
 export type IssuedLinkColumns = {
   readonly signerTokenHMAC: string; readonly signerLinkHMAC: string; readonly pdfTokenHMAC: string; readonly linksIssuedAt: Date;

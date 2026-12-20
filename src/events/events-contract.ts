@@ -19,7 +19,7 @@ import { createPublicID } from '@/crypto/crypto-contract';
 import type { AppTransaction } from '@/database/database-contract';
 import { createAppError } from '@/errors/app-error';
 import type { EventType } from '@/events/events-shared';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import type { SealingContext, VaultClient } from '@/vault/vault-contract';
 
 function snapshotField(eventID: string): string {

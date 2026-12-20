@@ -4,7 +4,7 @@
 // origin and JSON.
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
-import { checkCSRF, securityHeaders } from '@/server/http-security';
+import { checkCSRF, securityHeaders } from '@/http/http-contract';
 
 type RouteSettings = { readonly frameAncestors?: readonly string[]; readonly connectSources?: readonly string[] };
 

@@ -14,7 +14,7 @@ import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import { readRequestSealing } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { runAccountTransaction, type APIContext } from '@/server/api-context';
+import { runAccountTransaction, type APIContext } from '@/api-kit/api-context';
 
 const TEST_LINK_HOURS = 24;
 

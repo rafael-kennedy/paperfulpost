@@ -12,7 +12,7 @@ import { computeHMAC, encodeBase64URL } from '@/crypto/crypto-contract';
 import { runInTransaction, type AppDatabase, type AppTransaction, type DBRole } from '@/database/database-contract';
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { ScenarioDeps } from '@/seed/scenarios/scenario-builders';
-import { createAPIApp } from '@/server/create-api-app';
+import { createAPIApp } from '@/api/create-api-app';
 import { createFilesApp } from '@/files/create-files-app';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';

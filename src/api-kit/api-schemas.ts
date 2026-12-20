@@ -48,11 +48,6 @@ export function listSchema<Entry extends z.ZodType>(entrySchema: Entry) {
   return z.object({ object: z.literal('list'), data: z.array(entrySchema), has_more: z.boolean() });
 }
 
-// ISO 8601 UTC, as every object's created field.
-export function toISO(value: Date): string {
-  return value.toISOString();
-}
-
 // metadata on every object (api.md; Rafael, 2026-12-16): any JSON object, at most 4 KB serialized
 // and 5 levels deep. Plan 0002 adds Stripe's caps of 50 keys of up to 40
 // characters, which also bound the index HMACs one call computes.

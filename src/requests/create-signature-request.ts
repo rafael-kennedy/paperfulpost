@@ -25,11 +25,12 @@ import type { RequestedField, ResolvedField } from '@/pdf-worker/pdf-worker-cont
 import { checkRequestOptions, readSignerPlace, sealSignerAndMetadata, type SealedSigner } from '@/requests/seal-signer-and-metadata';
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import type { CreateRequestInput, SignatureRequestObject } from '@/requests/signature-request-schemas';
-import { API_VERSION, readAPIKey, runAccountTransaction, type APIContext, type APIDeps } from '@/server/api-context';
+import { readAPIKey, runAccountTransaction, type APIContext, type APIDeps } from '@/api-kit/api-context';
 import { readAccountProfile } from '@/accounts/accounts-contract';
 import { assertEndpointExists, enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 import { recordEvent, type RecordedEvent } from '@/events/events-contract';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { API_VERSION } from '@/events/events-shared';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { readRequestSnapshot, transitionSignatureRequest } from '@/requests/requests-contract';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import type { AccountIndexKey, SealingContext } from '@/vault/vault-contract';

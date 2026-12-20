@@ -3,7 +3,7 @@
 // spec's error codes to the registry.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { renderOpenAPISpec } from '@/server/create-api-app';
+import { renderOpenAPISpec } from '@/api/create-api-app';
 
 describe('openapi.json', () => {
   it('equals a fresh emit', () => {

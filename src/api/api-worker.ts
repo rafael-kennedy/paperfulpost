@@ -10,8 +10,8 @@ import {
   hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readRequiredSecret, readRequiredURL, readWorkerEnv, type WorkerEnv,
 } from '@/env/env-contract';
 import { readRateLimitBindings } from '@/rate-limits/rate-limits-contract';
-import type { APIDeps } from '@/server/api-context';
-import { createAPIApp } from '@/server/create-api-app';
+import type { APIDeps } from '@/api-kit/api-context';
+import { createAPIApp } from '@/api/create-api-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { createVaultClient } from '@/vault/vault-contract';
 import { createKVMarkerStore } from '@/events/events-contract';

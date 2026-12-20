@@ -19,7 +19,7 @@ import { createFakeMailProvider } from '@/mail/mail-contract';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import { seedAccount, type SeededAccount } from '@/seed/scenarios/scenario-builders';
-import { createAPIApp } from '@/server/create-api-app';
+import { createAPIApp } from '@/api/create-api-app';
 import { openRaceDatabase, type RaceDatabase } from '@/test-utils/concurrency-database';
 import { fetchTestAssets, importTestVaultKeys, TEST_API_SECRETS, TEST_ORIGINS } from '@/test-utils/setup-app';
 import { createVaultApp } from '@/vault/create-vault-app';

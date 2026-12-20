@@ -4,7 +4,7 @@ import { zValidator } from '@hono/zod-validator';
 import type { ZodType } from 'zod';
 import { createAppError, toAppError } from '@/errors/app-error';
 import type { ErrorCode } from '@/errors/errors-shared';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 
 // Per-request framing and referrer (unit 3): the signer page sets the
 // frame origins of its request's mode, which are known only once the

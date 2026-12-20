@@ -6,7 +6,7 @@
 // it while its window is open, and polling and resend still reach the
 // event. A body that is neither shape is logged and dropped.
 import { sql } from 'drizzle-orm';
-import { logEvent } from '@/server/log-event';
+import { logEvent } from '@/logging/logging-contract';
 import { WEBHOOK_DEAD_LETTER_QUEUE_NAME, webhookMessageSchema } from '@/webhooks/webhooks-contract';
 import { runAsQueue, type WebhookDeps } from '@/webhooks/webhook-deps';
 

@@ -14,7 +14,7 @@ import { createAppError } from '@/errors/app-error';
 import { createKVMarkerStore } from '@/events/events-contract';
 import { createBindingQueue } from '@/queues/queues-contract';
 import { createRelayClient } from '@/relay/relay-contract';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { createVaultClient } from '@/vault/vault-contract';
 import { handleDeadLetter } from '@/webhooks/handle-dead-letter';
 import { handleWebhookMessage } from '@/webhooks/handle-webhook-message';

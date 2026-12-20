@@ -11,17 +11,18 @@ import { createBillingRoutes } from '@/billing/billing-routes';
 import { createPublicID } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
 import { createEventsRoutes } from '@/events/events-routes';
+import { API_VERSION } from '@/events/events-shared';
 import { createFilesRoutes } from '@/files/files-routes';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { recordRequestLog } from '@/request-logs/request-logs-contract';
 import { createRequestLogsRoutes } from '@/request-logs/request-logs-routes';
 import { createRequestsRoutes } from '@/requests/requests-routes';
 import { createSignerRoutes } from '@/signer/signer-routes';
-import { API_VERSION, runAccountTransaction, type APIContext, type APIDeps, type APIHonoEnv } from '@/server/api-context';
-import { authenticateAPIKey, readRawAPIKey } from '@/server/authenticate-api-key';
-import { securityHeaders } from '@/server/http-security';
-import { logDebugCause, logEvent } from '@/server/log-event';
-import { respondToAPIError } from '@/server/respond-to-api-error';
+import { runAccountTransaction, type APIContext, type APIDeps, type APIHonoEnv } from '@/api-kit/api-context';
+import { authenticateAPIKey, readRawAPIKey } from '@/api-kit/authenticate-api-key';
+import { securityHeaders } from '@/http/http-contract';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
+import { respondToAPIError } from '@/api-kit/respond-to-api-error';
 import { createWebhookEndpointsRoutes } from '@/webhooks/webhook-endpoints-routes';
 
 function buildOpenAPIInfo() {

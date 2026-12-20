@@ -18,9 +18,9 @@ import { openMetadataField } from '@/vault/vault-contract';
 import { sealMetadata } from '@/requests/seal-signer-and-metadata';
 import { selectRequestRecords } from '@/requests/serialize-signature-request';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
-import { mergeMetadata } from '@/server/api-schemas';
+import { mergeMetadata } from '@/api-kit/api-schemas';
 import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
+import { readAPIKey, runAccountTransaction, type APIContext } from '@/api-kit/api-context';
 
 export async function updateRequestMetadata(c: APIContext, requestID: string, changes: Readonly<Record<string, unknown>>): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const deps = c.var.deps;

@@ -14,7 +14,7 @@ import { createPinnedConnector } from '@/relay/connect-pinned';
 import { readRelayDelivery, RELAY_PATH, RELAY_SIGNATURE_HEADER } from '@/relay/relay-contract';
 import { readRequiredSecret } from '@/env/env-contract';
 import { AppError } from '@/errors/app-error';
-import { logEvent } from '@/server/log-event';
+import { logEvent } from '@/logging/logging-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
 
 const MAX_REQUEST_BYTES = 512 * 1024;

@@ -24,8 +24,8 @@ import { createAppError, toAppError } from '@/errors/app-error';
 import { PUBLIC_ERROR_CODES } from '@/errors/errors-shared';
 import { openOriginalPDF, openStampedPDF, readDownloadPath } from '@/files/files-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES, type RateLimiter } from '@/rate-limits/rate-limits-contract';
-import { securityHeaders } from '@/server/http-security';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { securityHeaders } from '@/http/http-contract';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import type { VaultClient } from '@/vault/vault-contract';
 
 export type FilesDeps = {

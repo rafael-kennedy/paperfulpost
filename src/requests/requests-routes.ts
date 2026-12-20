@@ -17,13 +17,14 @@ import {
   createRequestBodySchema, listRequestsQuerySchema, metadataBodySchema, quoteBodySchema, quoteSchema, signatureRequestSchema,
 } from '@/requests/signature-request-schemas';
 import { updateRequestMetadata } from '@/requests/update-request-metadata';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
-import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/server/api-schemas';
-import { createRouteApp } from '@/server/create-route-app';
-import { runIdempotentRoute } from '@/server/run-idempotent-route';
+import { readAPIKey, runAccountTransaction, type APIContext } from '@/api-kit/api-context';
+import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
+import { createRouteApp } from '@/api-kit/create-route-app';
+import { runIdempotentRoute } from '@/api-kit/run-idempotent-route';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { readRequestSealing } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
+import type { SealingContext } from '@/vault/vault-contract';
 
 const TAG = ['Signature requests'];
 const requestParams = idParamsSchema('sr');
@@ -131,11 +132,18 @@ async function renderRequest(c: APIContext, requestID: string): Promise<Idempote
   return { body, savedBody: body, sealing };
 }
 
+// The key a request's saved response is sealed under.
+async function readSavedSealing(c: APIContext, requestID: string): Promise<SealingContext> {
+  const sealing = await runAccountTransaction(c, async (tx) => readRequestSealing(tx, requestID));
+  if (sealing === null) throw createAppError('ERR_INTERNAL');
+  return sealing;
+}
+
 // Every action on one request shares this: a replay returns the saved
 // response, and a request whose data was deleted is shown as it is now.
 async function runRequestAction(c: APIContext, requestID: string, action: (bind: BindClaim) => Promise<IdempotentOutcome<SignatureRequestObject>>): Promise<SignatureRequestObject> {
   return runIdempotentRoute(c, {
-    body: { requestID }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (id) => renderRequest(c, id),
+    body: { requestID }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (id) => renderRequest(c, id), readSealing: async (id) => readSavedSealing(c, id),
   }, action);
 }
 
@@ -150,7 +158,7 @@ export function createRequestsRoutes() {
     const body = await readPDFUploadBody(c, { schema: createRequestBodySchema, store: true });
     const created = await runWithUpload(c.var.deps, body.upload, async (claim) => runIdempotentRoute(c, {
       body: body.input, uploadSHA256: body.upload?.sha256 ?? null,
-      responseSchema: signatureRequestSchema, status: 201, renderCurrent: async (id) => renderRequest(c, id),
+      responseSchema: signatureRequestSchema, status: 201, renderCurrent: async (id) => renderRequest(c, id), readSealing: async (id) => readSavedSealing(c, id),
     }, async (bind) => {
       claim();
       return createSignatureRequest(c, body, bind);
@@ -183,7 +191,7 @@ export function createRequestsRoutes() {
     const { id } = c.req.valid('param');
     const { metadata } = c.req.valid('json');
     return c.json(await runIdempotentRoute(c, {
-      body: { requestID: id, metadata }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (requestID) => renderRequest(c, requestID),
+      body: { requestID: id, metadata }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (requestID) => renderRequest(c, requestID), readSealing: async (requestID) => readSavedSealing(c, requestID),
     }, async () => updateRequestMetadata(c, id, metadata)), 200);
   });
   app.openapi(extendOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));

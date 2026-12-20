@@ -6,7 +6,7 @@ const { listDeployedWorkerPattern } = require('./scripts/list-deployed-workers.c
 const FEATURE = '^src/([^/]+)/';
 // Not features (no contract): the browser shell, the HTTP shell that mounts
 // every feature's routes, seed and test utilities.
-const NOT_FEATURES = '^src/(ui|web|server|seed|test-utils)/';
+const NOT_FEATURES = '^src/(ui|web|api|api-kit|seed|test-utils)/';
 // Named exceptions, each recorded in the plan's Deviations: the one error
 // constructor (rule 22 names it), and Drizzle schemas, which must reference
 // each other's tables for foreign keys.

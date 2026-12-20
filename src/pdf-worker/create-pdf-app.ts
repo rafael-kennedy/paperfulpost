@@ -20,7 +20,7 @@ import { stampIncremental } from '@/pdf-worker/stamp-incremental';
 import { readRewritePushes, stampPDF } from '@/pdf-worker/stamp-pdf';
 import { surveyPDF } from '@/pdf-worker/survey-pdf';
 import { buildScanResult, type ScanSource } from '@/pdf-worker/build-scan-result';
-import { respondToError } from '@/server/http-security';
+import { respondToError } from '@/http/http-contract';
 import { MAX_SCAN_BYTES } from '@/files/files-shared';
 import { concatBytes } from '@/bytes/bytes-contract';
 

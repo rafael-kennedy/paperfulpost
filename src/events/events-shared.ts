@@ -6,3 +6,8 @@ export const EVENT_TYPES = [
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number];
+
+// The one dated API version (api.md, Versioning). Every event row is
+// stamped with it, and a Paperful-Version header may name it; any other
+// value is refused.
+export const API_VERSION = '2027-01-15';

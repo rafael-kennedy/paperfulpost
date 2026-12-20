@@ -19,7 +19,7 @@ import { transitionSignatureRequest } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { RecordedEvent } from '@/events/events-contract';
 import type { AppTransaction } from '@/database/database-contract';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
+import { readAPIKey, runAccountTransaction, type APIContext } from '@/api-kit/api-context';
 import { enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 import { openJSONField, type VaultClient } from '@/vault/vault-contract';
 

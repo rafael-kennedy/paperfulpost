@@ -3,7 +3,7 @@
 // the runtime validation and the emitted spec.
 import { z } from '@hono/zod-openapi';
 import { BRANDING_STYLES, DELIVERY_METHODS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
-import { metadataSchema, prefixedIDSchema } from '@/server/api-schemas';
+import { metadataSchema, prefixedIDSchema } from '@/api-kit/api-schemas';
 
 // Multipart sends every value as a string, so these accept "true", "false"
 // and numeric strings beside the JSON types.

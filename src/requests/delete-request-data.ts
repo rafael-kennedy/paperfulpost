@@ -14,7 +14,7 @@ import { removeStoredObjects } from '@/files/files-contract';
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { runAccountTransaction, type APIContext } from '@/server/api-context';
+import { runAccountTransaction, type APIContext } from '@/api-kit/api-context';
 
 const keyRowSchema = z.object({ object_key: z.string() });
 

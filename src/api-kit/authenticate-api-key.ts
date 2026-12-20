@@ -8,7 +8,7 @@ import { MODES } from '@/accounts/accounts-shared';
 import { computeHMAC, decodeBase64 } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
 import { queryRows, runInTransaction } from '@/database/database-contract';
-import type { APIDeps, AuthenticatedKey } from '@/server/api-context';
+import type { APIDeps, AuthenticatedKey } from '@/api-kit/api-context';
 
 const KEY_PATTERN = /^pfp_(test|live)_[A-Za-z0-9_-]{16,128}$/u;
 

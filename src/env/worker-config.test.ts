@@ -86,7 +86,7 @@ describe('worker configs', () => {
 
   it('gives the API Worker no route or workers.dev URL before plan B, and https origins in production', () => {
     const api = configs.find(({ folder }) => folder === 'api')?.config;
-    expect(api?.main).toBe('../../src/server/api-worker.ts');
+    expect(api?.main).toBe('../../src/api/api-worker.ts');
     for (const environment of [api, ...Object.values(api?.env ?? {})]) {
       expect({ workers_dev: environment?.workers_dev, preview_urls: environment?.preview_urls, route: environment?.route, routes: environment?.routes })
         .toEqual({ workers_dev: false, preview_urls: false, route: undefined, routes: undefined });
@@ -162,12 +162,12 @@ describe('worker configs', () => {
     // A Worker added later is covered without editing the rule.
     const scratch = mkdtempSync(join(tmpdir(), 'pfp-workers-'));
     try {
-      for (const [folder, main] of [['api', '../../src/server/api-worker.ts'], ['added', '../../src/added/added-worker.ts'], ['intake-dev', '../../src/intake/intake-dev-worker.ts']]) {
+      for (const [folder, main] of [['api', '../../src/api/api-worker.ts'], ['added', '../../src/added/added-worker.ts'], ['intake-dev', '../../src/intake/intake-dev-worker.ts']]) {
         mkdirSync(join(scratch, 'workers', folder ?? ''), { recursive: true });
         writeFileSync(join(scratch, 'workers', folder ?? '', 'wrangler.jsonc'), `// comment\n${JSON.stringify({ name: folder, main })}\n`);
       }
       const pattern = new RegExp(listPattern(join(scratch, 'workers'), scratch), 'u');
-      expect(['src/server/api-worker.ts', 'src/added/added-worker.ts', 'src/intake/intake-dev-worker.ts'].map((path) => pattern.test(path))).toEqual([true, true, false]);
+      expect(['src/api/api-worker.ts', 'src/added/added-worker.ts', 'src/intake/intake-dev-worker.ts'].map((path) => pattern.test(path))).toEqual([true, true, false]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

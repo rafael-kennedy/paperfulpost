@@ -10,7 +10,7 @@ import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import { readRequestSealing, transitionSignatureRequest } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { runAccountTransaction, type APIContext } from '@/server/api-context';
+import { runAccountTransaction, type APIContext } from '@/api-kit/api-context';
 import { enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 
 const CANCELABLE = ['awaiting_signer', 'requires_action'];

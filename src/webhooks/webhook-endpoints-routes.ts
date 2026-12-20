@@ -5,6 +5,7 @@
 // add-on exists (R1-25). Audit rows come from the table's trigger.
 // metadata (V3-6) is sealed under a data key the endpoint gets when it
 // first has metadata, and so is a saved idempotent response holding it.
+import { toISO } from '@/clock/clock-contract';
 import { createRoute, z } from '@hono/zod-openapi';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { createPublicID } from '@/crypto/crypto-contract';
@@ -13,11 +14,11 @@ import { MODES } from '@/accounts/accounts-shared';
 import { createAppError, createParamError } from '@/errors/app-error';
 import { EVENT_TYPES } from '@/events/events-shared';
 import { checkCallerURL } from '@/fetch/fetch-contract';
-import { readAPIKey, readOwnHosts, runAccountTransaction, type APIContext } from '@/server/api-context';
-import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, mergeMetadata, metadataSchema, paginationQuerySchema, toISO } from '@/server/api-schemas';
-import { createRouteApp } from '@/server/create-route-app';
-import { fetchPage } from '@/server/fetch-page';
-import { runIdempotentRoute } from '@/server/run-idempotent-route';
+import { readAPIKey, readOwnHosts, runAccountTransaction, type APIContext } from '@/api-kit/api-context';
+import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, mergeMetadata, metadataSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
+import { createRouteApp } from '@/api-kit/create-route-app';
+import { fetchPage } from '@/api-kit/fetch-page';
+import { runIdempotentRoute } from '@/api-kit/run-idempotent-route';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { openMetadataField, sealMetadataField, type SealingContext, type VaultClient } from '@/vault/vault-contract';
 import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';

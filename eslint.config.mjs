@@ -32,7 +32,7 @@ const boundarySyntax = restrictedSyntax.filter((rule) => !rule.selector.startsWi
 const packageSyntax = boundarySyntax.filter((rule) => !rule.selector.startsWith('ThrowStatement'));
 
 export default tseslint.config(
-  { ignores: ['.dependency-cruiser.cjs', 'scripts/*.cjs', 'dist/**', 'dist-intake/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'dist-docs/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
+  { ignores: ['.dependency-cruiser.cjs', '.dependency-cruiser.runtime.cjs', 'scripts/*.cjs', 'dist/**', 'dist-intake/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'dist-docs/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
@@ -89,7 +89,7 @@ export default tseslint.config(
   },
   {
     // Boundary modules: the one place `as` and JSON.parse may appear.
-    files: ['src/**/*-shared.ts', 'src/**/*-contract.ts', 'src/**/*-worker.ts', 'src/server/http-security.ts', 'src/env/**', 'src/database/**', 'src/signer/signer-api-client.ts', 'scripts/**', 'e2e/**', 'src/**/*.test.ts', 'src/test-utils/**', 'src/seed/**'],
+    files: ['src/**/*-shared.ts', 'src/**/*-contract.ts', 'src/**/*-worker.ts', 'src/env/**', 'src/database/**', 'src/signer/signer-api-client.ts', 'scripts/**', 'e2e/**', 'src/**/*.test.ts', 'src/test-utils/**', 'src/seed/**'],
     rules: { 'no-restricted-syntax': ['error', ...boundarySyntax] },
   },
   {
@@ -153,11 +153,11 @@ export default tseslint.config(
   },
   {
     files: ['src/**/*.ts', 'src/**/*.tsx'],
-    ignores: ['src/server/log-event.ts', 'src/database/apply-database.ts', 'src/**/*.test.ts', 'src/**/*.test.tsx', 'src/test-utils/**'],
+    ignores: ['src/logging/logging-contract.ts', 'src/database/apply-database.ts', 'src/**/*.test.ts', 'src/**/*.test.tsx', 'src/test-utils/**'],
     rules: {
       'no-restricted-properties': ['error', ...['log', 'error', 'warn', 'info', 'debug'].map((property) => ({
         object: 'console', property,
-        message: 'Log through logEvent in src/server/log-event.ts, which takes codes and counts only (Security and privacy: one typed logger).',
+        message: 'Log through logEvent in src/logging/logging-contract.ts, which takes codes and counts only (Security and privacy: one typed logger).',
       }))],
     },
   },

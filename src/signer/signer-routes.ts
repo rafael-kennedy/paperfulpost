@@ -27,8 +27,8 @@ import { queryRows, runInTransaction } from '@/database/database-contract';
 import { createAppError } from '@/errors/app-error';
 import { createDownloadPath, DOWNLOAD_LINK_MS } from '@/files/files-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
-import type { APIContext, APIDeps, APIHonoEnv } from '@/server/api-context';
-import { checkCSRF } from '@/server/http-security';
+import type { APIContext, APIDeps, APIHonoEnv } from '@/api-kit/api-context';
+import { checkCSRF } from '@/http/http-contract';
 import { SIGNER_LINK_HEADER, SIGNER_LINK_ID_PATTERN, signerSessionBodySchema, type SignerData } from '@/signer/signer-shared';
 
 const SIGNER_COOKIE = 'pfp_signer';

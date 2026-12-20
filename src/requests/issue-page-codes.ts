@@ -10,7 +10,7 @@ import type { Mode } from '@/accounts/accounts-shared';
 import { createPageCode } from '@/crypto/crypto-contract';
 import { hashPageCode, hashPageHint } from '@/requests/requests-contract';
 import type { pageCodesTable } from '@/requests/requests-schema';
-import type { APIDeps } from '@/server/api-context';
+import type { APIDeps } from '@/api-kit/api-context';
 
 export type IssuedPageCodes = {
   // Printed, one per returned page; empty when unbranded.

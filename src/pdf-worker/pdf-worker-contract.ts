@@ -18,7 +18,7 @@ import { createAppError, createParamError } from '@/errors/app-error';
 import { MAX_PDF_PAGES, MAX_REWRITE_PDF_BYTES, MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
 import { MODES } from '@/accounts/accounts-shared';
 import { BRANDING_STYLES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
-import { logEvent } from '@/server/log-event';
+import { logEvent } from '@/logging/logging-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
 
 export const PDF_WORKER_PATHS = {

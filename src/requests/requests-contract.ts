@@ -8,12 +8,11 @@ import type { AppTransaction } from '@/database/database-contract';
 import { computeHMAC } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
 import { recordEvent, type EventDeps, type RecordedEvent } from '@/events/events-contract';
-import type { EventType } from '@/events/events-shared';
+import { API_VERSION, type EventType } from '@/events/events-shared';
 import { requestsTable } from '@/requests/requests-schema';
 import { readStatusDetails, REQUEST_STATUSES, type RequestOutcome, type RequestStatus } from '@/requests/requests-shared';
 import { readRequestChildren, selectRequestRecords, serializeSignatureRequest, toRequestSealing } from '@/requests/serialize-signature-request';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
-import { API_VERSION } from '@/server/api-context';
 import type { SealingContext, VaultClient } from '@/vault/vault-contract';
 
 
