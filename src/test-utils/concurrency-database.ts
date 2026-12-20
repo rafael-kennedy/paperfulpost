@@ -2,8 +2,7 @@
 // reached as the superuser to seed and as the real login roles to race.
 import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { applyDatabase } from '@/database/apply-database';
-import type { SQLRunner } from '@/database/sql-runner';
+import { applyDatabase, type SQLRunner } from '@/database/apply-database';
 import type { AppDatabase } from '@/database/database-contract';
 import { computeHMAC } from '@/crypto/crypto-contract';
 import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';

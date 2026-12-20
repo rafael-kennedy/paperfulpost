@@ -244,8 +244,8 @@ export function createWebhookEndpointsRoutes() {
       direction: 'desc',
       table: webhookEndpointsTable,
       columns: { position: [webhookEndpointsTable.createdAt], id: webhookEndpointsTable.id },
-      findCursor: async (id) => (await tx.select({ id: webhookEndpointsTable.id }).from(webhookEndpointsTable)
-        .where(and(eq(webhookEndpointsTable.id, id), isNull(webhookEndpointsTable.deletedAt))))[0] ?? null,
+      cursorExists: async (id) => (await tx.select({ id: webhookEndpointsTable.id }).from(webhookEndpointsTable)
+        .where(and(eq(webhookEndpointsTable.id, id), isNull(webhookEndpointsTable.deletedAt)))).length > 0,
       select: async (cursor, orderBy, limit) => tx.select(endpointColumns).from(webhookEndpointsTable)
         .where(and(isNull(webhookEndpointsTable.deletedAt), cursor)).orderBy(...orderBy).limit(limit),
     }));

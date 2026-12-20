@@ -97,12 +97,11 @@ export function formatWhiteOut(fields: readonly ResolvedField[], at: { readonly 
 // Where the stamp can go on each of the caller's pages: corners free of
 // both drawing and text, or null when all four are taken.
 export async function chooseCorners(source: StampSource) {
-  const drawn = await findDrawnCorners(source.checked.analysisCopy, (frame) => listStampRegions(frame));
+  const drawn = await findDrawnCorners(source.checked.analysisCopy);
   return drawn.map(({ frame, taken }, index) => {
     const textBoxes = source.layout.pages[index]?.textBoxes ?? [];
-    const regions = listStampRegions(frame);
-    const free = regions.map((region, corner) => taken[corner] !== true && !textBoxes.some((box) => boxesOverlap(box, region)));
-    return { frame, corner: chooseStampCorner(free.map((isFree) => !isFree)) };
+    const occupied = listStampRegions(frame).map((region, corner) => taken[corner] === true || textBoxes.some((box) => boxesOverlap(box, region)));
+    return { frame, corner: chooseStampCorner(occupied) };
   });
 }
 

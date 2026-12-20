@@ -154,7 +154,7 @@ export function createEventsRoutes() {
         direction: 'asc',
         table: eventsTable,
         columns: { position: [eventsTable.transactionID, eventsTable.createdAt], id: eventsTable.id },
-        findCursor: async (id) => (await tx.select({ id: eventsTable.id }).from(eventsTable).where(eq(eventsTable.id, id)))[0] ?? null,
+        cursorExists: async (id) => (await tx.select({ id: eventsTable.id }).from(eventsTable).where(eq(eventsTable.id, id))).length > 0,
         select: async (cursor, orderBy, limit) => tx.select(eventColumns).from(eventsTable).where(and(since, retained, settled, cursor)).orderBy(...orderBy).limit(limit),
       });
       if (!page.hasMore) await logHeldEvents(c, tx);

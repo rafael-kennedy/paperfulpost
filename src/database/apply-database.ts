@@ -1,16 +1,37 @@
 // Node-only. Applies cluster roles, table migrations, then every repeatable
-// definition (helpers, policies, functions) in registry order.
+// definition (helpers, policies, functions) in DEFINITION_FILES order.
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { z } from 'zod';
-import type { SQLRunner } from '@/database/sql-runner';
-import { DEFINITION_FILES } from '@/database/definitions-registry';
+
+// What applies schema: a pg client in scripts, PGlite in tests. Workers
+// never apply schema.
+export type SQLRunner = {
+  exec: (statements: string) => Promise<void>;
+  query: <Row>(text: string, params?: readonly unknown[]) => Promise<readonly Row[]>;
+};
+
+// Canonical SQL definitions, applied in this order after every migration
+// run. Policies first need the identity helpers; feature functions and
+// triggers then need app_audit. The dev intake's grants and policies come
+// last, since they name the other features' tables and functions.
+export const DEFINITION_FILES = [
+  'src/database/identity-helpers.sql',
+  'src/database/base-policies.sql',
+  'src/database/account-policies.sql',
+  'src/accounts/accounts-functions.sql',
+  'src/requests/requests-functions.sql',
+  'src/signer/signer-functions.sql',
+  'src/webhooks/webhooks-functions.sql',
+  'src/custody/custody-functions.sql',
+  'src/intake/intake-functions.sql',
+] as const;
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 const journalSchema = z.object({
-  entries: z.array(z.object({ idx: z.number(), tag: z.string() })),
+  entries: z.array(z.object({ tag: z.string() })),
 });
 
 async function readRepoFile(relativePath: string): Promise<string> {
@@ -25,14 +46,19 @@ export async function applyRoles(runner: SQLRunner, options: { local: boolean })
   await runner.exec(await readRepoFile('src/database/bound-login-sessions.sql'));
 }
 
+// The migration tags, in the order drizzle's journal applies them.
+export async function readMigrationTags(): Promise<string[]> {
+  const journal = journalSchema.parse(JSON.parse(await readRepoFile('drizzle/meta/_journal.json')));
+  return journal.entries.map((entry) => entry.tag);
+}
+
 export async function applyMigrations(runner: SQLRunner): Promise<void> {
   await runner.exec('create table if not exists __migrations (tag text primary key, applied_at timestamptz not null default now())');
-  const journal = journalSchema.parse(JSON.parse(await readRepoFile('drizzle/meta/_journal.json')));
   const applied = new Set((await runner.query<{ tag: string }>('select tag from __migrations')).map((row) => row.tag));
-  for (const entry of journal.entries) {
-    if (applied.has(entry.tag)) continue;
-    const migration = await readRepoFile(`drizzle/${entry.tag}.sql`);
-    await runner.exec(`begin;\n${migration.replaceAll('--> statement-breakpoint', '')}\ninsert into __migrations (tag) values ('${entry.tag}');\ncommit;`);
+  for (const tag of await readMigrationTags()) {
+    if (applied.has(tag)) continue;
+    const migration = await readRepoFile(`drizzle/${tag}.sql`);
+    await runner.exec(`begin;\n${migration.replaceAll('--> statement-breakpoint', '')}\ninsert into __migrations (tag) values ('${tag}');\ncommit;`);
   }
 }
 

@@ -5,7 +5,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { useTestApp } from '@/test-utils/setup-app';
-import { DEFINITION_FILES } from '@/database/definitions-registry';
+import { DEFINITION_FILES } from '@/database/apply-database';
 
 const app = useTestApp();
 

@@ -147,7 +147,7 @@ async function applyCharges(tx: AppTransaction, step: RequestStep): Promise<void
 
 // The request as the API shows it now, without links: every event's
 // snapshot, sealed by recordEvent under the request's key.
-async function readRequestSnapshot(tx: AppTransaction, vault: VaultClient, requestID: string): Promise<{ readonly sealing: SealingContext; readonly snapshot: SignatureRequestObject }> {
+export async function readRequestSnapshot(tx: AppTransaction, vault: VaultClient, requestID: string): Promise<{ readonly sealing: SealingContext; readonly snapshot: SignatureRequestObject }> {
   const record = (await selectRequestRecords(tx, { where: eq(requestsTable.id, requestID) }))[0];
   if (record === undefined) throw createAppError('ERR_NOT_FOUND');
   const snapshot = await serializeSignatureRequest(vault, record, { children: await readRequestChildren(tx, [requestID]), links: null });

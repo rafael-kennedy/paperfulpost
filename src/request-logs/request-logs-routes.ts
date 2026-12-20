@@ -41,9 +41,8 @@ export function createRequestLogsRoutes() {
       direction: 'desc',
       table: requestLogsTable,
       columns: { position: [requestLogsTable.createdAt], id: requestLogsTable.id },
-      findCursor: async (id) => (z.uuid().safeParse(id).success
-        ? (await tx.select({ id: requestLogsTable.id }).from(requestLogsTable).where(eq(requestLogsTable.id, id)))[0] ?? null
-        : null),
+      cursorExists: async (id) => z.uuid().safeParse(id).success
+        && (await tx.select({ id: requestLogsTable.id }).from(requestLogsTable).where(eq(requestLogsTable.id, id))).length > 0,
       select: async (cursor, orderBy, limit) => tx.select(logColumns).from(requestLogsTable).where(and(since, cursor)).orderBy(...orderBy).limit(limit),
     }));
     return c.json({

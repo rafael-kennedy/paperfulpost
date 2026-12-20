@@ -94,22 +94,31 @@ async function waitFor(origin) {
   }
 }
 
-// Every session start is guarded: once stopping is set (a session exited,
-// Ctrl-C, or a wait timed out), nothing new is spawned, so stopAll has
-// already signalled every child that will ever run (verify-14, V14-2).
-if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['api', 'vault', 'pdf']), ...sharedState, ...quiet, '--inspector-port', '9229'], { stdio: 'inherit', env }));
-if (!stopping) await waitFor('http://localhost:8787/');
-if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['files', 'vault']), ...sharedState, ...quiet, '--inspector-port', '9231'], { stdio: 'inherit', env }));
-if (!stopping) await waitFor('http://localhost:8789/');
-if (!stopping) start(spawn('pnpm', ['-s', 'webhooks:receive'], { stdio: 'inherit', env }));
-if (!stopping) await waitFor('http://localhost:8790/received');
-if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['webhooks', 'vault']), ...sharedState, ...quiet, '--port', '8791', '--inspector-port', '9232'], { stdio: 'inherit', env }));
-if (!stopping) await waitFor('http://localhost:8791/');
+const wrangler = (names, ports) => ['exec', 'wrangler', 'dev', ...configs(names), ...sharedState, ...quiet, ...ports];
+// The sessions, in start order: each starts once the one before answers.
+const SESSIONS = [
+  { args: wrangler(['api', 'vault', 'pdf'], ['--inspector-port', '9229']), ready: 'http://localhost:8787/' },
+  { args: wrangler(['files', 'vault'], ['--inspector-port', '9231']), ready: 'http://localhost:8789/' },
+  { args: ['-s', 'webhooks:receive'], ready: 'http://localhost:8790/received' },
+  { args: wrangler(['webhooks', 'vault'], ['--port', '8791', '--inspector-port', '9232']), ready: 'http://localhost:8791/', cron: true },
+  { args: wrangler(['intake-dev', 'vault', 'pdf'], ['--inspector-port', '9230']), ready: 'http://localhost:8788/' },
+  { args: ['exec', 'vite'], ready: null },
+];
+
 // The every-minute cron, by hand; a failed tick is logged and the next
 // one runs anyway.
-if (!stopping) cron = setInterval(() => {
-  fetch('http://localhost:8791/cdn-cgi/local/scheduled?cron=*+*+*+*+*').catch((error) => console.error(`run-dev: sweeper tick failed: ${String(error)}`));
-}, 60_000);
-if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['intake-dev', 'vault', 'pdf']), ...sharedState, ...quiet, '--inspector-port', '9230'], { stdio: 'inherit', env }));
-if (!stopping) await waitFor('http://localhost:8788/');
-if (!stopping) start(spawn('pnpm', ['exec', 'vite'], { stdio: 'inherit', env }));
+function startCron() {
+  cron = setInterval(() => {
+    fetch('http://localhost:8791/cdn-cgi/local/scheduled?cron=*+*+*+*+*').catch((error) => console.error(`run-dev: sweeper tick failed: ${String(error)}`));
+  }, 60_000);
+}
+
+// Once stopping is set (a session exited, Ctrl-C, or a wait timed out),
+// nothing new is spawned, so stopAll has already signalled every child
+// that will ever run (verify-14, V14-2).
+for (const session of SESSIONS) {
+  if (stopping) break;
+  start(spawn('pnpm', session.args, { stdio: 'inherit', env }));
+  if (session.ready !== null) await waitFor(session.ready);
+  if (session.cron === true && !stopping) startCron();
+}

@@ -28,14 +28,14 @@ import { issueSignerLinks, type IssuedLinkColumns } from '@/requests/issue-signe
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import type { RequestedField, ResolvedField } from '@/pdf-worker/pdf-worker-contract';
 import { checkRequestOptions, readSignerPlace, sealSignerAndMetadata, type SealedSigner } from '@/requests/seal-signer-and-metadata';
-import { readRequestChildren, selectRequestRecords, serializeSignatureRequest } from '@/requests/serialize-signature-request';
+import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import type { CreateRequestInput, SignatureRequestObject } from '@/requests/signature-request-schemas';
 import { API_VERSION, readAPIKey, runAccountTransaction, type APIContext, type APIDeps } from '@/server/api-context';
 import { readAccountProfile } from '@/accounts/accounts-contract';
 import { assertEndpointExists, enqueueOutboxRows } from '@/webhooks/webhooks-contract';
-import { recordEvent } from '@/events/events-contract';
+import { recordEvent, type RecordedEvent } from '@/events/events-contract';
 import { logDebugCause, logEvent } from '@/server/log-event';
-import { transitionSignatureRequest } from '@/requests/requests-contract';
+import { readRequestSnapshot, transitionSignatureRequest } from '@/requests/requests-contract';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import type { AccountIndexKey, SealingContext } from '@/vault/vault-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
@@ -137,26 +137,18 @@ async function insertRequestRows(tx: AppTransaction, deps: APIDeps, written: Wri
 
 // The one commit. bind ties the Idempotency-Key claim to the request in
 // the same transaction (V4-1), so a retry replays this request and a slow
-// attempt whose claim was taken over rolls back here. A new PDF and the
-// stamped PDF are removed only when this transaction failed (V4-2): once
-// it commits, a charged request points at them (createSignatureRequest).
-async function writeRequest(c: APIContext, written: Written, bind: BindClaim) {
+// attempt whose claim was taken over rolls back here.
+async function writeRequest(c: APIContext, written: Written, bind: BindClaim): Promise<RecordedEvent> {
   const deps = c.var.deps;
   return runAccountTransaction(c, async (tx) => {
     await bind(tx, written.requestID);
     await enforceTestDailyLimit(tx, written.sealing.mode, true);
     if (written.newFile === null) await assertFileUnused(tx, written.fileID);
     await insertRequestRows(tx, deps, written);
-    const records = await selectRequestRecords(tx, { where: eq(requestsTable.id, written.requestID) });
-    const children = await readRequestChildren(tx, [written.requestID]);
-    const record = records[0];
-    if (record === undefined) throw createAppError('ERR_INTERNAL');
-    const snapshot = await serializeSignatureRequest(deps.vault, record, { children, links: null });
-    const recorded = await recordEvent(tx, deps, {
-      type: 'signature_request.created', owner: written.sealing, objectID: written.requestID, apiVersion: API_VERSION,
-      request: { sealing: written.sealing, snapshot },
+    const { sealing, snapshot } = await readRequestSnapshot(tx, deps.vault, written.requestID);
+    return recordEvent(tx, deps, {
+      type: 'signature_request.created', owner: sealing, objectID: written.requestID, apiVersion: API_VERSION, request: { sealing, snapshot },
     });
-    return { records, children, recorded };
   }).catch((error: unknown) => rethrowFileAlreadyUsed(error, 'file'));
 }
 
@@ -164,7 +156,7 @@ async function writeRequest(c: APIContext, written: Written, bind: BindClaim) {
 // would (nothing is mailed for a request that failed to write). If the
 // provider or the transition fails, the request stays at printing and the
 // failure is logged; the create itself has succeeded.
-async function mailLetter(c: APIContext, letter: { readonly sealing: SealingContext; readonly bytes: () => Promise<Uint8Array> }): Promise<boolean> {
+async function mailLetter(c: APIContext, letter: { readonly sealing: SealingContext; readonly bytes: () => Promise<Uint8Array> }): Promise<void> {
   const deps = c.var.deps;
   const requestID = letter.sealing.subjectID;
   let sent: Awaited<ReturnType<APIDeps['mail']['sendLetter']>> | null = null;
@@ -178,20 +170,11 @@ async function mailLetter(c: APIContext, letter: { readonly sealing: SealingCont
       });
     });
     await enqueueOutboxRows(deps.queue, [recorded.outboxID]);
-    return true;
   } catch (error) {
     logEvent({ level: 'error', code: 'ERR_INTERNAL', path: 'mail' });
     logDebugCause(error);
     if (sent !== null) await deps.mail.removeLetter(sent.objectKey);
-    return false;
   }
-}
-
-async function reloadRequest(c: APIContext, requestID: string) {
-  return runAccountTransaction(c, async (tx) => ({
-    records: await selectRequestRecords(tx, { where: eq(requestsTable.id, requestID) }),
-    children: await readRequestChildren(tx, [requestID]),
-  }));
 }
 
 type StampBasis = { readonly kind: 'whole'; readonly bytes: Uint8Array } | { readonly kind: 'incremental'; readonly bundle: Uint8Array };
@@ -262,21 +245,10 @@ async function stampDocument(c: APIContext, request: { readonly requestID: strin
 
 type CreateBody = { readonly input: CreateRequestInput; readonly upload: ReceivedPDF | null };
 
-// Stored objects to remove if the request is not committed: the uploaded
-// file's and the stamped PDF.
-type Cleanup = { keys: string[] };
-
-type Mailing = { readonly delivery: CreateRequestInput['delivery']; readonly sealing: SealingContext; readonly letter: () => Promise<Uint8Array>; readonly requestID: string };
-
-// A mailed request goes to the mail provider after the create commits;
-// once the letter is recorded the request is read again for the 201.
-async function mailIfMailed<T>(c: APIContext, created: T, mailing: Mailing): Promise<T | Awaited<ReturnType<typeof reloadRequest>>> {
-  if (!isMailedDelivery(mailing.delivery)) return created;
-  return (await mailLetter(c, { sealing: mailing.sealing, bytes: mailing.letter })) ? reloadRequest(c, mailing.requestID) : created;
-}
-
-
-async function createAndWrite(c: APIContext, body: CreateBody, at: { readonly bind: BindClaim; readonly cleanup: Cleanup }) {
+// Everything before the commit: preflight, the document, the stamp and the
+// sealed rows. stored collects each object it stores, for
+// createSignatureRequest to remove if the request is never committed.
+async function prepareRequest(c: APIContext, body: CreateBody, stored: string[]) {
   const deps = c.var.deps;
   const key = readAPIKey(c);
   const { input } = body;
@@ -288,7 +260,7 @@ async function createAndWrite(c: APIContext, body: CreateBody, at: { readonly bi
   if (preflight.attachFile === null) {
     if ('fileID' in source) throw createAppError('ERR_INTERNAL');
     const received = 'received' in source ? source.received : await receivePDFFromURL(deps, source.url, { owner: key, param: 'file' });
-    at.cleanup.keys.push(...listUploadObjects(received.stored));
+    stored.push(...listUploadObjects(received.stored));
     document = await resolveReceived(deps, received, requested);
   } else {
     document = await resolveAttachedFile(deps, key, { file: preflight.attachFile, requested });
@@ -301,38 +273,38 @@ async function createAndWrite(c: APIContext, body: CreateBody, at: { readonly bi
   const signer = await sealSignerAndMetadata(deps.vault, { sealing, indexKey: preflight.indexKey }, input);
   const issued = await issueSignerLinks(deps);
   const stampedObjectKey = await sealAndStoreStampedPDF(deps, sealing, stamped);
-  at.cleanup.keys.push(stampedObjectKey);
+  stored.push(stampedObjectKey);
   const fileID = document.newFile?.fileID ?? preflight.attachFile?.fileID;
   if (fileID === undefined) throw createAppError('ERR_INTERNAL');
   const written: Written = {
     requestID, input, sealing, signer, links: issued.columns, price, pageCount: document.pageCount, fields: document.fields, fileID, newFile: document.newFile, pageCodes,
     stampedObjectKey, stampedLayout: document.basis.kind,
   };
-  const loaded = await writeRequest(c, written, at.bind);
-  // Committed: a charged request points at the objects now.
-  at.cleanup.keys = [];
   // The letter is the whole stamped PDF: for an incremental file, its
   // original followed by the tail, as the files Worker serves it.
   const original = readOriginalFile(document, preflight.attachFile);
   const letter = async () => (original === null ? stamped : concatBytes([await loadStoredPDF(deps, key, original), stamped]));
-  return { loaded, issued, sealing, letter };
+  return { written, issued, letter };
 }
 
 export async function createSignatureRequest(c: APIContext, body: CreateBody, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const deps = c.var.deps;
-  const cleanup: Cleanup = { keys: listUploadObjects(body.upload?.stored ?? null) };
-  let created;
+  // Objects this create stored, removed if it fails before its commit
+  // (V4-2). The try ends at the commit: from then on a charged request
+  // points at them, so nothing after it may remove them.
+  const stored = listUploadObjects(body.upload?.stored ?? null);
+  let prepared;
+  let recorded;
   try {
-    created = await createAndWrite(c, body, { bind, cleanup });
+    prepared = await prepareRequest(c, body, stored);
+    recorded = await writeRequest(c, prepared.written, bind);
   } catch (error) {
-    await removeStoredObjects(deps, cleanup.keys);
+    await removeStoredObjects(deps, stored);
     throw error;
   }
-  const { issued, sealing, letter } = created;
-  await enqueueOutboxRows(deps.queue, [created.loaded.recorded.outboxID]);
-  const loaded = await mailIfMailed(c, created.loaded, { delivery: body.input.delivery, sealing, letter, requestID: sealing.subjectID });
-  const record = loaded.records[0];
-  if (record === undefined) throw createAppError('ERR_INTERNAL');
-  const body201 = await serializeSignatureRequest(deps.vault, record, { children: loaded.children, links: issued.links });
-  return { body: body201, savedBody: { ...body201, signer_url: null, pdf_url: null }, sealing };
+  const { written, issued, letter } = prepared;
+  await enqueueOutboxRows(deps.queue, [recorded.outboxID]);
+  if (isMailedDelivery(written.input.delivery)) await mailLetter(c, { sealing: written.sealing, bytes: letter });
+  const created = await retrieveSignatureRequest(c, written.requestID, issued.links);
+  return { body: created, savedBody: { ...created, signer_url: null, pdf_url: null }, sealing: written.sealing };
 }

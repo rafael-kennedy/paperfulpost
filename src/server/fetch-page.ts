@@ -12,8 +12,6 @@ import type { AnyPgColumn, AnyPgTable } from 'drizzle-orm/pg-core';
 import { createParamError } from '@/errors/app-error';
 
 export type PageQuery = { readonly limit: number; readonly starting_after?: string | undefined; readonly ending_before?: string | undefined };
-type Cursor = { readonly id: string };
-
 export type PageSource<Row> = {
   // The list's natural direction: newest first for most lists, oldest
   // first for the event log, which polling reads forward (api.md, Webhooks).
@@ -21,18 +19,19 @@ export type PageSource<Row> = {
   readonly table: AnyPgTable;
   // The sort key, most significant first, then id, which makes it unique.
   readonly columns: { readonly position: readonly AnyPgColumn[]; readonly id: AnyPgColumn };
-  readonly findCursor: (id: string) => Promise<Cursor | null>;
+  // Whether the cursor names a row this list could show; each list
+  // applies its own filter (a UUID check, deleted rows left out).
+  readonly cursorExists: (id: string) => Promise<boolean>;
   readonly select: (cursorCondition: SQL | undefined, orderBy: SQL[], limit: number) => Promise<Row[]>;
 };
 
 async function readCursorCondition<Row>(source: PageSource<Row>, cursorID: string | undefined, scan: { readonly direction: 'asc' | 'desc'; readonly param: string }): Promise<SQL | undefined> {
   if (cursorID === undefined) return undefined;
-  const cursor = await source.findCursor(cursorID);
-  if (cursor === null) throw createParamError('ERR_INVALID_REQUEST', scan.param);
+  if (!(await source.cursorExists(cursorID))) throw createParamError('ERR_INVALID_REQUEST', scan.param);
   const key = sql.join([...source.columns.position, source.columns.id], sql`, `);
   // Same table name inside and out: the inner qualified names bind to the
   // subquery's own FROM, and row level security applies to it as well.
-  const position = sql`(select ${key} from ${source.table} where ${source.columns.id} = ${cursor.id})`;
+  const position = sql`(select ${key} from ${source.table} where ${source.columns.id} = ${cursorID})`;
   return scan.direction === 'desc' ? sql`(${key}) < ${position}` : sql`(${key}) > ${position}`;
 }
 
