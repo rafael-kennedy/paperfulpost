@@ -35,9 +35,18 @@ jobs:
       LOCAL_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
       WRANGLER_SEND_METRICS: 'false'
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # actions/checkout cannot fetch from a SHA-256 repository (it passes
+      # the 64-character ID where git expects a ref), so plain git: every
+      # branch, for the trailer check's base, and the commit under test.
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --no-tags origin '+refs/heads/*:refs/remotes/origin/*' "+${REF}:refs/ci/head"
+          git checkout -q --detach refs/ci/head
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
