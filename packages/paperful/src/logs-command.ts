@@ -1,7 +1,7 @@
 // paperful logs tail: the account's recent API calls from
 // /v1/request_logs (method, path, status, request ID; no bodies). With
 // --follow it keeps polling and prints each new call once, on listen's
-// schedule (poll-schedule.ts, R3-10): every 2 seconds, every 30 seconds
+// schedule (poll-schedule.ts): every 2 seconds, every 30 seconds
 // after 5 minutes with no new call, and it stops after 8 hours with none.
 import { parseArgs } from 'node:util';
 import type { RequestLog } from './paperful-client.ts';

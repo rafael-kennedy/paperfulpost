@@ -1,5 +1,5 @@
-// POST /v1/signature_requests/{id}/metadata: the one mutable field (plan
-// 0006, API). The given keys are merged into the stored metadata and a key
+// POST /v1/signature_requests/{id}/metadata: the one mutable field.
+// The given keys are merged into the stored metadata and a key
 // set to null is removed; the merged object is checked against the same
 // limits as at create, sealed again, and its index rows replaced. Changes
 // fire no event.
@@ -7,7 +7,7 @@
 // The row is locked before it is read, as request_delete_data locks it, and
 // the write also requires data_deleted_at is null: otherwise an update that
 // read before a delete_data committed could write the metadata and its
-// index HMACs back afterwards (V3-2).
+// index HMACs back afterwards.
 import { and, eq, isNull } from 'drizzle-orm';
 import { readAccountProfile } from '@/accounts/accounts-contract';
 import { createAppError } from '@/errors/app-error';

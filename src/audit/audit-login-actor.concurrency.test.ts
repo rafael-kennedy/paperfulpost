@@ -1,4 +1,4 @@
-// Verification V2-2 (plan 0002): a session logged in as
+// A session logged in as
 // pfp_admin_dev_login, with no SET ROLE, is audited as the local admin.
 // Kept in the Postgres suite because PGlite cannot open a session as
 // another login.

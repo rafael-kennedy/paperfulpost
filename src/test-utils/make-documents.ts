@@ -112,17 +112,15 @@ export function pdfBlob(bytes: Uint8Array): Blob {
   return new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
 }
 
-// A PDF with every hostile part the stamped document must leave behind
-// (plan 0001, Sanitizing): a JavaScript open action, a link annotation
+// A PDF with every hostile part the stamped document must leave behind: a JavaScript open action, a link annotation
 // with a JavaScript action, a page action, an embedded file and a form
 // field on the catalog and the page; and, since the copier copies only the
-// page's resources, the same kinds of object inside them (verify-13,
-// V13-1): a form XObject with a reference XObject, /OPI, /Alternates,
+// page's resources, the same kinds of object inside them: a form XObject with a reference XObject, /OPI, /Alternates,
 // external stream data and action dicts, a nested form inside its own
 // resources, a font, a graphics state, a color space and marked content
-// properties, and two objects only the hostile check catches (verify-14);
+// properties, and two objects only the hostile check catches;
 // and forms whose resources put an action or a file spec where a name map
-// goes, or a script stream or action where a font goes (verify-15, V15-1).
+// goes, or a script stream or action where a font goes.
 // Built with pdf-lib, since hand-writing these parts adds nothing. Every URL is on the reserved example domain.
 export const HOSTILE_STRINGS = ['tracker.example', 'synthetic-launch', 'synthetic-script'] as const;
 
@@ -211,11 +209,11 @@ export async function makeHostilePDF(): Promise<Uint8Array> {
 }
 
 // A benign page whose resource and glyph names are the keys the hostile
-// check looks for (verify-14, V14-1): Helvetica fonts named /F, /S, /JS,
+// check looks for: Helvetica fonts named /F, /S, /JS,
 // /URI, /FS, /EF and /UF, form XObjects named /F and /S, and a Type 3 font
 // /T3 whose glyphs are named /S and /F, and color spaces named /F, /S, /JS
 // and /URI given as a device name, the pattern family, a direct array and a
-// referenced array (verify-15, V15-1). The content draws with each.
+// referenced array. The content draws with each.
 export const COLLIDING_NAMES = ['F', 'S', 'JS', 'URI', 'FS', 'EF', 'UF'] as const;
 
 export async function makeCollidingNamesPDF(): Promise<Uint8Array> {

@@ -19,7 +19,7 @@ import { readStreamBytes } from '@/bytes/bytes-contract';
 // What reading or writing a stored object takes.
 export type StoredObjectDeps = { readonly vault: VaultClient; readonly blobs: BlobStore };
 // The caller's bytes, which are sealed and stored, their hash and size,
-// which this Worker computes (verify-11, V11-1), and the page count the pdf
+// which this Worker computes, and the page count the pdf
 // Worker found. Nothing in this Worker parses a caller's PDF.
 type PDFFacts = InspectedPDF & { readonly sha256: string; readonly byteSize: number };
 export type PreparedPDF = { readonly bytes: Uint8Array; readonly inspected: PDFFacts };
@@ -32,8 +32,8 @@ export type StoredFile = {
   readonly keyVersion: number;
   readonly inspected: PDFFacts;
   readonly metadataSealed?: string | null;
-  // document (an upload) unless set; scan for a returned scan (unit 4's
-  // fixture, unit 5p's intake result).
+  // document (an upload) unless set; scan for a returned scan (the test
+  // helper's fixture, the intake's result).
   readonly purpose?: 'document' | 'scan';
 };
 
@@ -115,7 +115,7 @@ export async function openOriginalPDF(deps: StoredObjectDeps, context: SealingCo
   return openFileObject(deps, context, { objectKey, kind: 'original' });
 }
 
-// The stamped PDF (unit 3), sealed under the request's key, bound to kind
+// The stamped PDF, sealed under the request's key, bound to kind
 // "stamped" and its object key. Returns the key; the caller stores it in
 // requests.stamped_object_key in its own transaction and removes the
 // object if that transaction fails.
@@ -141,12 +141,12 @@ export async function removeStoredObjects(deps: Pick<StoredObjectDeps, 'blobs'>,
 }
 
 // The signer page's download button mints a 5-minute link to the files
-// origin (plan 0006, The signer page), signed with FILES_LINK_SIGNING_KEY
+// origin, signed with FILES_LINK_SIGNING_KEY
 // so the files Worker needs no session. It names the request, its stamped
 // object and the signer link generation it was minted under, and expires;
 // the files Worker still re-checks that the request's links are live and
 // that the generation is current (files_resolve_download), so a
-// revocation, rotation included (verify-13, V13-2), also ends a link
+// revocation, rotation included, also ends a link
 // minted before it.
 export const DOWNLOAD_LINK_MS = 5 * 60 * 1000;
 const downloadLinkSchema = z.object({ r: z.string().min(1).max(80), k: z.string().min(1).max(256), g: z.string().min(1).max(64), e: z.number().int() });

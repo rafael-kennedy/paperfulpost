@@ -1,5 +1,5 @@
 // POST /v1/test_helpers/signature_requests/{id}/advance (api.md, Test
-// mode; plan 0002, unit 4). Walks a test request to any later public
+// mode). Walks a test request to any later public
 // status and outcome through the shared transition, one step at a time, in
 // one transaction, so it writes the custody entries, charge changes,
 // events and outbox rows the real path will. Reaching completed fills
@@ -26,7 +26,7 @@ import { openJSONField, type VaultClient } from '@/vault/vault-contract';
 // What this file reaches besides the database and the clock.
 type Scope = AccountScope<keyof TransitionDeps | 'blobs' | 'queue'>;
 
-// Magic test address (R1-19): created normally, undeliverable once mailed.
+// Magic test address: created normally, undeliverable once mailed.
 // 00000 is refused at create (seal-signer-and-metadata.ts).
 const UNDELIVERABLE_WHEN_MAILED_POSTAL_CODE = '00001';
 

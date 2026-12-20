@@ -1,4 +1,4 @@
-// R3-2, V3-2: a metadata update that reads a request just before
+// A metadata update that reads a request just before
 // delete_data commits must not write the metadata and its index HMACs back
 // afterwards. The update is held inside its transaction (at the vault call
 // between its read and its write) while delete_data runs on another

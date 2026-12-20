@@ -1,6 +1,5 @@
 // Where pdf.js 6.5.438 resumes reading a content stream after an inline
-// image's data (plan 0002, Revision: streaming upload and incremental
-// stamping, Security analysis, item 4; verify-32, V32-2). A port of
+// image's data. A port of
 // Parser.makeInlineImage's end finders, byte for byte:
 // findDCTDecodeInlineStreamEnd, findASCII85DecodeInlineStreamEnd,
 // findASCIIHexDecodeInlineStreamEnd (each then inlineStreamSkipEI) and

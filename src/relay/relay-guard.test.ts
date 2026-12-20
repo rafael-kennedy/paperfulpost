@@ -1,4 +1,4 @@
-// The static IP relay's address checks (R1-7): it can reach private
+// The static IP relay's address checks: it can reach private
 // networks, so it refuses any host with a private answer, and connects to
 // the address it checked, never resolving again, so a DNS rebind between
 // check and connect has nothing to swap.
@@ -33,7 +33,7 @@ describe('relay guard', () => {
   it.each([
     ['10.0.0.1'], ['::ffff:10.0.0.1'], ['169.254.169.254'], ['127.0.0.1'], ['100.64.0.1'], ['::1'], ['fd00::1'], ['fe80::1'],
     ['64:ff9b::a00:1'], ['2002:a00:1::'], ['0.0.0.0'], ['224.0.0.1'],
-    // V3-9: IPv4-translated, local-use NAT64 and the other IANA special-purpose IPv6 ranges.
+    // IPv4-translated, local-use NAT64 and the other IANA special-purpose IPv6 ranges.
     ['::ffff:0:10.0.0.1'], ['::ffff:0:a00:1'], ['64:ff9b:1::a00:1'], ['64:ff9b:1:ffff::808:808'], ['2001:2::1'], ['2001:20::1'],
     ['100::1'], ['100:0:0:1::1'], ['3fff::1'], ['5f00::1'], ['fec0::1'], ['::'],
   ])('refuses a host resolving to %s', async (address) => {
@@ -66,7 +66,7 @@ describe('relay guard', () => {
     expect(lookups).toBe(1);
   });
 
-  // V17-2: a redirect is the endpoint's answer, never followed.
+  // A redirect is the endpoint's answer, never followed.
   it('returns a redirect as the answer without following it', async () => {
     const { targets, connect } = recordingConnector(() => new Response(null, { status: 307, headers: { location: 'https://other.caller-fixture.net/x' } }));
     const response = await relayFetch(URL_A, post, { ownHosts: [], resolve: async () => [PUBLIC], connect });
@@ -80,7 +80,7 @@ describe('relay guard', () => {
     expect([code, lookups]).toEqual(['ERR_URL_REFUSED', 0]);
   });
 
-  // V17-3: one deadline for the whole exchange, not an idle timeout per
+  // One deadline for the whole exchange, not an idle timeout per
   // step: a slow lookup and a connection that never answers end together.
   it('ends the whole exchange at the deadline, counting the lookup', async () => {
     const resolve: RelayResolver = async () => {

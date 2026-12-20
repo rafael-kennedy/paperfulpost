@@ -1,10 +1,10 @@
-// A page's text and geometry as the signer sees it (unit 2b). pdfjs gives
+// A page's text and geometry as the signer sees it. pdfjs gives
 // text runs in the page's user space: unrotated, with the MediaBox origin.
 // Signature fields are stored in the displayed page's space instead: origin
 // at the lower left of the CropBox after the page's /Rotate (clockwise),
 // x to the right, y up, in points. That is the space a caller reads off a
-// viewer, and the space a scan of the printed page is in. Plan 0001,
-// Signature blocks: coordinates honor /Rotate and CropBox.
+// viewer, and the space a scan of the printed page is in.
+// Coordinates honor /Rotate and CropBox.
 
 type DisplayedRect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 
@@ -31,7 +31,7 @@ export type PageLayout = {
   // carry no usable position. Logarithmic in the page's runs plus the runs
   // covered, so a page of many runs costs no more per match.
   readonly locate: (start: number, end: number) => DisplayedRect | null;
-  // The displayed box of every run with text, for unit 3's choice of a
+  // The displayed box of every run with text, for the choice of a
   // free corner for the stamp.
   readonly textBoxes: readonly DisplayedRect[];
 };
@@ -47,7 +47,7 @@ function readMatrix(transform: readonly number[]): Matrix {
 }
 
 // Glyph extent around the baseline as a share of the font size: generous,
-// so unit 3's white-out of a tag covers descenders and accents.
+// so the stamp's white-out of a tag covers descenders and accents.
 const DESCENT = 0.25;
 const ASCENT = 1;
 // Points between baselines, and the sine of the angle between directions,

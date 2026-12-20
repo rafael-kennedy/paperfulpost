@@ -1,4 +1,4 @@
-// Tests never reach the network (A8): any fetch to a real host fails loudly.
+// Tests never reach the network: any fetch to a real host fails loudly.
 import { beforeAll } from 'vitest';
 
 beforeAll(() => {

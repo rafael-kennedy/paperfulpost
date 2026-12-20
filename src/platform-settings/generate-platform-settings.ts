@@ -4,7 +4,7 @@ import { daysAfterSeed } from '@/seed/seed-instant';
 
 export type PlatformSettingsRow = typeof platformSettingsTable.$inferInsert;
 
-// The single settings row as every plan A database holds it: live mode off
+// The single settings row as every database holds it today: live mode off
 // and the real clock. Tests override clockOverrideAllowed to move time.
 export function generatePlatformSettings(overrides: Partial<PlatformSettingsRow>, rng: Rng): PlatformSettingsRow {
   return {

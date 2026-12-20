@@ -1,5 +1,5 @@
 // Schemas every route shares, registered through @hono/zod-openapi so the
-// spec is emitted from the routes themselves (plan 0002, unit 2).
+// spec is emitted from the routes themselves.
 import { z } from '@hono/zod-openapi';
 import { createParamError } from '@/errors/app-error';
 import { PUBLIC_ERROR_CODES, PUBLIC_ERROR_TYPES, type PublicErrorCode } from '@/errors/errors-shared';
@@ -49,7 +49,7 @@ export function listSchema<Entry extends z.ZodType>(entrySchema: Entry) {
 }
 
 // metadata on every object (api.md; Rafael, 2026-12-16): any JSON object, at most 4 KB serialized
-// and 5 levels deep. Plan 0002 adds Stripe's caps of 50 keys of up to 40
+// and 5 levels deep, with Stripe's caps of 50 keys of up to 40
 // characters, which also bound the index HMACs one call computes.
 const METADATA_MAX_BYTES = 4096;
 const METADATA_MAX_DEPTH = 5;
@@ -61,7 +61,7 @@ function measureDepth(value: unknown): number {
   return 0;
 }
 
-// Keys that name an object's prototype or constructor are refused (V3-1),
+// Keys that name an object's prototype or constructor are refused,
 // as in multipart field names and metadata[key] filters. A JSON __proto__
 // key never reaches here: the schema library drops it from its output.
 const RESERVED_METADATA_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);

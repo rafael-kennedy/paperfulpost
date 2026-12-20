@@ -39,7 +39,7 @@ import { isMailedDelivery } from '@/requests/requests-shared';
 // What this file reaches besides the database and the clock.
 type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'mail' | 'queue' | 'secrets'>;
 
-// Decision A4: 50 test requests per account per UTC day.
+// 50 test requests per account per UTC day.
 const TEST_DAILY_CREATE_LIMIT = 50;
 
 const countSchema = z.object({ n: z.number().int() });
@@ -133,7 +133,7 @@ async function insertRequestRows(tx: AppTransaction, deps: Pick<APIDeps, 'clock'
 }
 
 // The one commit. bind ties the Idempotency-Key claim to the request in
-// the same transaction (V4-1), so a retry replays this request and a slow
+// the same transaction, so a retry replays this request and a slow
 // attempt whose claim was taken over rolls back here.
 async function writeRequest(scope: Scope, written: Written, bind: BindClaim): Promise<RecordedEvent> {
   const deps = scope.deps;
@@ -176,7 +176,7 @@ async function mailLetter(scope: Scope, letter: { readonly sealing: SealingConte
 
 type StampBasis = { readonly kind: 'whole'; readonly bytes: Uint8Array } | { readonly kind: 'incremental'; readonly bundle: Uint8Array };
 // pushes: the full rewrite's, from the pdf Worker's fields answer, passed
-// back to its stamp (plan 0002, verify-26, V26-3).
+// back to its stamp.
 type ResolvedDocument = { readonly pageCount: number; readonly newFile: StoredFile | null; readonly fields: ResolvedField[]; readonly pushes: readonly number[]; readonly basis: StampBasis };
 
 // The file whose original precedes the tail of an incremental request.
@@ -286,8 +286,7 @@ async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) 
 
 export async function createSignatureRequest(scope: Scope, body: CreateBody, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const deps = scope.deps;
-  // Objects this create stored, removed if it fails before its commit
-  // (V4-2). The try ends at the commit: from then on a charged request
+  // Objects this create stored, removed if it fails before its commit. The try ends at the commit: from then on a charged request
   // points at them, so nothing after it may remove them.
   const stored = listUploadObjects(body.upload?.stored ?? null);
   let prepared;

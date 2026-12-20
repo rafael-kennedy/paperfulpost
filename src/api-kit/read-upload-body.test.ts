@@ -1,6 +1,6 @@
 // Multipart field names become nested objects. Names that reach an
 // object's prototype must be refused, or one account's upload sets option
-// defaults for every later request in the isolate, from any account (V3-1).
+// defaults for every later request in the isolate, from any account.
 import { afterEach, describe, expect, it } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';

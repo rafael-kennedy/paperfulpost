@@ -1,6 +1,4 @@
-// The probe pdf.js runs to see where our stamp would be drawn (plan 0002,
-// Revision: streaming upload and incremental stamping, Security analysis,
-// item 4; verify-25). Verify-21 to verify-25 found, round after round,
+// The probe pdf.js runs to see where our stamp would be drawn. Five review rounds found, one after another,
 // that our own reading of the caller's content disagreed with pdf.js's
 // (inline images, repeated forms and glyphs), so the states pdf.js pops
 // are no longer predicted: pdf.js runs this probe, and check-stamp-order.ts
@@ -21,34 +19,33 @@
 // reads the caller's content as sent, not the analysis copy. The copy
 // follows the skeleton's role schema (assign-skeleton-roles.ts): a value
 // is copied in the role a viewer uses it in, never by its key's name
-// alone (verify-26, V26-1: a form named /ToUnicode is a form). Only
+// alone (a form named /ToUnicode is a form). Only
 // streams pdf.js runs as content (forms, soft mask groups, Type 3
 // glyphs, tiling pattern cells) carry the caller's bytes, decoded under
 // the page content caps and charged (measure-content-streams.ts) before
 // pdf.js runs. Every other stream is a data stream (images, font
 // programs, functions, ICC profiles, a mesh shading's data) and is
 // written empty: none moves a graphics state, and pdf.js parsed a 32 MiB
-// mesh into gigabytes (V26-3). An image XObject becomes an empty form
-// with the sentinel instead (copyImage; verify-30, V30-2; verify-31,
-// V31-1). A font loses its descriptor
+// mesh into gigabytes. An image XObject becomes an empty form
+// with the sentinel instead (copyImage). A font loses its descriptor
 // (which holds the font programs), /ToUnicode and /CIDToGIDMap, and a
 // CMap becomes /Identity-H: glyph shapes and codes move no graphics
 // state, and with no descriptor pdf.js never makes one font an alias of
 // another, so every Type 3 font the probe sets is loaded with its own
 // glyphs and resources. A font also loses the arrays pdf.js reads again
 // for each font that names them, but for those of a Type 3 font, which
-// the graph charges (isDroppedFontKey; verify-30, V30-1). As the
+// the graph charges (isDroppedFontKey). As the
 // skeleton, resources keep only what is drawn (no
 // colour spaces, which pdf.js reads as gray when missing), and graphics
 // states and soft masks only their font and soft mask.
 //
 // Missing colour spaces change which tiling cells pdf.js builds in the
-// flow of a page (verify-27, V27-1), so after the caller's pages the
+// flow of a page, so after the caller's pages the
 // probe has pages that select every cell of the execution graph
 // (build-execution-graph.ts) once, under resources pdf.js builds it with
 // (addCellPages), and the check walks each cell from there. The graph is
 // built here, once, and is what check-stamp-order.ts charges and applies
-// the Type 3 context rule to (verify-28).
+// the Type 3 context rule to.
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, type PDFContext, type PDFObject } from 'pdf-lib';
 import { assignDrawnRole, assignElementRole, isClosedRole, type SkeletonRole } from '@/pdf-worker/assign-skeleton-roles';
 import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
@@ -85,12 +82,12 @@ const MAX_PROBE_CONTENT_BYTES = 8 * MAX_PAGE_CONTENT_BYTES;
 // with those of the largest page. In 128 MB of heap, glyph procedures and
 // a page of path operators passed at 219,000 and 110,000 operators, or
 // 110,000 and 219,000, and failed at 219,000 and 219,000, or 329,000 of
-// glyphs alone (verify-26). The densest real page found has 28,000
+// glyphs alone. The densest real page found has 28,000
 // operators; matplotlib's Type 3 fonts for 30 pages about 1,000.
 // operators: in the whole probe, every page, form, cell and glyph
 // together, counted from the content before pdf.js reads it. CPU follows
 // the operators, about 2.5 seconds a million whether text or paths
-// (verify-26, V26-3: 16 pages of 1000 KiB of path operators, 3.5 million,
+// (16 pages of 1000 KiB of path operators, 3.5 million,
 // took 8.7 s). The densest real file found, 30 pages of contract text,
 // has about 0.9 million.
 export const PROBE_CAPS: ContentCaps = { pageBytes: 1024 * 1024, operators: 1_500_000, heldOperators: 500_000 };
@@ -173,7 +170,7 @@ function isType3Font(copy: Copy, dict: PDFDict): boolean {
 }
 
 // Font keys pdf.js reads again for every font dictionary it translates,
-// shared or not (verify-30, V30-1): an encoding's /Differences becomes a
+// shared or not: an encoding's /Differences becomes a
 // map and a Unicode map, /Widths, /W and /W2 arrays of widths, and
 // /FontMatrix, /FontBBox and /DW2 are copied. None moves a graphics
 // state or chooses which operators run, but in a Type 3 font the
@@ -239,13 +236,12 @@ function isImage(copy: Copy, stream: PDFRawStream, role: SkeletonRole): boolean 
 }
 
 // An image becomes an empty form that ends with the sentinel, one for
-// every image (verify-31, V31-1). An image moves no graphics state; its
+// every image. An image moves no graphics state; its
 // soft mask, mask and optional content each add only a balanced save and
 // restore or a marked-content pair, so all of it is left out. pdf.js
 // reads the probe with maxImageSize 0 (check-stamp-order.ts), so it
 // decodes no image data it is given; a Type 3 glyph is built with errors
-// not ignored, where an image would throw and empty the glyph (verify-30,
-// V30-2: Chrome and LibreOffice draw colour emoji as Type 3 glyphs that
+// not ignored, where an image would throw and empty the glyph (Chrome and LibreOffice draw colour emoji as Type 3 glyphs that
 // draw an image), but a form runs, so the glyph is read to its end.
 function createImageForm(copy: Copy): PDFRawStream {
   return PDFRawStream.of(copy.target.obj({ Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 1, 1] }), copy.ending);
@@ -282,8 +278,7 @@ function drainQueue(copy: Copy): void {
 const SELECTION_BYTES = 128;
 
 // Cells in groups whose selections stay under the probe's page cap, so
-// that cap is about the caller's content, not how many pages name a cell
-// (verify-28, V28-4). A cell past the cap alone gets a page of its own,
+// that cap is about the caller's content, not how many pages name a cell. A cell past the cap alone gets a page of its own,
 // which the charge refuses.
 function packCells(cells: readonly GraphNode[]): GraphNode[][] {
   const bytes = measureCellBytes(cells, PROBE_CAPS);
@@ -307,7 +302,7 @@ function packCells(cells: readonly GraphNode[]): GraphNode[][] {
 // Pages after the caller's whose forms select every tiling cell of the
 // graph once, each under resources that name it, so pdf.js builds it
 // with the resources it runs with in a viewer, and check-stamp-order.ts
-// walks each, whatever colour space selects it (verify-27, V27-1). Each
+// walks each, whatever colour space selects it. Each
 // page is a node of the graph, whose edges are its cells.
 function addCellPages(probe: PDFDocument, copy: Copy, graph: ExecutionGraph): void {
   for (const cells of packCells(graph.cells)) {

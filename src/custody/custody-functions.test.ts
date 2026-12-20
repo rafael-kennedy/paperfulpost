@@ -1,6 +1,6 @@
-// Plan 0002 Tests, Data handling (R3-6): the custody chain and the audit
+// The custody chain and the audit
 // log cannot be changed by pfp_app, altering a custody row breaks chain
-// verification, and the chain hashes the RFC 8785 form plan B's offline
+// verification, and the chain hashes the RFC 8785 form an offline
 // verifier will recompute.
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';

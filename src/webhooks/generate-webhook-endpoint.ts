@@ -29,7 +29,7 @@ export function generateWebhookEndpoint(overrides: Partial<WebhookEndpointRow> &
   };
 }
 
-// An endpoint with metadata (V3-6): it has its own data key, made the first
+// An endpoint with metadata: it has its own data key, made the first
 // time it had metadata, and the metadata sealed under it.
 export function generateWebhookEndpointWithMetadata(overrides: Partial<WebhookEndpointRow> & { readonly accountID: string }, rng: Rng): WebhookEndpointRow {
   return generateWebhookEndpoint({

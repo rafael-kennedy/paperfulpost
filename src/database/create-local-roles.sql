@@ -1,8 +1,7 @@
 -- Local and CI only. Production login roles and passwords are created by
--- plan B's first-deploy runbook, one per Worker, never from the repository.
--- pfp_admin_dev and pfp_intake_dev (the dev intake, unit 5p) get a login
--- here and nowhere else: no deployed config names either (plan 0002,
--- Security and privacy; R4-1).
+-- the first-deploy runbook, one per Worker, never from the repository.
+-- pfp_admin_dev and pfp_intake_dev (the dev intake) get a login
+-- here and nowhere else: no deployed config names either.
 do $$
 declare
   pair text[];

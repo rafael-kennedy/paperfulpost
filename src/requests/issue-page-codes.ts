@@ -1,11 +1,11 @@
-// Page codes for a stamped request (plan 0001, page codes; unit 3). Each
+// Page codes for a stamped request (page codes). Each
 // page the signer returns gets a random 128-bit code printed in its QR
 // code; an unbranded request gets one reference for its return sheet
 // instead, stored as the code of the page after the last. Like the links,
 // the codes leave this Worker only in the stamped PDF: the database holds
 // keyed HMACs of each code and of its 8-character hint with its page, for
-// intake (unit 5p, plan B), under PAGE_CODE_PEPPER (unit 5p gave page
-// codes their own key, so the intake never holds the signer link pepper).
+// intake, under PAGE_CODE_PEPPER (page
+// codes have their own key, so the intake never holds the signer link pepper).
 import type { Mode } from '@/accounts/accounts-shared';
 import { createPageCode } from '@/crypto/crypto-contract';
 import { hashPageCode, hashPageHint } from '@/requests/requests-contract';

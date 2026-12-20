@@ -1,5 +1,4 @@
-// The six public statuses and their details (api.md, Public statuses; plan
-// 0006 adds missing_page and blank_field, and the canceled details).
+// The six public statuses and their details (api.md, Public statuses).
 export const REQUEST_STATUS_DETAILS = {
   awaiting_signer: ['printing', 'in_mail', 'delivered', 'return_in_mail'],
   processing: ['received', 'checking', 'attesting'],

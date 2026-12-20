@@ -26,8 +26,8 @@ $$;
 grant usage on schema public to pfp_app, pfp_public, pfp_queue_webhooks, pfp_admin_dev, pfp_intake_dev, pfp_purge, definer_owner;
 
 -- The custody chain and the audit log are append-only to every role,
--- definer functions included (R3-6). Only the purge role deletes, past
--- retention (plan B).
+-- definer functions included. Only the purge role deletes, past
+-- retention.
 revoke update, delete, truncate on audit_events, custody_events from definer_owner;
 grant select, delete on audit_events, custody_events to pfp_purge;
 create policy purge_delete on audit_events for delete to pfp_purge using (true);

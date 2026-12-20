@@ -1,7 +1,7 @@
--- The custody hash chain (plan 0006, Custody record). Rows are appended
+-- The custody hash chain. Rows are appended
 -- only here; hash = SHA-256(prev_hash || RFC 8785 canonical JSON of the
--- row), hex, with 64 zeros as the first row's prev_hash. Plan B builds
--- receipts and the offline verifier on the same canonical form.
+-- row), hex, with 64 zeros as the first row's prev_hash. Receipts
+-- and an offline verifier are to be built on the same canonical form.
 
 -- RFC 8785 for the values custody bodies may hold: objects with ASCII keys
 -- (so byte order equals the RFC's UTF-16 order), arrays, strings, booleans,
@@ -43,7 +43,7 @@ language sql immutable set search_path = public, pg_temp as $$
 $$;
 
 -- Appends to the request's chain as the current API key, or as the dev
--- intake (unit 5p) for the one test request its current intake matched,
+-- intake for the one test request its current intake matched,
 -- while that intake is open (src/intake/intake-functions.sql). Two appends racing on one chain
 -- serialize on an advisory lock; (chain, seq) is unique as the backstop.
 -- Returns the new seq.

@@ -1,4 +1,4 @@
-// The files origin (plan 0006, The signer page; plan 0002, unit 3): the
+// The files origin: the
 // stamped PDF as a download, never shown on the app origin. Two doors:
 // - GET /p/{token}.pdf, the pdf_url returned at create: the token in the
 //   path (a PDF fetch cannot carry a fragment), resolved through
@@ -7,7 +7,7 @@
 //   FILES_LINK_SIGNING_KEY: a changed signature or object, or a past
 //   expiry, is 403; a link whose request is no longer live, or that was
 //   minted before the signer link was rotated, is 404. The signer page
-//   fetches it from the app origin (verify-13, V13-6), so its answers, and
+//   fetches it from the app origin, so its answers, and
 //   only its answers, allow that one origin to read them.
 // The object is opened through the vault. Log lines carry the path with
 // its token or link redacted, and the Worker's own invocation logs are
@@ -86,8 +86,7 @@ function concatStreams(first: ReadableStream<Uint8Array>, openSecond: () => Prom
   });
 }
 
-// An incremental request (plan 0002, Revision: streaming upload and
-// incremental stamping) is served as its file's original, opened under the
+// An incremental request is served as its file's original, opened under the
 // file's key, followed by the tail, opened under the request's.
 async function openRequestPDF(deps: FilesDeps, row: FileRow): Promise<ReadableStream<Uint8Array>> {
   const context = { accountID: row.account_id, mode: row.mode, subjectID: row.request_id, dataKeyWrapped: row.data_key_wrapped, keyVersion: row.key_version };

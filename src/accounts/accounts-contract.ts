@@ -1,5 +1,5 @@
 // What other features read about the key's own account: the wrapped index
-// key behind metadata_index, name_hmac and address_hmac (R2-10), and its
+// key behind metadata_index, name_hmac and address_hmac, and its
 // feature flags. RLS lets a key read only its own account row.
 import { eq } from 'drizzle-orm';
 import type { AppTransaction } from '@/database/database-contract';

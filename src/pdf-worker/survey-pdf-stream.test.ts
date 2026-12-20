@@ -1,4 +1,4 @@
-// Plan 0002, Revision: streaming upload and incremental stamping. The
+// The
 // survey's verdict through the pdf Worker's contract client: a clean file
 // is stamped incrementally; anything a viewer could run, fetch, or read
 // differently from us goes to the full rewrite with its reason.
@@ -171,7 +171,7 @@ describe('the survey', () => {
     });
   });
 
-  // verify-21, V21-1: viewers draw whatever /Contents names, whatever its
+  // Viewers draw whatever /Contents names, whatever its
   // own /Subtype says, so a stream's role comes from its reference.
   it('sends a page whose content stream says it is an image, or an image also used as content, to the rewrite', async () => {
     const imageKeys = '/Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8';
@@ -184,7 +184,7 @@ describe('the survey', () => {
     expect(await Promise.all([asImage, both].map(async (bytes) => verdictOf(bytes)))).toEqual(['too_complex', 'too_complex']);
   });
 
-  // verify-21, V21-2, V21-6 (M6, M9, M10, M12): each file reads one way
+  // Each file reads one way
   // here and another way in some viewer, or hides an object from the view.
   it('sends xref tables viewers repair, shadowed, misnumbered and misplaced objects to the rewrite', async () => {
     const base = clean();
@@ -211,7 +211,7 @@ describe('the survey', () => {
     });
   });
 
-  // verify-23, V23-1: one role per object. A dict that is both the page's
+  // One role per object. A dict that is both the page's
   // /XObject map and a Type3 font's /CharProcs made its entry an XObject,
   // so a glyph saying /Subtype /Image was stubbed while viewers drew it.
   it('sends an object reached in two roles, or in a shape its role does not take, to the rewrite', async () => {
@@ -231,7 +231,7 @@ describe('the survey', () => {
       swap(clean(), '/Font << /F1 5 0 R >>', '/Font [ /F1 5 0 R   ]'),
       writeNumberedPDF([...onePage(1, { dictionary: '', data: encodeLatin1('/X1 Do') }).map(([num, body]): Numbered => [num, num === 3 && typeof body === 'string' ? body.replace('>> >>', '>> /XObject << /X1 6 0 R >> >>') : body]),
         [6, { dictionary: form, data: encodeLatin1('0 0 m') }]], { first: 0 }),
-      // verify-24, V24-6: an XObject that is a dict, not a stream, which
+      // An XObject that is a dict, not a stream, which
       // only the shape check refuses.
       writeNumberedPDF([...onePage(1, { dictionary: '', data: encodeLatin1('/X1 Do') }).map(([num, body]): Numbered => [num, num === 3 && typeof body === 'string' ? body.replace('>> >>', '>> /XObject << /X1 6 0 R >> >>') : body]),
         [6, `<< ${form} /Subtype /Form >>`]], { first: 0 }),
@@ -239,7 +239,7 @@ describe('the survey', () => {
     expect(await Promise.all(files.map(async (bytes) => verdictOf(bytes)))).toEqual(['too_complex', 'too_complex', 'broken_structure', 'too_complex', 'broken_structure']);
   });
 
-  // verify-23, V23-2 and V23-5: a cross-reference key some viewer reads
+  // A cross-reference key some viewer reads
   // another way is refused, never defaulted, and a reference the view
   // does not resolve is never written as null.
   it('sends unusual xref keys and unresolved references to the rewrite', async () => {
@@ -278,7 +278,7 @@ describe('the survey', () => {
     });
   });
 
-  // verify-23, V23-3: tiling pattern cells and soft mask groups are drawn
+  // Tiling pattern cells and soft mask groups are drawn
   // by viewers, so they are in the skeleton, charged as page content.
   it('takes a small tiling pattern, and sends one past the survey or side-content caps to the rewrite', async () => {
     const withPattern = (cell: Uint8Array, filter = '') => makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -286,7 +286,7 @@ describe('the survey', () => {
       { dictionary: '', data: encodeLatin1('/Pattern cs /P1 scn 0 0 612 792 re f') },
       { dictionary: `/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>${filter}`, data: cell }]);
     const spaces = (bytes: number) => new Uint8Array(bytes).fill(0x20);
-    // verify-24, V24-3: a form drawn only by the pattern's cell, 5 MiB
+    // A form drawn only by the pattern's cell, 5 MiB
     // decoded, is side content too.
     const throughCell = makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
       '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Pattern << /P1 5 0 R >> >> /Contents 4 0 R >>',
@@ -302,7 +302,7 @@ describe('the survey', () => {
     expect(verdicts).toEqual(['incremental 1', 'too_complex', 'too_complex', 'too_complex']);
   });
 
-  // verify-23, V23-5: two tables no startxref names, of 250,001 rows
+  // Two tables no startxref names, of 250,001 rows
   // each, pass the 500,000-row cap together, not alone.
   const strayTables = () => {
     const text = latin1.decode(clean());
@@ -316,7 +316,7 @@ describe('the survey', () => {
     expect(await verdictOf(strayTables(), 64 * 1024)).toBe('too_complex');
   });
 
-  // verify-21, V21-3, V21-4, V21-8: small files that cost seconds and
+  // Small files that cost seconds and
   // gigabytes, or threw, before the caps.
   it('surveys degenerate xref streams, a long digit run and an 8 MiB kept stream in 512-byte chunks quickly and in little memory', async () => {
     const xrefStream = (dictionary: string, rowBytes: Uint8Array) => {
@@ -339,7 +339,7 @@ describe('the survey', () => {
     expect(process.memoryUsage().rss - rss).toBeLessThan(256 * 1024 * 1024);
   });
 
-  // verify-24, V24-5: a dropped stream of indirect /Length is read up to
+  // A dropped stream of indirect /Length is read up to
   // its endstream; data that repeats the marker's start cost about 150 ns
   // a byte (14.9 s for 95 MB) before the search skipped by the marker.
   it('finds endstream after 95 MB of data that keeps almost matching it, in under a few seconds', async () => {
@@ -385,7 +385,7 @@ describe('the survey', () => {
     expect(seconds).toBeLessThan(cpuBudget(3));
   });
 
-  // verify-25, V25-3: the old restore count was quadratic in a page's
+  // The old restore count was quadratic in a page's
   // content (150 s for 3.9 MiB). pdf.js's operator list is linear but
   // holds about 540 bytes per operator, so a page past 1 MiB of content
   // goes to the rewrite before pdf.js reads it, and one just under is read
@@ -404,7 +404,7 @@ describe('the survey', () => {
     expect(small.seconds).toBeLessThan(cpuBudget(3));
   });
 
-  // verify-25, V25-5 and V25-7: each wrapper form carries its page's
+  // Each wrapper form carries its page's
   // resources inline, so they count against the tail's 12 MiB with the
   // content; 30 pages inheriting 230 KB of resources and 230 KiB of
   // content each fit by content alone and failed at create.

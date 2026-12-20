@@ -1,5 +1,4 @@
-// All document and field crypto (plan 0006, Document encryption; plan 0002,
-// unit 1). Runs only inside the vault Worker, which alone holds the KEKs, so
+// All document and field crypto. Runs only inside the vault Worker, which alone holds the KEKs, so
 // no data key, index key or webhook secret leaves it unwrapped.
 import { decodeBase64URL, encodeBase64, encodeBase64URL, signStandardWebhook } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
@@ -9,9 +8,9 @@ import { concatBytes } from '@/bytes/bytes-contract';
 // WebCrypto AES-GCM does not stream, so documents are sealed in 64 KB
 // chunks, each with its index and a final flag in the associated data:
 // chunks cannot be reordered, dropped or truncated, and the vault holds one
-// chunk of a document at a time (plan 0002, Deviations, vault sealing).
+// chunk of a document at a time.
 // The associated data also names the document's kind and object ID, so two
-// documents of one request cannot be swapped (verification V2-7).
+// documents of one request cannot be swapped.
 export const DOCUMENT_CHUNK_BYTES = 64 * 1024;
 const TAG_BYTES = 16;
 const IV_BYTES = 12;
@@ -70,8 +69,7 @@ function subjectParts(subject: SealingSubject): string[] {
   return [subject.accountID, subject.mode, subject.subjectID];
 }
 
-// The version names the KEK generation (plan 0006, Key escrow and
-// rotation). Only version 1 exists until a rotation adds DOCUMENT_KEK_V2.
+// The version names the KEK generation. Only version 1 exists until a rotation adds DOCUMENT_KEK_V2.
 function requireKeyVersion(version: number): void {
   if (version !== 1) throw createAppError('ERR_VAULT_OPEN_FAILED');
 }
@@ -236,8 +234,7 @@ export async function openFields(
   return fields;
 }
 
-// The per-account key behind metadata_index, name_hmac and address_hmac
-// (R2-10), wrapped by ACCOUNT_KEY_KEK and bound to its account.
+// The per-account key behind metadata_index, name_hmac and address_hmac, wrapped by ACCOUNT_KEY_KEK and bound to its account.
 export async function createAccountIndexKey(keys: VaultKeys, accountID: string): Promise<{ indexKeyWrapped: string; keyVersion: number }> {
   const raw = crypto.getRandomValues(new Uint8Array(32));
   const wrapped = await encryptBytes(keys.accountKeyKEK, raw, associatedData(['pfp-index-key-v1', accountID]));
@@ -275,8 +272,8 @@ export async function issueWebhookSecret(
   return { secret, secretWrapped: encodeBase64URL(wrapped), keyVersion: 1 };
 }
 
-// Signs one webhook delivery with its endpoint's secret (plan 0002, unit
-// 4), so the secret is unwrapped only here and never leaves the vault.
+// Signs one webhook delivery with its endpoint's secret, so the secret is
+// unwrapped only here and never leaves the vault.
 export async function signWebhook(
   keys: VaultKeys,
   request: { readonly endpoint: SealingSubject; readonly secretWrapped: string; readonly keyVersion: number; readonly message: { readonly id: string; readonly timestamp: number; readonly body: string } },

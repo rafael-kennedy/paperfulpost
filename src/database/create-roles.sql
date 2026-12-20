@@ -1,6 +1,6 @@
--- Cluster-level roles (plan 0002, unit 1, role table). Idempotent; run
+-- Cluster-level roles (role table). Idempotent; run
 -- before migrations on every database server (local, test, production).
--- Never dropped by a down migration. pfp_intake_dev (unit 5p) exists in
+-- Never dropped by a down migration. pfp_intake_dev exists in
 -- every database, like pfp_admin_dev, but gets a login only locally.
 do $$
 declare

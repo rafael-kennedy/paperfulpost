@@ -1,7 +1,7 @@
 import type { Rng } from '@/seed/create-rng';
 import { generateHex } from '@/seed/generate-random-text';
 
-// custody_events rows are built only by custody_append (plan 0006: "built
+// custody_events rows are built only by custody_append ("built
 // by the functions under test, not inserted raw"), so the generator makes
 // that function's arguments: an event type and a body of IDs and hashes.
 export type CustodyEntry = { readonly type: string; readonly body: Readonly<Record<string, unknown>> };

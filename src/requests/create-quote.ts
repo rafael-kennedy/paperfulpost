@@ -1,5 +1,5 @@
 // POST /v1/quotes: the same body as a create, or a page_count in place of
-// the file, priced with no side effects (plan 0006, API). Nothing is
+// the file, priced with no side effects. Nothing is
 // stored: a quote ID names the answer, not a row.
 import { toISO } from '@/clock/clock-contract';
 import type { z } from 'zod';

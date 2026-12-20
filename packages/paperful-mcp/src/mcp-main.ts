@@ -3,7 +3,7 @@
 // key) is required; PAPERFUL_API_URL points it at a local API;
 // PAPERFUL_MCP_FILES_DIR is the one directory file_path may read from.
 // It has no default: unset, file_path is refused with a tool error naming
-// it, and the file_id, URL and get tools still work (verify-34, V34-1).
+// it, and the file_id, URL and get tools still work.
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createPaperful } from 'paperful';
 import { createMCPServer, readFilesDirectory } from './create-mcp-server.ts';

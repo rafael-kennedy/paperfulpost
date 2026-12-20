@@ -1,4 +1,4 @@
--- Reads and writes for pfp_app (R1-2). Every caller-data table carries
+-- Reads and writes for pfp_app. Every caller-data table carries
 -- account_id and mode, and its one pfp_app policy compares both with the
 -- identity derived from pfp.api_key. The database catalog test fails if a
 -- table with those columns lacks this policy. Writes beyond these grants go
@@ -40,13 +40,13 @@ grant select on embed_origins, custody_events, webhook_deliveries to pfp_app;
 grant select, insert on signature_fields, page_codes, event_outbox, request_logs to pfp_app;
 -- events.transaction_id is always its default, the writing transaction's ID:
 -- a chosen value could sit above the list's horizon forever or below a
--- cursor already handed out (plan 0002, Deviations, "Event log position").
+-- cursor already handed out.
 grant select, insert (id, account_id, mode, type, object_id, request_id, snapshot_sealed, api_version, created_at) on events to pfp_app;
 grant select, insert, update on files, request_charges to pfp_app;
 grant insert, update on requests to pfp_app;
 
 -- Signer and PDF token HMACs, and the signer link ID's HMAC, are read only
--- by the definer functions behind the public routes (verification V2-8).
+-- by the definer functions behind the public routes.
 -- The API writes them on issue and rotation but never reads them, so
 -- pfp_app may select every other column.
 do $$

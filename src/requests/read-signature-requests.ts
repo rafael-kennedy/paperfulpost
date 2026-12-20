@@ -39,7 +39,7 @@ export type ListRequestsFilters = {
 // metadata[key]=value pairs from the query string; values are matched by
 // HMAC through metadata_index, never against ciphertext.
 // A key given twice is refused rather than guessed at, and so is a key
-// that names an object's prototype (V3-1): it could never be stored.
+// that names an object's prototype: it could never be stored.
 export function readMetadataFilters(query: Readonly<Record<string, readonly string[] | undefined>>): Record<string, string> {
   const filters = new Map<string, string>();
   for (const [name, values] of Object.entries(query)) {

@@ -1,4 +1,4 @@
-// Plan 0002 Tests, PDFs (unit 3): the stamped document. Each case calls
+// The stamped document. Each case calls
 // the pdf Worker's /stamp route in process through its contract client,
 // as the API does.
 import { describe, expect, it } from 'vitest';
@@ -128,12 +128,12 @@ describe('the stamped PDF', () => {
     expect(counters[0]).toMatch(/^6 0 0 6 5\d\d [23]\d$/u);
     expect(counters).toEqual([counters[0], counters[0], counters[0]]);
     // pdf.js's text layer keeps its own state; its canvas let the surplus
-    // Q pop the states saved outside the page's form (verify-24).
+    // Q pop the states saved outside the page's form.
     const painted = await Promise.all([2, 3, 4].map(async (number) => (await countDarkPixels(stamped, number, { x: 462, y: 0, width: 150, height: 80 })) > 300));
     expect(painted).toEqual([true, true, true]);
   });
 
-  // verify-25, V25-2 and V25-4: the full rewrite pushes the states pdf.js
+  // The full rewrite pushes the states pdf.js
   // pops past the caller's form, counted from pdf.js's own operator list,
   // and refuses at upload a page no number of pushes within the limit
   // makes safe, or whose content pdf.js's canvas throws on.
@@ -149,12 +149,12 @@ describe('the stamped PDF', () => {
     const refused = [page(`${'Q '.repeat(30)}${shrink}`), page(`ID % EI (\nQ Q Q \\(x)\n${shrink}`), page(`q /Fm1 Do Q${shrink}`, '1 0 0 1 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID x')];
     const codesOf = await Promise.all(refused.map(async (bytes) => codeOf(client.inspectPDF(bytes, 'file'))));
     expect(codesOf).toEqual(['ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE']);
-    // verify-26, V26-4: /fields, whose pushes /stamp draws with, refuses
+    // /fields, whose pushes /stamp draws with, refuses
     // what /inspect refuses.
     expect(await codeOf(client.resolvePDFFields(refused[0] ?? new Uint8Array(0), { requested: [], param: 'file' }))).toBe('ERR_PDF_UNPROCESSABLE');
   });
 
-  // verify-26, V26-1 and V26-2: a form named like a font's data is a form
+  // A form named like a font's data is a form
   // in the probe too, so its pops are pushed for; a Type 3 font so named,
   // or set by a graphics state, has its glyphs checked.
   it('paints the stamp after forms named like font data, and refuses at upload Type 3 glyphs popping past themselves however the font is named or set', async () => {
@@ -174,7 +174,7 @@ describe('the stamped PDF', () => {
     expect(await Promise.all(fonts.map(async (bytes) => codeOf(client.inspectPDF(bytes, 'file'))))).toEqual(['ERR_PDF_UNPROCESSABLE', 'ERR_PDF_UNPROCESSABLE']);
   });
 
-  // verify-27, V27-1 and V27-2: a tiling cell selected through a named
+  // A tiling cell selected through a named
   // colour space is checked however pdf.js selects it, and a Type 3 font
   // without resources whose glyph names a resource, shared by two
   // contexts, is refused: pdf.js builds its glyphs with whichever page a
@@ -200,7 +200,7 @@ describe('the stamped PDF', () => {
     expect(await countDarkPixels(plain, 3, { x: 462, y: 0, width: 150, height: 80 })).toBeGreaterThan(300);
   });
 
-  // verify-28, V28-1: a Type 3 font without resources shown on page 1,
+  // A Type 3 font without resources shown on page 1,
   // and on page 2 only inside a soft mask group whose own resources draw
   // a form popping past the glyph: pdf.js builds the glyph with the
   // group's resources when a reader opens page 2 first.

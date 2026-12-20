@@ -1,5 +1,4 @@
-// A content stream re-serialized from the tokens our lexer reads
-// (verify-08): one space between tokens, comments dropped, strings and
+// A content stream re-serialized from the tokens our lexer reads: one space between tokens, comments dropped, strings and
 // names re-encoded so that no byte inside them can be read as anything
 // else, "<<" and ">>" as their own tokens. pdfjs reads this copy, never
 // the caller's bytes, so a place where its lexer and ours would disagree
@@ -7,15 +6,14 @@
 // we counted. Inline images are dropped, data and all: text extraction
 // does not use them, and their end is found by heuristics that differ
 // between readers. In each one's place goes a fill of the unit square,
-// the area the image covers, so unit 3's content bounds still see it;
+// the area the image covers, so the stamp's content bounds still see it;
 // text extraction ignores fills. A run of regular bytes that pdfjs could split into an
 // inline image operator ("qBI") cannot be bounded, so it is refused.
 import { isRegularByte, isWhitespaceByte, readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worker/read-content-token';
 
 export const CANONICAL_UNBOUNDED = Symbol('canonical-unbounded');
 
-// The longest string operand, in bytes once decoded (verify-09,
-// Follow-up). pdfjs and the layout keep work per glyph of a string, so 4
+// The longest string operand, in bytes once decoded. pdfjs and the layout keep work per glyph of a string, so 4
 // pages of one 4 MB string each peaked 455 to 540 MB above baseline,
 // though within every other cap. The longest string we found in a real
 // file is 144 bytes (a LibreOffice export); a producer that writes a

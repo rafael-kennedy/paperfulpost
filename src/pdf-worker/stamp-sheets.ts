@@ -1,9 +1,8 @@
-// The pages stamping adds around the caller's (plan 0001, The stamped
-// document): the cover sheet, the appended signature page, the unbranded
-// return sheet, and the test-mode watermark on every page (decision A4).
+// The pages stamping adds around the caller's: the cover sheet, the appended signature page, the unbranded
+// return sheet, and the test-mode watermark on every page.
 // Every word is a copy key (src/copy/copy-shared.ts) except the
-// watermark, whose text the plan fixes. US Letter, since plan A mails
-// nothing and the cover sheet's address window is a US #10 envelope's.
+// watermark, whose text is fixed. US Letter, since only the fake mail
+// provider exists and the cover sheet's address window is a US #10 envelope's.
 import { degrees, grayscale, type PDFFont, type PDFImage, type PDFPage, type PDFDocument } from 'pdf-lib';
 import { readCopy } from '@/copy/copy-shared';
 import { APPENDED_FIELD } from '@/pdf-worker/pdf-worker-contract';
@@ -63,7 +62,7 @@ export function drawWatermark(page: PDFPage, font: PDFFont): void {
 
 // The cover sheet: the logo in black (not when unbranded), our address
 // where a #10 window shows it, inside a cut line for a plain envelope, and
-// the mailing instructions. No IMb until decision 6 gives a Mailer ID.
+// the mailing instructions. No Intelligent Mail barcode until there is a Mailer ID.
 export function addCoverSheet(document: PDFDocument, sheet: { readonly fonts: StampFonts; readonly logo: PDFImage | null }): PDFPage {
   const page = document.addPage([LETTER.width, LETTER.height]);
   const { fonts, logo } = sheet;
@@ -94,7 +93,7 @@ export function formatReference(reference: string): string {
   return reference.match(/.{1,4}/gu)?.join('-') ?? reference;
 }
 
-// The unbranded return sheet (plan 0001, Unbranded): heading, the
+// The unbranded return sheet: heading, the
 // request's reference, and each page with its first words.
 export function addReturnSheet(document: PDFDocument, sheet: { readonly fonts: StampFonts; readonly reference: string; readonly firstWords: readonly string[] }): PDFPage {
   const page = document.addPage([LETTER.width, LETTER.height]);

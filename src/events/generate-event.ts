@@ -29,7 +29,7 @@ export function generateEvent(overrides: Partial<EventRow> & { readonly accountI
   };
 }
 
-// After delete_data on its request (R3-2): the event stays, its sealed
+// After delete_data on its request: the event stays, its sealed
 // copy of the request is gone.
 export function generateEventWithDeletedSnapshot(overrides: Partial<EventRow> & { readonly accountID: string; readonly requestID: string }, rng: Rng): EventRow {
   return generateEvent({ snapshotSealed: null, ...overrides }, rng);

@@ -12,8 +12,7 @@ describe('openapi.json', () => {
   });
 
   // A pattern in the spec is what validators, mock servers and generators
-  // enforce: one that cannot match refuses every valid request (verify-33,
-  // V33-4). Each must compile as an ECMAScript regex, with and without the
+  // enforce: one that cannot match refuses every valid request. Each must compile as an ECMAScript regex, with and without the
   // u flag (a JSON Schema pattern carries no flags), and accept a value the
   // API accepts. A new pattern needs an example here.
   it('has patterns that compile and accept a valid value', () => {

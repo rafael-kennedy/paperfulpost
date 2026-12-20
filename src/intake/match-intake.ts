@@ -1,4 +1,4 @@
-// Intake sequence steps 2 to 5 (plan 0002, unit 5p, R4-2, R4-3, R4-5).
+// Intake sequence steps 2 to 5.
 // Match: each crop is decoded here, and only a crop that decodes to
 // exactly the text the browser claimed, a test page code, is looked up;
 // anything else is a failed page. All crops of one call are matched in
@@ -30,7 +30,7 @@ type CropPlace = { readonly source: number; readonly page: number };
 type DecodedCrop = CropPlace & { readonly codeHMAC: string; readonly cropSHA256: string };
 
 // The crop's code as the server decodes it, or null for a failed page. A
-// crop that is not a PNG within the size cap is refused (verify-20, V20-3).
+// crop that is not a PNG within the size cap is refused.
 async function decodeCrop(deps: IntakeDeps, crop: Crop): Promise<DecodedCrop | null> {
   const png = decodeUploadBase64(crop.png_base64);
   checkCropSize(png);
@@ -42,7 +42,7 @@ async function decodeCrop(deps: IntakeDeps, crop: Crop): Promise<DecodedCrop | n
 }
 
 // A crop's scan page (1-based across every file, in upload order), from
-// the page counts the server took at upload (verify-20, V20-4). A file or
+// the page counts the server took at upload. A file or
 // page the intake does not have is refused.
 function numberScanPage(intake: IntakeRow, place: CropPlace): number {
   const source = intake.sources[place.source];

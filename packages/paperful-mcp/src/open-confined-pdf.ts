@@ -1,4 +1,4 @@
-// The MCP tools' file_path (verify-33, V33-2; verify-34, V34-1 and V34-2).
+// The MCP tools' file_path.
 // A model chooses the path, and text it has read can steer that choice, so
 // the server reads only a regular file inside one directory
 // (PAPERFUL_MCP_FILES_DIR), at most 100 MB, that starts with %PDF-. There

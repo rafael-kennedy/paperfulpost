@@ -1,9 +1,9 @@
 // POST /v1/signature_requests/{id}/signer_link: issues new signer and PDF
 // links and revokes the old ones in the same update, for a caller who lost
 // the create response (replays never return links). Only while a link may
-// be live (plan 0006 lifetime rule, R3-1). In test mode links live 24 hours
-// from the request's creation, and rotation does not extend that (decision
-// A4, verify-13 V13-4), so a test request older than that is refused. The
+// be live (signer-functions.sql has the rule). In test mode links live 24 hours
+// from the request's creation, and rotation does not extend that,
+// so a test request older than that is refused. The
 // audit row comes from the trigger.
 import { and, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 import { HOUR } from '@/clock/clock-contract';
@@ -21,7 +21,7 @@ type Scope = AccountScope<'vault' | 'origins' | 'secrets'>;
 
 const TEST_LINK_HOURS = 24;
 
-// bind (V4-1): a retry after a lost response replays the request without
+// bind: a retry after a lost response replays the request without
 // links instead of rotating them again.
 export async function rotateSignerLinks(scope: Scope, requestID: string, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const deps = scope.deps;

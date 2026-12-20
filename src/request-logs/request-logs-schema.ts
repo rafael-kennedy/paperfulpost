@@ -5,8 +5,7 @@ import { accountsTable } from '@/accounts/accounts-schema';
 
 const timestamps = { withTimezone: true } as const;
 
-// The account's own API calls for GET /v1/request_logs, kept 7 days
-// (R2-11): no bodies, and the path without its query string.
+// The account's own API calls for GET /v1/request_logs, kept 7 days: no bodies, and the path without its query string.
 export const requestLogsTable = pgTable('request_logs', {
   id: uuid('id').primaryKey().defaultRandom(),
   accountID: text('account_id').notNull().references(() => accountsTable.id),

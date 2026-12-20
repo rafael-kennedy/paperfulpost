@@ -1,8 +1,8 @@
-// POST /v1/signature_requests/{id}/delete_data (R3-2). The database
+// POST /v1/signature_requests/{id}/delete_data. The database
 // function refuses an open request with 409 and otherwise removes every
 // personal field, metadata copy and index HMAC, revokes the links and drops
 // each file's data key in one transaction, so the stored documents cannot
-// be opened from then on (crypto-shredding, V3-4). It returns the keys of
+// be opened from then on (crypto-shredding). It returns the keys of
 // the objects still stored, also on a repeat call; each is removed and then
 // forgotten one by one. If a remove fails the call fails, and a retry
 // finishes what is left before the response says the data is gone. The

@@ -1,4 +1,4 @@
-// The dev intake page's one fetch boundary (plan 0002, unit 5p, R4-1; a
+// The dev intake page's one fetch boundary (a
 // recorded rule 29 exception like signer-api-client.ts). Same-origin JSON
 // POSTs, which the Worker's checkCSRF requires; every answer is parsed with
 // the shared schema before the page sees it.

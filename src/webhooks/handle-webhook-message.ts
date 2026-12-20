@@ -1,4 +1,4 @@
-// One message from the webhooks queue (plan 0002, unit 4): an outbox row
+// One message from the webhooks queue: an outbox row
 // to fan out, or one delivery attempt. A body that is not one of the two
 // shapes is logged and dropped; anything thrown is retried by the Worker.
 import { logEvent } from '@/logging/logging-contract';

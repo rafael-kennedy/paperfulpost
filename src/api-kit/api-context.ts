@@ -1,7 +1,7 @@
 // What every /v1 handler gets: its dependencies, the request's reference,
 // and the API key the request was authenticated with. Identity is never
 // passed to the database: only the key's HMAC is, and the database derives
-// the account and mode from it (R1-2).
+// the account and mode from it.
 import type { Context } from 'hono';
 import type { BlobStore } from '@/blobs/blobs-contract';
 import type { Clock } from '@/clock/clock-contract';
@@ -17,7 +17,7 @@ import type { AuthenticatedKey } from '@/api-kit/authenticate-api-key';
 
 export type APIDeps = {
   readonly database: AppDatabase;
-  // The signer routes' connection, as pfp_public (unit 3): it reaches only
+  // The signer routes' connection, as pfp_public: it reaches only
   // the signer resolvers, never a caller table.
   readonly publicDatabase: AppDatabase;
   // The signer page's built files (Workers Static Assets in a Worker).
@@ -33,15 +33,15 @@ export type APIDeps = {
   // signer_url is built on the app origin, pdf_url on the files origin.
   readonly origins: { readonly app: string; readonly files: string };
   // The webhooks queue: outbox IDs after each event transaction, and
-  // resent deliveries (unit 4).
+  // resent deliveries.
   readonly queue: WebhookQueue;
-  // KV, holding only outbox:last_write, the idle sweeper's gate (unit 4).
+  // KV, holding only outbox:last_write, the idle sweeper's gate.
   readonly outboxMarker: MarkerStore;
-  // Outbound letters: the fake provider for test mode (unit 5p).
+  // Outbound letters: the fake provider for test mode.
   readonly mail: MailProvider;
   readonly secrets: {
     readonly apiKeyPepper: string; readonly signerLinkPepper: string; readonly signerSessionKey: string; readonly filesLinkSigningKey: string;
-    // Page codes and hints (unit 5p): their own key, shared only with the
+    // Page codes and hints: their own key, shared only with the
     // intake, which never holds the signer link pepper.
     readonly pageCodePepper: string;
   };

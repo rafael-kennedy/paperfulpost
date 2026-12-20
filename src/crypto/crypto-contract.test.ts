@@ -1,4 +1,4 @@
-// Plan 0002 Tests, Events and webhooks: our signer matches the Standard
+// Our signer matches the Standard
 // Webhooks reference libraries' published known-answer vectors
 // (standard-webhooks/standard-webhooks, libraries/javascript/src/
 // webhook.test.ts and libraries/python/tests/test_webhooks.py, fetched

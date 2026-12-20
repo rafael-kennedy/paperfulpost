@@ -125,7 +125,7 @@ const quoteRoute = createRoute({
 });
 
 // The request as it is now, without links, sealed under its own key: what
-// a replay shows when the saved response is missing (V4-1) or deleted.
+// a replay shows when the saved response is missing or deleted.
 async function renderRequest(c: APIContext, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const body = await retrieveSignatureRequest(readAccountScope(c), requestID);
   const sealing = await runAccountTransaction(readAccountScope(c), async (tx) => readRequestSealing(tx, requestID));
@@ -181,7 +181,7 @@ export function createRequestsRoutes() {
     return c.json(await runRequestAction(c, id, async (bind) => rotateSignerLinks(readAccountScope(c), id, bind)), 200);
   });
   // Not bound: delete_data commits before it removes the stored objects, and
-  // a retry must run it again to finish a failed remove (V3-4). Running it
+  // a retry must run it again to finish a failed remove. Running it
   // twice is harmless.
   app.openapi(deleteDataRoute, async (c) => {
     const { id } = c.req.valid('param');

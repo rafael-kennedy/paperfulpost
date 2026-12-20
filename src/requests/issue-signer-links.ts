@@ -1,4 +1,4 @@
-// Signer and PDF links (plan 0006, The signer page; plan 0002, unit 3). The
+// Signer and PDF links. The
 // raw tokens appear only in the response that issues them; the database
 // holds their HMACs under SIGNER_LINK_PEPPER. The signer token rides in
 // the URL fragment, so it never reaches a server log; the PDF token is a
@@ -6,7 +6,7 @@
 // random link ID, issued and rotated with the tokens and stored as its
 // HMAC, because the page's frame-ancestors must be known when the page
 // itself is served, before its script can send the token; a request ID
-// alone opens nothing and shows nothing (verify-13, V13-3). signer_url
+// alone opens nothing and shows nothing. signer_url
 // stays an opaque URL (api.md).
 import { computeHMAC, generateRandomToken } from '@/crypto/crypto-contract';
 import type { IssuedLinks } from '@/requests/serialize-signature-request';

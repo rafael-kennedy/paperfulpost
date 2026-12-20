@@ -1,11 +1,11 @@
-// The dev intake (plan 0002, unit 5p, R4-1): a local-only stand-in for
-// plan B's staff intake. The page at /dev/intake uploads a scan, renders
-// it in a sandboxed frame (R4-4) that finds each QR code and crops it, and
+// The dev intake: a local-only stand-in for
+// the staff intake, which is not built yet. The page at /dev/intake uploads a scan, renders
+// it in a sandboxed frame that finds each QR code and crops it, and
 // sends the crops here; the server decodes each crop itself, matches it
 // and, on "Accept and complete" or "Refused", completes the request
 // through the shared transition. Every POST passes checkCSRF with this
 // Worker's configured origin, and a request for any other host is refused. The stand-in letters of the fake mail provider are
-// listed here too, and only here (R4-6).
+// listed here too, and only here.
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { createAppError, toAppError } from '@/errors/app-error';
@@ -122,7 +122,7 @@ export function createIntakeDevApp(options: { readonly resolveDeps: (c: IntakeCo
     c.set('deps', options.resolveDeps(c));
     // A page on another host name that resolves here (DNS rebinding) sends
     // its own name as Host, and its Origin would agree with it; only the
-    // configured origin is answered (verify-20, V20-6).
+    // configured origin is answered.
     if (new URL(c.req.url).host !== new URL(c.var.deps.origin).host) throw createAppError('ERR_CSRF_REJECTED');
     await next();
     c.header('X-Content-Type-Options', 'nosniff');

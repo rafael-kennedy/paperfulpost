@@ -1,8 +1,8 @@
-// POST /v1/signature_requests/{id}/cancel (plan 0006, API): revokes both
+// POST /v1/signature_requests/{id}/cancel: revokes both
 // links at once and refunds every line not yet settled. Only a request
 // that waits on its signer or on the account can be canceled; once pages
 // arrive, staff work has begun. The change goes through the shared
-// transition (unit 4), which records signature_request.canceled.
+// transition, which records signature_request.canceled.
 import { eq } from 'drizzle-orm';
 import { createAppError } from '@/errors/app-error';
 import { requestsTable } from '@/requests/requests-schema';
@@ -18,7 +18,7 @@ type Scope = AccountScope<keyof TransitionDeps | 'queue'>;
 
 const CANCELABLE = ['awaiting_signer', 'requires_action'];
 
-// bind (V4-1): a retry after a lost response replays the cancel instead of
+// bind: a retry after a lost response replays the cancel instead of
 // answering request_not_cancelable.
 export async function cancelSignatureRequest(scope: Scope, requestID: string, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const deps = scope.deps;

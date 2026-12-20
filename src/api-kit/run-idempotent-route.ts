@@ -11,7 +11,7 @@ export type IdempotentRoute<Body> = {
   readonly uploadSHA256?: string | null;
   readonly responseSchema: z.ZodType<Body>;
   readonly status: number;
-  // The object as it is now, without one-time values (V4-1): for a claim
+  // The object as it is now, without one-time values: for a claim
   // whose work committed but whose response was never saved, and for a
   // request whose saved response delete_data removed.
   readonly renderCurrent?: (objectID: string) => Promise<IdempotentOutcome<Body>>;

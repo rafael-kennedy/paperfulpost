@@ -2,7 +2,7 @@
 // with pdf.js (through unpdf) onto @napi-rs/canvas at 72 dpi, and the
 // dark pixels counted in a box, over white. Text extraction keeps its own
 // graphics state, so a state the canvas leaks (a surplus Q popping saves
-// outside a form, plan 0002 verify-24) shows only here.
+// outside a form) shows only here.
 import * as canvasModule from '@napi-rs/canvas';
 import { renderPageAsImage } from 'unpdf';
 

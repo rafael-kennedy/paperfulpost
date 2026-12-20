@@ -1,4 +1,4 @@
-// Where the signer signs (unit 2b; api.md, Signature placement): text tags
+// Where the signer signs (api.md, Signature placement): text tags
 // found in the PDF, anchors and rectangles from signature_fields, or, with
 // none of these, a page appended after the document. Every field resolves
 // to a rectangle on the displayed page (see build-page-layout.ts), which
@@ -57,14 +57,14 @@ function isOneEditApart(a: string, b: string, replace: boolean): boolean {
   return swapped === b || (replace && restA === restB) || restA === b.slice(prefix) || a.slice(prefix) === restB;
 }
 
-// Nearly a tag (verify-07, V7-2): the keyword, in lower case without
+// Nearly a tag: the keyword, in lower case without
 // whitespace, digits, "_" or "-", is sign, date, signature or signhere,
 // or one edit from sign, or one inserted, deleted or swapped letter from
 // date; or any later ":" part, trimmed and in lower case, is signature,
 // sign or date. So {{signature1}}, {{sign-here}}, {{dtae}}, {{dates}}
 // and {{Dte_es_:signer1:date}} are refused, while {{signer_name}},
 // {{date_of_birth}} and words one replaced letter from date, such as
-// {{rate}}, {{data}} or {{Kate}}, are not (verify-08, V8-3).
+// {{rate}}, {{data}} or {{Kate}}, are not.
 function isNearMiss(inner: string): boolean {
   const [keyword = '', ...parts] = inner.split(':');
   const compact = keyword.replace(/[\s\d_-]+/gu, '').toLowerCase();

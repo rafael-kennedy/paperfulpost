@@ -1,12 +1,12 @@
-// The static IP relay's server (plan 0002, unit 4, R1-25), run with Node in
-// containers/relay/Dockerfile. Not deployed in plan A: its host is a
-// processor decision for plan C, and it starts only once an account buys
+// The static IP relay's server, run with Node in
+// containers/relay/Dockerfile. Not deployed yet: its host is a
+// processor decision still to be made, and it starts only once an account buys
 // the add-on. One route, POST /deliver, signed by the webhooks Worker
 // (relay-contract.ts). Every hop is resolved and checked by relay-guard.ts
 // and connected to the checked address only (connect-pinned.ts). No
 // redirect is followed: a 3xx is returned as the endpoint's answer, so the
 // signed body never reaches a host the account did not register, the same
-// as the Worker path (verify-17 V17-2).
+// as the Worker path.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { lookup } from 'node:dns/promises';
 import { relayFetch, type RelayConnector, type RelayResolver } from '@/relay/relay-guard';

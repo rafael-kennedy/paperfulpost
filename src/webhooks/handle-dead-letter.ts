@@ -1,5 +1,4 @@
-// One message from the webhooks dead-letter queue (plan 0002, unit 4,
-// verify-17 V17-4): a message that crashed the consumer on every try. A
+// One message from the webhooks dead-letter queue: a message that crashed the consumer on every try. A
 // delivery attempt fails its delivery and releases the claim
 // (delivery_dead_letter), so it is not left pending with a claim nobody
 // will take. An outbox row is left undispatched: the sweeper re-enqueues

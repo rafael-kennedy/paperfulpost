@@ -1,9 +1,8 @@
 // Webhook endpoints (api.md: create, retrieve, update, list, delete; secret
-// shown once; enabled_events filter). At most 16 per account and mode
-// (R2-5). Each URL passes the fetch guard at create and update; unit 4
+// shown once; enabled_events filter). At most 16 per account and mode. Each URL passes the fetch guard at create and update; the consumer
 // checks it again at every delivery. static_ip is not settable until the
-// add-on exists (R1-25). Audit rows come from the table's trigger.
-// metadata (V3-6) is sealed under a data key the endpoint gets when it
+// add-on exists. Audit rows come from the table's trigger.
+// metadata is sealed under a data key the endpoint gets when it
 // first has metadata, and so is a saved idempotent response holding it.
 import { toISO } from '@/clock/clock-contract';
 import { createRoute, z } from '@hono/zod-openapi';
@@ -31,7 +30,7 @@ const TAG = ['Webhook endpoints'];
 
 // ["*"] subscribes to every event type, as in Stripe; otherwise a list of
 // types. An empty list is refused, so it can never be read as "all" or
-// "none" (V3-5).
+// "none".
 const ALL_EVENTS = '*';
 const enabledEventsSchema = z.array(z.enum([ALL_EVENTS, ...EVENT_TYPES])).min(1).max(EVENT_TYPES.length)
   .refine((types) => !types.includes(ALL_EVENTS) || types.length === 1)
@@ -160,7 +159,7 @@ async function readEndpointSealing(c: APIContext, endpointID: string): Promise<S
 const countSchema = z.object({ n: z.number().int() });
 
 // The endpoint as it is now, without its secret, for a replay whose saved
-// response is missing (V4-1).
+// response is missing.
 async function renderEndpoint(c: APIContext, endpointID: string): Promise<IdempotentOutcome<EndpointObject>> {
   const row = (await runAccountTransaction(readAccountScope(c), async (tx) => tx.select(endpointColumns).from(webhookEndpointsTable).where(eq(webhookEndpointsTable.id, endpointID))))[0];
   if (row === undefined) throw createAppError('ERR_INTERNAL');
@@ -169,7 +168,7 @@ async function renderEndpoint(c: APIContext, endpointID: string): Promise<Idempo
 }
 
 // bind ties the Idempotency-Key claim to the endpoint in the insert's
-// transaction (V4-1).
+// transaction.
 async function createEndpoint(c: APIContext, input: z.infer<typeof endpointBodySchema>, bind: BindClaim): Promise<{ endpoint: EndpointObject; sealing: SealingContext | null }> {
   const deps = c.var.deps;
   const key = readAPIKey(c);

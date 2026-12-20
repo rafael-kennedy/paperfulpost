@@ -1,7 +1,6 @@
-// verify-20, V20-2: the dev intake's role reaches, through its policies
+// The dev intake's role reaches, through its policies
 // and definer functions, only the one test request its open intake
-// matched. The shared transition runs as pfp_intake_dev on that basis
-// (plan 0002, Deviations, "Intake identity"), so this alarms on a policy
+// matched. The shared transition runs as pfp_intake_dev on that basis, so this alarms on a policy
 // widened, the role check dropped, a mode filter dropped, or a closed
 // intake keeping its reach.
 import { describe, expect, it } from 'vitest';

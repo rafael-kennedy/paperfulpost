@@ -1,16 +1,15 @@
-// A completed request's result file (plan 0002, unit 5p, Intake sequence
+// A completed request's result file (Intake sequence
 // step 6): a new PDF regenerated from the matched scan pages, never the
 // upload passed through. A PDF page is drawn as a form XObject by the same
 // allowlisting copier stamping uses (embed-original-page.ts), so nothing
 // but drawing reaches the caller. A photo becomes a page of its own: a PNG
-// is walked chunk by chunk and rebuilt from an allowlist (V22-1), then
+// is walked chunk by chunk and rebuilt from an allowlist, then
 // decoded and encoded again by pdf-lib's embedPng, which drops every
 // chunk but the pixels; pdf-lib's embedJpg copies a JPEG's bytes as they
 // are, so the JPEG is first rewritten keeping only the segments decoding
 // needs, which drops EXIF (GPS included), XMP, ICC and comments, and ends
-// at its first EOI after a scan, which drops whatever a phone appended
-// (verify-20, V20-1). The EXIF orientation is read first and kept as the
-// page's turn. A photo's size is checked from its header first (V20-3).
+// at its first EOI after a scan, which drops whatever a phone appended. The EXIF orientation is read first and kept as the
+// page's turn. A photo's size is checked from its header first.
 import { degrees, PDFDocument, type PDFPage } from 'pdf-lib';
 import { createParamError } from '@/errors/app-error';
 import { createPageCopier, embedOriginalPage } from '@/pdf-worker/embed-original-page';
@@ -88,7 +87,7 @@ function readSegmentAt(bytes: Uint8Array, offset: number): JPEGSegment {
 // The segments from SOI to the first EOI after a scan, EOI included.
 // Anything after that EOI (a phone's MPF secondary image or gain map, a
 // motion photo's video, a vendor trailer, each of which may carry its own
-// EXIF and location) is never read or kept (verify-20, V20-1). A file with
+// EXIF and location) is never read or kept. A file with
 // no scan or no EOI is refused.
 function listJPEGSegments(bytes: Uint8Array): JPEGSegment[] {
   if (bytes[0] !== 0xff || bytes[1] !== SOI) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
@@ -112,7 +111,7 @@ function listJPEGSegments(bytes: Uint8Array): JPEGSegment[] {
 }
 
 // A photo's pixel budget, checked from its header before anything
-// decodes it (verify-20, V20-3). pdf-lib's embedPng inflates the whole
+// decodes it. pdf-lib's embedPng inflates the whole
 // image and holds several copies of its pixels (about 10 bytes a pixel),
 // so a PNG is held to 6 megapixels (a Letter page at 240 dpi), which
 // stays well inside a Worker's 128 MB. embedJpg copies a JPEG's bytes
@@ -146,7 +145,7 @@ const PNG_SIGNATURE_LENGTH = 8;
 // The chunks a still image needs, and the colour chunks pdf-lib reads.
 // pdf-lib's decoder (@pdf-lib/upng) takes its size from every IHDR it
 // meets, the last one winning, and inflates every APNG frame at its own
-// fcTL size, with no limit (verify-22, V22-1). So a PNG is walked whole
+// fcTL size, with no limit. So a PNG is walked whole
 // before it is embedded: IHDR first and only once, no other critical
 // chunk (an animation's acTL, fcTL or fdAT included), and only these
 // chunks kept.

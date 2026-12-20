@@ -1,4 +1,4 @@
-// The static IP relay's guard (plan 0002, unit 2, R2-14). The relay is the
+// The static IP relay's guard. The relay is the
 // one component that can reach private networks, so before each hop it
 // resolves the host itself, refuses the hop if any answer is private,
 // loopback, link-local, CGNAT, multicast, reserved or unspecified (IPv4
@@ -7,9 +7,8 @@
 // name. A DNS answer that changes between check and connect (rebinding)
 // has nothing to swap: the connection never resolves the name again.
 // No redirect is followed: a 3xx is the endpoint's answer, so a signed
-// body never reaches a host the account did not register (verify-17
-// V17-2). Unit 4 runs this in the relay's container and supplies the
-// connector there.
+// body never reaches a host the account did not register. It runs in the relay's container, which supplies the
+// connector.
 import { createAppError } from '@/errors/app-error';
 import { checkCallerURL, type FetchGuardOptions } from '@/fetch/fetch-contract';
 
@@ -23,7 +22,7 @@ export type RelayResolver = (hostname: string) => Promise<readonly string[]>;
 export type RelayConnector = (target: { readonly address: string; readonly hostname: string; readonly request: Request; readonly signal: AbortSignal }) => Promise<Response>;
 
 // The whole exchange, from the lookup to the last byte of the answer,
-// ends after this (unit 4, verify-17 V17-3).
+// ends after this.
 const RELAY_DEADLINE_MS = 10_000;
 
 export type RelayOptions = FetchGuardOptions & {

@@ -1,6 +1,5 @@
 // What other features need from a signature request: the sealing context
-// its personal data, metadata and every stored copy are sealed under
-// (R1-9), and the one status transition (unit 4).
+// its personal data, metadata and every stored copy are sealed under, and the one status transition.
 import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { refundOpenCharges, settleCharges } from '@/billing/billing-contract';
@@ -18,8 +17,7 @@ import type { SealingContext, VaultClient } from '@/vault/vault-contract';
 
 const modeSchema = z.enum(['test', 'live']);
 
-// Page codes and hints are stored only as these keyed HMACs (plan 0001,
-// page codes). The intake computes the same from what it decodes or what
+// Page codes and hints are stored only as these keyed HMACs (page codes). The intake computes the same from what it decodes or what
 // is typed, so the form lives here, once.
 export async function hashPageCode(pepper: string, code: string): Promise<string> {
   return computeHMAC(pepper, code);
@@ -44,9 +42,8 @@ export async function readRequestSealing(tx: AppTransaction, requestID: string):
   return (await readRequestSealings(tx, [requestID])).get(requestID) ?? null;
 }
 
-// The one transition of a request's public status (plan 0002, unit 4,
-// R4-5). The test helper advance calls it for each step it walks, cancel
-// for a cancel, and unit 5p's intake and plan B's staff and mail work
+// The one transition of a request's public status. The test helper advance calls it for each step it walks, cancel
+// for a cancel, the dev intake for a return, and staff and mail work
 // will call it for theirs, so a test request moves exactly as a live one:
 // the same row change, custody entry, charge change and event.
 type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff' | 'mail';
@@ -59,7 +56,7 @@ export type RequestStep = {
   readonly source: TransitionSource;
   // Set on the step to completed: the returned scan.
   readonly resultScanFileID?: string;
-  // More custody detail from the real path (unit 5p: match_method).
+  // More custody detail from the real path (match_method).
   readonly custody?: Readonly<Record<string, string>>;
 };
 
@@ -76,7 +73,7 @@ const EVENT_FOR_STATUS: Readonly<Record<RequestStatus, EventType>> = {
 
 const TERMINAL: readonly RequestStatus[] = ['completed', 'canceled', 'expired'];
 
-// The status changes the lifecycle allows (plan 0006, Public statuses).
+// The status changes the lifecycle allows.
 // Within awaiting_signer and processing, the detail only moves forward.
 const NEXT_STATUSES: Readonly<Record<RequestStatus, readonly RequestStatus[]>> = {
   awaiting_signer: ['awaiting_signer', 'processing', 'requires_action', 'canceled', 'expired'],
@@ -120,13 +117,13 @@ function rowChange(step: RequestStep, now: Date) {
 // An end the caller caused or accepted keeps the creation fee: expiry,
 // and a cancel by the caller or by an account close. A lob_failure or
 // by_staff cancel is ours, so the fee comes back. A staff cancel made
-// because the caller asked is recorded by_caller (plan 0004).
+// because the caller asked is recorded by_caller.
 function isCallerEnd(step: RequestStep): boolean {
   if (step.status === 'expired') return true;
   return step.status === 'canceled' && (step.statusDetail === 'by_caller' || step.statusDetail === 'account_closed');
 }
 
-// Plan 0004 supersedes plan 0001's expiry rule (Billing, decision 13):
+// What each transition does to the request's charges:
 // - first return received, and completed (which need not pass received):
 //   settle the pages line and the creation fee;
 // - every canceled and every expired: settle the fee on a caller end,

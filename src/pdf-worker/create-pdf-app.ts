@@ -1,11 +1,10 @@
 // The pdf Worker's routes, reached only through a service binding (its
 // Wrangler config has no route and workers_dev off). Each route is one
 // PDFWorkerClient method in pdf-worker-contract.ts. A refusal answers with
-// its code and param; the API puts its own param for the PDF. Unit 3's
-// stamping is the third route: it inspects the caller's original again
+// its code and param; the API puts its own param for the PDF. Stamping
+// is the third route: it inspects the caller's original again
 // through the same bounded loader, reads its text and resolves its fields
-// as /fields does, and draws the stamped PDF, in the same isolation
-// (Deviations).
+// as /fields does, and draws the stamped PDF, in the same isolation.
 import { Hono, type Context } from 'hono';
 import { AppError, createAppError, createParamError } from '@/errors/app-error';
 import { inspectPDF, loadScanPDF } from '@/pdf-worker/inspect-pdf';
@@ -29,8 +28,7 @@ async function readPDFBody(c: Context): Promise<Uint8Array> {
   return new Uint8Array(await c.req.arrayBuffer());
 }
 
-// A returned scan's files, read no further than the upload cap allows
-// (verify-20, V20-3): a longer body is refused before it is all held.
+// A returned scan's files, read no further than the upload cap allows: a longer body is refused before it is all held.
 async function readScanBody(c: Context): Promise<Uint8Array> {
   if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
   if (Number(c.req.header('content-length') ?? 0) > MAX_SCAN_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
@@ -77,8 +75,8 @@ export function createPDFApp() {
   // A file admitted here is stamped by the full rewrite, which needs the
   // states pdf.js pops past each page's form (stamp-pdf.ts), and none is
   // stamped that pdf.js would not draw its stamp on: refused here first,
-  // at upload (verify-25, V25-2, V25-4), and again at /fields, whose
-  // answer carries the pushes /stamp draws with (verify-26, V26-3).
+  // at upload, and again at /fields, whose
+  // answer carries the pushes /stamp draws with.
   app.post(PDF_WORKER_PATHS.inspect, async (c) => {
     const checked = await inspectPDF(await readPDFBody(c));
     await readRewritePushes(checked);
@@ -100,7 +98,7 @@ export function createPDFApp() {
     return respondBinary(await drawOrRefuse(async () => stampPDF({ checked, layout, fields, instructions }, pushes)), 'application/pdf');
   });
 
-  // Plan 0002, Revision: streaming upload and incremental stamping. The
+  // The
   // survey reads the upload as it streams; the skeleton routes read the
   // bundle the survey made, never the caller's original.
   app.post(PDF_WORKER_PATHS.survey, async (c) => {
@@ -124,7 +122,7 @@ export function createPDFApp() {
     return respondBinary(await drawOrRefuse(async () => stampIncremental({ checked, layout, fields, instructions, pageMap })), TAIL_TYPE);
   });
 
-  // A returned scan (unit 5p): its page count, then its result file.
+  // A returned scan: its page count, then its result file.
   app.post(PDF_WORKER_PATHS.scanInspect, async (c) => c.json({ pageCount: (await loadScanPDF(await readPDFBody(c))).getPageCount() }));
 
   app.post(PDF_WORKER_PATHS.scanResult, async (c) => {

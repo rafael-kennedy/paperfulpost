@@ -6,11 +6,11 @@ import { createAppError, toAppError } from '@/errors/app-error';
 import type { ErrorCode } from '@/errors/errors-shared';
 import { logDebugCause, logEvent } from '@/logging/logging-contract';
 
-// Per-request framing and referrer (unit 3): the signer page sets the
+// Per-request framing and referrer: the signer page sets the
 // frame origins of its request's mode, which are known only once the
 // request is looked up, and the signer and file routes ask for no
 // referrer, and the signer page may fetch its download from the files
-// origin (verify-13, V13-6). The middleware below reads them after the
+// origin. The middleware below reads them after the
 // handler ran.
 declare module 'hono' {
   interface ContextVariableMap {
@@ -20,7 +20,7 @@ declare module 'hono' {
   }
 }
 
-// An origin as stored (R2-12): scheme, host and port, nothing else. Each
+// An origin as stored: scheme, host and port, nothing else. Each
 // is checked again here, at render, so no stored value can add a CSP
 // directive or a wildcard to frame-ancestors.
 function isSerializedOrigin(origin: string): boolean {
@@ -53,7 +53,7 @@ function buildContentSecurityPolicy(frameAncestors: readonly string[], connectSo
   ].join('; ');
 }
 
-// Framing is denied unless a route sets frameAncestors (R3-4): only the
+// Framing is denied unless a route sets frameAncestors: only the
 // signer route does, from the account's stored embed origins.
 export function securityHeaders(options: SecurityOptions = {}): MiddlewareHandler {
   return async (c, next) => {

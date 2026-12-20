@@ -1,5 +1,4 @@
-// Plan 0002, Revision: streaming upload and incremental stamping, Security
-// analysis, item 4 (verify-26). What pdf.js's reading of the stamp probe
+// What pdf.js's reading of the stamp probe
 // costs at upload, and the probe's rules that no stamped file can show:
 // the marker, the caps in front of pdf.js and what the probe leaves out.
 import { spawnSync } from 'node:child_process';
@@ -56,7 +55,7 @@ function meshData(bytes: number): Uint8Array {
 
 const TILING = '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10';
 
-// verify-27, V27-3 (a): tiling cells nested depth deep, each selecting
+// Tiling cells nested depth deep, each selecting
 // the next ten times: pdf.js names one cached list ten times. innermost:
 // the last cell's content.
 function nestedCells(depth: number, innermost = '0 0 1 1 re f'): Uint8Array {
@@ -69,9 +68,9 @@ function nestedCells(depth: number, innermost = '0 0 1 1 re f'): Uint8Array {
   return pagesPDF([{ dictionary: '', data: encodeLatin1('/Pattern cs /P1 scn 0 0 100 100 re f') }], '<< /Pattern << /P1 6 0 R >> >>', cells);
 }
 
-// verify-27, V27-3 (b): a 70 KiB cell named by a small form drawn draws
+// A 70 KiB cell named by a small form drawn draws
 // times: pdf.js builds the cell in each draw. name: how the content
-// spells /F (verify-29, V29-3: #46 is F, as pdf.js decodes it).
+// spells /F (#46 is F, as pdf.js decodes it).
 function cellInForm(draws: number, name = '/F'): Uint8Array {
   return pagesPDF([{ dictionary: '', data: encodeLatin1(`${name} Do\n`.repeat(draws)) }], '<< /XObject << /F 6 0 R >> >>', [
     { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /Pattern << /C 7 0 R >> >>', data: encodeLatin1('/Pattern cs /C scn 0 0 1 1 re f') },
@@ -82,7 +81,7 @@ function cellInForm(draws: number, name = '/F'): Uint8Array {
 const SOFT_MASK = '/ExtGState << /GS0 << /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 6 0 R >> >> >>';
 const GROUP = '/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceGray >>';
 
-// verify-28, V28-2: pdf.js builds a soft mask group again at each gs
+// pdf.js builds a soft mask group again at each gs
 // that sets it. A 100 KiB group set 100 times, and a small group
 // selecting a 70 KiB cell set 100 times.
 function softMaskRepeated(cell: boolean): Uint8Array {
@@ -92,7 +91,7 @@ function softMaskRepeated(cell: boolean): Uint8Array {
     { dictionary: `${TILING} /Resources << >> /Filter /FlateDecode`, data: paths(70 * 1024) }]);
 }
 
-// verify-28, V28-3: one /XObject map of 10,000 names shared by the
+// One /XObject map of 10,000 names shared by the
 // resources of 1,000 forms was copied once per form, 10 million entries.
 function sharedResourceMap(): Uint8Array {
   const names = Array.from({ length: 10_000 }, (_, index) => `/N${String(index)} ${String(7 + Math.min(index, 999))} 0 R`).join(' ');
@@ -100,7 +99,7 @@ function sharedResourceMap(): Uint8Array {
     ...Array.from({ length: 1000 }, () => ({ dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject 6 0 R >>', data: encodeLatin1('0 0 1 1 re f') }))]);
 }
 
-// verify-29, V29-1: a cell of path operators that pdf.js builds and then
+// A cell of path operators that pdf.js builds and then
 // rejects (dictionary: what its own lacks or gets wrong), selected
 // selections times on one page. pdf.js keeps no cell it rejects, so it
 // builds it again at every scn.
@@ -110,7 +109,7 @@ function rejectedCell(at: { readonly kiB: number; readonly selections: number; r
 }
 const CELL_PARTS = { box: '/BBox [0 0 10 10]', steps: '/XStep 10 /YStep 10', types: '/PaintType 1 /TilingType 1' } as const;
 
-// verify-29, V29-2: one page setting each of count Type 1 fonts, which
+// One page setting each of count Type 1 fonts, which
 // pdf.js translates and keeps for the document, about 20 KB of heap each.
 function manyFonts(count: number): Uint8Array {
   const names = Array.from({ length: count }, (_, index) => `/F${String(index)} ${String(6 + index)} 0 R`).join(' ');
@@ -119,7 +118,7 @@ function manyFonts(count: number): Uint8Array {
     Array.from({ length: count }, (_, index) => `<< /Type /Font /Subtype /Type1 /BaseFont /Synthetic${String(index)} >>`));
 }
 
-// verify-30, V30-1: fonts fonts on one page, each naming one shared
+// Fonts fonts on one page, each naming one shared
 // array of entries entries: an encoding's /Differences or /Widths. pdf.js
 // reads the array again for each font that names it.
 function sharedFontArrays(at: { readonly array: 'differences' | 'widths'; readonly entries: number; readonly fonts: number; readonly type3?: boolean }): Uint8Array {
@@ -134,7 +133,7 @@ function sharedFontArrays(at: { readonly array: 'differences' | 'widths'; readon
     [shared, { dictionary: '', data: encodeLatin1('1000 0 d0 0 0 1 1 re f') }, ...Array.from({ length: at.fonts }, () => font)]);
 }
 
-// verify-31, V31-1: progressive JPEG parts as Pillow writes a gray frame
+// Progressive JPEG parts as Pillow writes a gray frame
 // of 7,000 or 16,000 pixels a side at quality 10: the header to the frame
 // (SOF2), the Huffman table of the first AC scan, and that scan, one
 // end-of-band run per 32,767 blocks. Each repeat of the scan makes
@@ -247,7 +246,7 @@ function checkBudgets(lines: readonly ChildLine[], budgets: readonly number[]): 
 const CHILD_TEST_TIMEOUT = 180_000;
 
 describe('the stamp probe', () => {
-  // verify-26, V26-3: uploads of kilobytes took pdf.js past a gigabyte:
+  // Uploads of kilobytes took pdf.js past a gigabyte:
   // every page's operator list kept, tiling cells and mesh shadings
   // uncharged. The survey runs in a Node process held to the pdf Worker's
   // 128 MB of heap, as workerd holds it (old space: operator lists), and
@@ -291,11 +290,10 @@ describe('the stamp probe', () => {
     expect(lines.at(-1)?.peakMB).toBeLessThan(512);
   }, CHILD_TEST_TIMEOUT);
 
-  // verify-29: a 900 KiB cell pdf.js rebuilt at each of 1,000 scn (V29-1;
-  // before: 175 s), 10,000 fonts pdf.js keeps, 1.1 MB or 190 KB with
-  // object streams (V29-2; before: out of heap), and a form drawn by a
+  // A 900 KiB cell pdf.js rebuilt at each of 1,000 scn (before: 175 s), 10,000 fonts pdf.js keeps, 1.1 MB or 190 KB with
+  // object streams (before: out of heap), and a form drawn by a
   // #xx-escaped name 300 times that selects a 70 KiB cell each time
-  // (V29-3: the escape decoded as pdf.js does, or the draws go
+  // (the escape decoded as pdf.js does, or the draws go
   // uncharged).
   it('surveys a rejected cell selected 1,000 times, 10,000 fonts and a form drawn by an escaped name within 128 MB of heap and their CPU budgets', async () => {
     const fonts = manyFonts(10_000);
@@ -311,7 +309,7 @@ describe('the stamp probe', () => {
     expect(checkBudgets(run.lines, [2, 4, 4, 0.5])).toEqual(probes.map(() => 'ok'));
   }, CHILD_TEST_TIMEOUT);
 
-  // verify-30, V30-1: 199 fonts naming one /Differences of 20,000 names
+  // 199 fonts naming one /Differences of 20,000 names
   // (88 KB) or one /Widths of 100,000 (433 KB), which pdf.js read again
   // for each font, Type 1 or Type 3 (before: out of heap on both paths,
   // and 2.6 to 3.0 s with more heap). The execution graph charges each
@@ -331,7 +329,7 @@ describe('the stamp probe', () => {
     expect(checkBudgets(run.lines, [1.5, 1.5, 1.5, 1.5, 4, 4])).toEqual(probes.map(() => 'ok'));
   }, CHILD_TEST_TIMEOUT);
 
-  // verify-31, V31-1: with maxImageSize 1, pdf.js decoded an inline image
+  // With maxImageSize 1, pdf.js decoded an inline image
   // declared 1 x 1 at the size its JPEG frame claims (before: sb16k-10,
   // 4 KB, 490 MB; sb7k-1000, 76 KB, 4.6 s; the 1.1 MB three-page file
   // 64 s); and at maxImageSize 0 an image mask with a negative width
@@ -339,7 +337,7 @@ describe('the stamp probe', () => {
   // Flate, 740 MB). The probe refuses the mask before pdf.js runs. At
   // maxImageSize 0 every image declared 1 x 1 (the JPEGs, and the same
   // mask 1 x 1) is dropped by pdf.js unread, so they stay incremental
-  // (verify-32, V32-1; at maxImageSize 1 the mask took 740 MB). The heap
+  // (at maxImageSize 1 the mask took 740 MB). The heap
   // and time bounds are the alarm, whatever the verdicts.
   it('surveys inline images pdf.js would decode past their declared size within 128 MB of heap and their CPU budgets', () => {
     const jpeg = '/W 1 /H 1 /CS /G /BPC 8 /F /DCT';
@@ -356,7 +354,7 @@ describe('the stamp probe', () => {
     expect(run.lines.at(-1)?.peakMB).toBeLessThan(320);
   }, CHILD_TEST_TIMEOUT);
 
-  // verify-30, V30-1: the probe keeps an encoding and /Widths only in a
+  // The probe keeps an encoding and /Widths only in a
   // Type 3 font, whose encoding chooses the glyph each code runs, and the
   // graph charges them per font, so shared arrays that the analysis copy
   // never saw are refused before pdf.js reads them; in a Type 1 font they
@@ -369,7 +367,7 @@ describe('the stamp probe', () => {
     expect(results).toEqual(['too_complex', 'too_complex', [0], [0]]);
   });
 
-  // verify-29, V29-1: pdf.js 6.5.438 builds a cell's list, then rejects
+  // pdf.js 6.5.438 builds a cell's list, then rejects
   // the cell (getTilingPatternIR) without keeping it, so each scn builds
   // it again, and then draws nothing for it. Such a cell is refused on
   // both paths, whichever check fails.
@@ -394,7 +392,7 @@ describe('the stamp probe', () => {
     });
   });
 
-  // verify-29, V29-2: pdf.js keeps every font it sets for the document,
+  // pdf.js keeps every font it sets for the document,
   // so the fonts a page may set are capped at 200, and those of the whole
   // document at 1,000: six pages of 199 distinct fonts each pass the
   // first and not the second.
@@ -418,7 +416,7 @@ describe('the stamp probe', () => {
   });
 
   // The operators pdf.js would read are counted before it reads them;
-  // the walk of its lists had a cap only once they existed (V26-3).
+  // the walk of its lists had a cap only once they existed.
   it('sends a file past the operator budget to the rewrite before pdf.js reads it', async () => {
     // 200,000 operators a page, 1.6 million in all.
     const page = { dictionary: '', data: encodeLatin1('q Q '.repeat(100_000)) };
@@ -452,7 +450,7 @@ describe('the stamp probe', () => {
     expect(await checkStampOrder(moved, false)).toEqual({ pushes: [0] });
   });
 
-  // verify-27, V27-5: the marker is counted, so a page whose list never
+  // The marker is counted, so a page whose list never
   // reaches it (pdf.js stopped before our own content's end) fails.
   it('fails a page whose operator list has the marker other than once', async () => {
     const { OPS } = await getResolvedPDFJS();
@@ -478,7 +476,7 @@ describe('the stamp probe', () => {
     expect(await checkStampOrder(document, false)).toEqual({ reason: 'too_complex' });
   });
 
-  // verify-26, V26-1 and V26-3: only content pdf.js runs carries the
+  // Only content pdf.js runs carries the
   // caller's bytes into the probe. Images, font programs, ICC profiles
   // and shading data move no graphics state, and pdf.js would decode
   // them.

@@ -1,4 +1,4 @@
-// Key auth by HMAC lookup (plan 0002, unit 2): the key arrives as a bearer
+// Key auth by HMAC lookup: the key arrives as a bearer
 // token or the basic auth user name, is hashed with API_KEY_PEPPER, and the
 // database resolves the HMAC to a key row, its account and its mode through
 // the identity functions. Nothing the request says about itself is trusted.
@@ -47,7 +47,7 @@ const identitySchema = z.object({ key_id: z.string(), account_id: z.string(), mo
 export async function authenticateAPIKey(deps: Pick<APIDeps, 'database' | 'clock' | 'secrets'>, rawKey: string): Promise<AuthenticatedKey> {
   const match = KEY_PATTERN.exec(rawKey);
   if (match === null) throw createAppError('ERR_API_KEY_INVALID');
-  // Live keys cannot exist until plan C; the database refuses them too.
+  // Live keys cannot exist yet; the database refuses them too.
   if (match[1] === 'live') throw createAppError('ERR_LIVE_MODE_UNAVAILABLE');
   const keyHMAC = await computeHMAC(deps.secrets.apiKeyPepper, rawKey);
   const rows = await runInTransaction(deps.database, { role: 'pfp_app', apiKeyHMAC: keyHMAC, clockOverride: deps.clock.override() }, async (tx) =>

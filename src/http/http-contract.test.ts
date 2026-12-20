@@ -1,4 +1,4 @@
-// Breakage alarms for the unit 0 changes to http-security.ts (R3-4):
+// Breakage alarms for the security headers and the CSRF check:
 // framing is denied unless a route passes origins, a framed route drops
 // X-Frame-Options, and the CSRF check holds the cookie routes to their own
 // origin and JSON.

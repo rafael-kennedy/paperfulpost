@@ -1,14 +1,12 @@
-// Plan 0002, Deviations, "Event log position" (fixes unit 4's polling):
-// an event whose transaction began first but commits after a later one
+// The event log's position: an event whose transaction began first but commits after a later one
 // must still reach a poller that has already been handed the later one's
 // position. On real Postgres, transaction A records an event and stays
 // open while B records one and commits; a poll then, and a poll from its
 // cursor once A commits, together list every event once, A before B.
 // Also on Postgres 16 (whose index scans cannot skip ahead the way later
 // versions' can): a list from the start of the log does not walk the
-// account's expired events (verify-34, V34-5), because its lower bound is
-// an index condition on events_position_idx under row security
-// (verify-35, V35-2).
+// account's expired events, because its lower bound is
+// an index condition on events_position_idx under row security.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createMemoryBlobStore } from '@/blobs/blobs-contract';
@@ -176,7 +174,7 @@ describe('GET /v1/events from the start of the log', () => {
     // retained ones in log order, as they do in a real log. With this many
     // retained rows the planner keeps the position index (with 2,000 it
     // took events_account_idx and a sort, which hid a bound applied as a
-    // filter, verify-35 V35-2).
+    // filter).
     await insertEvents('expired', 300000, 40);
     await insertEvents('retained', 30000, 1);
     await race.owner('analyze events');

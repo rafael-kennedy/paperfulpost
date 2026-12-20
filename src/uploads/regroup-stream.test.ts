@@ -1,4 +1,4 @@
-// verify-23, V23-4: the survey paid about a microsecond per chunk of the
+// The survey paid about a microsecond per chunk of the
 // caller's framing, so an 8 MiB file sent a byte at a time cost 13 s. The
 // upload is regrouped into 64 KB chunks before the fan-out.
 import { describe, expect, it } from 'vitest';
@@ -47,9 +47,9 @@ describe('an upload on its way to the survey', () => {
     expect(answer).toContain('"verdict":"incremental"');
     expect([sizes.slice(0, -1).every((size) => size === MIN_UPLOAD_CHUNK_BYTES), sizes.reduce((sum, size) => sum + size, 0)]).toEqual([true, pdf.length]);
     // The chunk sizes above are the alarm; the time only catches the
-    // regression's 13 s (V23-4). CPU time, against a budget scaled to
+    // regression's 13 s. CPU time, against a budget scaled to
     // this machine (src/test-utils/cpu-budget.ts), since wall time on a
-    // loaded runner went past a bound of 1 s once (verify-27, V27-4).
+    // loaded runner went past a bound of 1 s once.
     expect(surveyed - source).toBeLessThan(cpuBudget(3));
   }, 30_000);
 });

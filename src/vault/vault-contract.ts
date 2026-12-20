@@ -1,4 +1,4 @@
-// The one door to the vault Worker (plan 0002, unit 1, Encryption). Other
+// The one door to the vault Worker (Encryption). Other
 // Workers reach it only through a service binding: it has no route and no
 // workers.dev URL. Each method is one call, so a request's fields are
 // sealed or opened in a single round trip. What this does not stop: a
@@ -15,18 +15,18 @@ import { readStreamBytes, streamBytes } from '@/bytes/bytes-contract';
 // its request exists uses its own file ID as the subject.
 export type SealingSubject = { readonly accountID: string; readonly mode: Mode; readonly subjectID: string };
 export type SealingContext = SealingSubject & { readonly dataKeyWrapped: string; readonly keyVersion: number };
-// Which stored object a sealed document is (verification V2-7): its kind
+// Which stored object a sealed document is: its kind
 // and the ID of its row or object key, so two documents sealed under one
 // request key cannot be swapped in storage and still open.
-// skeleton: the pdf Worker's skeleton bundle of an uploaded file (plan
-// 0002, Revision: streaming upload and incremental stamping).
-// intake_scan: a dev intake upload (unit 5p), sealed under its intake's key.
+// skeleton: the pdf Worker's skeleton bundle of an uploaded file, which
+// incremental stamping reads back at create.
+// intake_scan: a dev intake upload, sealed under its intake's key.
 const DOCUMENT_KINDS = ['original', 'stamped', 'result_scan', 'letter', 'skeleton', 'intake_scan'] as const;
 type DocumentRef = { readonly kind: (typeof DOCUMENT_KINDS)[number]; readonly objectID: string };
 export type DocumentSealingContext = SealingContext & { readonly document: DocumentRef };
 export type AccountIndexKey = { readonly accountID: string; readonly indexKeyWrapped: string; readonly keyVersion: number };
 
-// R2-10: the label's first element names its use.
+// The label's first element names its use.
 export type IndexLabel = readonly ['metadata', string, string] | readonly ['name', string] | readonly ['address', string];
 
 export const sealingSubjectSchema = z.object({ accountID: z.string().min(1), mode: z.enum(MODES), subjectID: z.string().min(1) });
@@ -80,7 +80,7 @@ export type VaultClient = {
   readonly createAccountIndexKey: (accountID: string) => Promise<{ indexKeyWrapped: string; keyVersion: number }>;
   readonly computeIndexHMACs: (account: AccountIndexKey, labels: readonly IndexLabel[]) => Promise<string[]>;
   readonly issueWebhookSecret: (endpoint: SealingSubject) => Promise<{ secret: string; secretWrapped: string; keyVersion: number }>;
-  // The webhook-signature header value for one delivery (unit 4).
+  // The webhook-signature header value for one delivery.
   readonly signWebhook: (request: WebhookSignatureRequest) => Promise<string>;
 };
 
@@ -149,7 +149,7 @@ export async function openBytes(vault: VaultClient, context: DocumentSealingCont
 const metadataObjectSchema = z.record(z.string(), z.unknown());
 
 // An object's metadata as one sealed field named metadata, under the
-// object's own key (R1-9; V3-6 for files and endpoints). Empty metadata is
+// object's own key. Empty metadata is
 // stored as none.
 export async function sealMetadataField(vault: VaultClient, sealing: SealingContext, metadata: Readonly<Record<string, unknown>>): Promise<string | null> {
   if (Object.keys(metadata).length === 0) return null;

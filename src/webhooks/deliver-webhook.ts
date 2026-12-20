@@ -1,4 +1,4 @@
-// One attempt of one delivery (plan 0002, unit 4). The attempt is claimed
+// One attempt of one delivery. The attempt is claimed
 // in the database first, so a duplicate or late queue message sends
 // nothing; the body is built from the event's sealed snapshot, signed in
 // the vault with the endpoint's secret (Standard Webhooks), and sent

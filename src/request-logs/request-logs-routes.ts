@@ -1,5 +1,5 @@
 // GET /v1/request_logs: the last 7 days of this key's account and mode,
-// newest first (R1-12).
+// newest first.
 import { createRoute, z } from '@hono/zod-openapi';
 import { and, eq, gte } from 'drizzle-orm';
 import { requestLogsTable } from '@/request-logs/request-logs-schema';

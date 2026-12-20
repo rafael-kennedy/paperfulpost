@@ -1,4 +1,4 @@
-// Plan 0006, Custody record: two appends racing on one chain cannot both
+// Two appends racing on one chain cannot both
 // take the same seq, and neither is lost. Real parallel connections as the
 // real pfp_app login role (PGlite has one connection, so it cannot race).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

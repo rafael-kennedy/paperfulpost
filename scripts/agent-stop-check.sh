@@ -1,5 +1,5 @@
 #!/bin/sh
-# Claude Code Stop hook (Enforcement table, Agent loop row; plan A12).
+# Claude Code Stop hook (Enforcement table, Agent loop row).
 # Blocks an agent from finishing while typecheck, lint or affected tests
 # fail. Exit 2 sends the output back to the agent.
 cd "$(dirname "$0")/.." || exit 0

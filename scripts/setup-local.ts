@@ -1,6 +1,6 @@
 // pnpm setup:local: creates the local database with every role, policy and
 // function and the baseline settings row, and writes each Worker's
-// .dev.vars (plan 0002, secrets table). Safe to run again: secrets already
+// .dev.vars (secrets table). Safe to run again: secrets already
 // written are kept, so sealed local data stays readable.
 import { mkdir } from 'node:fs/promises';
 import { applyDatabase } from '@/database/apply-database';
@@ -18,7 +18,7 @@ await admin.end();
 const client = await openSuperuserClient(LOCAL_DATABASE_NAME);
 const runner = createClientRunner(client);
 await applyDatabase(runner, { local: true });
-// The local clock stays real and live mode stays off (plan C turns it on).
+// The local clock stays real and live mode stays off (nothing turns it on yet).
 await runner.exec('insert into platform_settings (id, clock_override_allowed, live_mode_enabled) values (1, false, false) on conflict (id) do nothing');
 await client.end();
 

@@ -1,5 +1,4 @@
-// Server-side decode of a crop the browser sent (plan 0002, unit 5p,
-// Intake sequence step 2): the server never trusts the text the browser
+// Server-side decode of a crop the browser sent (Intake sequence step 2): the server never trusts the text the browser
 // claims; it decodes the PNG itself with zxing-wasm and uses only what it
 // decoded. The wasm comes from the caller, since a Worker imports it as a
 // compiled module and Node tests read the file.
@@ -9,7 +8,7 @@ import { createParamError } from '@/errors/app-error';
 
 // A QR crop needs no more than this a side: a stamped code is about 200
 // pixels at the renderer's 144 dpi. zxing decodes the whole image, so a
-// larger one is refused before it decodes (verify-20, V20-3).
+// larger one is refused before it decodes.
 const MAX_CROP_SIDE = 2_000;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 

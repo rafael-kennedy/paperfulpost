@@ -1,4 +1,4 @@
-// The API Worker (workers/api/wrangler.jsonc): /v1/*, and from unit 3 the
+// The API Worker (workers/api/wrangler.jsonc): /v1/*, and the
 // signer page, its built assets and its /signer/* calls. It reaches the
 // database through Hyperdrive as pfp_app (the API) and as pfp_public (the
 // signer routes), and the vault and the pdf Worker through service
@@ -39,7 +39,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     vault: vaultClient,
     pdf: createPDFWorkerClient(async (request) => pdf.fetch(request)),
     blobs,
-    // Test mode only until plan C adds Lob for live mode.
+    // Test mode only: live mode will need a real mail provider.
     mail: createFakeMailProvider({ vault: vaultClient, blobs }),
     clock: systemClock,
     rateLimiter: readRateLimitBindings(env, ['RL_API_CONNECTION', 'RL_API_KEY', 'RL_API_POLLING', 'RL_SIGNER_CONNECTION']),

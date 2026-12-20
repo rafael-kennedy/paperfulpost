@@ -18,9 +18,8 @@ export const eventsTable = pgTable('events', {
   mode: text('mode').notNull(),
   type: text('type').notNull(),
   objectID: text('object_id').notNull(),
-  // The snapshot holds metadata, so it is sealed under the request's key
-  // (R1-9) with request_id naming that key; null for account events.
-  // delete_data sets the snapshot to null (R3-2): the event stays, its
+  // The snapshot holds metadata, so it is sealed under the request's key with request_id naming that key; null for account events.
+  // delete_data sets the snapshot to null: the event stays, its
   // copy of the request does not.
   requestID: text('request_id'),
   snapshotSealed: text('snapshot_sealed'),
@@ -30,7 +29,7 @@ export const eventsTable = pgTable('events', {
   // (pfp_app has no insert grant on it). GET /v1/events lists by
   // (transaction_id, created_at, id) and only below the oldest running
   // transaction, so an event cannot commit behind a cursor already handed
-  // out (plan 0002, Deviations, "Event log position").
+  // out.
   transactionID: transactionIDType('transaction_id').notNull().default(sql`pg_current_xact_id()`),
 }, (t) => [
   index('events_account_idx').on(t.accountID, t.mode, t.createdAt, t.id),
@@ -52,9 +51,9 @@ export const eventsClassified = classifyTable(eventsTable, {
   transactionID: { classification: 'internal' },
 });
 
-// One row per event, written in the event's transaction (R2-1). The queue
+// One row per event, written in the event's transaction. The queue
 // consumer sets dispatched_at once every endpoint has a delivery row; the
-// sweeper re-enqueues rows still undispatched (unit 4).
+// sweeper re-enqueues rows still undispatched.
 export const eventOutboxTable = pgTable('event_outbox', {
   id: uuid('id').primaryKey().defaultRandom(),
   eventID: text('event_id').notNull().references(() => eventsTable.id),

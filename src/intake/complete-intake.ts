@@ -1,4 +1,4 @@
-// Intake sequence steps 6 and 7 (plan 0002, unit 5p, R4-2, R4-5). One
+// Intake sequence steps 6 and 7. One
 // form: "signed" or "refused". intake_complete refuses a live, canceled,
 // completed, expired or data-deleted request, and decides the step:
 // completed with the outcome, or, for signed with a page of the request
@@ -80,8 +80,8 @@ type Completed = { readonly row: CompleteRow; readonly recorded: RecordedEvent; 
 
 // One transaction, with the intake locked from the first call: the step
 // is decided against the page set the result was built from (refused if
-// it changed, verify-20, V20-5), the request moves while the intake is
-// still open (its policies reach the request only then, V20-2), and then
+// it changed), the request moves while the intake is
+// still open (its policies reach the request only then), and then
 // the intake closes.
 async function closeIntake(tx: AppTransaction, deps: IntakeDeps, call: { readonly outcome: IntakeOutcome; readonly opened: Opened; readonly result: StoredFile | null }): Promise<Completed> {
   const pages = JSON.stringify(call.opened.intake.pages);

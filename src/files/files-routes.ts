@@ -1,7 +1,7 @@
 // POST /v1/files and GET /v1/files/{id} (api.md: a PDF up to the cap,
 // kept until its request is closed). The PDF streams through the upload
 // pipeline (receivePDF in files-contract.ts) as it arrives. Upload as multipart file, or send a
-// JSON url we fetch once through the fetch guard. metadata (V3-6) is
+// JSON url we fetch once through the fetch guard. metadata is
 // sealed under the file's own key, and so is a saved idempotent response
 // that holds it; delete_data drops that key, and replays then show the
 // file as it is now.
@@ -87,8 +87,7 @@ async function retrieveFile(c: APIContext, fileID: string): Promise<FileObject> 
   };
 }
 
-// The file as it is now, for a replay whose saved response is missing
-// (V4-1) or was removed by delete_data. Sealed only when it holds metadata.
+// The file as it is now, for a replay whose saved response is missing or was removed by delete_data. Sealed only when it holds metadata.
 async function renderFile(c: APIContext, fileID: string): Promise<IdempotentOutcome<FileObject>> {
   const row = await readFileRow(c, fileID);
   const file = await retrieveFile(c, fileID);
@@ -104,8 +103,8 @@ async function readFileSealing(c: APIContext, fileID: string): Promise<SealingCo
 type FileBody = { readonly input: z.infer<typeof fileBodySchema>; readonly upload: ReceivedPDF | null };
 
 // bind ties the Idempotency-Key claim to the file in the insert's
-// transaction (V4-1). The stored object is removed only when that
-// transaction, or the sealing before it, failed (V4-2).
+// transaction. The stored object is removed only when that
+// transaction, or the sealing before it, failed.
 async function createFile(c: APIContext, body: FileBody, bind: BindClaim): Promise<{ file: FileObject; sealing: SealingContext | null }> {
   const deps = c.var.deps;
   const key = readAPIKey(c);

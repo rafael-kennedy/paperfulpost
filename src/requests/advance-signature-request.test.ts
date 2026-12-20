@@ -1,4 +1,4 @@
-// Plan 0002 Tests (unit 4, R1-19, R4-5): the advance test helper walks a
+// The advance test helper walks a
 // request through the shared transition, so it writes the custody entries,
 // events and outbox rows the real path will, fills result with a synthetic
 // scan file_, and refuses live keys and live requests with 404.
@@ -69,7 +69,7 @@ describe('advance', () => {
     const stopped = await client.post(advancePath(magic), { json: { status: 'completed' } });
     expect(stopped.body).toMatchObject({ status: 'requires_action', status_detail: 'undeliverable', result: null });
     // The unused scan is not left behind: only the request's original,
-    // skeleton, stamped tail and the fake mail's letter (unit 5p) are new.
+    // skeleton, stamped tail and the fake mail's letter are new.
     expect(app.blobs.objects.size).toBe(objectsBefore + 4);
   });
 
@@ -80,14 +80,14 @@ describe('advance', () => {
     expect(canceled.body).toMatchObject({ status: 'canceled' });
   });
 
-  // Plan 0004 (superseding plan 0001's expiry rule): expiry with nothing
+  // Expiry with nothing
   // returned refunds every line not done, as a caller cancel does, and both
   // keep only the creation fee.
   it('refunds pages, unbranded and attestation on expiry as on a caller cancel, keeping only the creation fee', async () => {
     const { client } = await arrange(424);
     const expiring = await createRequestThroughAPI(client, { fields: { branding: 'unbranded' } });
     const canceling = await createRequestThroughAPI(client, { fields: { branding: 'unbranded' } });
-    // Attestation is not priced before plan C: a synthetic line stands in.
+    // Attestation is not priced yet: a synthetic line stands in.
     for (const id of [expiring, canceling]) {
       await app.sql(`insert into request_charges (request_id, account_id, mode, line, quantity, unit_cents, cents, state, settles_on, created_at)
         select request_id, account_id, mode, 'attestation', 1, 300, 300, 'refundable', 'attestation_done', created_at from request_charges where request_id = $1 and line = 'pages'`, [id]);

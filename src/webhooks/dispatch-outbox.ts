@@ -1,5 +1,4 @@
-// Fans one outbox row out to its endpoints (plan 0002, unit 4, R1-17,
-// R3-7). In one transaction as pfp_queue_webhooks: outbox_targets lists the
+// Fans one outbox row out to its endpoints. In one transaction as pfp_queue_webhooks: outbox_targets lists the
 // event's endpoints (its own account and mode, at most 16), and
 // delivery_record inserts one delivery row per endpoint under the unique
 // (outbox ID, endpoint ID) constraint, returning null for a row that

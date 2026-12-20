@@ -1,4 +1,4 @@
-// The stamped document (unit 3; plan 0001, The stamped document): a new
+// The stamped document (The stamped document): a new
 // PDF in which each of the caller's pages is drawn whole as a form XObject
 // (embed-original-page.ts) on a page of its displayed size, the tag text
 // whited out on top of it, and, unless unbranded, the stamp in the first

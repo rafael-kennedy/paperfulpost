@@ -1,22 +1,20 @@
-// The signer page and its calls (plan 0006, The signer page; plan 0002,
-// unit 3), on the API Worker at the app origin. Nothing here needs an API
+// The signer page and its calls, on the API Worker at the app origin. Nothing here needs an API
 // key: the signer's token is the credential, and it reaches the database
-// only as its HMAC, through signer_resolve as pfp_public (R2-2).
+// only as its HMAC, through signer_resolve as pfp_public.
 //
 // - GET /signer/{link ID}: the page, built by Vite from src/signer. The
-//   link ID is random, issued and rotated with the tokens (verify-13,
-//   V13-3), so a request ID finds nothing here. Its frame-ancestors are the
+//   link ID is random, issued and rotated with the tokens, so a request ID finds nothing here. Its frame-ancestors are the
 //   request's mode's stored origins while its links are live, else 'none'.
 //   The token is in the fragment, which the browser never sends.
 // - POST /signer/session: the page posts the token and its path's link ID
 //   once, top level only; the answer sets a 30-minute cookie holding both
-//   HMACs and the issue time, signed with SIGNER_SESSION_KEY (R2-3).
+//   HMACs and the issue time, signed with SIGNER_SESSION_KEY.
 // - GET /signer/data and POST /signer/download: by cookie, or in a frame
 //   (where third-party cookies are blocked) by the token in an
 //   Authorization header and the link ID in Paperful-Signer-Link, never a
-//   query string (R1-22). Every call resolves both HMACs again, and they
+//   query string. Every call resolves both HMACs again, and they
 //   must name the same request, so a revoked link stops on its next call
-//   (R3-1), cookie or not.
+//  , cookie or not.
 import { sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -166,7 +164,7 @@ export function createSignerRoutes() {
     const linkID = c.req.param('linkID');
     if (!SIGNER_LINK_ID_PATTERN.test(linkID)) throw createAppError('ERR_ROUTE_NOT_FOUND');
     c.set('frameAncestors', await readFrameOrigins(deps, linkID));
-    // The download is fetched from the files origin (verify-13, V13-6).
+    // The download is fetched from the files origin.
     c.set('connectSources', [deps.origins.files]);
     const page = await deps.assets(new Request(new URL('/signer.html', c.req.url)));
     if (!page.ok) throw createAppError('ERR_INTERNAL');

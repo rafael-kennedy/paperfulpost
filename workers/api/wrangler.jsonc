@@ -1,12 +1,12 @@
-// The public API (plan 0002, unit 2): /v1/*, and from unit 3 the signer
+// The public API: /v1/*, the signer
 // page, its built assets (dist/, from vite build) and /signer/*. The
 // Worker runs first on every path so each response gets its security
-// headers and the signer page its frame-ancestors. From unit 4 it sends
+// headers and the signer page its frame-ancestors. It sends
 // outbox rows to the pfp-webhooks queue and writes the outbox:last_write
 // KV marker the webhooks Worker's sweeper reads. Local values only. APP_ENV is never set
 // at top level: .dev.vars sets it locally and env.production sets it for
 // deploys. Bindings are not inherited by environments, so env.production
-// lists them in plan B's first-deploy runbook; no route or workers.dev URL
+// lists them in the first-deploy runbook; no route or workers.dev URL
 // is configured before then.
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",

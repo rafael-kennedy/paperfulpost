@@ -31,7 +31,7 @@ for (const file of files.filter((path) => path.endsWith('.sql'))) {
   }
 }
 
-// The public error contract (plan 0002, unit 2, R1-10 and R2-15): every
+// The public error contract: every
 // ERR_ maps to one public code, codes are unique, each type has a fitting
 // status, each code has a docs anchor, and the emitted spec lists exactly
 // these codes in the error schema every operation references.
@@ -74,15 +74,14 @@ for (const [path, operations] of Object.entries(spec.paths ?? {})) {
   }
 }
 
-// One event writer (plan 0002, unit 4, R3-8): only recordEvent in
+// One event writer: only recordEvent in
 // src/events/events-contract.ts inserts into events or event_outbox, so no
 // later writer can skip the outbox:last_write marker the idle sweeper
 // reads. Tests, generators, seed and test utilities arrange rows directly.
 const EVENT_WRITER = 'src/events/events-contract.ts';
 // Any schema-qualified or quoted form counts (public.events,
 // "public"."event_outbox", a Drizzle table interpolated into raw SQL), so
-// a later writer cannot pass by spelling the name differently (verify-17
-// V17-5).
+// a later writer cannot pass by spelling the name differently.
 const EVENT_TABLE_NAME = String.raw`(?:"?[a-z_][a-z0-9_$]*"?\s*\.\s*)?"?(?:events|event_outbox)"?(?![a-z0-9_$])`;
 const EVENT_TABLE_REF = String.raw`\$\{\s*(?:eventsTable|eventOutboxTable)\s*\}`;
 const EVENT_INSERT = new RegExp(

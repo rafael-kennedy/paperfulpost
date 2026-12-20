@@ -1,4 +1,4 @@
-// The public API (plan 0002, unit 2): every /v1 route, and since unit 3
+// The public API: every /v1 route, and
 // the signer page and its calls (signer-routes.ts), with the order of
 // checks that every route shares. Request-Id on every response; security
 // headers; a rate limit by connection before the key is looked at, then
@@ -120,7 +120,7 @@ export function renderOpenAPISpec(): string {
 
 // zod-to-openapi writes a regex with flags as its source plus "/u"; a JSON
 // Schema pattern is the source alone, and with the "/u" left on it can
-// match nothing (verify-33, V33-4). The zod schemas keep the u flag.
+// match nothing. The zod schemas keep the u flag.
 function stripRegexFlags(key: string, value: unknown): unknown {
   if (key !== 'pattern' || typeof value !== 'string') return value;
   return value.replace(/(?<!\\)\/[dgimsuvy]+$/u, '');

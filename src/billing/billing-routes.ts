@@ -1,8 +1,8 @@
-// GET /v1/balance (api.md; plan 0006, Cleared versus refundable): three
+// GET /v1/balance (api.md): three
 // numbers in cents. refundable is charged to open work and comes back if
 // it is not done; settled is cleared for work done, this month (UTC) and
-// all time. Test mode has no top-ups, so available is 0; the ledger,
-// top-ups and the available balance are plan C.
+// all time. Test mode has no top-ups, so available is 0; there is no
+// ledger or top-up yet.
 import { createRoute, z } from '@hono/zod-openapi';
 import { sql } from 'drizzle-orm';
 import { queryRows } from '@/database/database-contract';

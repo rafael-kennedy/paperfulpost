@@ -70,7 +70,7 @@ export type StoredUpload = {
 };
 
 export type ReceivedPDF = {
-  // Of the caller's bytes, computed here (verify-11, V11-1).
+  // Of the caller's bytes, computed here.
   readonly sha256: string;
   readonly byteSize: number;
   readonly document: ReceivedDocument;

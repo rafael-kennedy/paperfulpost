@@ -1,4 +1,4 @@
-// Intake sequence step 1, Upload (plan 0002, unit 5p, R4-2): PDF, JPEG or
+// Intake sequence step 1, Upload: PDF, JPEG or
 // PNG only, told apart by their first bytes, never by name or declared
 // type; at most MAX_SCAN_BYTES in all and MAX_SCAN_PAGES pages or photos.
 // A PDF's pages are counted by the pdf Worker, behind the same guard as an

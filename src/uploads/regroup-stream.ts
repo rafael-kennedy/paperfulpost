@@ -1,5 +1,4 @@
-// An upload regrouped into chunks of at least minBytes, except the last
-// (verify-23, V23-4). The caller's framing (a multipart body or a URL
+// An upload regrouped into chunks of at least minBytes, except the last. The caller's framing (a multipart body or a URL
 // answer dripped a byte at a time) would otherwise reach every consumer
 // of the fan-out, and the survey pays a fixed cost per chunk: an 8 MiB
 // file in 1-byte chunks cost 13 s of survey work. Each byte is copied at

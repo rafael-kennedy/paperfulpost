@@ -1,5 +1,5 @@
 // @critical @devtools: the SDK, the CLI and embedSigner against the full
-// local stack (pnpm dev; plan 0002, unit 16, Tests). A test request is
+// local stack (pnpm dev). A test request is
 // created from a file on disk through the SDK, polled, advanced and its
 // webhook (delivered to the local receiver) verified with the SDK; the CLI
 // triggers an event, replays it to a local handler under its printed local
