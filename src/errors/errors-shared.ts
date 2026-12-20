@@ -57,12 +57,12 @@ export const ERR_VAULT_OPEN_FAILED = 'ERR_VAULT_OPEN_FAILED';
 // for test_mode_daily_limit and rate_limited.
 export const PUBLIC_ERROR_TYPES = ['invalid_request_error', 'authentication_error', 'balance_error', 'rate_limit_error', 'api_error'] as const;
 
-// The public contract's one recorded exception to rule 9: each internal ERR_ code maps to its public snake_case code, its
-// type, its HTTP status and a message that says what to change. One entry
-// per line, so scripts/check-codes.mjs can check that every ERR_ is mapped,
-// every public code is unique and has a docs anchor in docs/api/errors.md,
-// and every public code is in the emitted spec. Messages hold no request
-// values.
+// The public contract's one recorded exception to rule 9: each internal ERR_
+// code maps to its public snake_case code, its type, its HTTP status and a
+// message that says what to change. One entry per line, so
+// scripts/check-codes.mjs can check that every ERR_ is mapped, every public
+// code is unique and has a docs anchor in docs/api/errors.md, and every
+// public code is in the emitted spec. Messages hold no request values.
 export const PUBLIC_ERROR_CODES = {
   ERR_INVALID_REQUEST: { status: 400, type: 'invalid_request_error', code: 'parameter_invalid', message: 'A parameter is invalid. Check the value named in param against the API reference.' },
   ERR_PARAMETER_MISSING: { status: 400, type: 'invalid_request_error', code: 'parameter_missing', message: 'A required parameter is missing. Add the parameter named in param.' },

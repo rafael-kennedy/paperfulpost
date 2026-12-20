@@ -48,8 +48,9 @@ function readNumber(dict: PDFDictValue, key: string, fallback: number): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : fallback;
 }
 
-// A key of a cross-reference section or its parameters, read strictly: absent, or a direct non-negative integer. Anything
-// else is a key some viewer reads another way, so it is never defaulted.
+// A key of a cross-reference section or its parameters, read strictly:
+// absent, or a direct non-negative integer. Anything else is a key some
+// viewer reads another way, so it is never defaulted.
 function readStrictCount(dict: PDFDictValue, key: string): number | undefined {
   const value = dict.entries.get(key);
   if (value === undefined) return undefined;

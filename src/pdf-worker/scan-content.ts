@@ -2,14 +2,14 @@
 // execution graph (build-execution-graph.ts) and charged by
 // measure-content-streams.ts.
 //
-// A Do or gs is matched to its operand only when it is a token of its
-// own right after a name token, with nothing but whitespace between: pdf.js then runs the resource of that name, which
-// is decoded as pdf.js decodes it (#xx escapes included). Every other Do
-// or gs is counted, not matched: one glued to other
-// bytes ("qDo"), after a comment, a number or a bracket, or anywhere from
-// an inline image on may take an operand pdf.js left over from an earlier
-// operator, so it may run any form or soft mask group in reach. gs runs a
-// soft mask group each time it sets a graphics state that has one.
+// A Do or gs is matched to its operand only when it is a token of its own
+// right after a name token, with nothing but whitespace between: pdf.js then
+// runs the resource of that name, which is decoded as pdf.js decodes it (#xx
+// escapes included). Every other Do or gs is counted, not matched: one glued
+// to other bytes ("qDo"), after a comment, a number or a bracket, or anywhere
+// from an inline image on may take an operand pdf.js left over from an
+// earlier operator, so it may run any form or soft mask group in reach. gs
+// runs a soft mask group each time it sets a graphics state that has one.
 import { MAX_STRING_BYTES } from '@/pdf-worker/canonicalize-content';
 import { findDecodableImage } from '@/pdf-worker/find-decodable-image';
 import { decodeNameBytes, readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worker/read-content-token';

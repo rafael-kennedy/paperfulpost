@@ -1,4 +1,5 @@
--- Audit rows for request actions that pfp_app performs by direct update: a rotated signer link and deleted request data.
+-- Audit rows for request actions that pfp_app performs by direct update: a
+-- rotated signer link and deleted request data.
 create or replace function app_audit_request_change() returns trigger
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
@@ -80,10 +81,11 @@ begin
       and e.account_id = v_request.account_id and e.mode = v_request.mode and d.payload_sealed is not null;
     update events e set snapshot_sealed = null
     where e.request_id = v_request.id and e.account_id = v_request.account_id and e.mode = v_request.mode;
-    -- The fingerprint hashes the body, signer name and address included. The row stays, so a same-key retry on the same
-    -- route still replays this request instead of creating a second one;
-    -- the route, which holds no personal data, keeps a reuse on another
-    -- route or method answered idempotency_key_reused.
+    -- The fingerprint hashes the body, signer name and address included. The
+    -- row stays, so a same-key retry on the same route still replays this
+    -- request instead of creating a second one; the route, which holds no
+    -- personal data, keeps a reuse on another route or method answered
+    -- idempotency_key_reused.
     update idempotency_keys i set response_sealed = null, request_sha256 = 'deleted:' || i.route
     where i.request_id in (v_request.id, v_request.file_id, v_request.result_scan_file_id)
       and i.account_id = v_request.account_id and i.mode = v_request.mode;

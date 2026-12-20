@@ -34,10 +34,11 @@ describe('dev-only roles', () => {
   }, 60_000);
 });
 
-// The 30 s session limits for the application logins only. In production a CREATEROLE login, not a superuser, creates the
-// roles and runs migrations; Postgres 16 grants it each role it creates
-// with admin option. Breaks when that owner gets the limits (a long
-// migration statement would be cancelled) or a pfp_*_login loses them.
+// The 30 s session limits for the application logins only. In production a
+// CREATEROLE login, not a superuser, creates the roles and runs migrations;
+// Postgres 16 grants it each role it creates with admin option. Breaks when
+// that owner gets the limits (a long migration statement would be cancelled)
+// or a pfp_*_login loses them.
 describe('login session limits', () => {
   it('bound every pfp_*_login and not the CREATEROLE owner that created the roles', async () => {
     const pg = new PGlite();

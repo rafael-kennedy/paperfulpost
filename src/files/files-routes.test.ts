@@ -1,11 +1,11 @@
 // File metadata is sealed under the file's own key, also in a saved
-// idempotent response. delete_data drops that key, so the file then shows
-// no metadata, and a replay of its create shows the file as it is now.
-// Content that would cost pdfjs too long is refused at upload, and
-// pdfjs reads only the analysis copy whose content was measured.
-// Font data pdfjs expands is charged or dropped from that copy, and Flate data pako finds broken is refused. Strings, Type3 glyph procedures, object streams and parsed
-// objects are capped so that no accepted file costs a Worker's memory
-// (the same Follow-up).
+// idempotent response. delete_data drops that key, so the file then shows no
+// metadata, and a replay of its create shows the file as it is now. Content
+// that would cost pdfjs too long is refused at upload, and pdfjs reads only
+// the analysis copy whose content was measured. Font data pdfjs expands is
+// charged or dropped from that copy, and Flate data pako finds broken is
+// refused. Strings, Type3 glyph procedures, object streams and parsed objects
+// are capped so that no accepted file costs a Worker's memory
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
@@ -49,8 +49,7 @@ describe('file metadata', () => {
   });
 });
 
-// Every read of a caller's PDF runs in the pdf Worker ("PDF
-// analysis in its own Worker"). When that Worker dies, passes its limits
+// Every read of a caller's PDF runs in the pdf Worker. When that Worker dies, passes its limits
 // or its call is cut off, the API answers pdf_unprocessable, not a 5xx,
 // and stores and charges nothing.
 describe('pdf Worker failure', () => {
@@ -277,9 +276,9 @@ describe('page content caps', () => {
     const manyStrings = makePDF([{ texts: scatterRuns(61_000, 'ab') }], { compress: true });
     const form = { texts: scatterRuns(1_000, 'ab'), draws: 10_000 };
     const manyDraws = makePDF([{ form }], { compress: true });
-    // Spellings of "/Fm0 Do" that pdfjs draws but a name match misses: a comment between name and operator, NUL as
-    // whitespace, a #xx escape in the name, and the name and its Do in two
-    // streams of a /Contents array.
+    // Spellings of "/Fm0 Do" that pdfjs draws but a name match misses: a
+    // comment between name and operator, NUL as whitespace, a #xx escape in
+    // the name, and the name and its Do in two streams of a /Contents array.
     const hiddenDraws = [
       makePDF([{ form: { ...form, drawWith: '/Fm0%hidden\nDo\n' } }], { compress: true }),
       makePDF([{ form: { ...form, drawWith: '/Fm0\u0000Do\n' } }], { compress: true }),

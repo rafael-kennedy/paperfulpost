@@ -1,4 +1,4 @@
-// Intake sequence steps 6 and 7. One
+// The last steps of an intake: completion and its result file. One
 // form: "signed" or "refused". intake_complete refuses a live, canceled,
 // completed, expired or data-deleted request, and decides the step:
 // completed with the outcome, or, for signed with a page of the request

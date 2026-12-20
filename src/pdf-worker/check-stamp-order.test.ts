@@ -290,11 +290,11 @@ describe('the stamp probe', () => {
     expect(lines.at(-1)?.peakMB).toBeLessThan(512);
   }, CHILD_TEST_TIMEOUT);
 
-  // A 900 KiB cell pdf.js rebuilt at each of 1,000 scn (before: 175 s), 10,000 fonts pdf.js keeps, 1.1 MB or 190 KB with
-  // object streams (before: out of heap), and a form drawn by a
-  // #xx-escaped name 300 times that selects a 70 KiB cell each time
-  // (the escape decoded as pdf.js does, or the draws go
-  // uncharged).
+  // A 900 KiB cell pdf.js rebuilt at each of 1,000 scn (before: 175 s),
+  // 10,000 fonts pdf.js keeps, 1.1 MB or 190 KB with object streams (before:
+  // out of heap), and a form drawn by a #xx-escaped name 300 times that
+  // selects a 70 KiB cell each time (the escape decoded as pdf.js does, or
+  // the draws go uncharged).
   it('surveys a rejected cell selected 1,000 times, 10,000 fonts and a form drawn by an escaped name within 128 MB of heap and their CPU budgets', async () => {
     const fonts = manyFonts(10_000);
     const packed = await (await PDFDocument.load(fonts)).save({ useObjectStreams: true });

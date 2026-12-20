@@ -136,7 +136,7 @@ type PDFFieldsAnswer = z.infer<typeof fieldsAnswerSchema>;
 // here so the API can require exactly this rectangle and kind.
 export const APPENDED_FIELD = { x: 72, y: 576, width: 288, height: 72, kind: 'sign' } as const;
 
-// A page code (page codes): 128 random bits as 26 Crockford
+// A page code: 128 random bits as 26 Crockford
 // base32 characters, which fit QR alphanumeric mode.
 const PAGE_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
 
@@ -317,7 +317,7 @@ export type PDFWorkerClient = {
   // A scanned PDF's page count, through the same guard and bounded parse
   // (the intake's upload).
   readonly countScanPages: (bytes: Uint8Array, param: string) => Promise<number>;
-  // The result file regenerated from the matched scan pages (Intake sequence step 6).
+  // The result file regenerated from the matched scan pages, when an intake completes.
   readonly buildScanResult: (sources: readonly { readonly kind: ScanKind; readonly bytes: Uint8Array }[], pages: ScanInstructions['pages']) => Promise<Uint8Array>;
 };
 

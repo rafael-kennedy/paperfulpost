@@ -1,11 +1,11 @@
-// The copy store (conventions rule 32):
-// every word the signer page, the stamped PDF's cover sheet, return sheet
-// and appended page show is a key here. It holds drafts only, and
-// every draft is a placeholder for Rafael to replace; nothing is approved
-// and nothing is deployed. The approval record (OnlyHuman's copy_strings
-// table and its review) is a seam for the first deploy. Keys are the closed union of the drafts file's keys, so a
-// missing key fails typecheck, and scripts/check-copy.ts fails on a draft
-// no code uses.
+// The copy store (conventions rule 32): every word the signer page, the
+// stamped PDF's cover sheet, return sheet and appended page show is a key
+// here. It holds drafts only, and every draft is a placeholder for Rafael to
+// replace; nothing is approved and nothing is deployed. The approval record
+// (OnlyHuman's copy_strings table and its review) is a seam for the first
+// deploy. Keys are the closed union of the drafts file's keys, so a missing
+// key fails typecheck, and scripts/check-copy.ts fails on a draft no code
+// uses.
 import drafts from '@/copy/copy-drafts.json';
 
 export type CopyKey = keyof (typeof drafts)['en'];

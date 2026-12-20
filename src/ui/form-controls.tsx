@@ -1,6 +1,6 @@
-// Form controls, from OnlyHuman's src/ui/form-controls.tsx: the text input and labelled field as they are there, and the
-// file field taking several files for the dev intake. Only what this repo
-// uses is copied.
+// Form controls, from OnlyHuman's src/ui/form-controls.tsx: the text input
+// and labelled field as they are there, and the file field taking several
+// files for the dev intake. Only what this repo uses is copied.
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import { useId } from 'react';
 import { joinClassNames } from '@/ui/class-names';

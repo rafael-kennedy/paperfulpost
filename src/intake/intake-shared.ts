@@ -1,5 +1,6 @@
-// What the dev intake page and the intake-dev Worker share: the routes, the request and answer shapes, the QR text and
-// typed hint forms, and the upload caps. Browser-safe: no server import.
+// What the dev intake page and the intake-dev Worker share: the routes, the
+// request and answer shapes, the QR text and typed hint forms, and the upload
+// caps. Browser-safe: no server import.
 import { z } from 'zod';
 import { MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
 

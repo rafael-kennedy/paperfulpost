@@ -16,7 +16,7 @@ export function openPostgresDatabase(connectionString: string): OpenDatabase {
   return { database: drizzle({ client: pool }), close: async () => pool.end() };
 }
 
-// The request roles (role table). pfp_admin_dev and
+// The request roles. pfp_admin_dev and
 // pfp_intake_dev (the dev intake Worker) are local only and kept
 // out of this list; only src/intake/ names the intake role (a test checks).
 export const DB_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_purge'] as const;

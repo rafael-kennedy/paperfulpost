@@ -1,5 +1,5 @@
 // Cursor pagination over (created_at, id), or over a list's own position
-// columns then id (the event log, see events-routes.ts) (api.md,
+// columns then id (the event log, see events-routes.ts; api.md,
 // Pagination): limit,
 // starting_after or ending_before, and has_more. A cursor is an object ID
 // the same key can see; anything else is parameter_invalid.

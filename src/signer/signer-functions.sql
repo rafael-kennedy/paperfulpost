@@ -1,10 +1,11 @@
 -- The only doors for the unauthenticated signer and files routes
--- (pfp_public). A token reaches the database only as the argument here,
--- never as a setting, so a signer credential cannot widen to its account. Each returns one request's fields or nothing. They also return the
--- display fields the signer page needs (account name, stamped object),
--- the frame origins of the signer page, and the 5-minute download link's
--- re-check. The signer URL's path holds a random link ID, not the request
--- ID; it reaches the database only as its HMAC too.
+-- (pfp_public). A token reaches the database only as the argument here, never
+-- as a setting, so a signer credential cannot widen to its account. Each
+-- returns one request's fields or nothing. They also return the display
+-- fields the signer page needs (account name, stamped object), the frame
+-- origins of the signer page, and the 5-minute download link's re-check. The
+-- signer URL's path holds a random link ID, not the request ID; it reaches
+-- the database only as its HMAC too.
 
 -- The lifetime rule: a link is live only while the request
 -- waits on its signer or has just received pages, before expires_at, and,

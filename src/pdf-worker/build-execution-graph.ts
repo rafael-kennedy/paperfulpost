@@ -1,12 +1,12 @@
-// Every place pdf.js runs content, as one graph. Rounds 21 to 28 kept finding that separate walks of "where
-// content runs" (the cost charge, the cell search, the Type 3 context
-// rule, the probe's cell page) disagreed: a soft mask group the charge
-// never entered held a font the context rule never saw.
-// So one traversal builds the graph, and every consumer reads it:
-// measure-content-streams.ts charges it (with multiplicity and a depth
-// cap) and applies the Type 3 context rule to it, and build-stamp-probe.ts
-// selects each of its tiling cells on the probe's cell pages. A new kind
-// of edge added here reaches all of them.
+// Every place pdf.js runs content, as one graph. Review after review kept
+// finding that separate walks of "where content runs" (the cost charge, the
+// cell search, the Type 3 context rule, the probe's cell page) disagreed: a
+// soft mask group the charge never entered held a font the context rule never
+// saw. So one traversal builds the graph, and every consumer reads it:
+// measure-content-streams.ts charges it (with multiplicity and a depth cap)
+// and applies the Type 3 context rule to it, and build-stamp-probe.ts selects
+// each of its tiling cells on the probe's cell pages. A new kind of edge
+// added here reaches all of them.
 //
 // Nodes are streams pdf.js runs, each with the resources pdf.js 6.5.438
 // runs it with:

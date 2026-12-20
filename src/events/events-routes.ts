@@ -106,8 +106,8 @@ function retentionStart(c: APIContext): Date {
 // extra rows read, not hidden events. It is a scalar subquery: a bare coalesce is not leakproof, so under row
 // security Postgres would apply it as a filter after walking the expired
 // rows; a subquery is a parameter, and so an index condition on
-// events_position_idx. A purge after 30 days remains the fix
-// for the table.
+// events_position_idx. A purge after 30 days, not built
+// yet, is the fix for the table.
 function retainedFrom(c: APIContext): SQL {
   const before = new Date(retentionStart(c).getTime() - RETAINED_MARGIN_MS);
   return sql`${eventsTable.transactionID} >= (select coalesce((select older.transaction_id from ${eventsTable} as older

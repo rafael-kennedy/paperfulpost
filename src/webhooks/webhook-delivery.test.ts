@@ -1,7 +1,7 @@
-// What a receiver gets
-// through the real path (API write, outbox, queue consumer, vault signer,
-// fetch guard), that it goes to the event's own account and mode only, that a duplicate queue message sends nothing twice, and the
-// retry schedule.
+// What a receiver gets through the real path (API write, outbox, queue
+// consumer, vault signer, fetch guard), that it goes to the event's own
+// account and mode only, that a duplicate queue message sends nothing twice,
+// and the retry schedule.
 import { describe, expect, it } from 'vitest';
 import { seedAccount, seedPriceList, seedWebhookEndpoint, type SeededAccount } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';

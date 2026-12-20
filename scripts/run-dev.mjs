@@ -19,9 +19,9 @@
 // The files session runs its own copy of the vault Worker (stateless: its
 // keys come from workers/vault/.dev.vars), so its VAULT binding resolves
 // inside its own session and never through wrangler's dev registry, whose
-// entry for pfp-vault could be stale or late on a cold start. The sessions start in order, each once the one before answers,
-// and Vite starts last: the Playwright wait is on Vite, so tests begin only
-// once every origin answers.
+// entry for pfp-vault could be stale or late on a cold start. The sessions
+// start in order, each once the one before answers, and Vite starts last: the
+// Playwright wait is on Vite, so tests begin only once every origin answers.
 //
 // pnpm manual (--manual) runs the same stack with its local R2 and KV
 // state in .wrangler/manual/ instead, and on

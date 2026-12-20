@@ -17,8 +17,9 @@ import type { SealingContext, VaultClient } from '@/vault/vault-contract';
 
 const modeSchema = z.enum(['test', 'live']);
 
-// Page codes and hints are stored only as these keyed HMACs (page codes). The intake computes the same from what it decodes or what
-// is typed, so the form lives here, once.
+// Page codes and hints are stored only as these keyed HMACs. The intake
+// computes the same from what it decodes or what is typed, so the form lives
+// here, once.
 export async function hashPageCode(pepper: string, code: string): Promise<string> {
   return computeHMAC(pepper, code);
 }
@@ -42,10 +43,11 @@ export async function readRequestSealing(tx: AppTransaction, requestID: string):
   return (await readRequestSealings(tx, [requestID])).get(requestID) ?? null;
 }
 
-// The one transition of a request's public status. The test helper advance calls it for each step it walks, cancel
-// for a cancel, the dev intake for a return, and staff and mail work
-// will call it for theirs, so a test request moves exactly as a live one:
-// the same row change, custody entry, charge change and event.
+// The one transition of a request's public status. The test helper advance
+// calls it for each step it walks, cancel for a cancel, the dev intake for a
+// return, and staff and mail work will call it for theirs, so a test request
+// moves exactly as a live one: the same row change, custody entry, charge
+// change and event.
 type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff' | 'mail';
 
 export type RequestStep = {

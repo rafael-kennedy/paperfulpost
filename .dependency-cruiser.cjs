@@ -8,14 +8,12 @@ const FEATURE = '^src/([^/]+)/';
 // that mounts every feature's routes, the kit route files build from,
 // seed and test utilities.
 const NOT_FEATURES = '^src/(ui|web|api|api-kit|seed|test-utils)/';
-// Named exceptions: the one error
-// constructor (rule 22 names it), and Drizzle schemas, which must reference
+// Named exceptions: the one error constructor (rule 22 names it), and Drizzle schemas, which must reference
 // each other's tables for foreign keys.
 const SHARED_INFRASTRUCTURE = ['^src/errors/app-error\\.ts$', '^src/database/classification\\.ts$'];
 // What only the pdf Worker may load, and its one door.
 const PDF_PARSERS = 'node_modules/(pdf-lib|@pdf-lib|unpdf|pdfjs-dist|pako)/';
-// The signer page's one fetch boundary: browser
-// code, held to the same rule as .tsx files.
+// The signer page's one fetch boundary: browser code, held to the same rule as .tsx files.
 const SIGNER_API_CLIENT = '^src/signer/signer-api-client\\.ts$';
 // The dev intake page's fetch boundary, the
 // second recorded rule 29 exception, held to the same rule.

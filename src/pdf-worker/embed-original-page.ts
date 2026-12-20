@@ -46,11 +46,12 @@ function copyDict(copier: PageCopier, dict: PDFDict, schema: ResourceSchema): PD
 }
 
 // A name map's keys are resource or glyph names (a font named /F, a Type 3
-// glyph named /S), not dict keys, so the map itself is never judged. Its values are: each must be a dict or a stream,
-// copied and judged through the entries schema, or, for a color space, an
-// array or one of the map's allowed names. Any other value, and any value
-// the entries schema drops, leaves no entry, so an action or a file spec
-// given as the map itself keeps none of its keys.
+// glyph named /S), not dict keys, so the map itself is never judged. Its
+// values are: each must be a dict or a stream, copied and judged through the
+// entries schema, or, for a color space, an array or one of the map's allowed
+// names. Any other value, and any value the entries schema drops, leaves no
+// entry, so an action or a file spec given as the map itself keeps none of
+// its keys.
 function isNameMapValue(schema: ResourceSchema, resolved: PDFObject | undefined): boolean {
   if (resolved instanceof PDFDict || resolved instanceof PDFRawStream) return true;
   if (resolved instanceof PDFArray) return schema.entryArrays;

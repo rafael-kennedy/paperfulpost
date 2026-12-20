@@ -1,5 +1,6 @@
-// What the webhooks Worker's queue consumer and sweeper reach. The database is opened only when a step needs it, so a sweep
-// that finds the KV gate closed opens no connection at all.
+// What the webhooks Worker's queue consumer and sweeper reach. The database
+// is opened only when a step needs it, so a sweep that finds the KV gate
+// closed opens no connection at all.
 import type { Clock } from '@/clock/clock-contract';
 import { runInTransaction, type AppDatabase, type AppTransaction } from '@/database/database-contract';
 import type { MarkerStore } from '@/events/events-contract';

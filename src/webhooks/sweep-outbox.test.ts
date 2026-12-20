@@ -1,5 +1,4 @@
-// The
-// sweeper sends no query while the KV marker says nothing changed for 15
+// The sweeper sends no query while the KV marker says nothing changed for 15
 // minutes, and delivers an event whose enqueue failed after commit.
 import { describe, expect, it } from 'vitest';
 import { MINUTE } from '@/clock/clock-contract';

@@ -1,5 +1,4 @@
-// The
-// survey's verdict and the incremental stamp, through the pdf Worker's
+// The survey's verdict and the incremental stamp, through the pdf Worker's
 // contract client as the API calls them: the stamped file is the
 // caller's original, unchanged, with the tail appended.
 import { describe, expect, it } from 'vitest';

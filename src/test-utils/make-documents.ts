@@ -112,16 +112,17 @@ export function pdfBlob(bytes: Uint8Array): Blob {
   return new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
 }
 
-// A PDF with every hostile part the stamped document must leave behind: a JavaScript open action, a link annotation
-// with a JavaScript action, a page action, an embedded file and a form
-// field on the catalog and the page; and, since the copier copies only the
-// page's resources, the same kinds of object inside them: a form XObject with a reference XObject, /OPI, /Alternates,
+// A PDF with every hostile part the stamped document must leave behind: a
+// JavaScript open action, a link annotation with a JavaScript action, a page
+// action, an embedded file and a form field on the catalog and the page; and,
+// since the copier copies only the page's resources, the same kinds of object
+// inside them: a form XObject with a reference XObject, /OPI, /Alternates,
 // external stream data and action dicts, a nested form inside its own
 // resources, a font, a graphics state, a color space and marked content
-// properties, and two objects only the hostile check catches;
-// and forms whose resources put an action or a file spec where a name map
-// goes, or a script stream or action where a font goes.
-// Built with pdf-lib, since hand-writing these parts adds nothing. Every URL is on the reserved example domain.
+// properties, and two objects only the hostile check catches; and forms whose
+// resources put an action or a file spec where a name map goes, or a script
+// stream or action where a font goes. Built with pdf-lib, since hand-writing
+// these parts adds nothing. Every URL is on the reserved example domain.
 export const HOSTILE_STRINGS = ['tracker.example', 'synthetic-launch', 'synthetic-script'] as const;
 
 function addHostileResources(document: PDFDocument, page: PDFPage): void {

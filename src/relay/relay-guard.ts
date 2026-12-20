@@ -1,14 +1,13 @@
-// The static IP relay's guard. The relay is the
-// one component that can reach private networks, so before each hop it
-// resolves the host itself, refuses the hop if any answer is private,
-// loopback, link-local, CGNAT, multicast, reserved or unspecified (IPv4
-// and IPv6, IPv4-mapped and NAT64 forms included), and then connects to
-// the address it checked, sending the original Host header and TLS server
-// name. A DNS answer that changes between check and connect (rebinding)
-// has nothing to swap: the connection never resolves the name again.
-// No redirect is followed: a 3xx is the endpoint's answer, so a signed
-// body never reaches a host the account did not register. It runs in the relay's container, which supplies the
-// connector.
+// The static IP relay's guard. The relay is the one component that can reach
+// private networks, so before each hop it resolves the host itself, refuses
+// the hop if any answer is private, loopback, link-local, CGNAT, multicast,
+// reserved or unspecified (IPv4 and IPv6, IPv4-mapped and NAT64 forms
+// included), and then connects to the address it checked, sending the
+// original Host header and TLS server name. A DNS answer that changes between
+// check and connect (rebinding) has nothing to swap: the connection never
+// resolves the name again. No redirect is followed: a 3xx is the endpoint's
+// answer, so a signed body never reaches a host the account did not register.
+// It runs in the relay's container, which supplies the connector.
 import { createAppError } from '@/errors/app-error';
 import { checkCallerURL, type FetchGuardOptions } from '@/fetch/fetch-contract';
 

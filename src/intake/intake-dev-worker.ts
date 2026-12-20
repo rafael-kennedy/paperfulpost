@@ -1,9 +1,10 @@
-// The intake-dev Worker (workers/intake-dev/wrangler.jsonc). Local only: its config has no env.production block and
-// no route, no other config names it, and it refuses to start unless
-// APP_ENV is local or test (read-intake-deps.ts). It reaches the database as pfp_intake_dev
-// through a local-only login, the vault and the pdf Worker through service
-// bindings, R2 and the outbox KV shared with the API's local state, and
-// the webhooks queue as a producer.
+// The intake-dev Worker (workers/intake-dev/wrangler.jsonc). Local only: its
+// config has no env.production block and no route, no other config names it,
+// and it refuses to start unless APP_ENV is local or test
+// (read-intake-deps.ts). It reaches the database as pfp_intake_dev through a
+// local-only login, the vault and the pdf Worker through service bindings, R2
+// and the outbox KV shared with the API's local state, and the webhooks queue
+// as a producer.
 import zxingReaderWasm from 'zxing-wasm/reader/zxing_reader.wasm';
 import { readWorkerEnv } from '@/env/env-contract';
 import { createAppError } from '@/errors/app-error';

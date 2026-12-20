@@ -1,9 +1,10 @@
-// The roles the skeleton walk gives the caller's objects. A role says how a viewer uses an object: drawn
-// as content, drawn as an image, read as a map of names, or read as plain
-// data. The walk gives every dict, array and stream it reaches exactly one
-// role, and an object reached in two roles goes to the rewrite, so the skeleton never stubs or drops an object that
-// a viewer draws some other way. A role's children get their roles from
-// this schema alone, never from the object's own /Type or /Subtype.
+// The roles the skeleton walk gives the caller's objects. A role says how a
+// viewer uses an object: drawn as content, drawn as an image, read as a map
+// of names, or read as plain data. The walk gives every dict, array and
+// stream it reaches exactly one role, and an object reached in two roles goes
+// to the rewrite, so the skeleton never stubs or drops an object that a
+// viewer draws some other way. A role's children get their roles from this
+// schema alone, never from the object's own /Type or /Subtype.
 
 export type SkeletonRole =
   | 'catalog' | 'page_tree' | 'page' | 'kids'

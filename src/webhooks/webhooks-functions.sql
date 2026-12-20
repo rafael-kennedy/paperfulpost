@@ -25,8 +25,9 @@ $$;
 create trigger webhook_endpoints_audit after insert or update on webhook_endpoints
   for each row execute function app_audit_webhook_endpoint_change();
 
--- static_ip is not settable through the API until the add-on exists: the API role can neither create an endpoint with it nor
--- change it. Invoker rights, so current_user is the role that wrote.
+-- static_ip is not settable through the API until the add-on exists: the API
+-- role can neither create an endpoint with it nor change it. Invoker rights,
+-- so current_user is the role that wrote.
 create or replace function app_guard_webhook_static_ip() returns trigger
 language plpgsql volatile set search_path = public, pg_temp as $$
 begin
@@ -41,9 +42,9 @@ $$;
 create trigger webhook_endpoints_static_ip before insert or update on webhook_endpoints
   for each row execute function app_guard_webhook_static_ip();
 
--- pfp_queue_webhooks has no table grants: the consumer and the sweeper work only through these functions, which never return
--- request content beyond sealed snapshots, and the keys only the vault
--- can unwrap.
+-- pfp_queue_webhooks has no table grants: the consumer and the sweeper work
+-- only through these functions, which never return request content beyond
+-- sealed snapshots, and the keys only the vault can unwrap.
 
 -- Undispatched rows enqueued more than 5 minutes ago, oldest first, at most
 -- 500 a run; each returned row's enqueued_at is moved to now, so a row that
@@ -192,12 +193,12 @@ begin
 end
 $$;
 
--- A delivery message that crashed the consumer on every try (Queues gave
--- up after max_retries and moved it to the dead-letter queue): the delivery is failed and its claim released, so it is neither
--- left pending forever nor taken again. Only the attempt the message
--- named (claimed or not yet claimed) is touched; a delivery that finished
--- or moved on to a later attempt is left alone. Returns whether it failed
--- the delivery.
+-- A delivery message that crashed the consumer on every try (Queues gave up
+-- after max_retries and moved it to the dead-letter queue): the delivery is
+-- failed and its claim released, so it is neither left pending forever nor
+-- taken again. Only the attempt the message named (claimed or not yet
+-- claimed) is touched; a delivery that finished or moved on to a later
+-- attempt is left alone. Returns whether it failed the delivery.
 create or replace function delivery_dead_letter(p_delivery_id uuid, p_attempt integer) returns boolean
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin

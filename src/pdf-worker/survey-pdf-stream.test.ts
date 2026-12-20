@@ -1,5 +1,4 @@
-// The
-// survey's verdict through the pdf Worker's contract client: a clean file
+// The survey's verdict through the pdf Worker's contract client: a clean file
 // is stamped incrementally; anything a viewer could run, fetch, or read
 // differently from us goes to the full rewrite with its reason.
 import { describe, expect, it } from 'vitest';

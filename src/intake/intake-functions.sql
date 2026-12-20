@@ -3,17 +3,17 @@
 -- but has a login only in create-local-roles.sql, and no deployed config
 -- names it. It works on test-mode requests only.
 --
--- Identity. An intake has no account until a page matches. The Worker
--- sets pfp.intake_id to the intake it works on; the helpers below honor it
--- only for a caller that is the intake role (the SET ROLE target, else the
--- login, as app_audit decides the admin). The intake reaches a request
--- only once intake_match or intake_match_hint has fixed it by a decoded
--- page code or a typed hint, and then reaches that one request's rows
--- through the policies at the end, so the shared transition
--- (transitionSignatureRequest) runs for it as it does for an API key.
--- Only while the intake is open: a completed, missing-page or discarded
--- intake reaches no request row and appends no custody entry. Its own state and result file stay readable through intake_read
--- and intake_result.
+-- Identity. An intake has no account until a page matches. The Worker sets
+-- pfp.intake_id to the intake it works on; the helpers below honor it only
+-- for a caller that is the intake role (the SET ROLE target, else the login,
+-- as app_audit decides the admin). The intake reaches a request only once
+-- intake_match or intake_match_hint has fixed it by a decoded page code or a
+-- typed hint, and then reaches that one request's rows through the policies
+-- at the end, so the shared transition (transitionSignatureRequest) runs for
+-- it as it does for an API key. Only while the intake is open: a completed,
+-- missing-page or discarded intake reaches no request row and appends no
+-- custody entry. Its own state and result file stay readable through
+-- intake_read and intake_result.
 
 create or replace function app_intake_caller() returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
@@ -114,7 +114,7 @@ $$;
 -- Records one matched scan page and appends its custody entry. When the
 -- intake already belongs to another request, nothing is written and the
 -- page's request is returned with recorded false, so the Worker can refuse
--- the whole intake (Intake sequence, step 4).
+-- the whole intake.
 create or replace function app_intake_record_page(
   p_intake intakes, p_scan_page integer, p_found page_codes, p_crop_sha256 text
 ) returns boolean

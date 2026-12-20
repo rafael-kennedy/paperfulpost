@@ -1,9 +1,10 @@
 // Webhook endpoints (api.md: create, retrieve, update, list, delete; secret
-// shown once; enabled_events filter). At most 16 per account and mode. Each URL passes the fetch guard at create and update; the consumer
-// checks it again at every delivery. static_ip is not settable until the
-// add-on exists. Audit rows come from the table's trigger.
-// metadata is sealed under a data key the endpoint gets when it
-// first has metadata, and so is a saved idempotent response holding it.
+// shown once; enabled_events filter). At most 16 per account and mode. Each
+// URL passes the fetch guard at create and update; the consumer checks it
+// again at every delivery. static_ip is not settable until the add-on exists.
+// Audit rows come from the table's trigger. metadata is sealed under a data
+// key the endpoint gets when it first has metadata, and so is a saved
+// idempotent response holding it.
 import { toISO } from '@/clock/clock-contract';
 import { createRoute, z } from '@hono/zod-openapi';
 import { and, eq, isNull, sql } from 'drizzle-orm';

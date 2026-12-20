@@ -286,8 +286,9 @@ async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) 
 
 export async function createSignatureRequest(scope: Scope, body: CreateBody, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const deps = scope.deps;
-  // Objects this create stored, removed if it fails before its commit. The try ends at the commit: from then on a charged request
-  // points at them, so nothing after it may remove them.
+  // Objects this create stored, removed if it fails before its commit. The
+  // try ends at the commit: from then on a charged request points at them, so
+  // nothing after it may remove them.
   const stored = listUploadObjects(body.upload?.stored ?? null);
   let prepared;
   let recorded;

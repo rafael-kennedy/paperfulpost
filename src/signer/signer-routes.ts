@@ -13,8 +13,8 @@
 //   (where third-party cookies are blocked) by the token in an
 //   Authorization header and the link ID in Paperful-Signer-Link, never a
 //   query string. Every call resolves both HMACs again, and they
-//   must name the same request, so a revoked link stops on its next call
-//  , cookie or not.
+//   must name the same request, so a revoked link stops on its next call,
+//   cookie or not.
 import { sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';

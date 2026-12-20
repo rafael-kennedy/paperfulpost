@@ -1,4 +1,4 @@
-// Page codes for a stamped request (page codes). Each
+// Page codes for a stamped request. Each
 // page the signer returns gets a random 128-bit code printed in its QR
 // code; an unbranded request gets one reference for its return sheet
 // instead, stored as the code of the page after the last. Like the links,

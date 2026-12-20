@@ -1,6 +1,6 @@
 // pnpm setup:local: creates the local database with every role, policy and
 // function and the baseline settings row, and writes each Worker's
-// .dev.vars (secrets table). Safe to run again: secrets already
+// .dev.vars. Safe to run again: secrets already
 // written are kept, so sealed local data stays readable.
 import { mkdir } from 'node:fs/promises';
 import { applyDatabase } from '@/database/apply-database';

@@ -1,4 +1,4 @@
-// Intake sequence steps 2 to 5.
+// The middle of an intake, after upload and before completion.
 // Match: each crop is decoded here, and only a crop that decodes to
 // exactly the text the browser claimed, a test page code, is looked up;
 // anything else is a failed page. All crops of one call are matched in

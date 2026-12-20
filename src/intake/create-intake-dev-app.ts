@@ -1,11 +1,11 @@
-// The dev intake: a local-only stand-in for
-// the staff intake, which is not built yet. The page at /dev/intake uploads a scan, renders
-// it in a sandboxed frame that finds each QR code and crops it, and
-// sends the crops here; the server decodes each crop itself, matches it
-// and, on "Accept and complete" or "Refused", completes the request
-// through the shared transition. Every POST passes checkCSRF with this
-// Worker's configured origin, and a request for any other host is refused. The stand-in letters of the fake mail provider are
-// listed here too, and only here.
+// The dev intake: a local-only stand-in for the staff intake, which is not
+// built yet. The page at /dev/intake uploads a scan, renders it in a
+// sandboxed frame that finds each QR code and crops it, and sends the crops
+// here; the server decodes each crop itself, matches it and, on "Accept and
+// complete" or "Refused", completes the request through the shared
+// transition. Every POST passes checkCSRF with this Worker's configured
+// origin, and a request for any other host is refused. The stand-in letters
+// of the fake mail provider are listed here too, and only here.
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { createAppError, toAppError } from '@/errors/app-error';

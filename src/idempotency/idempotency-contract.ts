@@ -39,7 +39,8 @@ const PLAIN_PREFIX = 'json.';
 // signer's name and address, the route holds none. It can never equal a
 // real SHA-256 hex digest.
 const DELETED_PREFIX = 'deleted:';
-// Expired rows of the key's account and mode removed per claim: bounded, so a claim stays fast, and no cron is needed.
+// Expired rows of the key's account and mode removed per claim: bounded, so a
+// claim stays fast, and no cron is needed.
 const EXPIRED_CLEANUP_LIMIT = 20;
 
 export function readIdempotencyKey(header: string | undefined): string | null {
@@ -201,7 +202,8 @@ export async function runIdempotent<Body>(scope: IdempotencyScope<Body>, status:
   try {
     outcome = await work(bindClaimTo(claim.claimed));
   } catch (error) {
-    // Once bound, the work committed: the claim stays so a retry replays it. Only a claim whose work never committed is freed.
+    // Once bound, the work committed: the claim stays so a retry replays it.
+    // Only a claim whose work never committed is freed.
     await scope.transact(async (tx) => tx.delete(idempotencyKeysTable).where(and(eq(idempotencyKeysTable.id, claim.claimed), isNull(idempotencyKeysTable.requestID))));
     throw error;
   }

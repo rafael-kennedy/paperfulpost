@@ -1,4 +1,4 @@
-// The one door to the vault Worker (Encryption). Other
+// The one door to the vault Worker. Other
 // Workers reach it only through a service binding: it has no route and no
 // workers.dev URL. Each method is one call, so a request's fields are
 // sealed or opened in a single round trip. What this does not stop: a

@@ -1,8 +1,8 @@
-// The lint rules that hold the SDK, CLI and MCP packages. Breaks when the package exception lets classes outside the SDK's
-// error module, lets the console or process.stdout and process.stderr
-// into SDK library code (it ships to integrators and holds keys and webhook
-// secrets), or when Workers code
-// under src/ may import packages/ or scripts/.
+// The lint rules that hold the SDK, CLI and MCP packages. Breaks when the
+// package exception lets classes outside the SDK's error module, lets the
+// console or process.stdout and process.stderr into SDK library code (it
+// ships to integrators and holds keys and webhook secrets), or when Workers
+// code under src/ may import packages/ or scripts/.
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';

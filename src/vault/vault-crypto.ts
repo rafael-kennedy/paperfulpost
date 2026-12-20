@@ -234,7 +234,8 @@ export async function openFields(
   return fields;
 }
 
-// The per-account key behind metadata_index, name_hmac and address_hmac, wrapped by ACCOUNT_KEY_KEK and bound to its account.
+// The per-account key behind metadata_index, name_hmac and address_hmac,
+// wrapped by ACCOUNT_KEY_KEK and bound to its account.
 export async function createAccountIndexKey(keys: VaultKeys, accountID: string): Promise<{ indexKeyWrapped: string; keyVersion: number }> {
   const raw = crypto.getRandomValues(new Uint8Array(32));
   const wrapped = await encryptBytes(keys.accountKeyKEK, raw, associatedData(['pfp-index-key-v1', accountID]));

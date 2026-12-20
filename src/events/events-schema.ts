@@ -18,9 +18,9 @@ export const eventsTable = pgTable('events', {
   mode: text('mode').notNull(),
   type: text('type').notNull(),
   objectID: text('object_id').notNull(),
-  // The snapshot holds metadata, so it is sealed under the request's key with request_id naming that key; null for account events.
-  // delete_data sets the snapshot to null: the event stays, its
-  // copy of the request does not.
+  // The snapshot holds metadata, so it is sealed under the request's key with
+  // request_id naming that key; null for account events. delete_data sets the
+  // snapshot to null: the event stays, its copy of the request does not.
   requestID: text('request_id'),
   snapshotSealed: text('snapshot_sealed'),
   apiVersion: text('api_version').notNull(),

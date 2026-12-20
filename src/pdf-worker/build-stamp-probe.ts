@@ -235,14 +235,14 @@ function isImage(copy: Copy, stream: PDFRawStream, role: SkeletonRole): boolean 
   return role === 'xobject' && copy.source.lookup(stream.dict.get(NAMES.Subtype)) === NAMES.Image;
 }
 
-// An image becomes an empty form that ends with the sentinel, one for
-// every image. An image moves no graphics state; its
-// soft mask, mask and optional content each add only a balanced save and
-// restore or a marked-content pair, so all of it is left out. pdf.js
-// reads the probe with maxImageSize 0 (check-stamp-order.ts), so it
-// decodes no image data it is given; a Type 3 glyph is built with errors
-// not ignored, where an image would throw and empty the glyph (Chrome and LibreOffice draw colour emoji as Type 3 glyphs that
-// draw an image), but a form runs, so the glyph is read to its end.
+// An image becomes an empty form that ends with the sentinel, one for every
+// image. An image moves no graphics state; its soft mask, mask and optional
+// content each add only a balanced save and restore or a marked-content pair,
+// so all of it is left out. pdf.js reads the probe with maxImageSize 0
+// (check-stamp-order.ts), so it decodes no image data it is given; a Type 3
+// glyph is built with errors not ignored, where an image would throw and
+// empty the glyph (Chrome and LibreOffice draw colour emoji as Type 3 glyphs
+// that draw an image), but a form runs, so the glyph is read to its end.
 function createImageForm(copy: Copy): PDFRawStream {
   return PDFRawStream.of(copy.target.obj({ Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 1, 1] }), copy.ending);
 }
@@ -277,9 +277,9 @@ function drainQueue(copy: Copy): void {
 // content, its Do and the sentinels.
 const SELECTION_BYTES = 128;
 
-// Cells in groups whose selections stay under the probe's page cap, so
-// that cap is about the caller's content, not how many pages name a cell. A cell past the cap alone gets a page of its own,
-// which the charge refuses.
+// Cells in groups whose selections stay under the probe's page cap, so that
+// cap is about the caller's content, not how many pages name a cell. A cell
+// past the cap alone gets a page of its own, which the charge refuses.
 function packCells(cells: readonly GraphNode[]): GraphNode[][] {
   const bytes = measureCellBytes(cells, PROBE_CAPS);
   const packs: GraphNode[][] = [];

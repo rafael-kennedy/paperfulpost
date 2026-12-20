@@ -87,7 +87,8 @@ async function retrieveFile(c: APIContext, fileID: string): Promise<FileObject> 
   };
 }
 
-// The file as it is now, for a replay whose saved response is missing or was removed by delete_data. Sealed only when it holds metadata.
+// The file as it is now, for a replay whose saved response is missing or was
+// removed by delete_data. Sealed only when it holds metadata.
 async function renderFile(c: APIContext, fileID: string): Promise<IdempotentOutcome<FileObject>> {
   const row = await readFileRow(c, fileID);
   const file = await retrieveFile(c, fileID);

@@ -1,15 +1,16 @@
-// A completed request's result file (Intake sequence
-// step 6): a new PDF regenerated from the matched scan pages, never the
-// upload passed through. A PDF page is drawn as a form XObject by the same
-// allowlisting copier stamping uses (embed-original-page.ts), so nothing
-// but drawing reaches the caller. A photo becomes a page of its own: a PNG
-// is walked chunk by chunk and rebuilt from an allowlist, then
-// decoded and encoded again by pdf-lib's embedPng, which drops every
-// chunk but the pixels; pdf-lib's embedJpg copies a JPEG's bytes as they
-// are, so the JPEG is first rewritten keeping only the segments decoding
-// needs, which drops EXIF (GPS included), XMP, ICC and comments, and ends
-// at its first EOI after a scan, which drops whatever a phone appended. The EXIF orientation is read first and kept as the
-// page's turn. A photo's size is checked from its header first.
+// A completed request's result file, built when an intake completes: a new
+// PDF regenerated from the matched scan pages, never the upload passed
+// through. A PDF page is drawn as a form XObject by the same allowlisting
+// copier stamping uses (embed-original-page.ts), so nothing but drawing
+// reaches the caller. A photo becomes a page of its own: a PNG is walked
+// chunk by chunk and rebuilt from an allowlist, then decoded and encoded
+// again by pdf-lib's embedPng, which drops every chunk but the pixels;
+// pdf-lib's embedJpg copies a JPEG's bytes as they are, so the JPEG is first
+// rewritten keeping only the segments decoding needs, which drops EXIF (GPS
+// included), XMP, ICC and comments, and ends at its first EOI after a scan,
+// which drops whatever a phone appended. The EXIF orientation is read first
+// and kept as the page's turn. A photo's size is checked from its header
+// first.
 import { degrees, PDFDocument, type PDFPage } from 'pdf-lib';
 import { createParamError } from '@/errors/app-error';
 import { createPageCopier, embedOriginalPage } from '@/pdf-worker/embed-original-page';

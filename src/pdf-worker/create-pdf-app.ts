@@ -28,7 +28,8 @@ async function readPDFBody(c: Context): Promise<Uint8Array> {
   return new Uint8Array(await c.req.arrayBuffer());
 }
 
-// A returned scan's files, read no further than the upload cap allows: a longer body is refused before it is all held.
+// A returned scan's files, read no further than the upload cap allows: a
+// longer body is refused before it is all held.
 async function readScanBody(c: Context): Promise<Uint8Array> {
   if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
   if (Number(c.req.header('content-length') ?? 0) > MAX_SCAN_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
@@ -98,8 +99,7 @@ export function createPDFApp() {
     return respondBinary(await drawOrRefuse(async () => stampPDF({ checked, layout, fields, instructions }, pushes)), 'application/pdf');
   });
 
-  // The
-  // survey reads the upload as it streams; the skeleton routes read the
+  // The survey reads the upload as it streams; the skeleton routes read the
   // bundle the survey made, never the caller's original.
   app.post(PDF_WORKER_PATHS.survey, async (c) => {
     if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
