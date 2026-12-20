@@ -421,6 +421,9 @@ None raised.
   - Dependency audit: vitepress 1.x pins vite 5, which has high and
     critical advisories. A pnpm override moves vitepress's vite to 6.4.6
     or later; the docs site builds with it. No new package.
+  - Browser tests: one test opens the Vite server as `127.0.0.1`, which
+    was refused on the CI runner, where `localhost` binds only `::1`.
+    Vite now binds `127.0.0.1` by address.
 - All units ran in the orchestrator's Opus session, as the plan said.
 
 ## Token actuals
