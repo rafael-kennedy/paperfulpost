@@ -21,19 +21,21 @@ Rafael, 2026-12-20, project thread:
 ## Executive summary
 
 Four read-only audits covered `src/`, the SDK, CLI and MCP packages,
-scripts, e2e and tooling. They found six real bugs, a few hundred lines of
+scripts, e2e and tooling. They found five real bugs, a few hundred lines of
 dead code that Knip cannot see, and the same small helpers written many
 times. This plan fixes the bugs with a test each, deletes the dead code,
 folds the duplicates into one definition, removes over-built options, and
 writes `docs/lessons/code-structure.md`, a teaching document on what made
 the code harder to read than it had to be. No user-facing behavior changes
-except the bug fixes. No schema changes. No idle or marginal cost.
-Estimate: 1.4M tokens. Risk: a refactor slip in the pdf Worker or upload
+except the bug fixes. Security checks on untrusted input stay even where
+they look redundant. No schema changes. No idle or marginal cost.
+Estimate: 1.9M tokens. Risk: a refactor slip in the pdf Worker or upload
 path; the existing 448 tests and typecheck guard both.
 
 ## Goals
 
-1. Fix the bugs listed under Approach, each with a test that would have
+1. Fix the bugs listed under Approach (B4 was withdrawn after asr-01;
+   B1, B2, B3, B5, B6 remain), each with a test that would have
    caught it.
 2. Remove dead code: modules, exports, options, parameters, fields, SQL
    result columns, scripts and tests that no production path uses.
@@ -77,8 +79,7 @@ be reverted alone.
 |---|---|---|---|
 | B1 | `src/requests/plan-advance-walk.ts` | `stopUndeliverable` also runs for `canceled` and `expired` targets, so a mailed request at the 00001 test address moves to undeliverable instead | Apply the cut only to forward walks; test in `advance-signature-request.test.ts` |
 | B2 | `src/relay/relay-server.ts` | The request handler is `void (async () => ...)()` with no catch; a client that disconnects mid-body crashes the relay process before any auth check. Over-size bodies answer 401 | try/catch answering 400 and logging a code; 413 for over-size; test in `relay-server` tests |
-| B3 | `src/signer/signer-functions.sql` | `signer_resolve` returns `data_key_wrapped`, `key_version` and four more columns to `pfp_public`; no caller reads them | Return only `request_id`. Functions are recreated on every apply, so no migration. Existing signer tests cover the caller |
-| B4 | `src/database/database-contract.ts` | `isRetryable` checks the error and one cause; a deadlock wrapped by `createAppError` is not retried, while `isUniqueViolation` and `toAppError` walk four levels | One `findInCauseChain` helper for all three; unit test with a doubly wrapped 40P01 |
+| B3 | `src/signer/signer-functions.sql` | `signer_resolve` returns six columns no caller reads (`account_id`, `status`, `status_detail`, `expires_at`, `data_key_wrapped`, `key_version`) to `pfp_public`. The signer page reads the other seven, which stay | Drop exactly those six (R1-1). Functions are recreated on every apply, so no migration. A test pins the full returned column list |
 | B5 | `scripts/run-dev.mjs` | When one child crashes, the others exit 0 on SIGINT and overwrite the exit code; the startup timeout sets none | Keep the first non-zero code; set 1 on timeout. Dev script, no test |
 | B6 | `packages/python/src/paperful/_transport.py` | `Retry-After: nan` reaches `time.sleep(nan)` and raises | `math.isfinite` guard, as the TypeScript SDK does; pytest case |
 
@@ -86,26 +87,32 @@ be reverted alone.
 
 Everything here was checked with a repo-wide grep. Highlights:
 
-- `src/server/serve-cached.ts` and its test, and `EdgeCache` in the env
-  contract: copied from OnlyHuman, never wired up.
+- `src/server/serve-cached.ts`, its test and `EdgeCache`: copied from
+  OnlyHuman, never wired up. `AGENTS.md` names the test as its example
+  command, so deleting it waits on decision D2 (R1-7).
 - `BlobStore.listKeys` and `list` on the R2 type.
-- `securityHeaders` options that every caller passes empty; tests move to
-  the context-variable path production uses.
+- `securityHeaders` options no production caller sets
+  (`extraScriptSources`, `frameAncestors`, `connectSources`); tests move
+  to the context-variable path production uses. `noReferrer` stays, with
+  its test (R1-2).
 - The never-logged info variant of `LogEvent`; `importHMACKey`'s `hash`
   parameter (always SHA-256); the `quiet` button tone.
 - `outbox_targets` returns one column instead of six.
-- The relay guard's redirect-following mode and `safeFetch`'s buffered
-  body path: production refuses redirects and reads only the status.
-  Webhook delivery cancels the body instead of draining 256 KB.
+- The relay guard's redirect-following mode (its only caller refuses
+  redirects) and `safeFetch`'s buffered body path (webhook delivery reads
+  only the status, so it cancels the body instead of draining 256 KB).
+  `safeFetchStream` keeps redirect following for file-by-URL (R1-15).
 - In the pdf Worker: the transform matrix `check-stamp-order` tracks but
-  never reads, two checks in `survey-pdf` that earlier code already
-  guarantees, the `param` argument always equal to `PDF_PARAM`, fields
-  nobody reads (`AnalysisCopy.pageCount`, `SkeletonPage.contents` if the
-  survey tests stay green without it), and one-line wrappers.
-- Scripts: `measure:pdf` and `report:duplication` (with `jscpd`), both
-  one-off diagnostics outside CI gates; redundant Node flags now that
-  Node 22.18 strips types by default (engines raised to match), and the
-  alias loader dropped where nothing imports `@/` at runtime.
+  never reads (its operand checks stay: six finite numbers for `cm`), the
+  `param` argument always equal to `PDF_PARAM`, `AnalysisCopy.pageCount`
+  (never read), and one-line wrappers. Every check in `survey-pdf.ts` and
+  `SkeletonPage.contents` stay: they are defense in depth on untrusted
+  input, and "tests stay green" is not proof they are redundant (R1-3).
+- Scripts: redundant Node flags now that Node 22.18 strips types by
+  default (`engines` raised in the root `package.json` only; the
+  published SDK packages keep theirs, R1-14), and the alias loader
+  dropped where nothing imports `@/` at runtime. `measure:pdf` and
+  `report:duplication` stay (R1-5, R1-6).
 - `poll-schedule.test.ts` (the CLI test asserts the same schedule).
 - About 60 lines of the generic Node `.gitignore` template that name
   tools this repo never uses; unused named exports in vite configs; stale
@@ -127,8 +134,11 @@ Everything here was checked with a repo-wide grep. Highlights:
   contract; "is mailed" and the magic postal codes in `requests-shared`;
   `readRequestSealing` for the single-ID case; billing's two settle
   wrappers become one `settleCharges` with a reason.
-- `files-contract.ts`: three sealing-context builders become one, open
-  helpers take a kind, files-only helpers leave the contract (rule 12).
+- `files-contract.ts`: files-only helpers leave the contract (rule 12);
+  `openStampedPDF` and `openOriginalPDF` share one body. The three
+  sealing-context builders are left alone: they bind ciphertext to its
+  account, mode, subject and kind, and a consistent change would pass
+  every test (R1-8).
 - pdf Worker: one `readPageContent` for the four "list streams, decode,
   join" copies; shared sheet and white-out code between whole and
   incremental stamping; one `readJSONHeader`; `create-pdf-app` reuses its
@@ -143,6 +153,10 @@ Everything here was checked with a repo-wide grep. Highlights:
 - e2e: one test-key reader and one sample-PDF builder.
 - ESLint config: one boundary filter, redundant blocks removed.
 - Test helpers copied across test files move to `src/test-utils/`.
+- Copies that stay, because a boundary forbids sharing (R1-10): browser
+  code (`intake-api-client.ts` base64, rule 31), each published package
+  under `packages/` (no imports from `src/`), and `scripts/*.mjs` run
+  without the alias loader. Within each of those, one copy.
 
 ### Unit 4: simpler shapes
 
@@ -165,7 +179,8 @@ Everything here was checked with a repo-wide grep. Highlights:
 
 ### Unit 5: names and comments
 
-- `OH_DEBUG` becomes `PFP_DEBUG`; stale and misplaced comments fixed;
+- `OH_DEBUG` and `OH_DEBUG_ERRORS` become `PFP_DEBUG` and
+  `PFP_DEBUG_ERRORS`; stale and misplaced comments fixed;
   references to files that no longer exist removed; plan and verify ID
   trails in headers reduced to one plan link plus the why (rule 25).
 - `survey-pdf-stream.ts` renamed for its export (rule 1).
@@ -193,17 +208,17 @@ Rejected alternatives:
 | 0 | Four read-only audits | Opus | Judging over-engineering needs a whole-module view | 1.19M (actual, already spent) |
 | 1 | Bugs B1 to B6 with tests | Opus | B2 and B3 are security paths; B4 is transaction retry | 150k |
 | 2 | Dead code and Knip setting | Sonnet | Mechanical once grep confirms; tier deviation noted below | 250k |
-| 3 | One definition per helper | Fable | Cross-cutting refactor across features; see Deviations | 400k |
+| 3 | One definition per helper | Opus | Each edit is local to a helper and its callers; the cross-feature coordination is the orchestrator's, who holds the audit findings. Sealing and pdf parsing paths are where small slips are costly | 400k |
 | 4 | Simpler shapes | Opus | `createSignatureRequest` cleanup touches upload rollback | 200k |
 | 5 | Names and comments | Sonnet | Mechanical | 60k |
 | 6 | Lessons document | Sonnet | Writing from recorded findings | 60k |
-| 7 | ASR rounds (2 expected) | Opus | Plan touches signer SQL and relay | 160k |
-| 8 | Verification (1 round) | Opus | Same triggers | 80k |
-| | **Total** (excluding unit 0) | | | **1.36M** |
+| 7 | ASR rounds (3 expected; plans 0003 and 0004 ran 4 to 6x the calibration table) | Opus | Plan touches signer SQL and relay | 450k |
+| 8 | Verification (2 rounds) | Opus | Same triggers | 300k |
+| | **Total** (excluding unit 0) | | | **1.87M** |
 
 All units run in the orchestrator's session (Opus 5.5) because they edit
 overlapping files in sequence. That is recorded as a deviation for units
-2, 3 and 5.
+2 and 5, which name Sonnet.
 
 ## Data model changes
 
@@ -219,10 +234,16 @@ unaffected.
 - B2: a relay client that disconnects mid-body leaves the server running
   and the next request is served (vitest, integration against the real
   server).
-- B3: covered by existing signer tests; a catalog check that
-  `signer_resolve` returns no key columns (vitest).
-- B4: a deadlock error wrapped twice is retried (vitest, unit; the cause
-  walk is easy to get wrong).
+- B3: a catalog test pins `signer_resolve`'s exact column list, so a key
+  column added back goes red (vitest).
+- Unit 4: a create whose mail send fails after commit leaves the
+  committed request and its stored objects in place (vitest,
+  integration; R1-4). Today's behavior is recorded first, so the test
+  pins it before the refactor.
+- Webhook delivery: "follows no redirect" stays; "reads at most 256 KB"
+  becomes "cancels the body" (R1-15).
+- pdf Worker memory: `pnpm measure:pdf` before and after unit 3, numbers
+  recorded under Deviations (R1-6).
 - B6: `Retry-After: nan` falls back to the default delay (pytest).
 - Deleted: `serve-cached.test.ts`, `poll-schedule.test.ts`, the
   relay-guard redirect test, the overlapping events paging case.
@@ -233,7 +254,7 @@ unaffected.
 
 | Data | Classification | Read by | Written by | Logged? | Retention |
 |---|---|---|---|---|---|
-| `requests.data_key_wrapped`, `key_version` | restricted | No longer returned to `pfp_public` by `signer_resolve` | unchanged | No | unchanged |
+| `requests.data_key_wrapped` (restricted), `key_version` (internal) | as marked | No longer returned to `pfp_public` by `signer_resolve` | unchanged | No | unchanged |
 
 - authn/authz: none changed. B3 narrows what the public role can read.
 - Inputs: B2 hardens the relay's request reading; the signature check is
@@ -258,17 +279,21 @@ only generated fixtures.
 
 | # | Decision | Kind | Recommended default | Tradeoff | Gates units |
 |---|---|---|---|---|---|
-| D1 | Delete `measure:pdf` (260 lines) and `report:duplication` | default-proceeds | Delete; both are one-off diagnostics outside CI gates | Re-running the memory measurement means restoring from history | 2 |
-| D2 | Policy changes proposed in the lessons doc | blocking | Listed, not committed | Rafael decides each | none |
+| D1 | Policy changes proposed in the lessons doc | blocking | Listed, not committed | Rafael decides each | none |
+| D2 | Delete `serve-cached.ts` and point `AGENTS.md`'s one-test-file command at another test | blocking (policy file) | Approve | Keeping it leaves 90 dead lines in the teaching copy | the serve-cached deletion only |
 
 ## ASR history
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | asr-01.md | CHANGES REQUIRED (1 blocker, 7 major, 7 minor) |
 
 ### Rebuttals
 
-_None yet._
+None. All asr-01 findings are taken. B4 (wrapped-deadlock retries) is
+withdrawn rather than fixed (R1-9): a nested `runInTransaction` that
+exhausted its own retries would be retried again by the outer one, so
+walking the cause chain multiplies retries. The lessons doc records it.
 
 ## Verification
 
@@ -281,7 +306,7 @@ None raised.
 
 ## Deviations
 
-- Units 2, 3 and 5 run on Opus in the orchestrator's session instead of
+- Units 2 and 5 run on Opus in the orchestrator's session instead of
   their named tier, because they edit the same files in sequence.
 
 ## Token actuals
