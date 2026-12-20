@@ -189,7 +189,7 @@ export default tseslint.config(
     // OpenAPI-aware schema library, not a context.
     files: ['src/**/*.ts', 'src/**/*.tsx'],
     ignores: ['src/**/*-routes.ts', 'src/**/create-*-app.ts', 'src/api-kit/**', 'src/api/**', 'src/http/**', 'src/**/*.test.ts', 'src/**/*.test.tsx', 'src/test-utils/**',
-      'src/files/files-contract.ts', 'src/requests/signature-request-schemas.ts'],
+      'src/uploads/uploads-contract.ts', 'src/requests/signature-request-schemas.ts'],
     rules: {
       '@typescript-eslint/no-restricted-imports': ['error', {
         paths: [

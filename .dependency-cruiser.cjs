@@ -4,8 +4,9 @@ const path = require('node:path');
 const { listDeployedWorkerPattern } = require('./scripts/list-deployed-workers.cjs');
 
 const FEATURE = '^src/([^/]+)/';
-// Not features (no contract): the browser shell, the HTTP shell that mounts
-// every feature's routes, seed and test utilities.
+// Not features (no contract): the browser shell, the API Worker's shell
+// that mounts every feature's routes, the kit route files build from,
+// seed and test utilities.
 const NOT_FEATURES = '^src/(ui|web|api|api-kit|seed|test-utils)/';
 // Named exceptions, each recorded in the plan's Deviations: the one error
 // constructor (rule 22 names it), and Drizzle schemas, which must reference
@@ -47,6 +48,20 @@ module.exports = {
         pathNot: ['^src/$1/', '-contract\\.ts$', '-shared\\.ts$', NOT_FEATURES, '^src/[^/]+/[^/]+\\.json$', ...SHARED_INFRASTRUCTURE],
         dependencyTypesNot: ['type-only'],
       },
+    },
+    {
+      name: 'api-shell-is-a-leaf',
+      comment: 'src/api/ is the API Worker: it mounts every feature and nothing builds on it. Type-only imports count.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: ['^src/api/', '^src/test-utils/', '\\.test\\.tsx?$'] },
+      to: { path: '^src/api/' },
+    },
+    {
+      name: 'api-kit-is-for-the-api',
+      comment: 'src/api-kit/ is what route files and the operations behind them build from. Allowed importers are listed, so a new folder is refused until it is added here on purpose. Type-only imports count. .dependency-cruiser.runtime.cjs checks the same boundary on what each Worker bundles.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: ['^src/(api|api-kit|requests|uploads|test-utils)/', '-routes\\.ts$', '\\.test\\.tsx?$'] },
+      to: { path: '^src/api-kit/' },
     },
     {
       name: 'schemas-reference-schemas',

@@ -11,9 +11,8 @@ import { eq } from 'drizzle-orm';
 import { MODES } from '@/accounts/accounts-shared';
 import { createAppError } from '@/errors/app-error';
 import { filesTable } from '@/files/files-schema';
-import {
-  insertStoredFile, listUploadObjects, readPDFSource, readPDFUploadBody, receivePDFFromURL, removeStoredObjects, runWithUpload, toStoredFile, type ReceivedPDF,
-} from '@/files/files-contract';
+import { insertStoredFile, removeStoredObjects } from '@/files/files-contract';
+import { listUploadObjects, readPDFSource, readPDFUploadBody, receivePDFFromURL, runWithUpload, toStoredFile, type ReceivedPDF } from '@/uploads/uploads-contract';
 import { readAPIKey, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, metadataSchema } from '@/api-kit/api-schemas';
 import { createRouteApp } from '@/api-kit/create-route-app';

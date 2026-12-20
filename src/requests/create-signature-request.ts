@@ -14,11 +14,8 @@ import { insertRequestCharges, priceRequest, readPriceList, type Price } from '@
 import { createPublicID } from '@/crypto/crypto-contract';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { createAppError, createParamError } from '@/errors/app-error';
-import {
-  findAttachableFile, insertStoredFile, loadSkeletonBundle, loadStoredPDF, readPDFSource, removeStoredObjects, rethrowFileAlreadyUsed,
-  listUploadObjects, receivePDFFromURL, sealAndStoreStampedPDF, type AttachableFile, type PDFSource, type ReceivedDocument, type ReceivedPDF, type StoredFile,
-  type UploadDeps,
-} from '@/files/files-contract';
+import { findAttachableFile, insertStoredFile, loadSkeletonBundle, loadStoredPDF, removeStoredObjects, rethrowFileAlreadyUsed, sealAndStoreStampedPDF, type AttachableFile, type StoredFile } from '@/files/files-contract';
+import { readPDFSource, listUploadObjects, receivePDFFromURL, type PDFSource, type ReceivedDocument, type ReceivedPDF, type UploadDeps } from '@/uploads/uploads-contract';
 import { issuePageCodes, type IssuedPageCodes } from '@/requests/issue-page-codes';
 import { issueSignerLinks, type IssuedLinkColumns } from '@/requests/issue-signer-links';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';

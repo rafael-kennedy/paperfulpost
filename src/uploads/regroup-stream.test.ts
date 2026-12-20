@@ -2,7 +2,7 @@
 // caller's framing, so an 8 MiB file sent a byte at a time cost 13 s. The
 // upload is regrouped into 64 KB chunks before the fan-out.
 import { describe, expect, it } from 'vitest';
-import { MIN_UPLOAD_CHUNK_BYTES, regroupStream } from '@/files/regroup-stream';
+import { MIN_UPLOAD_CHUNK_BYTES, regroupStream } from '@/uploads/regroup-stream';
 import { surveyPDF } from '@/pdf-worker/survey-pdf';
 import { cpuBudget, readCPUSeconds } from '@/test-utils/cpu-budget';
 import { makeOneFontPDF } from '@/test-utils/make-font-pdf';
