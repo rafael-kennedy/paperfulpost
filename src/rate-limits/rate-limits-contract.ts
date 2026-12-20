@@ -3,19 +3,19 @@ import { hasMethods, readBinding, type WorkerEnv } from '@/env/env-contract';
 
 // Shapes the Workers Rate Limiting binding supports: 10 or 60 second
 // periods only. The test-mode daily create cap is counted in Postgres.
-export type RateLimitPeriod = 10 | 60;
+type RateLimitPeriod = 10 | 60;
 
 // Plan 0002, unit 2 (R1-22): every /v1 call by connection before the key
 // is checked, then by API key, and the polling routes by account (api.md:
 // 10 requests a second per account).
-export const RL_API_CONNECTION = 'RL_API_CONNECTION';
-export const RL_API_KEY = 'RL_API_KEY';
-export const RL_API_POLLING = 'RL_API_POLLING';
+const RL_API_CONNECTION = 'RL_API_CONNECTION';
+const RL_API_KEY = 'RL_API_KEY';
+const RL_API_POLLING = 'RL_API_POLLING';
 // Unit 3 (R1-22): the unauthenticated signer and files routes, by
 // connection, so guessing or hammering costs the guesser. A signer page
 // visit is about six calls.
-export const RL_SIGNER_CONNECTION = 'RL_SIGNER_CONNECTION';
-export const RL_FILES_CONNECTION = 'RL_FILES_CONNECTION';
+const RL_SIGNER_CONNECTION = 'RL_SIGNER_CONNECTION';
+const RL_FILES_CONNECTION = 'RL_FILES_CONNECTION';
 
 export type RateLimitName = typeof RL_API_CONNECTION | typeof RL_API_KEY | typeof RL_API_POLLING | typeof RL_SIGNER_CONNECTION | typeof RL_FILES_CONNECTION;
 

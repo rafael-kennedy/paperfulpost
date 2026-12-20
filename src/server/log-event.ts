@@ -14,9 +14,6 @@ export const METRIC_EVENTS_HORIZON_HELD = 'METRIC_EVENTS_HORIZON_HELD';
 export type LogEvent =
   | { readonly level: 'error'; readonly code: ErrorCode; readonly path: string }
   | { readonly level: 'error'; readonly code: ErrorCode; readonly queue: string }
-  // OnlyHuman's daily_cron report is removed ("job" is a banned glossary word
-  // and paperfulpost has no cron in plan A); unit 4 adds any info events it needs.
-  | { readonly level: 'info'; readonly code: ErrorCode; readonly count: number }
   | { readonly level: 'info'; readonly metric: typeof METRIC_EVENTS_HORIZON_HELD; readonly seconds: number };
 
 export function logEvent(event: LogEvent): void {

@@ -74,7 +74,7 @@ const PROGRAM_ADVANCE = 1000;
 
 // The /Widths of both fonts for a character: 400 to 700, so a field placed
 // after text lands somewhere Helvetica and the programs would not put it.
-export function readSyntheticWidth(character: string): number {
+function readSyntheticWidth(character: string): number {
   return 400 + ((character.charCodeAt(0) * 37) % 11) * 30;
 }
 
@@ -122,7 +122,7 @@ function buildTrueTypeTables(): Record<string, Uint8Array> {
 }
 
 // A TrueType program for printable ASCII, mapped by a (3, 1) cmap.
-export function makeTrueTypeProgram(): Uint8Array {
+function makeTrueTypeProgram(): Uint8Array {
   const tables = Object.entries(buildTrueTypeTables());
   const directoryLength = 12 + 16 * tables.length;
   let offset = directoryLength;
@@ -155,7 +155,7 @@ function writeCharstringNumber(value: number): Uint8Array {
 
 // A CFF program whose built-in encoding puts glyph n at code n (space at
 // 1), a custom encoding no standard one matches.
-export function makeCFFProgram(): Uint8Array {
+function makeCFFProgram(): Uint8Array {
   const header = new Uint8Array([1, 0, 4, 4]);
   const names = writeCFFIndex([encodeLatin1('SynthCFF')]);
   const strings = writeCFFIndex([]);

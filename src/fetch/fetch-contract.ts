@@ -11,13 +11,13 @@
 // files and webhooks are other features (conventions rule 12).
 import { createAppError } from '@/errors/app-error';
 
-export const FETCH_TIMEOUT_MS = 10_000;
-export const FETCH_MAX_REDIRECTS = 3;
+const FETCH_TIMEOUT_MS = 10_000;
+const FETCH_MAX_REDIRECTS = 3;
 const MAX_URL_LENGTH = 2048;
 
 // Hosts that are ours, with every subdomain. The Worker adds the hosts of
 // its configured origins.
-export const PAPERFUL_HOSTS = ['paperfulpost.com'] as const;
+const PAPERFUL_HOSTS = ['paperfulpost.com'] as const;
 
 // Special-use names (RFC 6761, RFC 6762, RFC 8375, RFC 7686) and common
 // private suffixes: none of them is a public host.
@@ -69,7 +69,6 @@ export type SafeFetchOptions = FetchGuardOptions & {
   readonly fetcher: (request: Request) => Promise<Response>;
   readonly maxBytes: number;
   readonly init?: { readonly method: 'GET' | 'POST'; readonly headers?: Readonly<Record<string, string>>; readonly body?: Uint8Array };
-  readonly timeoutMs?: number;
   // refuse: a redirect is the answer, not followed (webhook delivery, unit
   // 4: a signed body never goes to a host the account did not register).
   readonly redirects?: 'follow' | 'refuse';
@@ -154,7 +153,7 @@ export async function safeFetch(raw: string, options: SafeFetchOptions): Promise
   const controller = new AbortController();
   const timer = setTimeout(() => {
     controller.abort();
-  }, options.timeoutMs ?? FETCH_TIMEOUT_MS);
+  }, FETCH_TIMEOUT_MS);
   try {
     const response = await fetchFinal(raw, options, controller.signal);
     const read = await readCapped(response, options.maxBytes).catch((error: unknown) => {
@@ -183,7 +182,7 @@ export async function safeFetchStream(raw: string, options: SafeFetchOptions): P
   const controller = new AbortController();
   const timer = setTimeout(() => {
     controller.abort();
-  }, options.timeoutMs ?? FETCH_TIMEOUT_MS);
+  }, FETCH_TIMEOUT_MS);
   const stop = () => {
     clearTimeout(timer);
   };

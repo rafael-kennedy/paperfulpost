@@ -2,6 +2,7 @@
 // unpdf) for text tags and anchors. pdfjs reads only an analysis copy,
 // never a caller's bytes: its caps were measured on exactly these bytes,
 // and pdfjs inflates without a cap (unit 0 spike).
+import { PDF_PARAM } from '@/pdf-worker/pdf-worker-contract';
 import { getDocumentProxy } from 'unpdf';
 import { createParamError } from '@/errors/app-error';
 import type { AnalysisCopy } from '@/pdf-worker/build-analysis-copy';
@@ -18,12 +19,12 @@ function readTextRuns(items: PDFTextItems): TextRun[] {
 }
 
 // pdfjs detaches the buffer it is given, so it gets its own copy.
-export async function readPDFLayout(copy: AnalysisCopy, param: string): Promise<PDFLayout> {
+export async function readPDFLayout(copy: AnalysisCopy): Promise<PDFLayout> {
   let document: PDFDocumentProxy;
   try {
     document = await getDocumentProxy(copy.bytes.slice(), { verbosity: 0, disableFontFace: true, useSystemFonts: false, stopAtErrors: true });
   } catch {
-    throw createParamError('ERR_PDF_UNPROCESSABLE', param);
+    throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   }
   try {
     const pages: PageLayout[] = [];
@@ -34,7 +35,7 @@ export async function readPDFLayout(copy: AnalysisCopy, param: string): Promise<
     }
     return { pages };
   } catch {
-    throw createParamError('ERR_PDF_UNPROCESSABLE', param);
+    throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   } finally {
     await document.loadingTask.destroy();
   }

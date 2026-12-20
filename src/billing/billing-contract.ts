@@ -9,9 +9,9 @@ import { createAppError } from '@/errors/app-error';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { requestChargesTable } from '@/billing/billing-schema';
 
-export type ChargeState = 'refundable' | 'settled' | 'refunded';
+type ChargeState = 'refundable' | 'settled' | 'refunded';
 
-export type PriceLine = {
+type PriceLine = {
   readonly code: string;
   readonly quantity: number;
   readonly unitAmount: number;

@@ -73,12 +73,12 @@ export async function surveyPDF(body: ReadableStream<Uint8Array>): Promise<Uint8
 // The skeleton through today's inspection and text read, then what the
 // tail needs of each page.
 async function answerSkeleton(skeleton: Skeleton): Promise<Uint8Array> {
-  const checked = await inspectPDF(skeleton.bytes, PDF_PARAM);
+  const checked = await inspectPDF(skeleton.bytes);
   if (checked.inspected.pageCount !== skeleton.pageMap.pages.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   // The stamp reads the skeleton's text as /skeleton/fields and
   // /skeleton/stamp will: a file it cannot read is refused here, at
   // upload, not at create (verify-24, V24-4).
-  const layout = await readPDFLayout(checked.analysisCopy, PDF_PARAM);
+  const layout = await readPDFLayout(checked.analysisCopy);
   if (layout.pages.length !== checked.inspected.pageCount) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   if (!fitsTail(checked, skeleton.pageMap)) return rewrite(new Set(['too_complex']));
   const pageMap = await addSurplus(skeleton.pageMap, checked);

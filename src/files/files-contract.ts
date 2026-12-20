@@ -359,7 +359,7 @@ async function storeSkeleton(deps: APIDeps, pending: Pending, bundle: Uint8Array
 // sealed original (and an incremental file's skeleton) are stored under a
 // new file ID and data key, and removed again if anything fails. The
 // caller inserts the files row and removes the objects if that fails.
-export async function receivePDF(deps: APIDeps, stream: ReadableStream<Uint8Array>, at: { readonly owner: Owner | null; readonly param: string }): Promise<ReceivedPDF> {
+async function receivePDF(deps: APIDeps, stream: ReadableStream<Uint8Array>, at: { readonly owner: Owner | null; readonly param: string }): Promise<ReceivedPDF> {
   const fileID = createPublicID('file');
   const pending = at.owner === null ? null : { owner: at.owner, fileID, key: await deps.vault.createDataKey({ ...at.owner, subjectID: fileID }) };
   const written: string[] = pending === null ? [] : [objectKeyFor(pending.owner, fileID)];

@@ -4,6 +4,7 @@
 # decision, and it runs only once an account buys the add-on. Build from
 # the repository root: docker build -f containers/relay/Dockerfile .
 # STATIC_IP_RELAY_SECRET is a runtime secret, never baked into the image.
+# Node 22.18 or later strips TypeScript types without a flag.
 FROM node:22-slim
 WORKDIR /app
 RUN corepack enable
@@ -15,4 +16,4 @@ COPY src ./src
 USER node
 ENV NODE_ENV=production PORT=8080
 EXPOSE 8080
-CMD ["node", "--experimental-strip-types", "--no-warnings", "--import", "./scripts/register-alias.mjs", "src/relay/relay-server.ts"]
+CMD ["node", "--import", "./scripts/register-alias.mjs", "src/relay/relay-server.ts"]

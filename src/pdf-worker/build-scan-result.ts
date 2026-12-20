@@ -213,7 +213,7 @@ function readEXIFTurn(bytes: Uint8Array, segment: JPEGSegment): number {
   return 0;
 }
 
-export function stripJPEGMetadata(bytes: Uint8Array): { readonly bytes: Uint8Array; readonly turn: number } {
+function stripJPEGMetadata(bytes: Uint8Array): { readonly bytes: Uint8Array; readonly turn: number } {
   const segments = listJPEGSegments(bytes);
   checkPhotoSize(readJPEGSize(bytes, segments), MAX_JPEG_PIXELS);
   const exif = segments.find((segment) => segment.marker === APP1);
@@ -273,7 +273,7 @@ export async function buildScanResult(sources: readonly ScanSource[], pages: rea
     }
     let scan = loaded.get(ref.source);
     if (scan === undefined) {
-      const pdf = await loadScanPDF(source.bytes, PDF_PARAM);
+      const pdf = await loadScanPDF(source.bytes);
       scan = { pdf, copier: createPageCopier(pdf, document) };
       loaded.set(ref.source, scan);
     }

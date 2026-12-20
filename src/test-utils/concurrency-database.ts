@@ -30,9 +30,9 @@ function loginURL(login: string): string {
   return url.toString();
 }
 
-export type RaceCall = { readonly login: string; readonly apiKeyHMAC: string | null; readonly text: string; readonly params?: readonly unknown[] };
+type RaceCall = { readonly login: string; readonly apiKeyHMAC: string | null; readonly text: string; readonly params?: readonly unknown[] };
 
-export type RecordedStatement = { readonly text: string; readonly params: readonly unknown[] };
+type RecordedStatement = { readonly text: string; readonly params: readonly unknown[] };
 
 export type RaceDatabase = {
   readonly context: ScenarioContext;

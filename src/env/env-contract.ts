@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
 
-export const APP_ENV_NAMES = ['local', 'test', 'production'] as const;
+const APP_ENV_NAMES = ['local', 'test', 'production'] as const;
 export type AppEnvName = (typeof APP_ENV_NAMES)[number];
 
 // Fails closed: no default. Only .dev.vars sets local.

@@ -31,7 +31,7 @@ import type { APIContext, APIDeps, APIHonoEnv } from '@/server/api-context';
 import { checkCSRF } from '@/server/http-security';
 import { SIGNER_LINK_HEADER, SIGNER_LINK_ID_PATTERN, signerSessionBodySchema, type SignerData } from '@/signer/signer-shared';
 
-export const SIGNER_COOKIE = 'pfp_signer';
+const SIGNER_COOKIE = 'pfp_signer';
 const SESSION_SECONDS = 30 * 60;
 // A clock a little ahead on another isolate must not void a fresh cookie.
 const CLOCK_SKEW_MS = 60_000;

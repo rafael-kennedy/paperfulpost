@@ -8,6 +8,7 @@
 // pages into a fresh document, which drops scripts, actions and attachments.
 // It runs only in the pdf Worker (pdf-worker-contract.ts), so what the
 // caps still miss ends that Worker's call, not an API request.
+import { PDF_PARAM } from '@/pdf-worker/pdf-worker-contract';
 import { Inflate } from 'pako';
 import {
   EncryptedPDFError, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObjectStreamParser, PDFParser, PDFRawStream, type PDFContext, type PDFObject, type PDFStream,
@@ -138,13 +139,13 @@ function countInflated(bytes: Uint8Array, start: number, budget: InflateBudget):
   if (isRefusedInflate(inflator)) throw OVER_CAP;
 }
 
-function checkInflatedSize(bytes: Uint8Array, param: string): void {
+function checkInflatedSize(bytes: Uint8Array): void {
   // Each real stream is read once, plus at most a slice past its end.
   const budget: InflateBudget = { inflated: 0, consumed: 0, maxConsumed: 2 * bytes.length + MAX_INFLATE_SLACK_BYTES };
   try {
     for (const start of listStreamStarts(bytes)) countInflated(bytes, start, budget);
   } catch (error) {
-    if (error === OVER_CAP) throw createParamError('ERR_PDF_UNPROCESSABLE', param);
+    if (error === OVER_CAP) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
     throw error;
   }
 }
@@ -308,41 +309,40 @@ const PDFDocumentOfContext = PDFDocument as unknown as new (context: PDFContext,
 // pdf-lib's default parse speed (ParseSpeeds.Slow): objects per tick.
 const OBJECTS_PER_TICK = 100;
 
-async function loadDocument(bytes: Uint8Array, param: string): Promise<PDFDocument> {
+async function loadDocument(bytes: Uint8Array): Promise<PDFDocument> {
   try {
     const parser = new BoundedPDFParser(bytes, OBJECTS_PER_TICK, false, false);
     const context = await parser.parseDocument();
-    if (parser.refused) throw createParamError('ERR_PDF_UNPROCESSABLE', param);
+    if (parser.refused) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
     return new PDFDocumentOfContext(context, false, false);
   } catch (error) {
-    if (error instanceof EncryptedPDFError) throw createParamError('ERR_PDF_ENCRYPTED', param);
-    throw createParamError('ERR_PDF_UNPROCESSABLE', param);
+    if (error instanceof EncryptedPDFError) throw createParamError('ERR_PDF_ENCRYPTED', PDF_PARAM);
+    throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   }
 }
 
 // A returned scan (unit 5p's intake): the same guard and bounded parse,
 // for up to MAX_SCAN_PAGES pages and MAX_SCAN_BYTES. Nothing reads its
 // text, so no analysis copy is built.
-export async function loadScanPDF(bytes: Uint8Array, param: string): Promise<PDFDocument> {
-  if (bytes.length > MAX_SCAN_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', param);
-  if (!hasPDFHeader(bytes)) throw createParamError('ERR_FILE_NOT_PDF', param);
-  checkInflatedSize(bytes, param);
-  const document = await loadDocument(bytes, param);
+export async function loadScanPDF(bytes: Uint8Array): Promise<PDFDocument> {
+  if (bytes.length > MAX_SCAN_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
+  if (!hasPDFHeader(bytes)) throw createParamError('ERR_FILE_NOT_PDF', PDF_PARAM);
+  checkInflatedSize(bytes);
+  const document = await loadDocument(bytes);
   const pageCount = document.getPageCount();
-  if (pageCount < 1) throw createParamError('ERR_PDF_UNPROCESSABLE', param);
-  if (pageCount > MAX_SCAN_PAGES) throw createParamError('ERR_PDF_TOO_MANY_PAGES', param);
+  if (pageCount < 1) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  if (pageCount > MAX_SCAN_PAGES) throw createParamError('ERR_PDF_TOO_MANY_PAGES', PDF_PARAM);
   return document;
 }
 
-// param names the request field the PDF came from, for the error.
-export async function inspectPDF(bytes: Uint8Array, param: string): Promise<CheckedPDF> {
-  if (bytes.length > MAX_REWRITE_PDF_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', param);
-  if (!hasPDFHeader(bytes)) throw createParamError('ERR_FILE_NOT_PDF', param);
-  checkInflatedSize(bytes, param);
-  const document = await loadDocument(bytes, param);
+export async function inspectPDF(bytes: Uint8Array): Promise<CheckedPDF> {
+  if (bytes.length > MAX_REWRITE_PDF_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
+  if (!hasPDFHeader(bytes)) throw createParamError('ERR_FILE_NOT_PDF', PDF_PARAM);
+  checkInflatedSize(bytes);
+  const document = await loadDocument(bytes);
   const pageCount = document.getPageCount();
-  if (pageCount < 1) throw createParamError('ERR_PDF_UNPROCESSABLE', param);
-  if (pageCount > MAX_PDF_PAGES) throw createParamError('ERR_PDF_TOO_MANY_PAGES', param);
-  const analysisCopy = await buildAnalysisCopy(document, param);
+  if (pageCount < 1) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  if (pageCount > MAX_PDF_PAGES) throw createParamError('ERR_PDF_TOO_MANY_PAGES', PDF_PARAM);
+  const analysisCopy = await buildAnalysisCopy(document);
   return { inspected: { pageCount }, analysisCopy, document };
 }

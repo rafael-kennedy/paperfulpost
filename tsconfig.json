@@ -25,9 +25,7 @@
       "paperful": ["./packages/paperful/src/paperful-client.ts"],
       "paperful/errors": ["./packages/paperful/src/paperful-error.ts"],
       "paperful/webhooks": ["./packages/paperful/src/verify-webhook.ts"],
-      "paperful/embed": ["./packages/paperful/src/embed-signer.ts"],
-      "paperful/node": ["./packages/paperful/src/upload-from-path.ts"],
-      "paperful/api-types": ["./packages/paperful/src/generated/paperful-api.ts"]
+      "paperful/node": ["./packages/paperful/src/upload-from-path.ts"]
     }
   },
   "include": ["src", "scripts", "*.ts", "e2e"]

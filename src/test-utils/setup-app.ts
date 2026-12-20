@@ -32,7 +32,7 @@ import { sweepOutbox } from '@/webhooks/sweep-outbox';
 import type { WebhookDeps } from '@/webhooks/webhook-deps';
 import { WEBHOOK_MAX_CRASH_RETRIES, type WebhookMessage } from '@/webhooks/webhooks-contract';
 
-export const TEST_START = new Date('2026-01-05T15:00:00Z');
+const TEST_START = new Date('2026-01-05T15:00:00Z');
 
 // Fake, low-entropy test secrets built at load time: nothing here looks
 // like a real key to a secrets scanner.
@@ -62,7 +62,7 @@ export const TEST_API_SECRETS = {
 
 // The signer page's built HTML stands in for Vite's output in tests; the
 // routes serve it as they would the real one.
-export const TEST_SIGNER_HTML = '<!doctype html><title>signer page</title><div id="root"></div>';
+const TEST_SIGNER_HTML = '<!doctype html><title>signer page</title><div id="root"></div>';
 
 export async function fetchTestAssets(request: Request): Promise<Response> {
   if (new URL(request.url).pathname === '/signer.html') return new Response(TEST_SIGNER_HTML, { headers: { 'content-type': 'text/html' } });
@@ -103,11 +103,11 @@ function createFakeFetcher() {
 // request is the call as sent, for a test that reads its body itself.
 type PDFInterceptor = (pathname: string, forward: () => Promise<Response>, request: Request) => Promise<Response>;
 
-export type CallOutcome = { readonly code: string | null; readonly rows: Record<string, unknown>[] };
+type CallOutcome = { readonly code: string | null; readonly rows: Record<string, unknown>[] };
 
 export type TestApp = Awaited<ReturnType<typeof setupApp>>;
 
-export async function setupApp() {
+async function setupApp() {
   const pg = await openSnapshot(inject('testDatabaseSnapshot'));
   const db: AppDatabase = drizzle({ client: pg });
   const clock = createTestClock(TEST_START);

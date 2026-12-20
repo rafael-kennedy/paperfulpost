@@ -64,7 +64,7 @@ export const PROBE_PUSHES = MAX_SURPLUS_RESTORES;
 // Where the marker is drawn: our own transform, which only a restore of
 // every state the caller popped into leaves exact.
 export const PROBE_MARKER_MATRIX: Matrix = [2, 0, 0, 3, 5, 7];
-export const PROBE_FORM_NAME = 'PfpPage';
+const PROBE_FORM_NAME = 'PfpPage';
 // Content decoded for the probe in all, drawn or not: page content and
 // side content caps together (build-skeleton.ts,
 // measure-content-streams.ts). What pdf.js will run of it is charged

@@ -76,8 +76,8 @@ function respondBinary(bytes: Uint8Array, type: string): Response {
 }
 
 async function readCheckedLayout(bytes: Uint8Array) {
-  const checked = await inspectPDF(bytes, PDF_PARAM);
-  const layout = await readPDFLayout(checked.analysisCopy, PDF_PARAM);
+  const checked = await inspectPDF(bytes);
+  const layout = await readPDFLayout(checked.analysisCopy);
   // pdf-lib counted the pages that are priced; pdfjs must see the same.
   if (layout.pages.length !== checked.inspected.pageCount) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   return { checked, layout };
@@ -94,7 +94,7 @@ export function createPDFApp() {
   // at upload (verify-25, V25-2, V25-4), and again at /fields, whose
   // answer carries the pushes /stamp draws with (verify-26, V26-3).
   app.post(PDF_WORKER_PATHS.inspect, async (c) => {
-    const checked = await inspectPDF(await readPDFBody(c), PDF_PARAM);
+    const checked = await inspectPDF(await readPDFBody(c));
     await readRewritePushes(checked);
     return c.json({ inspected: checked.inspected });
   });
@@ -139,7 +139,7 @@ export function createPDFApp() {
   });
 
   // A returned scan (unit 5p): its page count, then its result file.
-  app.post(PDF_WORKER_PATHS.scanInspect, async (c) => c.json({ pageCount: (await loadScanPDF(await readPDFBody(c), PDF_PARAM)).getPageCount() }));
+  app.post(PDF_WORKER_PATHS.scanInspect, async (c) => c.json({ pageCount: (await loadScanPDF(await readPDFBody(c))).getPageCount() }));
 
   app.post(PDF_WORKER_PATHS.scanResult, async (c) => {
     const instructions = readScanHeader(c.req.header(PDF_SCAN_HEADER));

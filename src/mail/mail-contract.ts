@@ -11,7 +11,7 @@ import { createPublicID } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
 import type { SealingContext, VaultClient } from '@/vault/vault-contract';
 
-export type SentLetter = { readonly objectKey: string; readonly trackingID: string };
+type SentLetter = { readonly objectKey: string; readonly trackingID: string };
 
 export type MailProvider = {
   // The caller records the answer in its own transaction and removes the

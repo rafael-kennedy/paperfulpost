@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignoreExportsUsedInFile": true,
+  "ignoreExportsUsedInFile": false,
   "ignoreDependencies": [
     "tailwindcss"
   ],
@@ -36,7 +36,6 @@
         "src/verify-webhook.ts",
         "src/embed-signer.ts",
         "src/upload-from-path.ts",
-        "src/cli-main.ts",
         "src/**/*.test.ts"
       ],
       "project": [

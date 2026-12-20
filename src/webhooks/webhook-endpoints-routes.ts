@@ -22,7 +22,7 @@ import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-con
 import { openMetadataField, sealMetadataField, type SealingContext, type VaultClient } from '@/vault/vault-contract';
 import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';
 
-export const MAX_ENDPOINTS_PER_MODE = 16;
+const MAX_ENDPOINTS_PER_MODE = 16;
 const TAG = ['Webhook endpoints'];
 const PAYLOAD_STYLES = ['rich', 'doorbell'] as const;
 

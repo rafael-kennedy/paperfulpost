@@ -68,7 +68,7 @@ export function createRelayServer(options: {
     }
     try {
       const response = await relayFetch(delivery.url, { method: 'POST', headers: delivery.headers, body: delivery.body }, {
-        ownHosts: options.ownHosts, resolve, connect, redirects: 'refuse',
+        ownHosts: options.ownHosts, resolve, connect,
       });
       answer(outgoing, 200, { status: response.status });
     } catch (error) {
@@ -87,7 +87,7 @@ export function createRelayServer(options: {
   });
 }
 
-// Run directly: node --experimental-strip-types --import ./scripts/register-alias.mjs src/relay/relay-server.ts
+// Run directly: node --import ./scripts/register-alias.mjs src/relay/relay-server.ts
 if (import.meta.main) {
   const sharedSecret = readRequiredSecret(process.env['STATIC_IP_RELAY_SECRET']);
   createRelayServer({ sharedSecret, ownHosts: ['paperfulpost.com'] }).listen(Number(process.env['PORT'] ?? '8080'));

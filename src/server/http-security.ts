@@ -23,7 +23,7 @@ declare module 'hono' {
 // An origin as stored (R2-12): scheme, host and port, nothing else. Each
 // is checked again here, at render, so no stored value can add a CSP
 // directive or a wildcard to frame-ancestors.
-export function isSerializedOrigin(origin: string): boolean {
+function isSerializedOrigin(origin: string): boolean {
   if (!/^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?$/u.test(origin)) return false;
   try {
     return new URL(origin).origin === origin;
@@ -32,36 +32,20 @@ export function isSerializedOrigin(origin: string): boolean {
   }
 }
 
-type SecurityOptions = {
-  // Extra script and frame sources (none today; kept for a bot check or an
-  // embedded payment frame if a later plan adds one).
-  readonly extraScriptSources: readonly string[];
-  // Per-route framing (R3-4). Absent means the default: nobody may frame the
-  // route (`frame-ancestors 'none'` and `X-Frame-Options: DENY`). Only the
-  // signer route passes origins, built from the account's stored embed origins.
-  readonly frameAncestors?: readonly string[];
-  // Signer and file routes send `Referrer-Policy: no-referrer` (plan 0006);
-  // everything else keeps same-origin.
-  readonly noReferrer?: boolean;
-  // Origins the page may fetch from besides its own (the signer page's
-  // files origin).
-  readonly connectSources?: readonly string[];
-};
+// The files Worker asks for no referrer on every route; the API sets it
+// per route through the context variable.
+type SecurityOptions = { readonly noReferrer?: boolean };
 
-export function buildContentSecurityPolicy(options: SecurityOptions): string {
-  const scripts = ["'self'", ...options.extraScriptSources].join(' ');
-  const frames = options.extraScriptSources.length > 0 ? options.extraScriptSources.join(' ') : "'none'";
-  const allowed = (options.frameAncestors ?? []).filter(isSerializedOrigin);
-  const ancestors = allowed.length === 0 ? "'none'" : allowed.join(' ');
-  const connect = ["'self'", ...(options.connectSources ?? []).filter(isSerializedOrigin)].join(' ');
+function buildContentSecurityPolicy(frameAncestors: readonly string[], connectSources: readonly string[]): string {
+  const ancestors = frameAncestors.length === 0 ? "'none'" : frameAncestors.join(' ');
   return [
     "default-src 'self'",
-    `script-src ${scripts}`,
+    "script-src 'self'",
     "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
-    `connect-src ${connect}`,
-    `frame-src ${frames}`,
+    `connect-src ${["'self'", ...connectSources].join(' ')}`,
+    "frame-src 'none'",
     `frame-ancestors ${ancestors}`,
     "base-uri 'none'",
     "form-action 'self'",
@@ -69,18 +53,19 @@ export function buildContentSecurityPolicy(options: SecurityOptions): string {
   ].join('; ');
 }
 
-export function securityHeaders(options: SecurityOptions): MiddlewareHandler {
+// Framing is denied unless a route sets frameAncestors (R3-4): only the
+// signer route does, from the account's stored embed origins.
+export function securityHeaders(options: SecurityOptions = {}): MiddlewareHandler {
   return async (c, next) => {
     await next();
-    const frameAncestors = (c.get('frameAncestors') ?? options.frameAncestors ?? []).filter(isSerializedOrigin);
-    const framed = frameAncestors.length > 0;
-    const connectSources = c.get('connectSources') ?? options.connectSources ?? [];
-    c.header('Content-Security-Policy', buildContentSecurityPolicy({ ...options, frameAncestors, connectSources }));
+    const frameAncestors = (c.get('frameAncestors') ?? []).filter(isSerializedOrigin);
+    const connectSources = (c.get('connectSources') ?? []).filter(isSerializedOrigin);
+    c.header('Content-Security-Policy', buildContentSecurityPolicy(frameAncestors, connectSources));
     c.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
     c.header('X-Content-Type-Options', 'nosniff');
     // X-Frame-Options cannot list origins, so a framed route omits it and
     // relies on frame-ancestors.
-    if (framed) c.res.headers.delete('X-Frame-Options');
+    if (frameAncestors.length > 0) c.res.headers.delete('X-Frame-Options');
     else c.header('X-Frame-Options', 'DENY');
     c.header('Referrer-Policy', (c.get('noReferrer') ?? options.noReferrer) === true ? 'no-referrer' : 'same-origin');
     c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');

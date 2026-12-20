@@ -15,7 +15,7 @@ import { PDFArray, PDFDict, PDFName, PDFRawStream, PDFContentStream, PDFRef, PDF
 import { createAppError, createParamError } from '@/errors/app-error';
 import { PDF_PARAM, type SkeletonPage, type SkeletonPageMap } from '@/pdf-worker/pdf-worker-contract';
 import { IDENTITY, multiplyMatrices, type Matrix, type PageFrame } from '@/pdf-worker/page-frame';
-import { createCompleteCursor, PDF_MALFORMED, readPDFValue } from '@/pdf-worker/read-pdf-object';
+import { createCompleteCursor, readPDFValue } from '@/pdf-worker/read-pdf-object';
 import { formatNumber, SHRINK_SCALE, type StampCorner } from '@/pdf-worker/stamp-corner';
 import {
   addRawContent, checkInstructions, chooseCorners, decodeBase64, finishPage, formatMatrix, readTagBoxes, startStamping, TAG_PAD, type StampSource, type Stamping,
@@ -136,7 +136,7 @@ function checkPDFText(text: string, wrap: (inner: string) => string): void {
   try {
     readPDFValue(cursor);
   } catch (error) {
-    if (error === PDF_MALFORMED || typeof error === 'symbol') throw createAppError('ERR_INVALID_REQUEST');
+    if (typeof error === 'symbol') throw createAppError('ERR_INVALID_REQUEST');
     throw error;
   }
   if (cursor.position !== cursor.bytes.length) throw createAppError('ERR_INVALID_REQUEST');

@@ -107,7 +107,7 @@ export const metadataBodySchema = z.object({ metadata: metadataSchema }).openapi
   description: 'Merged into the stored metadata: each key given replaces its value, and a key set to null is removed.',
 });
 
-export const priceSchema = z.object({
+const priceSchema = z.object({
   currency: z.literal('usd'),
   total: z.number().int(),
   lines: z.array(z.object({

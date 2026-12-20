@@ -14,7 +14,7 @@ import { queryRows, runInTransaction } from '@/database/database-contract';
 import { readOutboxMarker, SWEEP_WINDOW_MS } from '@/events/events-contract';
 import type { WebhookDeps } from '@/webhooks/webhook-deps';
 
-export const SWEEP_BATCH = 500;
+const SWEEP_BATCH = 500;
 
 const idSchema = z.object({ id: z.uuid() });
 

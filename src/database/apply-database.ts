@@ -43,7 +43,7 @@ export async function rollbackMigration(runner: SQLRunner, tag: string): Promise
 
 // Policies and functions are recreated from their canonical files on every
 // run, so a grep for a function name finds one definition.
-export async function applyDefinitions(runner: SQLRunner): Promise<void> {
+async function applyDefinitions(runner: SQLRunner): Promise<void> {
   await runner.exec(`
     do $$
     declare pol record; f record;

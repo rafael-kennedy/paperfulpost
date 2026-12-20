@@ -130,7 +130,7 @@ const pushesSchema = z.array(z.number().int().min(0).max(MAX_SURPLUS_RESTORES)).
 
 const inspectAnswerSchema = z.object({ inspected: inspectedPDFSchema });
 const fieldsAnswerSchema = z.object({ inspected: inspectedPDFSchema, fields: z.array(resolvedFieldSchema).min(1).max(100), pushes: pushesSchema });
-export type PDFFieldsAnswer = z.infer<typeof fieldsAnswerSchema>;
+type PDFFieldsAnswer = z.infer<typeof fieldsAnswerSchema>;
 
 // The appended signature page's one field (unit 2b), on US Letter. It is
 // here so the API can require exactly this rectangle and kind (verify-12,
@@ -139,7 +139,7 @@ export const APPENDED_FIELD = { x: 72, y: 576, width: 288, height: 72, kind: 'si
 
 // A page code (plan 0001, page codes): 128 random bits as 26 Crockford
 // base32 characters, which fit QR alphanumeric mode.
-export const PAGE_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
+const PAGE_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
 
 // What the stamp needs besides the PDF (unit 3). The fields are resolved
 // again in the pdf Worker from the same request, so the tag white-out
@@ -160,7 +160,7 @@ export type StampInstructions = z.infer<typeof stampInstructionsSchema>;
 // incremental stamping) ----
 
 // Why the survey sent a file to the full rewrite; logged, never shown.
-export const REWRITE_REASONS = [
+const REWRITE_REASONS = [
   'active_content', 'external_data', 'signature', 'encrypted', 'broken_structure', 'hybrid_xref', 'unsupported_filter', 'content_unbalanced', 'too_complex', 'user_unit',
 ] as const;
 export type RewriteReason = (typeof REWRITE_REASONS)[number];

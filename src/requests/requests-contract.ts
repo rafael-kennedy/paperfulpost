@@ -46,7 +46,7 @@ export async function readRequestSealings(tx: AppTransaction, requestIDs: readon
 // for a cancel, and unit 5p's intake and plan B's staff and mail work
 // will call it for theirs, so a test request moves exactly as a live one:
 // the same row change, custody entry, charge change and event.
-export type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff' | 'mail';
+type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff' | 'mail';
 
 export type RequestStep = {
   readonly requestID: string;
@@ -88,7 +88,7 @@ function detailIndex(status: RequestStatus, detail: string | null): number {
   return readStatusDetails(status).indexOf(detail ?? '');
 }
 
-export function isAllowedStep(from: { readonly status: RequestStatus; readonly statusDetail: string | null }, to: Pick<RequestStep, 'status' | 'statusDetail' | 'outcome'>): boolean {
+function isAllowedStep(from: { readonly status: RequestStatus; readonly statusDetail: string | null }, to: Pick<RequestStep, 'status' | 'statusDetail' | 'outcome'>): boolean {
   if (!NEXT_STATUSES[from.status].includes(to.status)) return false;
   if ((to.status === 'completed') !== (to.outcome !== null)) return false;
   const details = readStatusDetails(to.status);
@@ -143,7 +143,7 @@ async function applyCharges(tx: AppTransaction, step: RequestStep): Promise<void
 
 // The request as the API shows it now, without links: every event's
 // snapshot, sealed by recordEvent under the request's key.
-export async function readRequestSnapshot(tx: AppTransaction, vault: VaultClient, requestID: string): Promise<{ readonly sealing: SealingContext; readonly snapshot: SignatureRequestObject }> {
+async function readRequestSnapshot(tx: AppTransaction, vault: VaultClient, requestID: string): Promise<{ readonly sealing: SealingContext; readonly snapshot: SignatureRequestObject }> {
   const record = (await selectRequestRecords(tx, { where: eq(requestsTable.id, requestID) }))[0];
   if (record === undefined) throw createAppError('ERR_NOT_FOUND');
   const snapshot = await serializeSignatureRequest(vault, record, { children: await readRequestChildren(tx, [requestID]), links: null });

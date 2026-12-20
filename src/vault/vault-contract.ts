@@ -20,8 +20,8 @@ export type SealingContext = SealingSubject & { readonly dataKeyWrapped: string;
 // skeleton: the pdf Worker's skeleton bundle of an uploaded file (plan
 // 0002, Revision: streaming upload and incremental stamping).
 // intake_scan: a dev intake upload (unit 5p), sealed under its intake's key.
-export const DOCUMENT_KINDS = ['original', 'stamped', 'result_scan', 'letter', 'skeleton', 'intake_scan'] as const;
-export type DocumentRef = { readonly kind: (typeof DOCUMENT_KINDS)[number]; readonly objectID: string };
+const DOCUMENT_KINDS = ['original', 'stamped', 'result_scan', 'letter', 'skeleton', 'intake_scan'] as const;
+type DocumentRef = { readonly kind: (typeof DOCUMENT_KINDS)[number]; readonly objectID: string };
 export type DocumentSealingContext = SealingContext & { readonly document: DocumentRef };
 export type AccountIndexKey = { readonly accountID: string; readonly indexKeyWrapped: string; readonly keyVersion: number };
 
@@ -50,7 +50,7 @@ export const webhookSignatureRequestSchema = z.object({
   keyVersion: z.number().int(),
   message: z.object({ id: z.string().min(1).max(64), timestamp: z.number().int().nonnegative(), body: z.string().max(256 * 1024) }),
 });
-export type WebhookSignatureRequest = z.infer<typeof webhookSignatureRequestSchema>;
+type WebhookSignatureRequest = z.infer<typeof webhookSignatureRequestSchema>;
 
 export const VAULT_CONTEXT_HEADER = 'x-vault-context';
 

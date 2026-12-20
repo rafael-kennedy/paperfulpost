@@ -25,7 +25,7 @@ export const MAX_RESPONSE_BYTES = 256 * 1024;
 // Seconds to wait after a failed attempt n before attempt n + 1.
 const RETRY_DELAYS_SECONDS: readonly number[] = [60, 300, 1800, 7200, 21_600, 43_200, 43_200, 43_200, 43_200, 43_200];
 
-export function readRetryDelaySeconds(failedAttempt: number): number | null {
+function readRetryDelaySeconds(failedAttempt: number): number | null {
   if (failedAttempt >= MAX_DELIVERY_ATTEMPTS) return null;
   return RETRY_DELAYS_SECONDS[failedAttempt - 1] ?? null;
 }

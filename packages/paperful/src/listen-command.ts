@@ -18,7 +18,7 @@ import { decidePoll } from './poll-schedule.ts';
 // Standard Webhooks secrets are whsec_ plus base64. "local" is valid
 // base64, so the secret reads as local and every Standard Webhooks
 // library decodes it.
-export function createLocalSecret(): string {
+function createLocalSecret(): string {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   const random = Array.from(crypto.getRandomValues(new Uint8Array(31)), (byte) => alphabet[byte % alphabet.length]).join('');
   return `whsec_local${random}`;

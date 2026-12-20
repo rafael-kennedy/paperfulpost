@@ -7,7 +7,7 @@
 // pdf Worker runs without nodejs_compat, and none of them is imported
 // (dependency-cruiser, pdf-worker-sends-nothing). Defence in depth, not a
 // boundary: code that subverted the parser could still find another way.
-export function blockedFetch(): never {
+function blockedFetch(): never {
   throw new TypeError('The pdf Worker makes no outbound requests.');
 }
 

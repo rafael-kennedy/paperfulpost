@@ -43,7 +43,7 @@ export function readIntakeDeps(env: WorkerEnv, decodeQR: QRDecoder, onClose: (cl
     database: database.database,
     vault: createVaultClient(async (request) => vault.fetch(request)),
     pdf: createPDFWorkerClient(async (request) => pdf.fetch(request)),
-    blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'list'))),
+    blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete'))),
     clock: systemClock,
     queue: createBindingQueue<WebhookMessage>(readBinding(env, 'WEBHOOK_QUEUE', hasMethods('sendBatch'))),
     outboxMarker: createKVMarkerStore(readBinding(env, 'OUTBOX_STATE', hasMethods('get', 'put'))),

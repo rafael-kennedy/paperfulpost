@@ -12,7 +12,7 @@ import type { AnyPgColumn, AnyPgTable } from 'drizzle-orm/pg-core';
 import { createParamError } from '@/errors/app-error';
 
 export type PageQuery = { readonly limit: number; readonly starting_after?: string | undefined; readonly ending_before?: string | undefined };
-export type Cursor = { readonly id: string };
+type Cursor = { readonly id: string };
 
 export type PageSource<Row> = {
   // The list's natural direction: newest first for most lists, oldest

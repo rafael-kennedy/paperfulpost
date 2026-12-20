@@ -14,7 +14,7 @@ import { MAX_SCAN_BYTES, MAX_SCAN_PAGES, sniffScanKind } from '@/intake/intake-s
 import type { ScanKind } from '@/pdf-worker/pdf-worker-contract';
 import type { DocumentSealingContext } from '@/vault/vault-contract';
 
-export type IntakeSource = { readonly object_key: string; readonly kind: ScanKind; readonly pages: number };
+type IntakeSource = { readonly object_key: string; readonly kind: ScanKind; readonly pages: number };
 
 export function decodeUploadBase64(text: string): Uint8Array {
   try {

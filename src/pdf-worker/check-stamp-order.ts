@@ -3,10 +3,9 @@
 // verify-25). pdf.js reads the probe (build-stamp-probe.ts) and builds
 // its operator list, exactly as it would for the stamped page; this walks
 // the list the way pdf.js's canvas (CanvasGraphics, pdf.js 6.5.438)
-// executes it, tracking the graphics state stack and the transform:
+// executes it, tracking the depth of the graphics state stack:
 // - save pushes, restore pops and does nothing on an empty stack;
-//   transform multiplies; paintFormXObjectBegin saves and applies the
-//   form's matrix, paintFormXObjectEnd restores; beginGroup saves and
+//   paintFormXObjectBegin saves, paintFormXObjectEnd restores; beginGroup saves and
 //   endGroup restores (canvas.js, save, restore, paintFormXObject*,
 //   beginGroup, endGroup).
 // - The caller's page content (the /PfpPage form) may pop states it did
@@ -40,7 +39,6 @@
 // open, after the sentinel, so those closing operators are allowed there.
 import { getDocumentProxy, getResolvedPDFJS } from 'unpdf';
 import { chargeStampProbe } from '@/pdf-worker/measure-content-streams';
-import { multiplyMatrices, IDENTITY, type Matrix } from '@/pdf-worker/page-frame';
 import { MAX_SURPLUS_RESTORES } from '@/pdf-worker/pdf-worker-contract';
 import type { PDFDocument } from 'pdf-lib';
 import { buildStampProbe, PROBE_CAPS, PROBE_PUSHES, type StampProbe } from '@/pdf-worker/build-stamp-probe';
@@ -70,7 +68,8 @@ type Walk = {
   readonly formsMayBeGroups: boolean;
 };
 
-type Machine = { readonly frames: Frame[]; readonly saved: Matrix[]; ctm: Matrix; lowest: number; markers: number };
+// depth: the graphics states saved and not yet restored.
+type Machine = { readonly frames: Frame[]; depth: number; lowest: number; markers: number };
 
 // What pdf.js's canvas throws on ("Should not call ..."), and what the
 // probe has none of.
@@ -96,14 +95,8 @@ function readArgs(args: unknown): readonly unknown[] {
   return Array.isArray(args) ? args : [];
 }
 
-function toMatrix(values: readonly number[] | null): Matrix | null {
-  if (values?.length !== 6) return null;
-  const [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0] = values;
-  return [a, b, c, d, e, f];
-}
-
 function save(machine: Machine): void {
-  machine.saved.push(machine.ctm);
+  machine.depth += 1;
 }
 
 // A pop inside a group, a glyph or a pattern cell may not reach past it:
@@ -111,24 +104,21 @@ function save(machine: Machine): void {
 // Elsewhere inside the caller's form it is counted.
 function restore(machine: Machine): void {
   const edge = machine.frames.findLast((frame) => !frame.linear);
-  const popped = machine.saved.pop();
-  if (popped === undefined) {
+  if (machine.depth === 0) {
     // At the page's own level pdf.js ignores it.
     if (edge !== undefined) failStamp();
     return;
   }
-  machine.ctm = popped;
-  const depth = machine.saved.length;
-  if (edge !== undefined && depth < edge.floor) failStamp();
-  if (machine.frames.length > 0) machine.lowest = Math.min(machine.lowest, depth);
+  machine.depth -= 1;
+  if (edge !== undefined && machine.depth < edge.floor) failStamp();
+  if (machine.frames.length > 0) machine.lowest = Math.min(machine.lowest, machine.depth);
 }
 
-function beginFrame(walk: Walk, machine: Machine, at: { readonly kind: Frame['kind']; readonly matrix: Matrix | null }): void {
+function beginFrame(walk: Walk, machine: Machine, kind: Frame['kind']): void {
   save(machine);
-  if (at.matrix !== null) machine.ctm = multiplyMatrices(at.matrix, machine.ctm);
   const outermost = machine.frames.length === 0;
-  const linear = at.kind === 'form' && (outermost || !walk.formsMayBeGroups);
-  machine.frames.push({ kind: at.kind, floor: machine.saved.length, linear, lastWidth: null });
+  const linear = kind === 'form' && (outermost || !walk.formsMayBeGroups);
+  machine.frames.push({ kind, floor: machine.depth, linear, lastWidth: null });
 }
 
 function endFrame(walk: Walk, machine: Machine, kind: Frame['kind']): void {
@@ -185,9 +175,9 @@ function forgetWidth(walk: Walk, machine: Machine, fn: number): void {
 function stepFrame(walk: Walk, machine: Machine, at: { readonly fn: number; readonly args: readonly unknown[] }): boolean {
   const { ops } = walk;
   switch (at.fn) {
-    case ops.paintFormXObjectBegin: beginFrame(walk, machine, { kind: 'form', matrix: toMatrix(readNumbers(at.args[0])) }); return true;
+    case ops.paintFormXObjectBegin: beginFrame(walk, machine, 'form'); return true;
     case ops.paintFormXObjectEnd: endFrame(walk, machine, 'form'); return true;
-    case ops.beginGroup: beginFrame(walk, machine, { kind: 'group', matrix: null }); return true;
+    case ops.beginGroup: beginFrame(walk, machine, 'group'); return true;
     case ops.endGroup: endFrame(walk, machine, 'group'); return true;
     default: return false;
   }
@@ -211,7 +201,9 @@ function stepState(walk: Walk, machine: Machine, at: { readonly fn: number; read
   switch (at.fn) {
     case ops.save: save(machine); return true;
     case ops.restore: restore(machine); return true;
-    case ops.transform: machine.ctm = multiplyMatrices(toMatrix(readNumbers(at.args)) ?? failStamp(), machine.ctm); return true;
+    // The transform itself need not be tracked (see the header), but a
+    // malformed one fails as pdf.js would not draw it as we expect.
+    case ops.transform: if (readNumbers(at.args)?.length !== 6) failStamp(); return true;
     default: return false;
   }
 }
@@ -249,7 +241,7 @@ function runList(walk: Walk, machine: Machine, list: OperatorList): void {
 // pop, and which it must end with the sentinel.
 function checkIsolated(walk: Walk, list: OperatorList): void {
   const root: Frame = { kind: 'form', floor: 0, linear: false, lastWidth: null };
-  const machine: Machine = { frames: [root], saved: [], ctm: IDENTITY, lowest: 0, markers: 0 };
+  const machine: Machine = { frames: [root], depth: 0, lowest: 0, markers: 0 };
   runList(walk, machine, list);
   if (machine.frames.length !== 1 || root.lastWidth !== walk.probe.sentinel || machine.markers !== 0) failStamp();
 }
@@ -257,9 +249,9 @@ function checkIsolated(walk: Walk, list: OperatorList): void {
 // The page: our scaffold around the caller's form. Returns how far below
 // the form's own save pdf.js popped.
 function checkPage(walk: Walk, list: OperatorList): number {
-  const machine: Machine = { frames: [], saved: [], ctm: IDENTITY, lowest: Number.POSITIVE_INFINITY, markers: 0 };
+  const machine: Machine = { frames: [], depth: 0, lowest: Number.POSITIVE_INFINITY, markers: 0 };
   runList(walk, machine, list);
-  if (machine.frames.length !== 0 || machine.markers !== 1 || machine.saved.length !== 0) failStamp();
+  if (machine.frames.length !== 0 || machine.markers !== 1 || machine.depth !== 0) failStamp();
   const deficit = Math.max(0, WRAPPER_FLOOR - machine.lowest);
   if (deficit > MAX_SURPLUS_RESTORES) failStamp();
   return deficit;

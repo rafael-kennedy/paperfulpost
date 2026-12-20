@@ -8,7 +8,7 @@ import { degrees, grayscale, type PDFFont, type PDFImage, type PDFPage, type PDF
 import { readCopy } from '@/copy/copy-shared';
 import { APPENDED_FIELD } from '@/pdf-worker/pdf-worker-contract';
 
-export const LETTER = { width: 612, height: 792 } as const;
+const LETTER = { width: 612, height: 792 } as const;
 const INCH = 72;
 const WATERMARK_TEXT = 'TEST: DO NOT MAIL';
 
@@ -16,7 +16,7 @@ export type StampFonts = { readonly regular: PDFFont; readonly bold: PDFFont; re
 
 // Standard 14 fonts set text in WinAnsi; anything else becomes "?", so a
 // page's first words in another script cannot fail the stamp.
-export function toWinAnsi(text: string): string {
+function toWinAnsi(text: string): string {
   return text.replace(/[^\x20-\x7e]/gu, '?');
 }
 

@@ -8,7 +8,7 @@ import { runLogsTail } from './logs-command.ts';
 import { runLogin } from './login-command.ts';
 import { runTrigger } from './trigger-command.ts';
 
-export const CLI_USAGE = `paperful: the paperfulpost command line (test mode)
+const CLI_USAGE = `paperful: the paperfulpost command line (test mode)
 
   paperful login [--key pfp_test_...] [--api-url URL]     store a test key (mode 0600)
   paperful listen --forward-to http://localhost:PORT/path replay events to your handler, signed with a local secret

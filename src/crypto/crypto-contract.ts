@@ -21,8 +21,8 @@ export function generateRandomToken(byteLength = 32): string {
   return encodeBase64URL(crypto.getRandomValues(new Uint8Array(byteLength)));
 }
 
-async function importHMACKey(secret: string, hash: 'SHA-256' | 'SHA-1'): Promise<CryptoKey> {
-  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash }, false, ['sign', 'verify']);
+async function importHMACKey(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
 // True when signature is computeHMAC(secret, message), compared in
@@ -34,11 +34,11 @@ export async function verifyHMAC(secret: string, message: string, signature: str
   } catch {
     return false;
   }
-  return crypto.subtle.verify('HMAC', await importHMACKey(secret, 'SHA-256'), new Uint8Array(bytes), encoder.encode(message));
+  return crypto.subtle.verify('HMAC', await importHMACKey(secret), new Uint8Array(bytes), encoder.encode(message));
 }
 
 export async function computeHMAC(secret: string, message: string): Promise<string> {
-  const key = await importHMACKey(secret, 'SHA-256');
+  const key = await importHMACKey(secret);
   const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(message));
   return encodeBase64URL(new Uint8Array(signature));
 }

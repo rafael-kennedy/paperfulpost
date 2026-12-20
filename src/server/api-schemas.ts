@@ -6,7 +6,7 @@ import { PUBLIC_ERROR_CODES, PUBLIC_ERROR_TYPES, type PublicErrorCode } from '@/
 
 const PUBLIC_CODES = Object.values(PUBLIC_ERROR_CODES).map((entry): PublicErrorCode => entry.code);
 
-export const errorSchema = z.object({
+const errorSchema = z.object({
   error: z.object({
     type: z.enum(PUBLIC_ERROR_TYPES),
     code: z.enum(PUBLIC_CODES),

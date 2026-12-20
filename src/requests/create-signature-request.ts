@@ -40,14 +40,14 @@ import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-con
 import type { AccountIndexKey, SealingContext } from '@/vault/vault-contract';
 
 // Decision A4: 50 test requests per account per UTC day.
-export const TEST_DAILY_CREATE_LIMIT = 50;
+const TEST_DAILY_CREATE_LIMIT = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const countSchema = z.object({ n: z.number().int() });
 
 // Creates today (UTC) for this key's account and mode, under a lock that
 // serializes creates of one account, so the cap holds under concurrency.
-export async function countCreatesToday(tx: AppTransaction, lock: boolean): Promise<number> {
+async function countCreatesToday(tx: AppTransaction, lock: boolean): Promise<number> {
   if (lock) {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('daily_creates:' || app_current_account_id() || ':' || app_current_mode(), 0))`);
   }
@@ -56,7 +56,7 @@ export async function countCreatesToday(tx: AppTransaction, lock: boolean): Prom
   return countSchema.parse(rows[0]).n;
 }
 
-export async function enforceTestDailyLimit(tx: AppTransaction, mode: Mode, lock: boolean): Promise<void> {
+async function enforceTestDailyLimit(tx: AppTransaction, mode: Mode, lock: boolean): Promise<void> {
   if (mode === 'test' && (await countCreatesToday(tx, lock)) >= TEST_DAILY_CREATE_LIMIT) throw createAppError('ERR_TEST_MODE_DAILY_LIMIT');
 }
 
