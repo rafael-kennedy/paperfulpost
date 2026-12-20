@@ -412,6 +412,15 @@ None raised.
   All are still this machine (verify-01, V1-1).
 - `containers/relay/Dockerfile` now pins `node:22.18-slim`, since its
   command relies on default type stripping (V1-3).
+- With checkout fixed, CI reached two gates that had never run on main
+  since 2026-12-17, and both failed on history that predates this plan:
+  - Secrets scan: six gitleaks findings, none a secret (the public
+    Standard Webhooks test vector in four tests, and `-u "$PAPERFUL_KEY:"`
+    in two curl examples). Their fingerprints are in `.gitleaksignore`
+    with the reason.
+  - Dependency audit: vitepress 1.x pins vite 5, which has high and
+    critical advisories. A pnpm override moves vitepress's vite to 6.4.6
+    or later; the docs site builds with it. No new package.
 - All units ran in the orchestrator's Opus session, as the plan said.
 
 ## Token actuals
