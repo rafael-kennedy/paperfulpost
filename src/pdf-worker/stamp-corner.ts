@@ -8,12 +8,14 @@ import { create } from 'qrcode';
 import { createAppError } from '@/errors/app-error';
 import type { Box } from '@/pdf-worker/page-frame';
 
-const INCH = 72;
+export const INCH = 72;
+export const LETTER = { width: 612, height: 792 } as const;
 const QR_SIZE = 0.42 * INCH;
 const MARGIN = 0.42 * INCH;
 const LOGO_WIDTH = 0.64 * INCH;
 // The logo PNG is 384 by 93 pixels (stamp-logos.ts).
-const LOGO_HEIGHT = (LOGO_WIDTH * 93) / 384;
+export const LOGO_ASPECT = 93 / 384;
+const LOGO_HEIGHT = LOGO_WIDTH * LOGO_ASPECT;
 export const HINT_SIZE = 5.5;
 const GAP = 4;
 // Room kept clear around the stamp.

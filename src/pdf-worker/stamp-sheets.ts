@@ -7,9 +7,8 @@
 import { degrees, grayscale, type PDFFont, type PDFImage, type PDFPage, type PDFDocument } from 'pdf-lib';
 import { readCopy } from '@/copy/copy-shared';
 import { APPENDED_FIELD } from '@/pdf-worker/pdf-worker-contract';
+import { INCH, LETTER, LOGO_ASPECT } from '@/pdf-worker/stamp-corner';
 
-const LETTER = { width: 612, height: 792 } as const;
-const INCH = 72;
 const WATERMARK_TEXT = 'TEST: DO NOT MAIL';
 
 export type StampFonts = { readonly regular: PDFFont; readonly bold: PDFFont; readonly mono: PDFFont };
@@ -68,7 +67,7 @@ export function drawWatermark(page: PDFPage, font: PDFFont): void {
 export function addCoverSheet(document: PDFDocument, sheet: { readonly fonts: StampFonts; readonly logo: PDFImage | null }): PDFPage {
   const page = document.addPage([LETTER.width, LETTER.height]);
   const { fonts, logo } = sheet;
-  if (logo !== null) page.drawImage(logo, { x: INCH, y: LETTER.height - INCH, width: 1.6 * INCH, height: (1.6 * INCH * 93) / 384 });
+  if (logo !== null) page.drawImage(logo, { x: INCH, y: LETTER.height - INCH, width: 1.6 * INCH, height: 1.6 * INCH * LOGO_ASPECT });
   drawLines(page, [toWinAnsi(readCopy('COPY_COVER_TITLE'))], { x: INCH, y: LETTER.height - 1.55 * INCH, font: fonts.bold, size: 14 });
   const window = { x: 0.875 * INCH, y: LETTER.height - 3.1 * INCH, width: 4.5 * INCH, height: 1.125 * INCH };
   page.drawRectangle({ ...window, borderColor: grayscale(0.4), borderWidth: 0.75, borderDashArray: [4, 3] });

@@ -15,7 +15,7 @@ import { degrees, PDFDocument, type PDFPage } from 'pdf-lib';
 import { createParamError } from '@/errors/app-error';
 import { createPageCopier, embedOriginalPage } from '@/pdf-worker/embed-original-page';
 import { loadScanPDF } from '@/pdf-worker/inspect-pdf';
-import { formatNumber } from '@/pdf-worker/stamp-corner';
+import { formatNumber, LETTER } from '@/pdf-worker/stamp-corner';
 import { readPageFrame } from '@/pdf-worker/page-frame';
 import { PDF_PARAM, type ScanKind } from '@/pdf-worker/pdf-worker-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
@@ -25,7 +25,6 @@ export type ScanPageRef = { readonly source: number; readonly page: number };
 
 // US Letter, the page a photo is fitted to (turned to landscape for a wide
 // photo).
-const LETTER = { width: 612, height: 792 } as const;
 
 const SOI = 0xd8;
 const SOS = 0xda;
