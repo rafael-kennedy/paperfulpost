@@ -6,20 +6,12 @@
 // taken from a program would show. Also makeRawPDF, for hostile font
 // tables. Never a real font or document.
 import { deflate } from 'pako';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 export type RawObject = string | { readonly dictionary: string; readonly data: Uint8Array; readonly afterKeyword?: string };
 
 const encodeLatin1 = (text: string): Uint8Array => Uint8Array.from(text, (character) => character.charCodeAt(0));
 
-function joinBytes(parts: readonly Uint8Array[]): Uint8Array {
-  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    joined.set(part, offset);
-    offset += part.length;
-  }
-  return joined;
-}
 
 // A PDF of these objects, numbered from 1, the first the catalog. A
 // stream is written with its /Length, then "stream" and afterKeyword
@@ -44,7 +36,7 @@ export function makeRawPDF(objects: readonly RawObject[]): Uint8Array {
   });
   const entries = offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('');
   push(encodeLatin1(`xref\n0 ${String(objects.length + 1)}\n0000000000 65535 f \n${entries}trailer\n<< /Size ${String(objects.length + 1)} /Root 1 0 R >>\nstartxref\n${String(length)}\n%%EOF\n`));
-  return joinBytes(parts);
+  return concatBytes(parts);
 }
 
 // A one-page PDF drawing content with font object 5 as /F1; extra objects
@@ -94,7 +86,7 @@ function packBytes(format: string, values: readonly number[]): Uint8Array {
 }
 
 // A box from (100, 0) to (500, 700), the same for every glyph.
-const BOX_GLYPH = joinBytes([packBytes('hhhhhHH', [1, 100, 0, 500, 700, 3, 0]), new Uint8Array([1, 1, 1, 1]), packBytes('hhhhhhhhH', [100, 400, 0, -400, 0, 0, 700, 0, 0])]);
+const BOX_GLYPH = concatBytes([packBytes('hhhhhHH', [1, 100, 0, 500, 700, 3, 0]), new Uint8Array([1, 1, 1, 1]), packBytes('hhhhhhhhH', [100, 400, 0, -400, 0, 0, 700, 0, 0])]);
 
 function checksumTable(table: Uint8Array): number {
   const padded = new Uint8Array(Math.ceil(table.length / 4) * 4);
@@ -109,11 +101,11 @@ function buildTrueTypeTables(): Record<string, Uint8Array> {
   const glyphs = GLYPH_COUNT + 1;
   const glyphOffsets = Array.from({ length: glyphs + 1 }, (_, index) => (index * BOX_GLYPH.length) / 2);
   return {
-    cmap: joinBytes([packBytes('HHHHI', [0, 1, 3, 1, 12]), packBytes('HHHHHHHHHHHHHHHH', [4, 32, 0, 4, 4, 1, 0, FIRST_CHAR + GLYPH_COUNT - 1, 0xffff, 0, FIRST_CHAR, 0xffff, 1 - FIRST_CHAR, 1, 0, 0])]),
-    glyf: joinBytes(Array.from({ length: glyphs }, () => BOX_GLYPH)),
+    cmap: concatBytes([packBytes('HHHHI', [0, 1, 3, 1, 12]), packBytes('HHHHHHHHHHHHHHHH', [4, 32, 0, 4, 4, 1, 0, FIRST_CHAR + GLYPH_COUNT - 1, 0xffff, 0, FIRST_CHAR, 0xffff, 1 - FIRST_CHAR, 1, 0, 0])]),
+    glyf: concatBytes(Array.from({ length: glyphs }, () => BOX_GLYPH)),
     head: packBytes('IIIIHHIIIIhhhhHHhhh', [0x00010000, 0x00010000, 0, 0x5f0f3cf5, 3, 1000, 0, 0, 0, 0, 0, -200, 1000, 800, 0, 8, 2, 0, 0]),
     hhea: packBytes('IhhhHhhhhhhhhhhhH', [0x00010000, 800, -200, 0, PROGRAM_ADVANCE, 0, 0, 1000, 1, 0, 0, 0, 0, 0, 0, 0, glyphs]),
-    hmtx: joinBytes(Array.from({ length: glyphs }, () => packBytes('Hh', [PROGRAM_ADVANCE, 100]))),
+    hmtx: concatBytes(Array.from({ length: glyphs }, () => packBytes('Hh', [PROGRAM_ADVANCE, 100]))),
     loca: packBytes('H'.repeat(glyphOffsets.length), glyphOffsets),
     maxp: packBytes('IHHHHHHHHHHHHHH', [0x00010000, glyphs, 4, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]),
     name: packBytes('HHH', [0, 0, 6]),
@@ -129,24 +121,24 @@ function makeTrueTypeProgram(): Uint8Array {
   const records: Uint8Array[] = [];
   const bodies: Uint8Array[] = [];
   for (const [tag, table] of tables) {
-    records.push(joinBytes([encodeLatin1(tag), packBytes('III', [checksumTable(table), offset, table.length])]));
+    records.push(concatBytes([encodeLatin1(tag), packBytes('III', [checksumTable(table), offset, table.length])]));
     const padded = new Uint8Array(Math.ceil(table.length / 4) * 4);
     padded.set(table);
     bodies.push(padded);
     offset += padded.length;
   }
-  return joinBytes([packBytes('IHHHH', [0x00010000, tables.length, 128, 3, tables.length * 16 - 128]), ...records, ...bodies]);
+  return concatBytes([packBytes('IHHHH', [0x00010000, tables.length, 128, 3, tables.length * 16 - 128]), ...records, ...bodies]);
 }
 
 function writeCFFIndex(entries: readonly Uint8Array[]): Uint8Array {
   if (entries.length === 0) return new Uint8Array(2);
   const offsets = [1];
   for (const entry of entries) offsets.push((offsets.at(-1) ?? 1) + entry.length);
-  return joinBytes([packBytes('HB', [entries.length, 4]), packBytes('I'.repeat(offsets.length), offsets), ...entries]);
+  return concatBytes([packBytes('HB', [entries.length, 4]), packBytes('I'.repeat(offsets.length), offsets), ...entries]);
 }
 
 // A CFF dict operand in five bytes, so offsets can be worked out first.
-const writeCFFNumber = (value: number): Uint8Array => joinBytes([new Uint8Array([29]), packBytes('i', [value])]);
+const writeCFFNumber = (value: number): Uint8Array => concatBytes([new Uint8Array([29]), packBytes('i', [value])]);
 
 // A Type2 charstring number from 108 to 1131.
 function writeCharstringNumber(value: number): Uint8Array {
@@ -160,9 +152,9 @@ function makeCFFProgram(): Uint8Array {
   const names = writeCFFIndex([encodeLatin1('SynthCFF')]);
   const strings = writeCFFIndex([]);
   const subroutines = writeCFFIndex([]);
-  const glyph = joinBytes([writeCharstringNumber(PROGRAM_ADVANCE), new Uint8Array([14])]);
+  const glyph = concatBytes([writeCharstringNumber(PROGRAM_ADVANCE), new Uint8Array([14])]);
   const charStrings = writeCFFIndex(Array.from({ length: GLYPH_COUNT + 1 }, () => glyph));
-  const charset = joinBytes([new Uint8Array([0]), packBytes('H'.repeat(GLYPH_COUNT), Array.from({ length: GLYPH_COUNT }, (_, index) => index + 1))]);
+  const charset = concatBytes([new Uint8Array([0]), packBytes('H'.repeat(GLYPH_COUNT), Array.from({ length: GLYPH_COUNT }, (_, index) => index + 1))]);
   const encoding = new Uint8Array([0, GLYPH_COUNT, ...Array.from({ length: GLYPH_COUNT }, (_, index) => index + 1)]);
   const privateDict = new Uint8Array([139, 20, 139, 21]);
   const topLength = writeCFFIndex([new Uint8Array(4 * 5 + 5 + 4)]).length;
@@ -170,11 +162,11 @@ function makeCFFProgram(): Uint8Array {
   const encodingAt = charsetAt + charset.length;
   const charStringsAt = encodingAt + encoding.length;
   const privateAt = charStringsAt + charStrings.length;
-  const top = joinBytes([
+  const top = concatBytes([
     writeCFFNumber(charsetAt), new Uint8Array([15]), writeCFFNumber(encodingAt), new Uint8Array([16]), writeCFFNumber(charStringsAt), new Uint8Array([17]),
     writeCFFNumber(privateDict.length), writeCFFNumber(privateAt), new Uint8Array([18]),
   ]);
-  return joinBytes([header, names, writeCFFIndex([top]), strings, subroutines, charset, encoding, charStrings, privateDict]);
+  return concatBytes([header, names, writeCFFIndex([top]), strings, subroutines, charset, encoding, charStrings, privateDict]);
 }
 
 export type EmbeddedFontKind = 'truetype' | 'cff';
@@ -220,10 +212,10 @@ export function makeNestedSubroutineCFF(glyphCount: number): Uint8Array {
   const subroutines = Array.from({ length: 10 }, (_, index) => (index === 9 ? new Uint8Array([11]) : new Uint8Array([...Array.from({ length: 10 }, () => [index + 33, 29]).flat(), 11])));
   const header = new Uint8Array([1, 0, 4, 4]);
   const names = writeCFFIndex([encodeLatin1('X')]);
-  const top = (charStringsAt: number, privateAt: number): Uint8Array => joinBytes([writeCFFNumber(charStringsAt), new Uint8Array([17, 139]), writeCFFNumber(privateAt), new Uint8Array([18])]);
+  const top = (charStringsAt: number, privateAt: number): Uint8Array => concatBytes([writeCFFNumber(charStringsAt), new Uint8Array([17, 139]), writeCFFNumber(privateAt), new Uint8Array([18])]);
   const strings = writeCFFIndex([]);
   const globals = writeCFFIndex(subroutines);
   const charStrings = writeCFFIndex(Array.from({ length: glyphCount }, () => new Uint8Array([32, 29, 14])));
   const charStringsAt = header.length + names.length + writeCFFIndex([top(0, 0)]).length + strings.length + globals.length;
-  return joinBytes([header, names, writeCFFIndex([top(charStringsAt, charStringsAt + charStrings.length)]), strings, globals, charStrings, new Uint8Array(8)]);
+  return concatBytes([header, names, writeCFFIndex([top(charStringsAt, charStringsAt + charStrings.length)]), strings, globals, charStrings, new Uint8Array(8)]);
 }

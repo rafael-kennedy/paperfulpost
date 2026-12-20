@@ -38,6 +38,7 @@ import { logDebugCause, logEvent } from '@/server/log-event';
 import { transitionSignatureRequest } from '@/requests/requests-contract';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import type { AccountIndexKey, SealingContext } from '@/vault/vault-contract';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 // Decision A4: 50 test requests per account per UTC day.
 const TEST_DAILY_CREATE_LIMIT = 50;
@@ -201,13 +202,6 @@ type StampBasis = { readonly kind: 'whole'; readonly bytes: Uint8Array } | { rea
 // back to its stamp (plan 0002, verify-26, V26-3).
 type ResolvedDocument = { readonly pageCount: number; readonly newFile: StoredFile | null; readonly fields: ResolvedField[]; readonly pushes: readonly number[]; readonly basis: StampBasis };
 
-function joinBytes(first: Uint8Array, second: Uint8Array): Uint8Array {
-  const joined = new Uint8Array(first.length + second.length);
-  joined.set(first, 0);
-  joined.set(second, first.length);
-  return joined;
-}
-
 // The file whose original precedes the tail of an incremental request.
 function readOriginalFile(document: ResolvedDocument, attached: AttachableFile | null): AttachableFile | null {
   if (document.basis.kind === 'whole') return null;
@@ -323,7 +317,7 @@ async function createAndWrite(c: APIContext, body: CreateBody, at: { readonly bi
   // The letter is the whole stamped PDF: for an incremental file, its
   // original followed by the tail, as the files Worker serves it.
   const original = readOriginalFile(document, preflight.attachFile);
-  const letter = async () => (original === null ? stamped : joinBytes(await loadStoredPDF(deps, key, original), stamped));
+  const letter = async () => (original === null ? stamped : concatBytes([await loadStoredPDF(deps, key, original), stamped]));
   return { loaded, issued, sealing, letter };
 }
 

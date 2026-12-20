@@ -9,7 +9,7 @@
 import type { BlobStore } from '@/blobs/blobs-contract';
 import { createPublicID } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
-import type { SealingContext, VaultClient } from '@/vault/vault-contract';
+import { openBytes, sealBytes, type SealingContext, type VaultClient } from '@/vault/vault-contract';
 
 type SentLetter = { readonly objectKey: string; readonly trackingID: string };
 
@@ -26,17 +26,12 @@ function letterObjectKey(sealing: SealingContext): string {
   return `documents/${sealing.mode}/${sealing.accountID}/${sealing.subjectID}/letter`;
 }
 
-async function collectStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
 export function createFakeMailProvider(deps: MailDeps): MailProvider {
   return {
     sendLetter: async ({ sealing, bytes }) => {
       if (sealing.mode !== 'test') throw createAppError('ERR_LIVE_MODE_UNAVAILABLE');
       const objectKey = letterObjectKey(sealing);
-      const body = new Response(new Uint8Array(bytes)).body ?? new ReadableStream();
-      const sealed = await collectStream(await deps.vault.sealDocument({ ...sealing, document: { kind: 'letter', objectID: objectKey } }, body));
+      const sealed = await sealBytes(deps.vault, { ...sealing, document: { kind: 'letter', objectID: objectKey } }, bytes);
       await deps.blobs.put(objectKey, sealed, 'application/octet-stream');
       return { objectKey, trackingID: createPublicID('trk_test') };
     },
@@ -49,6 +44,5 @@ export function createFakeMailProvider(deps: MailDeps): MailProvider {
 export async function openLetter(deps: MailDeps, sealing: SealingContext, objectKey: string): Promise<Uint8Array> {
   const stored = await deps.blobs.get(objectKey);
   if (stored === null) throw createAppError('ERR_NOT_FOUND');
-  const sealed = new Response(new Uint8Array(stored.bytes)).body ?? new ReadableStream();
-  return collectStream(await deps.vault.openDocument({ ...sealing, document: { kind: 'letter', objectID: objectKey } }, sealed));
+  return openBytes(deps.vault, { ...sealing, document: { kind: 'letter', objectID: objectKey } }, stored.bytes);
 }

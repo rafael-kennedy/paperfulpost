@@ -20,6 +20,7 @@ import { inflateBounded } from '@/pdf-worker/decode-stream-bounded';
 import { MAX_PAGE_CONTENT_BYTES } from '@/pdf-worker/measure-content-streams';
 import type { SurveyStream } from '@/pdf-worker/survey-pdf-stream';
 import type { XrefView } from '@/pdf-worker/survey-xref-view';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 type SurveyPage = {
   readonly ref: PDFRefValue;
@@ -311,15 +312,6 @@ function writePageDict(writer: Writer, page: SurveyPage): string {
   return formatPDFValue({ kind: 'dict', entries });
 }
 
-function joinParts(parts: readonly Uint8Array[], size: number): Uint8Array {
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const part of parts) {
-    bytes.set(part, at);
-    at += part.length;
-  }
-  return bytes;
-}
 
 function writeSkeleton(claims: Claims, pages: readonly SurveyPage[]): Uint8Array {
   const writer: Writer = { claims, parts: [], size: 0, offsets: new Map(), numbers: new Map(), queue: [], sideContent: 0, side: false, next: 3 + pages.length };
@@ -340,7 +332,7 @@ function writeSkeleton(claims: Claims, pages: readonly SurveyPage[]): Uint8Array
     return offset === undefined ? '0000000000 65535 f \n' : `${String(offset).padStart(10, '0')} 00000 n \n`;
   });
   put(writer, `xref\n0 ${writer.next}\n0000000000 65535 f \n${rows.join('')}trailer\n<</Size ${writer.next} /Root 1 0 R>>\nstartxref\n${xrefAt}\n%%EOF\n`);
-  return joinParts(writer.parts, writer.size);
+  return concatBytes(writer.parts);
 }
 
 // ---- the page map ----

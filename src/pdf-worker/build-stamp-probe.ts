@@ -57,6 +57,7 @@ import { MAX_PAGE_CONTENT_BYTES, measureCellBytes, type ContentCaps } from '@/pd
 import { readPageFrame, type Matrix } from '@/pdf-worker/page-frame';
 import { MAX_SURPLUS_RESTORES } from '@/pdf-worker/pdf-worker-contract';
 import { readDecodedContent } from '@/pdf-worker/read-form-content';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 // As many as the tail may push, so pdf.js's canvas never runs out of
 // states to pop within the limit.
@@ -326,19 +327,10 @@ function addCellPages(probe: PDFDocument, copy: Copy, graph: ExecutionGraph): vo
     const page = probe.addPage([1, 1]);
     page.node.set(NAMES.Resources, probe.context.obj({ XObject: forms }));
     page.node.set(PDFName.of('Contents'), probe.context.register(PDFRawStream.of(probe.context.obj({}), pageContent)));
-    addCellPage(graph, { content: joinContents([pageContent, ...contents]), cells });
+    addCellPage(graph, { content: concatBytes([pageContent, ...contents]), cells });
   }
 }
 
-function joinContents(parts: readonly Uint8Array[]): Uint8Array {
-  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    joined.set(part, at);
-    at += part.length;
-  }
-  return joined;
-}
 
 function formatPushes(): string {
   return `q ${'q '.repeat(PROBE_PUSHES)}/${PROBE_FORM_NAME} Do ${'Q '.repeat(PROBE_PUSHES + 1)}`;

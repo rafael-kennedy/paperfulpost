@@ -18,6 +18,7 @@ import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
 import { MAX_PAGE_CONTENT_BYTES } from '@/pdf-worker/measure-content-streams';
 import type { PageFrame } from '@/pdf-worker/page-frame';
 import { CONTENT_FILTER_SCHEMA, isHostileObject, PAGE_RESOURCES, PLAIN_VALUE, type ResourceSchema } from '@/pdf-worker/page-resource-allowlist';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 const LINE_FEED = new Uint8Array([0x0a]);
 const LENGTH = PDFName.of('Length');
@@ -129,13 +130,7 @@ function buildFormContent(copier: PageCopier, page: PDFPage): { readonly bytes: 
     return { bytes: only.getContents(), filters };
   }
   const parts = streams.flatMap((stream) => [decodeStreamBounded(stream, MAX_PAGE_CONTENT_BYTES), LINE_FEED]);
-  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    joined.set(part, offset);
-    offset += part.length;
-  }
-  return { bytes: joined, filters: [] };
+  return { bytes: concatBytes(parts), filters: [] };
 }
 
 // The form, drawn by the caller in user space: its BBox is the visible

@@ -19,6 +19,7 @@ import { MAX_PDF_PAGES, MAX_REWRITE_PDF_BYTES, MAX_SCAN_BYTES, MAX_SCAN_PAGES } 
 import { MODES } from '@/accounts/accounts-shared';
 import { BRANDING_STYLES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
 import { logEvent } from '@/server/log-event';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 export const PDF_WORKER_PATHS = {
   inspect: '/inspect', fields: '/fields', stamp: '/stamp', survey: '/survey', skeletonFields: '/skeleton/fields', skeletonStamp: '/skeleton/stamp',
@@ -341,13 +342,7 @@ async function readBoundedBytes(response: Response, maxBytes: number): Promise<U
     }
     chunks.push(next.value);
   }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return bytes;
+  return concatBytes(chunks);
 }
 
 async function readBounded(response: Response): Promise<string> {
@@ -551,12 +546,7 @@ export function createPDFWorkerClient(fetcher: (request: Request) => Promise<Res
     }, TAIL_ANSWER),
     countScanPages: async (bytes, param) => (await callPDFWorker(fetcher, { path: PDF_WORKER_PATHS.scanInspect, bytes, headers: {}, param }, scanAnswerSchema)).pageCount,
     buildScanResult: async (sources, pages) => {
-      const body = new Uint8Array(sources.reduce((sum, source) => sum + source.bytes.length, 0));
-      let offset = 0;
-      for (const source of sources) {
-        body.set(source.bytes, offset);
-        offset += source.bytes.length;
-      }
+      const body = concatBytes(sources.map((source) => source.bytes));
       const instructions: ScanInstructions = { sources: sources.map((source) => ({ kind: source.kind, length: source.bytes.length })), pages: [...pages] };
       return fetchBinary(fetcher, { path: PDF_WORKER_PATHS.scanResult, bytes: body, headers: { [PDF_SCAN_HEADER]: JSON.stringify(instructions) }, param: PDF_PARAM }, SCAN_RESULT_ANSWER);
     },

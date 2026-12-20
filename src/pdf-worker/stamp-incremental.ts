@@ -24,6 +24,7 @@ import { addAppendedSignaturePage, addCoverSheet, addReturnSheet, readFirstWords
 import { LOGO_BLACK_PNG_BASE64 } from '@/pdf-worker/stamp-logos';
 import { readFormContent } from '@/pdf-worker/read-form-content';
 import { deflate } from 'pako';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 export type IncrementalSource = StampSource & { readonly pageMap: SkeletonPageMap };
 
@@ -288,15 +289,6 @@ async function drawTail(source: IncrementalSource): Promise<Drawn> {
   return { context, pagesRef, objects, overrides: drawn.map((page) => page.override), wrappers: drawn.map((page) => page.wrapper) };
 }
 
-function joinTail(writer: TailWriter): Uint8Array {
-  const tail = new Uint8Array(writer.size);
-  let at = 0;
-  for (const part of writer.parts) {
-    tail.set(part, at);
-    at += part.length;
-  }
-  return tail;
-}
 
 export async function stampIncremental(source: IncrementalSource): Promise<Uint8Array> {
   const { pageMap } = source;
@@ -316,5 +308,5 @@ export async function stampIncremental(source: IncrementalSource): Promise<Uint8
   const trailer = `/Size ${size} /Root ${root[0]} ${root[1]} R /Prev ${pageMap.startxref}${pageMap.id === null ? '' : ` /ID ${pageMap.id}`}`;
   if (pageMap.lastKind === 'stream') writeXrefStream(writer, { context, trailer, num: xrefNum });
   else writeXrefTable(writer, trailer);
-  return joinTail(writer);
+  return concatBytes(writer.parts);
 }

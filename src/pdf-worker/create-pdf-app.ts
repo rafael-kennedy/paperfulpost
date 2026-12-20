@@ -23,6 +23,7 @@ import { buildScanResult, type ScanSource } from '@/pdf-worker/build-scan-result
 import { loadScanPDF } from '@/pdf-worker/inspect-pdf';
 import { respondToError } from '@/server/http-security';
 import { MAX_SCAN_BYTES } from '@/files/files-shared';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 async function readPDFBody(c: Context): Promise<Uint8Array> {
   if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
@@ -45,13 +46,7 @@ async function readScanBody(c: Context): Promise<Uint8Array> {
     }
     chunks.push(next.value);
   }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return bytes;
+  return concatBytes(chunks);
 }
 
 // A refusal keeps its param, which names the field it is about; anything

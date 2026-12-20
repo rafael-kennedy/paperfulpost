@@ -13,6 +13,7 @@ import type { IncomingMessage } from 'node:http';
 import type { LookupFunction } from 'node:net';
 import { createAppError } from '@/errors/app-error';
 import type { RelayConnector } from '@/relay/relay-guard';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 export const RELAY_MAX_RESPONSE_BYTES = 256 * 1024;
 
@@ -28,15 +29,6 @@ const refuseLookup: LookupFunction = (_hostname, _options, callback) => {
   callback(createAppError('ERR_URL_REFUSED'), '', 4);
 };
 
-function joinParts(parts: readonly Uint8Array[]): Uint8Array {
-  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    joined.set(part, offset);
-    offset += part.length;
-  }
-  return joined;
-}
 
 function readCapped(response: IncomingMessage): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
@@ -46,13 +38,13 @@ function readCapped(response: IncomingMessage): Promise<Uint8Array> {
       total += part.length;
       if (total > RELAY_MAX_RESPONSE_BYTES) {
         response.destroy();
-        resolve(joinParts(parts));
+        resolve(concatBytes(parts));
         return;
       }
       parts.push(part);
     });
     response.on('end', () => {
-      resolve(joinParts(parts));
+      resolve(concatBytes(parts));
     });
     response.on('error', reject);
   });

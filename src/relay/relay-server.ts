@@ -15,6 +15,7 @@ import { readRelayDelivery, RELAY_PATH, RELAY_SIGNATURE_HEADER } from '@/relay/r
 import { readRequiredSecret } from '@/env/env-contract';
 import { AppError } from '@/errors/app-error';
 import { logEvent } from '@/server/log-event';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 const MAX_REQUEST_BYTES = 512 * 1024;
 
@@ -30,7 +31,7 @@ async function readBody(incoming: IncomingMessage): Promise<ReadBody> {
     if (total > MAX_REQUEST_BYTES) return { refused: 'too_large' };
     parts.push(chunk);
   }
-  return { text: new TextDecoder().decode(await new Blob(parts.map((chunk) => new Uint8Array(chunk))).arrayBuffer()) };
+  return { text: new TextDecoder().decode(concatBytes(parts)) };
 }
 
 function answer(outgoing: ServerResponse, status: number, body: unknown): void {

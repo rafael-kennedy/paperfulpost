@@ -18,6 +18,7 @@ import { loadScanPDF } from '@/pdf-worker/inspect-pdf';
 import { formatNumber } from '@/pdf-worker/stamp-corner';
 import { readPageFrame } from '@/pdf-worker/page-frame';
 import { PDF_PARAM, type ScanKind } from '@/pdf-worker/pdf-worker-contract';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 export type ScanSource = { readonly kind: ScanKind; readonly bytes: Uint8Array };
 export type ScanPageRef = { readonly source: number; readonly page: number };
@@ -174,13 +175,7 @@ function keepPNGChunks(bytes: Uint8Array): Uint8Array {
     }
     if (KEPT_PNG_CHUNKS.has(type)) kept.push(bytes.subarray(offset, end));
     if (type === 'IEND') {
-      const output = new Uint8Array(kept.reduce((sum, chunk) => sum + chunk.length, 0));
-      let at = 0;
-      for (const chunk of kept) {
-        output.set(chunk, at);
-        at += chunk.length;
-      }
-      return output;
+      return concatBytes(kept);
     }
     offset = end;
   }

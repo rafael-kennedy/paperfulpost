@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
 import { isErrorCode } from '@/errors/errors-shared';
 import { MODES, type Mode } from '@/accounts/accounts-shared';
+import { readStreamBytes, streamBytes } from '@/bytes/bytes-contract';
 
 // The ciphertext's owner: account, mode and request. A file uploaded before
 // its request exists uses its own file ID as the subject.
@@ -133,6 +134,16 @@ export function createVaultClient(fetcher: (request: Request) => Promise<Respons
       postJSON('/webhook-secrets', endpoint, z.object({ secret: z.string(), secretWrapped: z.string(), keyVersion: z.number() })),
     signWebhook: async (request) => (await postJSON('/webhook-signatures', request, z.object({ signature: z.string() }))).signature,
   };
+}
+
+// A held document sealed or opened in one call. For documents already
+// bounded in memory; uploads stream through sealDocument instead.
+export async function sealBytes(vault: VaultClient, context: DocumentSealingContext, bytes: Uint8Array): Promise<Uint8Array> {
+  return readStreamBytes(await vault.sealDocument(context, streamBytes(bytes)));
+}
+
+export async function openBytes(vault: VaultClient, context: DocumentSealingContext, sealed: Uint8Array): Promise<Uint8Array> {
+  return readStreamBytes(await vault.openDocument(context, streamBytes(sealed)));
 }
 
 const metadataObjectSchema = z.record(z.string(), z.unknown());

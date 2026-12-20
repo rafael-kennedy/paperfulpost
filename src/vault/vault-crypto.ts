@@ -1,9 +1,10 @@
 // All document and field crypto (plan 0006, Document encryption; plan 0002,
 // unit 1). Runs only inside the vault Worker, which alone holds the KEKs, so
 // no data key, index key or webhook secret leaves it unwrapped.
-import { decodeBase64URL, encodeBase64URL, signStandardWebhook } from '@/crypto/crypto-contract';
+import { decodeBase64URL, encodeBase64, encodeBase64URL, signStandardWebhook } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
 import type { DocumentSealingContext, IndexLabel, SealingContext, SealingSubject } from '@/vault/vault-contract';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 // WebCrypto AES-GCM does not stream, so documents are sealed in 64 KB
 // chunks, each with its index and a final flag in the associated data:
@@ -98,13 +99,6 @@ function chunkAAD(context: DocumentSealingContext, index: number, final: boolean
   return associatedData(['pfp-document-v1', ...subjectParts(context), context.document.kind, context.document.objectID, index, final]);
 }
 
-function concatBytes(left: Uint8Array, right: Uint8Array): Uint8Array {
-  const joined = new Uint8Array(left.length + right.length);
-  joined.set(left);
-  joined.set(right, left.length);
-  return joined;
-}
-
 async function sealRecord(key: CryptoKey, plaintext: Uint8Array, aad: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   const sealed = await encryptBytes(key, plaintext, aad);
   const record = new Uint8Array(LENGTH_BYTES + sealed.length);
@@ -167,7 +161,7 @@ function createRecordReader(): RecordReader {
   };
   return {
     push: (chunk) => {
-      buffer = concatBytes(buffer.subarray(position), chunk);
+      buffer = concatBytes([buffer.subarray(position), chunk]);
       position = 0;
     },
     next: () => {
@@ -276,7 +270,7 @@ export async function issueWebhookSecret(
   endpoint: SealingSubject,
 ): Promise<{ secret: string; secretWrapped: string; keyVersion: number }> {
   const raw = crypto.getRandomValues(new Uint8Array(32));
-  const secret = `whsec_${btoa(String.fromCharCode(...raw))}`;
+  const secret = `whsec_${encodeBase64(raw)}`;
   const wrapped = await encryptBytes(keys.webhookSecretKEK, encoder.encode(secret), associatedData(['pfp-webhook-secret-v1', ...subjectParts(endpoint)]));
   return { secret, secretWrapped: encodeBase64URL(wrapped), keyVersion: 1 };
 }
