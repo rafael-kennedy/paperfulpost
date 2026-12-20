@@ -84,6 +84,9 @@ at verification.
     that); these are linted.
 14. **The same pattern everywhere.** The first slice of a kind is the template.
     Later slices copy its shape. Diverging needs a reason in the plan.
+    Extract a helper when a second usage is likely, not after the copies
+    exist. The exception is parsers of untrusted input: their copies stay
+    separate unless identical in limits and failure behavior.
 15. **Generated code is fenced** *(research)*. Its own folder, a header line,
     lint-ignored, and a hook blocks hand edits.
 

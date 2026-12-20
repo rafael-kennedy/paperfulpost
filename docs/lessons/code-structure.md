@@ -96,8 +96,9 @@ copy was worth extracting. The cost showed only in aggregate: a reader
 meeting `concatBytes` for the fifteenth time cannot tell whether this
 copy differs.
 
-Lesson: the second copy is the moment to extract, not the fifth. A
-shared helper earns its place when its name says more than its body.
+Lesson: extract when a second usage is likely, not after the fifth copy
+exists. A shared helper earns its place when its name says more than its
+body.
 
 The jscpd duplication report (`pnpm report:duplication`) did not catch
 most of these: three-line copies fall under any sensible token
@@ -211,15 +212,14 @@ the person changing the code below it will also change it.
 - Unifying the two PDF name decoders changes the analysis copy; see
   section 4.
 
-## Proposed policy changes
+## Policy changes that came out of this
 
-For Rafael. None of these are in effect.
+Approved by Rafael on 2026-12-20:
 
-1. `docs/architecture/conventions.md`: "Extract on the second copy of a
-   helper, except in parsers of untrusted input, where copies stay
-   separate unless identical in limits and failure behavior."
-2. `docs/process/README.md`: "When a feature lands, remove options,
-   parameters and result columns that no production caller uses."
-3. `docs/architecture/conventions.md`, comments: "File headers say what
-   and why. Plan and review IDs only where they justify a security or
-   privacy control."
+1. `docs/architecture/conventions.md`, rule 14: extract a helper when a
+   second usage is likely, except in parsers of untrusted input.
+2. `docs/process/README.md`, Execute: when a feature lands, remove
+   options, parameters and result columns that no production caller uses.
+
+The comments guidance (headers say what and why, no plan IDs) is handled
+by a separate change to rule 24.
