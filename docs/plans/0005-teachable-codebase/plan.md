@@ -29,7 +29,7 @@ writes `docs/lessons/code-structure.md`, a teaching document on what made
 the code harder to read than it had to be. No user-facing behavior changes
 except the bug fixes. Security checks on untrusted input stay even where
 they look redundant. No schema changes. No idle or marginal cost.
-Estimate: 1.9M tokens. Risk: a refactor slip in the pdf Worker or upload
+Estimate: 2.3M tokens. Risk: a refactor slip in the pdf Worker or upload
 path; the existing 448 tests and typecheck guard both.
 
 ## Goals
@@ -46,7 +46,11 @@ path; the existing 448 tests and typecheck guard both.
    now on.
 6. Write `docs/lessons/code-structure.md`: the patterns found, why each
    grew, and what was done, with file references a class can follow.
-7. Keep typecheck, lint and the full vitest suite green.
+7. Keep green: typecheck, lint, `pnpm test`, `pnpm test:concurrency`,
+   `pnpm test:python` and `pnpm test:rust` (R2-4). `pnpm test:e2e` runs
+   if the local stack starts in this environment; if not, the plan says
+   so and the e2e spawn-flag change is checked by running each spawned
+   command once by hand.
 
 ## Non-goals
 
@@ -109,14 +113,15 @@ Everything here was checked with a repo-wide grep. Highlights:
   `SkeletonPage.contents` stay: they are defense in depth on untrusted
   input, and "tests stay green" is not proof they are redundant (R1-3).
 - Scripts: redundant Node flags now that Node 22.18 strips types by
-  default (`engines` raised in the root `package.json` only; the
+  default, including `containers/relay/Dockerfile` (R2-8) (`engines` raised in the root `package.json` only; the
   published SDK packages keep theirs, R1-14), and the alias loader
   dropped where nothing imports `@/` at runtime. `measure:pdf` and
   `report:duplication` stay (R1-5, R1-6).
 - `poll-schedule.test.ts` (the CLI test asserts the same schedule).
-- About 60 lines of the generic Node `.gitignore` template that name
-  tools this repo never uses; unused named exports in vite configs; stale
-  tsconfig paths.
+- Unused named exports in vite configs; stale tsconfig paths. The
+  `.gitignore` template stays: some of its generic lines are the only
+  rules keeping `.env`, `packages/*/dist`, logs and diagnostic reports out
+  of git (R2-2).
 - Exports used only inside their own file, then `ignoreExportsUsedInFile:
   false` in `knip.json`.
 
@@ -127,10 +132,8 @@ Everything here was checked with a repo-wide grep. Highlights:
 - base64 and base64url codecs exported once from the crypto contract.
 - `sealBytes` and `openBytes` in the vault contract replace four copies
   of `collectStream` and eight of the bytes-to-stream idiom.
-- `openJSONField` reused by `openMetadataField` and `openEventSnapshot`.
 - `runAsQueue` once in `webhook-deps.ts`; `PAYLOAD_STYLES` and one schema
-  in the endpoints routes; one host-list helper for app and files
-  origins; reserved metadata keys defined once; `DAY` in the clock
+  in the endpoints routes; reserved metadata keys defined once; `DAY` in the clock
   contract; "is mailed" and the magic postal codes in `requests-shared`;
   `readRequestSealing` for the single-ID case; billing's two settle
   wrappers become one `settleCharges` with a reason.
@@ -139,12 +142,16 @@ Everything here was checked with a repo-wide grep. Highlights:
   sealing-context builders are left alone: they bind ciphertext to its
   account, mode, subject and kind, and a consistent change would pass
   every test (R1-8).
-- pdf Worker: one `readPageContent` for the four "list streams, decode,
-  join" copies; shared sheet and white-out code between whole and
-  incremental stamping; one `readJSONHeader`; `create-pdf-app` reuses its
-  own helpers; geometry types and transforms come from `page-frame`;
-  shared constants (`INCH`, `LETTER`, logo ratio, `PDF_MAGIC`,
-  `LINE_FEED`, `lookupDict`); one refusal helper; one cmap pair parser.
+- pdf Worker, only where the copies are identical in limits and
+  failure behavior: shared sheet and white-out code between whole and
+  incremental stamping (our own output, not parsing); one
+  `readJSONHeader` for the internal API headers; `create-pdf-app` reuses
+  its own helpers; geometry types from `page-frame`; shared constants
+  (`INCH`, `LETTER`, logo ratio). Parser code on untrusted input keeps
+  its separate copies where limits or refusals differ: the four "list
+  streams, decode, join" readers, the two refusal helpers, the cmap
+  parsers, and the name decoders (R2-1). The lessons doc explains why
+  that duplication is the right call.
 - Scripts: one `listFiles` via `readdirSync({ recursive: true })`; one
   worker-config reader; a `createLocalVault` for seed and admin.
 - SDK and MCP: one paged-list helper and one idempotency helper in the
@@ -206,15 +213,15 @@ Rejected alternatives:
 | # | Unit | Model tier | Why this tier | Token estimate |
 |---|---|---|---|---|
 | 0 | Four read-only audits | Opus | Judging over-engineering needs a whole-module view | 1.19M (actual, already spent) |
-| 1 | Bugs B1 to B6 with tests | Opus | B2 and B3 are security paths; B4 is transaction retry | 150k |
-| 2 | Dead code and Knip setting | Sonnet | Mechanical once grep confirms; tier deviation noted below | 250k |
-| 3 | One definition per helper | Opus | Each edit is local to a helper and its callers; the cross-feature coordination is the orchestrator's, who holds the audit findings. Sealing and pdf parsing paths are where small slips are costly | 400k |
-| 4 | Simpler shapes | Opus | `createSignatureRequest` cleanup touches upload rollback | 200k |
+| 1 | Bugs B1, B2, B3, B5, B6 with tests | Opus | B2 and B3 are security paths; B4 is transaction retry | 150k |
+| 2 | Dead code and Knip setting | Sonnet | Mechanical once grep confirms | 350k |
+| 3 | One definition per helper | Opus | Each edit is local to a helper and its callers; the cross-feature coordination is the orchestrator's, who holds the audit findings. Sealing and pdf paths are where small slips are costly | 550k |
+| 4 | Simpler shapes | Opus | `createSignatureRequest` cleanup touches upload rollback | 300k |
 | 5 | Names and comments | Sonnet | Mechanical | 60k |
 | 6 | Lessons document | Sonnet | Writing from recorded findings | 60k |
 | 7 | ASR rounds (3 expected; plans 0003 and 0004 ran 4 to 6x the calibration table) | Opus | Plan touches signer SQL and relay | 450k |
 | 8 | Verification (2 rounds) | Opus | Same triggers | 300k |
-| | **Total** (excluding unit 0) | | | **1.87M** |
+| | **Total** (excluding unit 0) | | | **2.27M** |
 
 All units run in the orchestrator's session (Opus 5.5) because they edit
 overlapping files in sequence. That is recorded as a deviation for units
@@ -240,6 +247,10 @@ unaffected.
   committed request and its stored objects in place (vitest,
   integration; R1-4). Today's behavior is recorded first, so the test
   pins it before the refactor.
+- Unit 4: a create whose transaction fails after the stamped PDF is
+  stored (the `ERR_FILE_ALREADY_USED` race, forced by using the file in a
+  second create first) removes every object it stored, so `delete_data`
+  never meets an unreachable sealed document (vitest, integration; R2-3).
 - Webhook delivery: "follows no redirect" stays; "reads at most 256 KB"
   becomes "cancels the body" (R1-15).
 - pdf Worker memory: `pnpm measure:pdf` before and after unit 3, numbers
@@ -287,6 +298,7 @@ only generated fixtures.
 | Round | File | Verdict |
 |---|---|---|
 | 1 | asr-01.md | CHANGES REQUIRED (1 blocker, 7 major, 7 minor) |
+| 2 | asr-02.md | CHANGES REQUIRED (0 blocker, 4 major, 5 minor) |
 
 ### Rebuttals
 
@@ -294,6 +306,10 @@ None. All asr-01 findings are taken. B4 (wrapped-deadlock retries) is
 withdrawn rather than fixed (R1-9): a nested `runInTransaction` that
 exhausted its own retries would be retried again by the outer one, so
 walking the cause chain multiplies retries. The lessons doc records it.
+
+All asr-02 findings are taken. R2-5 and R2-6 are resolved by dropping
+the `openJSONField` reuse and the shared own-host helper: neither had a
+test that would catch a slip, and neither is worth one.
 
 ## Verification
 
@@ -306,8 +322,7 @@ None raised.
 
 ## Deviations
 
-- Units 2 and 5 run on Opus in the orchestrator's session instead of
-  their named tier, because they edit the same files in sequence.
+_Filled during execution._
 
 ## Token actuals
 
