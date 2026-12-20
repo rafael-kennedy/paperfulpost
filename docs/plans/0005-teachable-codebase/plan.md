@@ -1,0 +1,294 @@
+# Plan 0005: Make the codebase teachable
+
+| Field | Value |
+|---|---|
+| Status | In ASR |
+| Requested by | Rafael |
+| Author | Claude Code, Opus 5.5 |
+| Date | 2026-12-20 |
+| ASR rounds | See ASR history |
+
+## Request
+
+Rafael, 2026-12-20, project thread:
+
+> Improve the code. Read through it, identify errors, bugs,
+> overcomplications, moments of over engineering. Simplify, clean up, pay
+> down tech debt. Make this codebase something I can walk through in front
+> of a class. Eliminate dead or unnecessary code, and document lessons
+> learned in terms of code structure and complexity.
+
+## Executive summary
+
+Four read-only audits covered `src/`, the SDK, CLI and MCP packages,
+scripts, e2e and tooling. They found six real bugs, a few hundred lines of
+dead code that Knip cannot see, and the same small helpers written many
+times. This plan fixes the bugs with a test each, deletes the dead code,
+folds the duplicates into one definition, removes over-built options, and
+writes `docs/lessons/code-structure.md`, a teaching document on what made
+the code harder to read than it had to be. No user-facing behavior changes
+except the bug fixes. No schema changes. No idle or marginal cost.
+Estimate: 1.4M tokens. Risk: a refactor slip in the pdf Worker or upload
+path; the existing 448 tests and typecheck guard both.
+
+## Goals
+
+1. Fix the bugs listed under Approach, each with a test that would have
+   caught it.
+2. Remove dead code: modules, exports, options, parameters, fields, SQL
+   result columns, scripts and tests that no production path uses.
+3. Replace duplicated helpers with one definition each.
+4. Remove abstractions that only move complexity (one-caller wrappers,
+   options every caller sets the same way, pass-through stores).
+5. Turn Knip's `ignoreExportsUsedInFile` off so dead exports fail CI from
+   now on.
+6. Write `docs/lessons/code-structure.md`: the patterns found, why each
+   grew, and what was done, with file references a class can follow.
+7. Keep typecheck, lint and the full vitest suite green.
+
+## Non-goals
+
+- Schema changes. Dead columns (`webhook_deliveries.payload_sealed`, its
+  unused index, `accounts.frozen_at` and `frozen_reason`) are listed in
+  the lessons doc as follow-up, because dropping them needs migrations and
+  plan C may still use the frozen columns.
+- Policy edits (`docs/process/`, `docs/architecture/`, `AGENTS.md`).
+  Proposed policy changes go in the lessons doc for Rafael.
+- Generated code (`packages/*/generated`, `_generated`), lock files,
+  migrations and their snapshots.
+- A Rust macro for the eight resource handles: it saves lines but adds a
+  macro to explain, which works against the teaching goal.
+- Unifying the two PDF name decoders: they differ on malformed escapes,
+  so unifying changes the analysis copy. Noted in the lessons doc.
+- Moving the pdf Worker cap tests out of `files-routes.test.ts`: they go
+  through the upload route on purpose.
+
+## Approach
+
+In plain terms: like editing a long manuscript. First fix the factual
+errors. Then cut passages nobody reads. Then, where the same paragraph
+appears in five chapters, keep one and point to it. The test suite is the
+fact checker after each pass. Each pass is its own commit, so any one can
+be reverted alone.
+
+### Unit 1: bugs (behavior changes on purpose)
+
+| ID | Where | Bug | Fix and test |
+|---|---|---|---|
+| B1 | `src/requests/plan-advance-walk.ts` | `stopUndeliverable` also runs for `canceled` and `expired` targets, so a mailed request at the 00001 test address moves to undeliverable instead | Apply the cut only to forward walks; test in `advance-signature-request.test.ts` |
+| B2 | `src/relay/relay-server.ts` | The request handler is `void (async () => ...)()` with no catch; a client that disconnects mid-body crashes the relay process before any auth check. Over-size bodies answer 401 | try/catch answering 400 and logging a code; 413 for over-size; test in `relay-server` tests |
+| B3 | `src/signer/signer-functions.sql` | `signer_resolve` returns `data_key_wrapped`, `key_version` and four more columns to `pfp_public`; no caller reads them | Return only `request_id`. Functions are recreated on every apply, so no migration. Existing signer tests cover the caller |
+| B4 | `src/database/database-contract.ts` | `isRetryable` checks the error and one cause; a deadlock wrapped by `createAppError` is not retried, while `isUniqueViolation` and `toAppError` walk four levels | One `findInCauseChain` helper for all three; unit test with a doubly wrapped 40P01 |
+| B5 | `scripts/run-dev.mjs` | When one child crashes, the others exit 0 on SIGINT and overwrite the exit code; the startup timeout sets none | Keep the first non-zero code; set 1 on timeout. Dev script, no test |
+| B6 | `packages/python/src/paperful/_transport.py` | `Retry-After: nan` reaches `time.sleep(nan)` and raises | `math.isfinite` guard, as the TypeScript SDK does; pytest case |
+
+### Unit 2: dead code
+
+Everything here was checked with a repo-wide grep. Highlights:
+
+- `src/server/serve-cached.ts` and its test, and `EdgeCache` in the env
+  contract: copied from OnlyHuman, never wired up.
+- `BlobStore.listKeys` and `list` on the R2 type.
+- `securityHeaders` options that every caller passes empty; tests move to
+  the context-variable path production uses.
+- The never-logged info variant of `LogEvent`; `importHMACKey`'s `hash`
+  parameter (always SHA-256); the `quiet` button tone.
+- `outbox_targets` returns one column instead of six.
+- The relay guard's redirect-following mode and `safeFetch`'s buffered
+  body path: production refuses redirects and reads only the status.
+  Webhook delivery cancels the body instead of draining 256 KB.
+- In the pdf Worker: the transform matrix `check-stamp-order` tracks but
+  never reads, two checks in `survey-pdf` that earlier code already
+  guarantees, the `param` argument always equal to `PDF_PARAM`, fields
+  nobody reads (`AnalysisCopy.pageCount`, `SkeletonPage.contents` if the
+  survey tests stay green without it), and one-line wrappers.
+- Scripts: `measure:pdf` and `report:duplication` (with `jscpd`), both
+  one-off diagnostics outside CI gates; redundant Node flags now that
+  Node 22.18 strips types by default (engines raised to match), and the
+  alias loader dropped where nothing imports `@/` at runtime.
+- `poll-schedule.test.ts` (the CLI test asserts the same schedule).
+- About 60 lines of the generic Node `.gitignore` template that name
+  tools this repo never uses; unused named exports in vite configs; stale
+  tsconfig paths.
+- Exports used only inside their own file, then `ignoreExportsUsedInFile:
+  false` in `knip.json`.
+
+### Unit 3: one definition per helper
+
+- `concatBytes` (written about 15 times) in a new `src/bytes/` feature
+  with a contract, and the latin1 encoder beside it.
+- base64 and base64url codecs exported once from the crypto contract.
+- `sealBytes` and `openBytes` in the vault contract replace four copies
+  of `collectStream` and eight of the bytes-to-stream idiom.
+- `openJSONField` reused by `openMetadataField` and `openEventSnapshot`.
+- `runAsQueue` once in `webhook-deps.ts`; `PAYLOAD_STYLES` and one schema
+  in the endpoints routes; one host-list helper for app and files
+  origins; reserved metadata keys defined once; `DAY` in the clock
+  contract; "is mailed" and the magic postal codes in `requests-shared`;
+  `readRequestSealing` for the single-ID case; billing's two settle
+  wrappers become one `settleCharges` with a reason.
+- `files-contract.ts`: three sealing-context builders become one, open
+  helpers take a kind, files-only helpers leave the contract (rule 12).
+- pdf Worker: one `readPageContent` for the four "list streams, decode,
+  join" copies; shared sheet and white-out code between whole and
+  incremental stamping; one `readJSONHeader`; `create-pdf-app` reuses its
+  own helpers; geometry types and transforms come from `page-frame`;
+  shared constants (`INCH`, `LETTER`, logo ratio, `PDF_MAGIC`,
+  `LINE_FEED`, `lookupDict`); one refusal helper; one cmap pair parser.
+- Scripts: one `listFiles` via `readdirSync({ recursive: true })`; one
+  worker-config reader; a `createLocalVault` for seed and admin.
+- SDK and MCP: one paged-list helper and one idempotency helper in the
+  TypeScript client; one handler for the two create tools in MCP; one
+  loopback check in the CLI.
+- e2e: one test-key reader and one sample-PDF builder.
+- ESLint config: one boundary filter, redundant blocks removed.
+- Test helpers copied across test files move to `src/test-utils/`.
+
+### Unit 4: simpler shapes
+
+- `createSignatureRequest`: build the event snapshot with
+  `readRequestSnapshot`, end with `retrieveSignatureRequest` as rotate
+  does, and give upload cleanup one owner per phase instead of three
+  mechanisms. The try block ends at the transaction, so post-commit work
+  can never delete a committed letter.
+- `planAdvanceWalk`: name the path indexes instead of `1` and `3.5`.
+- Delete `isValidTarget` (the route validates the same thing).
+- `chooseCorners`: compute taken regions directly instead of a callback
+  that is always `listStampRegions` and an invert.
+- `createKVMarkerStore` deleted; callers pass the binding.
+- `findCursor` becomes `cursorExists`.
+- `definitions-registry.ts` and `sql-runner.ts` fold into
+  `apply-database.ts`.
+- `run-dev.mjs`: a step list replaces seven `if (!stopping)` guards.
+- `apply-database.test.ts` iterates the journal instead of listing ten
+  rollbacks by hand.
+
+### Unit 5: names and comments
+
+- `OH_DEBUG` becomes `PFP_DEBUG`; stale and misplaced comments fixed;
+  references to files that no longer exist removed; plan and verify ID
+  trails in headers reduced to one plan link plus the why (rule 25).
+- `survey-pdf-stream.ts` renamed for its export (rule 1).
+
+### Unit 6: lessons document
+
+`docs/lessons/code-structure.md`. Not policy: it records findings and
+proposes policy changes for Rafael to accept or reject. A short section
+of the README links it.
+
+Rejected alternatives:
+
+- One big commit: unreviewable and unrevertable.
+- Rewriting the pdf Worker into fewer, bigger files: the audit found the
+  48-file split cohesive; the pain was missing shared helpers, not the
+  split.
+- Running units as parallel subagents: the units touch overlapping files
+  (contracts, test utils), and merging their edits would cost more than
+  doing them in sequence.
+
+## Work units
+
+| # | Unit | Model tier | Why this tier | Token estimate |
+|---|---|---|---|---|
+| 0 | Four read-only audits | Opus | Judging over-engineering needs a whole-module view | 1.19M (actual, already spent) |
+| 1 | Bugs B1 to B6 with tests | Opus | B2 and B3 are security paths; B4 is transaction retry | 150k |
+| 2 | Dead code and Knip setting | Sonnet | Mechanical once grep confirms; tier deviation noted below | 250k |
+| 3 | One definition per helper | Fable | Cross-cutting refactor across features; see Deviations | 400k |
+| 4 | Simpler shapes | Opus | `createSignatureRequest` cleanup touches upload rollback | 200k |
+| 5 | Names and comments | Sonnet | Mechanical | 60k |
+| 6 | Lessons document | Sonnet | Writing from recorded findings | 60k |
+| 7 | ASR rounds (2 expected) | Opus | Plan touches signer SQL and relay | 160k |
+| 8 | Verification (1 round) | Opus | Same triggers | 80k |
+| | **Total** (excluding unit 0) | | | **1.36M** |
+
+All units run in the orchestrator's session (Opus 5.5) because they edit
+overlapping files in sequence. That is recorded as a deviation for units
+2, 3 and 5.
+
+## Data model changes
+
+None to tables. `signer_resolve` and `outbox_targets` change their return
+types; both live in canonical SQL files that `applyDefinitions` drops and
+recreates on every run, so no migration is needed. Generators are
+unaffected.
+
+## Tests
+
+- B1: advancing a mailed 00001 request to `canceled` ends at `canceled`
+  (vitest, integration).
+- B2: a relay client that disconnects mid-body leaves the server running
+  and the next request is served (vitest, integration against the real
+  server).
+- B3: covered by existing signer tests; a catalog check that
+  `signer_resolve` returns no key columns (vitest).
+- B4: a deadlock error wrapped twice is retried (vitest, unit; the cause
+  walk is easy to get wrong).
+- B6: `Retry-After: nan` falls back to the default delay (pytest).
+- Deleted: `serve-cached.test.ts`, `poll-schedule.test.ts`, the
+  relay-guard redirect test, the overlapping events paging case.
+  Rewritten: `http-security.test.ts` through context variables.
+- No Playwright tests added.
+
+## Security and privacy
+
+| Data | Classification | Read by | Written by | Logged? | Retention |
+|---|---|---|---|---|---|
+| `requests.data_key_wrapped`, `key_version` | restricted | No longer returned to `pfp_public` by `signer_resolve` | unchanged | No | unchanged |
+
+- authn/authz: none changed. B3 narrows what the public role can read.
+- Inputs: B2 hardens the relay's request reading; the signature check is
+  unchanged.
+- External calls: webhook delivery stops reading the response body; the
+  timeout, redirect refusal and address pinning are unchanged.
+- Secrets: none touched. Tenant isolation: unchanged.
+
+## Compliance impact
+
+Checklist sections on data minimization apply to B3, which removes an
+unneeded exposure of wrapped keys. No new processors, personal data
+flows, logging of personal data, or retention changes. Development uses
+only generated fixtures.
+
+## Cost impact
+
+- Idle cost: $0. No infrastructure changes.
+- Marginal cost: none. Webhook delivery reads less.
+
+## Open decisions for Rafael
+
+| # | Decision | Kind | Recommended default | Tradeoff | Gates units |
+|---|---|---|---|---|---|
+| D1 | Delete `measure:pdf` (260 lines) and `report:duplication` | default-proceeds | Delete; both are one-off diagnostics outside CI gates | Re-running the memory measurement means restoring from history | 2 |
+| D2 | Policy changes proposed in the lessons doc | blocking | Listed, not committed | Rafael decides each | none |
+
+## ASR history
+
+| Round | File | Verdict |
+|---|---|---|
+
+### Rebuttals
+
+_None yet._
+
+## Verification
+
+| Round | File | Verdict |
+|---|---|---|
+
+## Concerns
+
+None raised.
+
+## Deviations
+
+- Units 2, 3 and 5 run on Opus in the orchestrator's session instead of
+  their named tier, because they edit the same files in sequence.
+
+## Token actuals
+
+| # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
+|---|---|---|---|---|---|---|
+
+## Retrospective
+
+_Filled if any ratio exceeds 1.5._
