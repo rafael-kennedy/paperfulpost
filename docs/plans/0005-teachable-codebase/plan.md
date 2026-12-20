@@ -30,7 +30,7 @@ the code harder to read than it had to be. No user-facing behavior changes
 except the bug fixes. Security checks on untrusted input stay even where
 they look redundant. No schema changes. No idle or marginal cost.
 Estimate: 2.3M tokens. Risk: a refactor slip in the pdf Worker or upload
-path; the existing 448 tests and typecheck guard both.
+path; typecheck and all five test suites guard both.
 
 ## Goals
 
@@ -103,9 +103,10 @@ Everything here was checked with a repo-wide grep. Highlights:
   parameter (always SHA-256); the `quiet` button tone.
 - `outbox_targets` returns one column instead of six.
 - The relay guard's redirect-following mode (its only caller refuses
-  redirects) and `safeFetch`'s buffered body path (webhook delivery reads
-  only the status, so it cancels the body instead of draining 256 KB).
+  redirects). `safeFetch` keeps its buffered body path: dropping it would
+  change which slow-body deliveries count as successful (R3-4);
   `safeFetchStream` keeps redirect following for file-by-URL (R1-15).
+  Only `safeFetch`'s unused `timeoutMs` option goes.
 - In the pdf Worker: the transform matrix `check-stamp-order` tracks but
   never reads (its operand checks stay: six finite numbers for `cm`), the
   `param` argument always equal to `PDF_PARAM`, `AnalysisCopy.pageCount`
@@ -129,7 +130,9 @@ Everything here was checked with a repo-wide grep. Highlights:
 
 - `concatBytes` (written about 15 times) in a new `src/bytes/` feature
   with a contract, and the latin1 encoder beside it.
-- base64 and base64url codecs exported once from the crypto contract.
+- base64 and base64url codecs exported once from the crypto contract for
+  server code. The intake browser decoder keeps its own copy and its
+  `ERR_INVALID_REQUEST` mapping (rule 31; R3-3).
 - `sealBytes` and `openBytes` in the vault contract replace four copies
   of `collectStream` and eight of the bytes-to-stream idiom.
 - `runAsQueue` once in `webhook-deps.ts`; `PAYLOAD_STYLES` and one schema
@@ -145,7 +148,8 @@ Everything here was checked with a repo-wide grep. Highlights:
 - pdf Worker, only where the copies are identical in limits and
   failure behavior: shared sheet and white-out code between whole and
   incremental stamping (our own output, not parsing); one
-  `readJSONHeader` for the internal API headers; `create-pdf-app` reuses
+  `readJSONHeader` for the internal API headers whose missing-header
+  fallback is the same (the others keep their own reader; R3-3); `create-pdf-app` reuses
   its own helpers; geometry types from `page-frame`; shared constants
   (`INCH`, `LETTER`, logo ratio). Parser code on untrusted input keeps
   its separate copies where limits or refusals differ: the four "list
@@ -158,7 +162,10 @@ Everything here was checked with a repo-wide grep. Highlights:
   TypeScript client; one handler for the two create tools in MCP; one
   loopback check in the CLI.
 - e2e: one test-key reader and one sample-PDF builder.
-- ESLint config: one boundary filter, redundant blocks removed.
+- ESLint config: one boundary filter, redundant blocks removed. Check:
+  `eslint --print-config` for one file per block, before and after,
+  must resolve to identical rules, so no console, stdout or secrets ban
+  is lost by block order (R3-2).
 - Test helpers copied across test files move to `src/test-utils/`.
 - Copies that stay, because a boundary forbids sharing (R1-10): browser
   code (`intake-api-client.ts` base64, rule 31), each published package
@@ -177,7 +184,8 @@ Everything here was checked with a repo-wide grep. Highlights:
 - `chooseCorners`: compute taken regions directly instead of a callback
   that is always `listStampRegions` and an invert.
 - `createKVMarkerStore` deleted; callers pass the binding.
-- `findCursor` becomes `cursorExists`.
+- `findCursor` becomes `cursorExists`, each list keeping its own filter
+  (UUID check on request logs, deleted-row exclusion on endpoints; R3-7).
 - `definitions-registry.ts` and `sql-runner.ts` fold into
   `apply-database.ts`.
 - `run-dev.mjs`: a step list replaces seven `if (!stopping)` guards.
@@ -189,7 +197,9 @@ Everything here was checked with a repo-wide grep. Highlights:
 - `OH_DEBUG` and `OH_DEBUG_ERRORS` become `PFP_DEBUG` and
   `PFP_DEBUG_ERRORS`; stale and misplaced comments fixed;
   references to files that no longer exist removed; plan and verify ID
-  trails in headers reduced to one plan link plus the why (rule 25).
+  trails in headers reduced to one plan link plus the why (rule 25),
+  except where a finding ID justifies a security control; those IDs stay
+  for traceability (R3-8).
 - `survey-pdf-stream.ts` renamed for its export (rule 1).
 
 ### Unit 6: lessons document
@@ -212,8 +222,8 @@ Rejected alternatives:
 
 | # | Unit | Model tier | Why this tier | Token estimate |
 |---|---|---|---|---|
-| 0 | Four read-only audits | Opus | Judging over-engineering needs a whole-module view | 1.19M (actual, already spent) |
-| 1 | Bugs B1, B2, B3, B5, B6 with tests | Opus | B2 and B3 are security paths; B4 is transaction retry | 150k |
+| 0 | Four read-only audits | Opus | Judging over-engineering needs a whole-module view | 1.19M (actual, already spent; sum of the four subagents' reported totals, which include cache reads) |
+| 1 | Bugs B1, B2, B3, B5, B6 with tests | Opus | B2 and B3 are security paths | 150k |
 | 2 | Dead code and Knip setting | Sonnet | Mechanical once grep confirms | 350k |
 | 3 | One definition per helper | Opus | Each edit is local to a helper and its callers; the cross-feature coordination is the orchestrator's, who holds the audit findings. Sealing and pdf paths are where small slips are costly | 550k |
 | 4 | Simpler shapes | Opus | `createSignatureRequest` cleanup touches upload rollback | 300k |
@@ -223,9 +233,8 @@ Rejected alternatives:
 | 8 | Verification (2 rounds) | Opus | Same triggers | 300k |
 | | **Total** (excluding unit 0) | | | **2.27M** |
 
-All units run in the orchestrator's session (Opus 5.5) because they edit
-overlapping files in sequence. That is recorded as a deviation for units
-2 and 5, which name Sonnet.
+All units run in the orchestrator's session because they edit
+overlapping files in sequence.
 
 ## Data model changes
 
@@ -240,7 +249,9 @@ unaffected.
   (vitest, integration).
 - B2: a relay client that disconnects mid-body leaves the server running
   and the next request is served (vitest, integration against the real
-  server).
+  server). The over-size case asserts the 413 status and then that the
+  server still serves; the client tolerates a reset after the status
+  line (R3-5).
 - B3: a catalog test pins `signer_resolve`'s exact column list, so a key
   column added back goes red (vitest).
 - Unit 4: a create whose mail send fails after commit leaves the
@@ -248,15 +259,18 @@ unaffected.
   integration; R1-4). Today's behavior is recorded first, so the test
   pins it before the refactor.
 - Unit 4: a create whose transaction fails after the stamped PDF is
-  stored (the `ERR_FILE_ALREADY_USED` race, forced by using the file in a
-  second create first) removes every object it stored, so `delete_data`
-  never meets an unreachable sealed document (vitest, integration; R2-3).
-- Webhook delivery: "follows no redirect" stays; "reads at most 256 KB"
-  becomes "cancels the body" (R1-15).
+  stored removes every object it stored, so `delete_data` never meets an
+  unreachable sealed document (vitest, integration; R2-3, R3-1). Forced
+  by attaching a `file_` and using the existing `setPDFInterceptor` hook
+  to commit a competing create with the same file during the stamp
+  call, so the first create fails with `ERR_FILE_ALREADY_USED` inside its
+  transaction. Asserts: a stamped object was stored during the attempt,
+  the blob count returns to its value before the attempt plus the
+  competing create's objects, and the file's own objects are kept.
 - pdf Worker memory: `pnpm measure:pdf` before and after unit 3, numbers
   recorded under Deviations (R1-6).
 - B6: `Retry-After: nan` falls back to the default delay (pytest).
-- Deleted: `serve-cached.test.ts`, `poll-schedule.test.ts`, the
+- Deleted: `serve-cached.test.ts` (after D2), `poll-schedule.test.ts`, the
   relay-guard redirect test, the overlapping events paging case.
   Rewritten: `http-security.test.ts` through context variables.
 - No Playwright tests added.
@@ -299,6 +313,7 @@ only generated fixtures.
 |---|---|---|
 | 1 | asr-01.md | CHANGES REQUIRED (1 blocker, 7 major, 7 minor) |
 | 2 | asr-02.md | CHANGES REQUIRED (0 blocker, 4 major, 5 minor) |
+| 3 | asr-03.md | CHANGES REQUIRED (0 blocker, 2 major, 6 minor) |
 
 ### Rebuttals
 
@@ -310,6 +325,9 @@ walking the cause chain multiplies retries. The lessons doc records it.
 All asr-02 findings are taken. R2-5 and R2-6 are resolved by dropping
 the `openJSONField` reuse and the shared own-host helper: neither had a
 test that would catch a slip, and neither is worth one.
+
+All asr-03 findings are taken. R3-4 is resolved by keeping `safeFetch`'s
+body path, so webhook delivery behavior does not change.
 
 ## Verification
 
