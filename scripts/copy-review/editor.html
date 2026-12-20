@@ -84,7 +84,11 @@ const saved = new Map(); // key -> { text?, status, note?, at }
 let db = null;
 let canWrite = true;
 let filter = 'todo';
+// 'Every page' comes first so nothing left to review hides behind the page picker.
+const EVERY = 'Every page';
+groups.unshift(EVERY);
 let group = groups[0];
+function isIn(item, name) { return name === EVERY || item.group === name; }
 let activeKey = null;
 let desktop = false;
 let loadedPage = null;
@@ -117,7 +121,7 @@ function renderProgress() {
   const notes = items.filter((item) => statusOf(item.key) === 'note').length;
   $('progress').textContent = approved + ' approved, ' + tacit + ' tacit, of ' + items.length + (notes ? ', ' + notes + ' notes' : '');
   for (const option of $('group').options) {
-    const inGroup = items.filter((item) => item.group === option.value);
+    const inGroup = items.filter((item) => isIn(item, option.value));
     const done = inGroup.filter((item) => isDone(item.key)).length;
     option.textContent = option.value + '  (' + done + '/' + inGroup.length + ')';
   }
@@ -185,11 +189,11 @@ function cardFor(item) {
 function render() {
   const list = $('list');
   list.replaceChildren();
-  const inGroup = items.filter((item) => item.group === group);
+  const inGroup = items.filter((item) => isIn(item, group));
   const shown = inGroup.filter((item) => matchesFilter(item.key));
   const remaining = inGroup.filter((item) => !isDone(item.key) && !textOf(item.key).includes('[Placeholder'));
   const bulk = el('button', { type: 'button', text: 'Approve all ' + remaining.length + ' as shown' });
-  bulk.disabled = !canWrite || remaining.length === 0;
+  bulk.disabled = !canWrite || remaining.length === 0 || group === EVERY;
   let armed = false;
   bulk.addEventListener('click', async () => {
     if (!armed) { armed = true; bulk.textContent = 'Tap again to approve ' + remaining.length; return; }
@@ -268,7 +272,7 @@ async function clear(item) {
 
 // After saving, open the next item in this group that still needs review.
 function advance(item) {
-  const inGroup = items.filter((other) => other.group === group && matchesFilter(other.key));
+  const inGroup = items.filter((other) => isIn(other, group) && matchesFilter(other.key));
   const index = inGroup.findIndex((other) => other.key === item.key);
   const next = inGroup.slice(index + 1).find((other) => !isDone(other.key)) || null;
   if (next) select(next.key, false); else { activeKey = null; render(); }
@@ -300,7 +304,7 @@ $('filters').addEventListener('click', (event) => {
 for (const name of groups) $('group').append(el('option', { value: name, text: name }));
 $('group').addEventListener('change', () => {
   group = $('group').value; activeKey = null; render();
-  const first = items.find((item) => item.group === group);
+  const first = items.find((item) => isIn(item, group));
   if (first) showPreview(first);
 });
 $('width').addEventListener('click', () => { desktop = !desktop; $('width').textContent = desktop ? 'Phone width' : 'Desktop width'; sizeFrame(); });
@@ -308,7 +312,7 @@ function place() { $('preview').style.top = document.querySelector('header').off
 window.addEventListener('resize', place);
 place();
 render();
-showPreview(items.find((item) => item.group === group));
+showPreview(items.find((item) => isIn(item, group)));
 
 (async () => {
   const loading = setTimeout(() => showBanner('Saved reviews cannot be reached yet. You can read, but wait before editing.'), 10000);
