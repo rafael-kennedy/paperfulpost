@@ -30,7 +30,7 @@ the code harder to read than it had to be. No user-facing behavior changes
 except the bug fixes. Security checks on untrusted input stay even where
 they look redundant. No schema changes. No idle or marginal cost.
 Estimate: 2.3M tokens. Risk: a refactor slip in the pdf Worker or upload
-path; typecheck and all five test suites guard both.
+path; typecheck and the test suites named in goal 7 guard both.
 
 ## Goals
 
@@ -233,8 +233,10 @@ Rejected alternatives:
 | 8 | Verification (2 rounds) | Opus | Same triggers | 300k |
 | | **Total** (excluding unit 0) | | | **2.27M** |
 
-All units run in the orchestrator's session because they edit
-overlapping files in sequence.
+All units run in the orchestrator's session (Opus) because they edit
+overlapping files in sequence; handing units 2, 5 and 6 to Sonnet
+workers would mean merging concurrent edits to the same contracts and
+test utilities. Recorded under Deviations when they run (R4-4).
 
 ## Data model changes
 
@@ -264,15 +266,22 @@ unaffected.
   by attaching a `file_` and using the existing `setPDFInterceptor` hook
   to commit a competing create with the same file during the stamp
   call, so the first create fails with `ERR_FILE_ALREADY_USED` inside its
-  transaction. Asserts: a stamped object was stored during the attempt,
+  transaction. The interceptor acts on the first stamp call only, so the
+  competing create does not recurse. Written and green before unit 4,
+  run again after it (R4-3). Asserts: a stamped object was stored during the attempt,
   the blob count returns to its value before the attempt plus the
   competing create's objects, and the file's own objects are kept.
 - pdf Worker memory: `pnpm measure:pdf` before and after unit 3, numbers
   recorded under Deviations (R1-6).
 - B6: `Retry-After: nan` falls back to the default delay (pytest).
 - Deleted: `serve-cached.test.ts` (after D2), `poll-schedule.test.ts`, the
-  relay-guard redirect test, the overlapping events paging case.
+  relay-guard redirect-hop test, the overlapping events paging case.
   Rewritten: `http-security.test.ts` through context variables.
+- Rewritten, not deleted: the V17-3 relay-guard test "ends the whole
+  exchange at the deadline, across redirect hops" becomes a single-hop
+  test (slow DNS lookup, then a connector that never answers,
+  `deadlineMs: 200`). It is the only alarm on `relayFetch`'s
+  whole-exchange deadline (R4-1).
 - No Playwright tests added.
 
 ## Security and privacy
@@ -284,8 +293,8 @@ unaffected.
 - authn/authz: none changed. B3 narrows what the public role can read.
 - Inputs: B2 hardens the relay's request reading; the signature check is
   unchanged.
-- External calls: webhook delivery stops reading the response body; the
-  timeout, redirect refusal and address pinning are unchanged.
+- External calls: unchanged. Webhook delivery's body cap, timeout,
+  redirect refusal and address pinning all stay.
 - Secrets: none touched. Tenant isolation: unchanged.
 
 ## Compliance impact
@@ -298,7 +307,7 @@ only generated fixtures.
 ## Cost impact
 
 - Idle cost: $0. No infrastructure changes.
-- Marginal cost: none. Webhook delivery reads less.
+- Marginal cost: none.
 
 ## Open decisions for Rafael
 
@@ -314,6 +323,7 @@ only generated fixtures.
 | 1 | asr-01.md | CHANGES REQUIRED (1 blocker, 7 major, 7 minor) |
 | 2 | asr-02.md | CHANGES REQUIRED (0 blocker, 4 major, 5 minor) |
 | 3 | asr-03.md | CHANGES REQUIRED (0 blocker, 2 major, 6 minor) |
+| 4 | asr-04.md | CHANGES REQUIRED (0 blocker, 1 major, 3 minor); R4-1 to R4-4 fixed in the plan; escalated to Rafael under the four-round limit |
 
 ### Rebuttals
 
@@ -328,6 +338,9 @@ test that would catch a slip, and neither is worth one.
 
 All asr-03 findings are taken. R3-4 is resolved by keeping `safeFetch`'s
 body path, so webhook delivery behavior does not change.
+
+All asr-04 findings are taken; none is rebutted. The ASR budget planned
+three rounds and four ran.
 
 ## Verification
 
