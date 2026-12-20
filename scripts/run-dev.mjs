@@ -68,9 +68,11 @@ process.on('SIGTERM', stopAll);
 
 function start(child) {
   children.push(child);
+  // The first failure decides the exit code: the sessions stopped after
+  // it exit cleanly and must not overwrite it.
   child.on('exit', (code) => {
+    if (!stopping && code !== 0) process.exitCode = code ?? 1;
     stopAll();
-    process.exitCode = code ?? 0;
   });
 }
 
@@ -87,6 +89,7 @@ async function waitFor(origin) {
   }
   if (!stopping) {
     console.error(`run-dev: ${origin} did not answer within 2 minutes.`);
+    process.exitCode = 1;
     stopAll();
   }
 }

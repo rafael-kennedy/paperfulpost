@@ -6,6 +6,7 @@ be reopened is sent once."""
 
 from __future__ import annotations
 
+import math
 import random
 import time
 import uuid
@@ -25,9 +26,12 @@ _RETRY_STATUSES = {408, 429, 500, 502, 503, 504}
 def _backoff_seconds(attempt: int, retry_after: str | None) -> float:
     if retry_after is not None:
         try:
-            return min(max(float(retry_after), 0.0), 30.0)
+            seconds = float(retry_after)
         except ValueError:
-            pass
+            seconds = math.nan
+        # float() also accepts "nan" and "inf", which sleep() refuses.
+        if math.isfinite(seconds):
+            return min(max(seconds, 0.0), 30.0)
     return min(0.5 * 2**attempt, 8.0) * (0.75 + random.random() * 0.5)
 
 

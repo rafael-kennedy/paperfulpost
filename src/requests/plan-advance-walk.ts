@@ -97,7 +97,9 @@ export function planAdvanceWalk(current: WalkPosition, target: WalkTarget, facts
   const from = pathIndex(current);
   const placed = targetIndex(target);
   if (from < 0 || placed === null || !isAhead(target, placed, from)) return null;
-  const leadIn = target.status === 'canceled' || target.status === 'expired' ? [] : requiredBetween(from, placed.after, facts);
   const last: WalkStep = { status: target.status, statusDetail: target.statusDetail, outcome: target.outcome };
-  return stopUndeliverable([...leadIn, last], facts);
+  // canceled and expired end the request where it is: no lead-in, and the
+  // magic address has nothing to stop.
+  if (target.status === 'canceled' || target.status === 'expired') return [last];
+  return stopUndeliverable([...requiredBetween(from, placed.after, facts), last], facts);
 }

@@ -73,6 +73,13 @@ describe('advance', () => {
     expect(app.blobs.objects.size).toBe(objectsBefore + 4);
   });
 
+  it('cancels a mailed request at the magic 00001 address instead of stopping it as undeliverable', async () => {
+    const { client } = await arrange(423);
+    const magic = await createRequestThroughAPI(client, { fields: mailedFields('00001') });
+    const canceled = await client.post(advancePath(magic), { json: { status: 'canceled', status_detail: 'by_caller' } });
+    expect(canceled.body).toMatchObject({ status: 'canceled' });
+  });
+
   // Plan 0004 (superseding plan 0001's expiry rule): expiry with nothing
   // returned refunds every line not done, as a caller cancel does, and both
   // keep only the creation fee.
