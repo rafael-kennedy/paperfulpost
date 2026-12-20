@@ -128,3 +128,13 @@ export async function openRaceDatabase(): Promise<RaceDatabase> {
     },
   };
 }
+
+// Returns once some session waits on a lock, or settled() turns true, or
+// after about 5 s: the point at which a race test lets the other side go.
+export async function waitForLockWait(race: RaceDatabase, settled: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 200 && !settled(); attempt += 1) {
+    const waiting = await race.owner(`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+    if (waiting.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}

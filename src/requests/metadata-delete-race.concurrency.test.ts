@@ -13,7 +13,7 @@ import { seedAccount, seedRequest } from '@/seed/scenarios/scenario-builders';
 import { createAPIApp } from '@/server/create-api-app';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
-import { openRaceDatabase, type RaceDatabase } from '@/test-utils/concurrency-database';
+import { openRaceDatabase, type RaceDatabase, waitForLockWait } from '@/test-utils/concurrency-database';
 import { fetchTestAssets, importTestVaultKeys, TEST_API_SECRETS, TEST_ORIGINS } from '@/test-utils/setup-app';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
@@ -51,14 +51,6 @@ async function createGatedVault() {
   return { vault, arm: () => { armed = true; }, reachedGate, release };
 }
 
-async function waitForLockWait(settled: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 200 && !settled(); attempt += 1) {
-    const waiting = await race.owner(`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-    if (waiting.length > 0) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
-
 describe('metadata update racing delete_data', () => {
   it('leaves the request deleted, with no metadata and no index rows', async () => {
     const account = await seedAccount(race.context);
@@ -88,7 +80,7 @@ describe('metadata update racing delete_data', () => {
     });
     // Either delete_data finishes while the update is held (the bug) or it
     // waits on the update's row lock (the fix); only then is the update let go.
-    await waitForLockWait(() => deleteSettled);
+    await waitForLockWait(race, () => deleteSettled);
     gated.release();
     const [updated, deleted] = await Promise.all([update, deletion]);
 
