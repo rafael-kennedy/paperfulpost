@@ -2,6 +2,12 @@
 
 Agents: read `AGENTS.md` first.
 
+## Reading the code
+
+`docs/lessons/code-structure.md` records what a full read of this
+codebase found (bugs, dead code, copies, over-built shapes), why each
+grew, and what was changed. It is a good first walk through the code.
+
 ## Local development
 
 ```sh
