@@ -7,6 +7,9 @@
   "ignoreIssues": {
     "src/errors/errors-shared.ts": [
       "exports"
+    ],
+    "src/rate-limits/rate-limits-contract.ts": [
+      "exports"
     ]
   },
   "ignoreBinaries": [

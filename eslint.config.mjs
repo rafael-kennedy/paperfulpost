@@ -24,9 +24,12 @@ const restrictedSyntax = [
   { selector: "TSAsExpression:not([typeAnnotation.type='TSTypeReference'][typeAnnotation.typeName.name='const'])", message: `\`as\` only inside boundary validators (files named *-shared.ts, *-contract.ts, env, database). Narrow with a schema instead. See ${RULES}#code rule 20.` },
 ];
 
-// Package code: boundary rules for `as` and JSON.parse lifted, and an
-// error thrown is a PaperfulError subtype, not createAppError.
-const packageSyntax = restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'") && !rule.selector.startsWith('ThrowStatement'));
+// Boundary code (validators, tests, tooling): `as` and JSON.parse allowed.
+const boundarySyntax = restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'"));
+
+// Package code is boundary code, and an error thrown is a PaperfulError
+// subtype, not createAppError.
+const packageSyntax = boundarySyntax.filter((rule) => !rule.selector.startsWith('ThrowStatement'));
 
 export default tseslint.config(
   { ignores: ['.dependency-cruiser.cjs', 'scripts/*.cjs', 'dist/**', 'dist-intake/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'dist-docs/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
@@ -87,7 +90,7 @@ export default tseslint.config(
   {
     // Boundary modules: the one place `as` and JSON.parse may appear.
     files: ['src/**/*-shared.ts', 'src/**/*-contract.ts', 'src/**/*-worker.ts', 'src/server/http-security.ts', 'src/env/**', 'src/database/**', 'src/signer/signer-api-client.ts', 'scripts/**', 'e2e/**', 'src/**/*.test.ts', 'src/test-utils/**', 'src/seed/**'],
-    rules: { 'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'"))] },
+    rules: { 'no-restricted-syntax': ['error', ...boundarySyntax] },
   },
   {
     // The published SDK, CLI and MCP server (plan 0002, unit 16, Deviations).
@@ -126,25 +129,21 @@ export default tseslint.config(
     rules: { 'no-restricted-properties': 'off' },
   },
   {
-    // Test files in packages follow the test rules above.
-    files: ['packages/*/src/**/*.test.ts'],
-    rules: { 'max-params': 'off', complexity: 'off', '@typescript-eslint/no-unsafe-assignment': 'off' },
-  },
-  {
     // The error module is the one place classes are allowed.
     files: ['src/errors/**'],
     rules: { 'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => rule.selector !== 'ClassDeclaration')] },
   },
   {
     // Worker and Vite entries and tool configs need a default export.
-    files: ['src/**/*-worker.ts', '*.config.ts', 'vitest.config.ts', 'drizzle.config.ts'],
+    files: ['src/**/*-worker.ts', '*.config.ts'],
     rules: { 'import-x/no-default-export': 'off' },
   },
   {
+    // Tests, in src and in packages.
     files: ['**/*.test.ts', '**/*.test.tsx'],
     plugins: { vitest },
     rules: { 'vitest/no-focused-tests': 'error', 'vitest/no-disabled-tests': 'error',
-      'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => !rule.selector.startsWith('TSAsExpression') && !rule.selector.includes("'parse'")),
+      'no-restricted-syntax': ['error', ...boundarySyntax,
         { selector: "CallExpression[callee.name='setupApp']", message: `Use useTestApp() so each test gets a fresh app. See docs/process/testing.md.` }], 'max-params': 'off', complexity: 'off', '@typescript-eslint/no-unsafe-assignment': 'off' },
   },
   {

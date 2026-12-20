@@ -11,7 +11,7 @@ import { parseArgs } from 'node:util';
 import { PaperfulError } from './paperful-error.ts';
 import type { Paperful, PaperfulEvent } from './paperful-client.ts';
 import { createWebhookHeaders } from './verify-webhook.ts';
-import { CONNECTION_OPTIONS, isFailure, resolveClient } from './cli-client.ts';
+import { CONNECTION_OPTIONS, isFailure, isLoopbackURL, resolveClient } from './cli-client.ts';
 import type { CLIEnvironment, CLIFailure } from './cli-environment.ts';
 import { decidePoll } from './poll-schedule.ts';
 
@@ -71,7 +71,7 @@ export async function runListen(args: readonly string[], environment: CLIEnviron
   const { values } = parseArgs({ args: [...args], options: { ...CONNECTION_OPTIONS, 'forward-to': { type: 'string' } } });
   const target = values['forward-to'];
   if (target === undefined) return { kind: 'usage', message: 'listen needs --forward-to, for example --forward-to http://localhost:3000/webhooks/paperful.' };
-  if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/u.test(target)) return { kind: 'usage', message: '--forward-to must be a localhost URL.' };
+  if (!isLoopbackURL(target)) return { kind: 'usage', message: '--forward-to must be a localhost URL.' };
   const connection = await resolveClient(environment, values);
   if (isFailure(connection)) return connection;
 

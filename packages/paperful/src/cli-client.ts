@@ -37,8 +37,17 @@ export function checkAPIURL(apiURL: string): CLIFailure | null {
     return { kind: 'usage', message: 'The API URL is not a URL.' };
   }
   if (url.protocol === 'https:') return null;
-  if (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return null;
+  if (url.protocol === 'http:' && isLoopbackURL(apiURL)) return null;
   return { kind: 'usage', message: 'The API URL must be https, or http to localhost: the key is not sent in the clear.' };
+}
+
+// An http or https URL whose host is this machine. Parsed, not matched,
+// so userinfo such as http://localhost@example.com is read as the URL
+// parser reads it: host example.com.
+export function isLoopbackURL(text: string): boolean {
+  if (!URL.canParse(text)) return false;
+  const url = new URL(text);
+  return (url.protocol === 'http:' || url.protocol === 'https:') && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
 }
 
 export function isFailure(value: object): value is CLIFailure {
