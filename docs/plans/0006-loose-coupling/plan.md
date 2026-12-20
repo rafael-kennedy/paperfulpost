@@ -32,15 +32,17 @@ and about 1,300 plan and review IDs in comments that need the plan
 archive to read. Each gets a structural fix and a lint rule that keeps
 it fixed, plus a walkthrough document. No user-facing behavior, schema,
 SQL function or wire format changes. Idle and marginal cost: none.
-Estimate: 2.0M tokens. Risk: a slip in owner plumbing on a sealing path;
-a test that pins every sealing binding from literals lands first.
+Estimate: 2.25M tokens. Risk: a slip in owner plumbing on a sealing path;
+a test that pins the five document sealing bindings from literals
+lands first.
 
 ## Goals
 
 1. `src/server/` becomes three things with honest names: shared logging,
    shared HTTP hardening, and the API (its Worker shell and the kit its
-   route files build from). No module a Worker other than the API
-   bundles reaches `src/api/` or `src/api-kit/`, by value or by type.
+   route files build from). No Worker other than the API bundles a
+   module of `src/api/` or `src/api-kit/` (runtime imports; a type-only
+   import is erased and bundles nothing).
 2. Request operations take an explicit, branded scope that names the
    dependencies they use. Hono's context type is importable only by
    route files, app factories, the kit and the listed exceptions.
@@ -128,10 +130,20 @@ shared reader. Two things other Workers reach through contracts leave
 the kit: `API_VERSION` moves to `events-shared.ts` (every event row is
 stamped with it, and any code may import a `-shared` file), and `toISO`
 moves to `clock-contract.ts`. So `requests-contract.ts`, which the
-intake Worker bundles, no longer reaches the kit.
+intake Worker bundles, no longer reaches the kit at runtime. One
+type-only path remains and is accepted: the contract and the serializer
+import the type `SignatureRequestObject` from
+`signature-request-schemas.ts`, a route-side schema file that builds on
+the kit's `metadataSchema` and `prefixedIDSchema`. The intake does
+produce that object (an event snapshot is the serialized request), so
+the type edge is true to the design; nothing of the kit is bundled.
 `authenticate-api-key.ts` goes to the kit, not the shell, because it is
-the only producer of the branded key (unit 2). `api-worker.test.ts` and
-`create-api-app` tests go to `src/api/`. About 85 files change an import.
+the only producer of the branded key (unit 2). Tests of the whole app
+go to `src/api/`: `api-cross-account.test.ts` (the cross-tenant test),
+`openapi.test.ts`, and any other that builds the app through
+`createAPIApp`; a test of one kit module moves with it.
+`src/env/worker-config.test.ts` asserts the Worker's `main` path as a
+string and is updated with the wrangler config. About 85 files change an import.
 
 The "plan 0006" comments are handled in unit 4 with the other IDs.
 
@@ -199,9 +211,17 @@ so a leaf gaining a dependency changes one name. Intake and the
 webhooks Worker keep their own deps objects: each is its own Worker with
 its own bindings, and they already take plain deps.
 
-Applies to: the eight request operations, `issue-signer-links.ts`
+Applies to: whatever the two lint rules below refuse. They are added
+first, and their violation list is the unit's work list. Known today:
+the eight request operations and the private functions of
+`create-signature-request.ts`; `issue-signer-links.ts`
 (`Pick<APIDeps, 'origins' | 'secrets' | 'clock'>`) and
-`issue-page-codes.ts` (`Pick<APIDeps, 'secrets' | 'clock'>`).
+`issue-page-codes.ts` (`Pick<APIDeps, 'secrets' | 'clock'>`); the
+private functions in `signer-routes.ts` that take the whole `APIDeps`
+(each gets a `Pick`); the upload pipeline's functions (one local
+`UploadDeps = Pick<APIDeps, 'vault' | 'blobs' | 'pdf' | 'fetcher' |
+'origins'>`); and every `runAccountTransaction(c, ...)` call in route
+files and `run-idempotent-route.ts`, which pass a scope instead.
 
 `files-contract.ts` stops naming `APIDeps` at all, because the files
 Worker bundles it: its stored-object functions take
@@ -235,8 +255,9 @@ are refused outside `src/**/*-routes.ts`, `src/**/create-*-app.ts`,
 `src/api-kit/**`, `src/api/**`, `src/http/**`, test files and the two
 exceptions. A second rule, `no-restricted-syntax` on a type annotation
 that is exactly `APIDeps` (not inside `Pick`), is refused outside
-`src/api-kit/`, `src/api/` and tests, so "takes the whole bag" cannot
-come back.
+`src/api-kit/`, `src/api/` and tests, and so is
+`AccountScope<keyof APIDeps>`, so "takes the whole bag" cannot come
+back under either spelling.
 
 Rejected: one positional parameter per dependency (breaks the 3-parameter
 lint and reorders on every change); a per-operation hand-written deps
@@ -284,8 +305,12 @@ connection to the plan is still easily discoverable from the git blame".
 Scope. Included: comments in `src/**`, `workers/**`, `scripts/**`,
 `e2e/**`, hand-written `packages/*/src/**`, and root config files
 (`.dependency-cruiser.cjs`, `eslint.config.mjs`, `knip.json`, vitest
-and vite configs). Excluded: `drizzle/**` (applied migrations are never
-edited), generated folders, lock files, everything under `docs/`.
+and vite configs). Also, as whole-file text because their comment syntax differs:
+`.github/workflows/**`, `containers/**`, `docs-site/.vitepress/config.mts`,
+`.gitignore`, `scripts/*.sh`, `packages/rust/Cargo.toml` and
+`packages/rust/examples/**`. Excluded: `drizzle/**` (applied migrations
+are never edited), generated folders, lock files, everything under
+`docs/`.
 
 The check, `scripts/check-comment-ids.mjs`, run by lint. It joins each
 run of consecutive comment lines into one string with leaders and line
@@ -295,8 +320,8 @@ tests it case-insensitively against:
 ```
 \bplan \d{4}[a-z]?\b      \bplan [A-C]\b          \bunit \d+[a-z]?\b
 \bR\d+-\d+\b              \bV\d+-\d+\b           \b(?:asr|verify)-\d+\b
-\bdecision [A-Z]?\d+\b    \([AD]\d+\)            \bDeviations\b
-\bRevision:
+\bdecision [A-Z]?\d+\b    \([^)]*\b[AD]\d{1,2}\)   \bDeviations\b
+\bRevision:               \bplan [A-C]?\d+[a-z]?\b
 ```
 
 "plan A, B, C" are future product plans; a comment that says "until
@@ -321,9 +346,10 @@ verifier: `scripts/compare-code-tokens.mjs` reads two git revisions
 and, for each changed TypeScript or JavaScript file, compares the
 TypeScript scanner's token stream with comments skipped; for SQL, the
 text with `--` and `/* */` comments removed; for JSONC, the parsed
-value. Any difference fails. Five files in other languages cite IDs
-(four Python, Rust or TOML files under `packages/`, one CSS file); the
-verifier reads those diffs in full and says so in the report. The
+value. Any difference fails. Files in other languages (Python, Rust, TOML,
+CSS, YAML, shell, Dockerfile, `.gitignore`; about a dozen) are not
+covered by the script; the verifier reads those diffs in full and says
+so in the report. The
 script is deleted only after verification passes.
 
 Keeping the trail. Rafael's answer rests on git blame, so the plan's own
@@ -334,15 +360,19 @@ commits must not cut it:
   `uploads-contract.ts` starts as a move-only copy step that
   `git blame -C -C` follows to `files-contract.ts`.
 - `.git-blame-ignore-revs` lists this plan's move commits, import-path
-  commits and comment commits. GitHub applies the file by itself; the
-  README gains the one line for local use
-  (`git config blame.ignoreRevsFile .git-blame-ignore-revs`).
+  commits and comment commits. An ignore file cannot skip the commit
+  that creates a file, so for `uploads-contract.ts` the command that
+  reaches the origin is `git blame -C -C --ignore-revs-file
+  .git-blame-ignore-revs <file>`. The README gains that command. On
+  GitHub's blame view, lines of that one file stop at this plan's move
+  commit, whose message names `files-contract.ts` as the source: one
+  more click.
 - Unit 2's signature edits are real changes and are not listed; they
   change the parameter line, not the sealing lines below it.
 - Verification samples five security-relevant lines (the three inline
-  seals, `runAccountTransaction`, `authenticateAPIKey`) and checks that
-  blame with the ignore file reaches a commit whose `Plan:` trailer
-  names the plan that introduced the control.
+  seals, `runAccountTransaction`, `authenticateAPIKey`) with the command
+  above and checks that each reaches a commit whose `Plan:` line names
+  the plan that introduced the control.
 
 SQL comment edits change the test database snapshot key, so the full
 suite runs once after them.
@@ -370,14 +400,18 @@ note that this replaced it.
   `api-kit-is-for-the-api`, an allowlist so a new folder is refused by
   default: from `^src/` except `^src/(api|api-kit|requests|uploads|test-utils)/`,
   `-routes\.ts$` and test files, to `^src/api-kit/`.
-  `other-workers-never-reach-the-api`: from every deployed Worker entry
+- `.dependency-cruiser.runtime.cjs`, a second small config that lint
+  runs with `tsPreCompilationDeps: false`, so type-only imports are
+  erased and the graph is what a bundler sees (dependency-cruiser cannot
+  filter a `reachable` rule by dependency type; tried). One rule,
+  `other-workers-never-bundle-the-api`: from every deployed Worker entry
   except the API's (the existing `DEPLOYED_WORKERS` list, which reads
   the wrangler configs) and from `src/intake/intake-dev-worker.ts`, to
-  `^src/(api|api-kit)/`, `reachable: true`. This is goal 1 as stated.
-  The rule is written at the start of unit 1 and its violations are the
-  work list; the plan's known ones are `API_VERSION`, `toISO` and the
-  `APIDeps` types in `files-contract.ts`. One it cannot clear without a
-  behavior change is listed in Deviations with its reason.
+  `^src/(api|api-kit)/`, `reachable: true`. This is goal 1 as stated,
+  with no exceptions: the plan's known violations are `API_VERSION` and
+  `toISO`, both moved in unit 1. If execution finds another, it is
+  fixed or the plan is amended and reviewed; it is not waived in
+  Deviations.
   `NOT_FEATURES` names `api` and `api-kit` in place of `server`.
 - `docs/lessons/request-walkthrough.md`: one create request from the
   Worker entry to the queued event, naming each file and the one thing it
@@ -407,11 +441,11 @@ Rejected for the whole plan:
 | 1 | Split `src/server/` | Fable | About 85 files across every feature, with lint and Worker config in step | 250k |
 | 2 | Account scope | Fable | First instance of a new pattern on the path every authenticated call takes | 400k |
 | 3 | `src/uploads/` | Fable | Moves the streaming seal path; depends on unit 2's signatures | 150k |
-| 4 | Comment IDs and the rule 24 text | Fable | Policy text; and each pointer comment needs its reason read from the cited report and rewritten; a wrong reason on a security control misleads the next maintainer | 450k |
+| 4 | Comment IDs and the rule 24 text | Fable | Policy text; and each pointer comment needs its reason read from the cited report and rewritten; a wrong reason on a security control misleads the next maintainer | 700k. Assumes about 280 files: a script removes trailing parentheticals (most matches), the rest are rewritten by hand, and cited reports are read by searching for the ID, not whole |
 | 6 | Enforcement, walkthrough, lessons | Fable | Rules must match the structure exactly | 150k |
 | 7 | ASR rounds (3 expected) | Fable | At least the author's tier; touches auth path | 300k |
 | 8 | Verification (1 to 2 rounds) | Opus | Auth and sealing triggers | 200k |
-| | **Total** (excluding reading) | | | **2.0M** |
+| | **Total** (excluding reading) | | | **2.25M** |
 
 Units run in sequence in the orchestrator's session: each one moves
 files the next one edits.
@@ -472,7 +506,7 @@ change. Development uses generated fixtures only.
 
 | # | Decision | Kind | Recommended default | Tradeoff | Gates units |
 |---|---|---|---|---|---|
-| D1 | Plan and review IDs in comments | answered 2026-12-20 12:49 UTC | Remove them; no index; update the comment guidance | Code reads alone; the trail to a finding goes through git blame | 4, 5 |
+| D1 | Plan and review IDs in comments | answered 2026-12-20 12:49 UTC | Remove them; no index; update the comment guidance | Code reads alone; the trail to a finding goes through git blame | 4 |
 | D2 | `AGENTS.md` one-test-file example path changes from `src/server/http-security.test.ts` to `src/http/http-contract.test.ts` | blocking (policy file) | Approve | Without it the example names a file that moved | that one line only |
 | D4 | The drafted wording of rule 24 (unit 4) | blocking (policy file) | Approve as drafted | He asked for the change; this confirms the sentence | the `conventions.md` commit only; comment edits proceed on D1 |
 | D3 | Policy changes proposed in lessons part 2, and plan 0005's two still open | blocking | Listed, not committed | Rafael decides each | none |
@@ -483,6 +517,7 @@ change. Development uses generated fixtures only.
 |---|---|---|
 | 1 | asr-01.md | CHANGES REQUIRED (0 blocker, 8 major, 5 minor) |
 | 2 | asr-02.md | CHANGES REQUIRED (0 blocker, 3 major, 7 minor) |
+| 3 | asr-03.md | CHANGES REQUIRED (0 blocker, 1 major, 6 minor) |
 
 ### Rebuttals
 
@@ -501,10 +536,15 @@ restated as reachability and enforced that way; `API_VERSION`, `toISO`
 and the `APIDeps` types leave the paths other Workers bundle. R2-4 to
 R2-10: in the text. Token actuals (R2-8): reviewer and verifier agents
 report their totals and those are recorded; the orchestrator session
-has no counter, and the plan will say "not measured" for it rather than
-guess, as plan 0005 did. The reviewer's note on trailers is taken:
+has no counter, so it gets one combined row labeled `estimated`, as
+`token-retrospective.md` requires. The reviewer's note on trailers is taken:
 commits from here keep `Plan:` in the final trailer block with no blank
 line before `Co-Authored-By:`.
+
+All asr-03 findings are taken. R3-1: goal 1 is a statement about what a
+Worker bundles, enforced on the runtime graph with no waiver; the
+type-only edge to the response type is named and explained. R3-2 to
+R3-7: in the text.
 
 ## Verification
 
