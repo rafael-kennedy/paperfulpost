@@ -572,7 +572,45 @@ None raised.
 
 ## Deviations
 
-_Filled during execution._
+- Unit 2: `authenticate-api-key.ts` gets its own ESLint exemption block
+  for the one `as AuthenticatedKey`, in place of an entry in the
+  boundary-file list. The boundary list would have allowed every `as`
+  in the file; the block allows one cast.
+- Unit 2: `requests-routes.ts` gained `readSavedSealing`, because
+  `readSealing` became required on `IdempotentRoute` and the request
+  routes had relied on the default.
+- Unit 4: `scripts/check-comment-ids.mjs` scans whole file text with
+  wrapped lines joined, not comments only. IDs also sat in lint
+  messages, package descriptions and test titles, and a text scan
+  catches a wrapped "unit\n// 4". Cost: a string literal that needs
+  such a token would have to be reworded. None does today.
+- Unit 4: the scan also covers `workers/`, `e2e/`, `packages/`,
+  `containers/`, `.github/`, `.githooks/` and root config files.
+- Unit 4: two commits. `ffa4333` is comment text only (268 files
+  token-identical by `scripts/compare-code-tokens.mjs`, 9 non-TS files
+  read by eye). `d96017a` holds the string edits and the lint wiring and
+  is not in `.git-blame-ignore-revs`. Eight files with both kinds of
+  edit are whole in the second commit.
+- Unit 4: `src/fetch/fetch-contract.ts`, `src/events/events-contract.ts`
+  and `src/env/worker-config.test.ts` had "the plan names this file..."
+  pointers with no ID. Reworded under R4-5.
+- Unit 6: the runtime rule matches Worker entries by filename
+  (`^src/(?!api/)[^/]+/[^/]+-worker\.ts$`), not the `DEPLOYED_WORKERS`
+  list. A new Worker is covered without editing a list, and the dev
+  intake Worker needs no special case. The dependency-cruiser rules
+  landed in units 1 and 3, when each first passed, not in unit 6.
+- Unit 6: `README.md` still has two headings with plan IDs ("plan 0002,
+  unit 5p"). Rule 24 is about comments; headings may be link targets.
+  Left for Rafael.
+- `scripts/compare-code-tokens.mjs` is kept until verification passes,
+  then deleted, as planned.
+- D2 and D4 (AGENTS.md path, conventions rule 24) wait for Rafael's
+  approval. Until then AGENTS.md names a test file that moved, and the
+  lint message cites a rule 24 that is not yet in conventions.md.
+- e2e: 7 of 7 passed with the preinstalled Chromium
+  (`PLAYWRIGHT_CHROMIUM_PATH`). `devtools.e2e.ts`, failing in plan
+  0005's environment, passes here.
+- ASR ran four rounds against three planned (R4-6).
 
 ## Token actuals
 
