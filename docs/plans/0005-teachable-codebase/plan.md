@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Verified; awaiting merge |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-20 |
@@ -313,7 +313,7 @@ only generated fixtures.
 
 | # | Decision | Kind | Recommended default | Tradeoff | Gates units |
 |---|---|---|---|---|---|
-| D1 | Policy changes proposed in the lessons doc | blocking | Listed, not committed | Rafael decides each | none |
+| D1 | Policy changes proposed in the lessons doc | blocking | Listed, not committed | Rafael decides each | none. Decided 2026-12-20: 1 (reworded by Rafael: extract when a second usage is likely) and 2 applied; 3 left to the rule 24 change in another thread |
 | D2 | Delete `serve-cached.ts` and point `AGENTS.md`'s one-test-file command at another test | blocking (policy file) | Approve | Keeping it leaves 90 dead lines in the teaching copy | the serve-cached deletion only |
 
 ## ASR history
