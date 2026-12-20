@@ -11,17 +11,16 @@
 // trailers name. Nothing of the original is read here but its skeleton
 // (whose content streams are the caller's bytes) and page map: the
 // caller's 100 MB never reach this code.
-import { PDFArray, PDFDict, PDFName, PDFRawStream, PDFContentStream, PDFRef, PDFStream, decodePDFRawStream, type PDFContext, type PDFImage, type PDFObject, type PDFPage } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFName, PDFRawStream, PDFContentStream, PDFRef, PDFStream, decodePDFRawStream, type PDFContext, type PDFObject, type PDFPage } from 'pdf-lib';
 import { createAppError, createParamError } from '@/errors/app-error';
 import { PDF_PARAM, type SkeletonPage, type SkeletonPageMap } from '@/pdf-worker/pdf-worker-contract';
-import { IDENTITY, multiplyMatrices, type Matrix, type PageFrame } from '@/pdf-worker/page-frame';
+import { multiplyMatrices, type Matrix, type PageFrame } from '@/pdf-worker/page-frame';
 import { createCompleteCursor, readPDFValue } from '@/pdf-worker/read-pdf-object';
-import { formatNumber, SHRINK_SCALE, type StampCorner } from '@/pdf-worker/stamp-corner';
+import { formatNumber, type StampCorner } from '@/pdf-worker/stamp-corner';
 import {
-  addRawContent, checkInstructions, chooseCorners, decodeBase64, finishPage, formatMatrix, readTagBoxes, startStamping, TAG_PAD, type StampSource, type Stamping,
+  addClosingSheets, addCover, addRawContent, checkInstructions, chooseCorners, finishPage, formatMatrix, formatWhiteOut, shrinkMatrix, startStamping,
+  type StampSource, type Stamping,
 } from '@/pdf-worker/stamp-pdf';
-import { addAppendedSignaturePage, addCoverSheet, addReturnSheet, readFirstWords } from '@/pdf-worker/stamp-sheets';
-import { LOGO_BLACK_PNG_BASE64 } from '@/pdf-worker/stamp-logos';
 import { readFormContent } from '@/pdf-worker/read-form-content';
 import { deflate } from 'pako';
 import { concatBytes } from '@/bytes/bytes-contract';
@@ -32,10 +31,6 @@ function invertMatrix([a, b, c, d, e, f]: Matrix): Matrix {
   const determinant = a * d - b * c;
   if (determinant === 0) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   return [d / determinant, -b / determinant, -c / determinant, a / determinant, (c * f - d * e) / determinant, (b * e - a * f) / determinant];
-}
-
-function shrinkFor(frame: PageFrame, shrunk: boolean): Matrix {
-  return shrunk ? [SHRINK_SCALE, 0, 0, SHRINK_SCALE, 0, (1 - SHRINK_SCALE) * frame.height] : IDENTITY;
 }
 
 function readStreamText(context: PDFContext, ref: PDFObject): Uint8Array {
@@ -97,11 +92,10 @@ function drawCallerPage(stamping: Stamping, at: CallerPage): { readonly override
   const page = at.source.pageMap.pages[index];
   if (page === undefined) throw createAppError('ERR_INTERNAL');
   const shrunk = stamping.instructions.branding === 'standard' && at.corner === null;
-  const shrink = shrinkFor(frame, shrunk);
+  const shrink = shrinkMatrix(frame, shrunk);
   const canvas = document.addPage([frame.width, frame.height]);
-  const whiteOut = readTagBoxes(at.source.fields, index + 1)
-    .map((box) => `${formatNumber(box.x - TAG_PAD)} ${formatNumber(box.y - TAG_PAD)} ${formatNumber(box.width + 2 * TAG_PAD)} ${formatNumber(box.height + 2 * TAG_PAD)} re`);
-  if (whiteOut.length > 0) addRawContent(document, canvas, `q ${formatMatrix(shrink)} cm 1 g\n${whiteOut.join('\n')}\nf\nQ\n`);
+  const whiteOut = formatWhiteOut(at.source.fields, { page: index + 1, shrink });
+  if (whiteOut !== '') addRawContent(document, canvas, whiteOut);
   finishPage(stamping, canvas, { corner: at.corner ?? 'bottom_right', number: index + 1 });
   const form = toForm(context, canvas, frame);
   const wrapper = wrapCallerContent(context, { ...at, page });
@@ -241,28 +235,6 @@ function writeXrefStream(writer: TailWriter, at: { readonly context: PDFContext;
   writeBytes(writer, `\nendstream\nendobj\nstartxref\n${offset}\n%%EOF\n`);
 }
 
-type Sheets = { readonly source: IncrementalSource; readonly total: number; readonly blackLogo: PDFImage | null };
-
-function addSheets(stamping: Stamping, { source, total, blackLogo }: Sheets): { readonly first: PDFPage[]; readonly last: PDFPage[] } {
-  const { document } = stamping;
-  const cover = addCoverSheet(document, { fonts: stamping.fonts, logo: blackLogo });
-  finishPage(stamping, cover, null);
-  const first = [cover];
-  const last: PDFPage[] = [];
-  if (source.fields[0]?.source === 'appended') {
-    const appended = addAppendedSignaturePage(document, stamping.fonts);
-    finishPage(stamping, appended, { corner: 'bottom_right', number: total });
-    last.push(appended);
-  }
-  if (source.instructions.branding === 'unbranded' && source.instructions.reference !== null) {
-    const firstWords = source.layout.pages.map((page) => readFirstWords(page.text));
-    const sheet = addReturnSheet(document, { fonts: stamping.fonts, reference: source.instructions.reference, firstWords });
-    finishPage(stamping, sheet, null);
-    last.push(sheet);
-  }
-  return { first, last };
-}
-
 type Drawn = {
   readonly context: PDFContext; readonly pagesRef: PDFRef; readonly objects: Map<number, PDFObject>; readonly overrides: readonly Override[]; readonly wrappers: readonly Wrapper[];
 };
@@ -276,8 +248,7 @@ async function drawTail(source: IncrementalSource): Promise<Drawn> {
   checkInstructions(source.instructions, total);
   const corners = await chooseCorners(source);
   const stamping = await startStamping(source, { total, firstObject: pageMap.nextObject });
-  const blackLogo = source.instructions.branding === 'standard' ? await stamping.document.embedPng(decodeBase64(LOGO_BLACK_PNG_BASE64)) : null;
-  const sheets = addSheets(stamping, { source, total, blackLogo });
+  const sheets = { first: [addCover(stamping)], last: addClosingSheets(stamping, source) };
   const drawn = corners.map(({ frame, corner }, index) => drawCallerPage(stamping, { index, frame, corner, source }));
   await stamping.document.flush();
   const { context } = stamping.document;
