@@ -56,12 +56,12 @@ import { createResourceMerger, mergePatternResources, type ResourceMerger } from
 import { decodeNameBytes, LINE_FEED } from '@/pdf-worker/read-content-token';
 import { scanContent, type ContentScan } from '@/pdf-worker/scan-content';
 
-export type StreamKind = 'page' | 'form' | 'mask_group' | 'cell' | 'glyph';
+type StreamKind = 'page' | 'form' | 'mask_group' | 'cell' | 'glyph';
 
 // any: each of times runs draws one stream of any list (Do, gs). each:
 // every stream of every list runs once per run of the node (tiling cells,
 // and the probe's cell pages).
-export type EdgeGroup = { readonly mode: 'any' | 'each'; readonly times: number; readonly lists: readonly (readonly GraphNode[])[] };
+type EdgeGroup = { readonly mode: 'any' | 'each'; readonly times: number; readonly lists: readonly (readonly GraphNode[])[] };
 
 // selector: for a cell, resources that name it and the name, so the probe
 // can select it as pdf.js would build it. fonts: every font its resources
@@ -79,7 +79,7 @@ export type GraphNode = {
 // A font with glyph procedures. contexts: for a font without /Resources,
 // every set of resources it was named in by content that names
 // resources; glyphs: each procedure's nodes, one per context it runs in.
-export type GlyphFont = { readonly own: PDFDict | undefined; readonly contexts: Set<PDFDict>; readonly glyphs: Map<PDFRawStream, Set<GraphNode>> };
+type GlyphFont = { readonly own: PDFDict | undefined; readonly contexts: Set<PDFDict>; readonly glyphs: Map<PDFRawStream, Set<GraphNode>> };
 
 export type ExecutionGraph = {
   readonly pages: GraphNode[];
@@ -87,7 +87,7 @@ export type ExecutionGraph = {
   readonly fonts: Map<PDFDict, GlyphFont>;
 };
 
-export const GRAPH_REFUSED = Symbol('graph-refused');
+const GRAPH_REFUSED = Symbol('graph-refused');
 
 // Nodes in all, and resource map entries and context-bound targets
 // listed in all: past either, too_complex before pdf.js runs. A dense
@@ -101,8 +101,8 @@ const MAX_GRAPH_EDGES = 262_144;
 // The real-shaped files measured reach at most 4 a page and 4 in all;
 // a file merged from many sources may carry a few dozen subsets a page.
 // 1,000 fonts at about 20 KB each hold about 20 MB.
-export const MAX_PAGE_FONTS = 200;
-export const MAX_GRAPH_FONTS = 1000;
+const MAX_PAGE_FONTS = 200;
+const MAX_GRAPH_FONTS = 1000;
 // Every stream is decoded at most this far: the page content cap.
 const MAX_STREAM_BYTES = 4 * 1024 * 1024;
 

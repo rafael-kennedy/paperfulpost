@@ -8,7 +8,6 @@ export type BlobStore = {
   readonly get: (key: string) => Promise<StoredBlob | null>;
   readonly getStream: (key: string) => Promise<ReadableStream<Uint8Array> | null>;
   readonly remove: (key: string) => Promise<void>;
-  readonly listKeys: (prefix: string) => Promise<readonly string[]>;
 };
 
 export function createMemoryBlobStore(): BlobStore & { readonly objects: Map<string, StoredBlob> } {
@@ -29,7 +28,6 @@ export function createMemoryBlobStore(): BlobStore & { readonly objects: Map<str
     remove: async (key) => {
       objects.delete(key);
     },
-    listKeys: async (prefix) => [...objects.keys()].filter((key) => key.startsWith(prefix)).sort(),
   };
 }
 
@@ -44,12 +42,11 @@ type R2Like = {
   get: (key: string) => Promise<{ arrayBuffer: () => Promise<ArrayBuffer>; body: ReadableStream<Uint8Array>; httpMetadata?: { contentType?: string } } | null>;
   createMultipartUpload: (key: string, options: { httpMetadata: { contentType: string } }) => Promise<R2Upload>;
   delete: (key: string) => Promise<void>;
-  list: (options: { prefix: string; cursor?: string }) => Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
 };
 
 // R2 multipart parts must all be one size but the last, and at least 5
 // MiB; a stream that ends within one part is a plain put.
-export const R2_PART_BYTES = 8 * 1024 * 1024;
+const R2_PART_BYTES = 8 * 1024 * 1024;
 
 type PartFiller = { readonly reader: ReadableStreamDefaultReader<Uint8Array>; pending: Uint8Array | null; done: boolean };
 
@@ -113,15 +110,5 @@ export function createR2BlobStore(bucket: R2Like): BlobStore {
       return { bytes: new Uint8Array(await object.arrayBuffer()), contentType: object.httpMetadata?.contentType ?? 'application/octet-stream' };
     },
     remove: async (key) => bucket.delete(key),
-    listKeys: async (prefix) => {
-      const keys: string[] = [];
-      let cursor: string | undefined;
-      for (;;) {
-        const page = await bucket.list(cursor === undefined ? { prefix } : { prefix, cursor });
-        keys.push(...page.objects.map((object) => object.key));
-        if (!page.truncated || page.cursor === undefined) return keys;
-        cursor = page.cursor;
-      }
-    },
   };
 }

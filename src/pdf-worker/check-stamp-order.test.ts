@@ -224,7 +224,7 @@ function surveyInChild(probes: readonly Uint8Array[]): { readonly status: number
       return file;
     });
     const run = spawnSync(process.execPath, [
-      '--max-old-space-size=128', '--experimental-strip-types', '--no-warnings', '--import', './scripts/register-alias.mjs', '--input-type=module', '-e', SURVEY_FILES, ...files,
+      '--max-old-space-size=128', '--import', './scripts/register-alias.mjs', '--input-type=module', '-e', SURVEY_FILES, ...files,
     ], { cwd: REPOSITORY, encoding: 'utf8', timeout: CHILD_TEST_TIMEOUT - 30_000 });
     return { status: run.status, stderr: run.stderr, lines: run.stdout.trim().split('\n').filter((line) => line !== '').map((line) => readChildLine(line)) };
   } finally {

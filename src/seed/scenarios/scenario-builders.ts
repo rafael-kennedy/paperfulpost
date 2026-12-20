@@ -24,6 +24,7 @@ import { insertGeneratedRow, type OwnerSQL } from '@/seed/insert-generated-row';
 import type { AccountIndexKey, IndexLabel, SealingContext, VaultClient } from '@/vault/vault-contract';
 import { generateWebhookEndpoint } from '@/webhooks/generate-webhook-endpoint';
 import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';
+import { DAY } from '@/clock/clock-contract';
 
 // What a scenario needs beyond the database: the vault for keys and sealed
 // fields, and the peppers' HMACs (TEST_SECRETS in tests, .dev.vars locally).
@@ -152,7 +153,7 @@ export async function seedRequest(context: ScenarioContext, account: SeededAccou
     // them (plan 0003).
     signerCity: mode === 'live' ? signer.place.city : null, signerState: mode === 'live' ? signer.place.state : null,
     ...links.columns,
-    createdAt: context.now, updatedAt: context.now, expiresAt: new Date(context.now.getTime() + 60 * 86_400_000),
+    createdAt: context.now, updatedAt: context.now, expiresAt: new Date(context.now.getTime() + 60 * DAY),
     ...options.overrides,
   }, context.rng);
   await insertGeneratedRow(context.sql, requestsTable, row);
@@ -209,7 +210,7 @@ async function seedRequestCharges(context: ScenarioContext, parent: { requestID:
 export async function seedPriceList(context: ScenarioContext): Promise<void> {
   for (const line of TEST_PRICE_LINES) {
     await insertGeneratedRow(context.sql, priceListTable, generatePriceLine({
-      line: line.line, cents: line.cents, effectiveFrom: new Date(context.now.getTime() - 365 * 86_400_000),
+      line: line.line, cents: line.cents, effectiveFrom: new Date(context.now.getTime() - 365 * DAY),
     }, context.rng));
   }
 }

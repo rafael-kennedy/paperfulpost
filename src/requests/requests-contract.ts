@@ -3,7 +3,7 @@
 // (R1-9), and the one status transition (unit 4).
 import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { refundOpenCharges, settleCallerEndCharges, settleChargesOnReceipt } from '@/billing/billing-contract';
+import { refundOpenCharges, settleCharges } from '@/billing/billing-contract';
 import type { AppTransaction } from '@/database/database-contract';
 import { computeHMAC } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
@@ -41,12 +41,16 @@ export async function readRequestSealings(tx: AppTransaction, requestIDs: readon
   return new Map(rows.map((row) => [row.id, toRequestSealing({ ...row, mode: modeSchema.parse(row.mode) })]));
 }
 
+export async function readRequestSealing(tx: AppTransaction, requestID: string): Promise<SealingContext | null> {
+  return (await readRequestSealings(tx, [requestID])).get(requestID) ?? null;
+}
+
 // The one transition of a request's public status (plan 0002, unit 4,
 // R4-5). The test helper advance calls it for each step it walks, cancel
 // for a cancel, and unit 5p's intake and plan B's staff and mail work
 // will call it for theirs, so a test request moves exactly as a live one:
 // the same row change, custody entry, charge change and event.
-export type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff' | 'mail';
+type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff' | 'mail';
 
 export type RequestStep = {
   readonly requestID: string;
@@ -88,7 +92,7 @@ function detailIndex(status: RequestStatus, detail: string | null): number {
   return readStatusDetails(status).indexOf(detail ?? '');
 }
 
-export function isAllowedStep(from: { readonly status: RequestStatus; readonly statusDetail: string | null }, to: Pick<RequestStep, 'status' | 'statusDetail' | 'outcome'>): boolean {
+function isAllowedStep(from: { readonly status: RequestStatus; readonly statusDetail: string | null }, to: Pick<RequestStep, 'status' | 'statusDetail' | 'outcome'>): boolean {
   if (!NEXT_STATUSES[from.status].includes(to.status)) return false;
   if ((to.status === 'completed') !== (to.outcome !== null)) return false;
   const details = readStatusDetails(to.status);
@@ -133,11 +137,11 @@ function isCallerEnd(step: RequestStep): boolean {
 async function applyCharges(tx: AppTransaction, step: RequestStep): Promise<void> {
   const { requestID } = step;
   if ((step.status === 'processing' && step.statusDetail === 'received') || step.status === 'completed') {
-    await settleChargesOnReceipt(tx, requestID);
-    await settleCallerEndCharges(tx, requestID);
+    await settleCharges(tx, requestID, 'first_return_received');
+    await settleCharges(tx, requestID, 'caller_end');
   }
   if (step.status !== 'canceled' && step.status !== 'expired') return;
-  if (isCallerEnd(step)) await settleCallerEndCharges(tx, requestID);
+  if (isCallerEnd(step)) await settleCharges(tx, requestID, 'caller_end');
   await refundOpenCharges(tx, requestID);
 }
 

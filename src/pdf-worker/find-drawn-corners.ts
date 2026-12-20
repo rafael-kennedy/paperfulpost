@@ -18,6 +18,7 @@ import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, type 
 import type { AnalysisCopy } from '@/pdf-worker/build-analysis-copy';
 import { applyMatrix, multiplyMatrices, readPageFrame, boxesOverlap, type Box, type Matrix, type PageFrame, type Point } from '@/pdf-worker/page-frame';
 import { readContentToken, skipWhitespace } from '@/pdf-worker/read-content-token';
+import { listStampRegions } from '@/pdf-worker/stamp-corner';
 
 // Operators interpreted in one document; the copy's content cap (16 MB)
 // is at most a few million.
@@ -181,14 +182,14 @@ function walkContent(walk: Walk, input: { readonly content: Uint8Array; readonly
 
 export type DrawnCorners = { readonly frame: PageFrame; readonly taken: readonly boolean[] };
 
-// For each page of the copy, which of the regions regionsFor gives it
-// (displayed space) are drawn on.
-export async function findDrawnCorners(copy: AnalysisCopy, regionsFor: (frame: PageFrame) => readonly Box[]): Promise<DrawnCorners[]> {
+// For each page of the copy, which of its stamp regions (displayed space)
+// are drawn on.
+export async function findDrawnCorners(copy: AnalysisCopy): Promise<DrawnCorners[]> {
   const document = await PDFDocument.load(copy.bytes, { updateMetadata: false });
   const walkState = { operations: 0 };
   return document.getPages().map((page) => {
     const frame = readPageFrame(page);
-    const regions = regionsFor(frame);
+    const regions = listStampRegions(frame);
     const walk: Walk = { context: document.context, regions, taken: regions.map(() => false), open: new Set(), operations: walkState.operations };
     try {
       const contents = page.node.Contents();

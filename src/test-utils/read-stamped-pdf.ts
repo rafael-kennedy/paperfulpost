@@ -24,7 +24,7 @@ async function prepareZXing(): Promise<void> {
   zxingReady = true;
 }
 
-export function decodeStream(stream: PDFRawStream): Uint8Array {
+function decodeStream(stream: PDFRawStream): Uint8Array {
   const filter = stream.dict.get(PDFName.of('Filter'));
   const contents = stream.getContents();
   return filter === PDFName.of('FlateDecode') ? inflate(contents) : contents;

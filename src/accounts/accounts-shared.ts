@@ -42,7 +42,7 @@ export function parseEmbedOrigin(raw: string, mode: Mode): string | null {
 // The support contact shown on the signer page (R2-12): mailto: or https:
 // only, so it can never be a javascript: or data: link. Null when refused.
 const SUPPORT_CONTACT_SHAPE = /^(mailto:|https:\/\/)[^\s<>"\p{Cc}]+$/u;
-export const MAX_SUPPORT_CONTACT_LENGTH = 320;
+const MAX_SUPPORT_CONTACT_LENGTH = 320;
 
 export function parseSupportContact(raw: string): string | null {
   if (raw.length > MAX_SUPPORT_CONTACT_LENGTH || !SUPPORT_CONTACT_SHAPE.test(raw)) return null;

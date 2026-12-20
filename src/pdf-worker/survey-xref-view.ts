@@ -10,7 +10,7 @@ import {
   createCompleteCursor, isArrayValue, isDictValue, isNameValue, isRefValue, PDF_TOO_COMPLEX, readPDFValue, readWord, type PDFDictValue, type PDFValue,
 } from '@/pdf-worker/read-pdf-object';
 import type { RewriteReason } from '@/pdf-worker/pdf-worker-contract';
-import { SURVEY_CAPS, type SurveyObject, type SurveyPass, type SurveyStream, type XrefRow, type XrefTable } from '@/pdf-worker/survey-pdf-stream';
+import { SURVEY_CAPS, type SurveyObject, type SurveyPass, type SurveyStream, type XrefRow, type XrefTable } from '@/pdf-worker/survey-pass';
 
 const MAX_SECTIONS = 32;
 const STARTXREF_WINDOW = 1024;

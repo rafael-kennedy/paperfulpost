@@ -66,11 +66,11 @@ describe('relay guard', () => {
     expect(lookups).toBe(1);
   });
 
-  it('resolves and checks each redirect hop again', async () => {
-    const resolve: RelayResolver = async (hostname) => (hostname === 'hooks.caller-fixture.net' ? [PUBLIC] : ['10.1.2.3']);
-    const { targets, connect } = recordingConnector(() => new Response(null, { status: 307, headers: { location: 'https://internal-looking.caller-fixture.net/x' } }));
-    const code = await codeOf(relayFetch(URL_A, post, { ownHosts: [], resolve, connect }));
-    expect([code, targets.map((target) => target.address)]).toEqual(['ERR_URL_REFUSED', [PUBLIC]]);
+  // V17-2: a redirect is the endpoint's answer, never followed.
+  it('returns a redirect as the answer without following it', async () => {
+    const { targets, connect } = recordingConnector(() => new Response(null, { status: 307, headers: { location: 'https://other.caller-fixture.net/x' } }));
+    const response = await relayFetch(URL_A, post, { ownHosts: [], resolve: async () => [PUBLIC], connect });
+    expect([response.status, targets.length]).toEqual([307, 1]);
   });
 
   it('applies the URL rules before resolving', async () => {
@@ -80,35 +80,31 @@ describe('relay guard', () => {
     expect([code, lookups]).toEqual(['ERR_URL_REFUSED', 0]);
   });
 
-  // V17-3: one deadline for the whole exchange, across hops, not an idle
-  // timeout per connection.
-  it('ends the whole exchange at the deadline, across redirect hops', async () => {
-    const hops: string[] = [];
-    const connect: RelayConnector = async ({ request, signal }) => {
-      hops.push(request.url);
-      if (hops.length === 1) {
-        await new Promise((resolve) => setTimeout(resolve, 150));
-        return new Response(null, { status: 307, headers: { location: 'https://hooks.caller-fixture.net/next' } });
-      }
-      // The second hop answers only when the deadline aborts it.
-      return new Promise((_resolve, reject) => {
-        signal.addEventListener('abort', () => {
-          reject(new TypeError('aborted'));
-        });
-      });
+  // V17-3: one deadline for the whole exchange, not an idle timeout per
+  // step: a slow lookup and a connection that never answers end together.
+  it('ends the whole exchange at the deadline, counting the lookup', async () => {
+    const resolve: RelayResolver = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return [PUBLIC];
     };
+    // The connection answers only when the deadline aborts it.
+    const connect: RelayConnector = async ({ signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        reject(new TypeError('aborted'));
+      });
+    });
     // On the test's clock, not the wall's, so a loaded runner cannot move
-    // it: the exchange has ended 300 ms in, where a per-hop timeout would
-    // end at 150 + 200 ms or later.
+    // it: the exchange has ended 300 ms in, where a timeout that started
+    // at connect would end at 150 + 200 ms or later.
     vi.useFakeTimers();
     try {
       let settled = false;
-      const outcome = codeOf(relayFetch(URL_A, post, { ownHosts: [], resolve: async () => [PUBLIC], connect, deadlineMs: 200 })).finally(() => {
+      const outcome = codeOf(relayFetch(URL_A, post, { ownHosts: [], resolve, connect, deadlineMs: 200 })).finally(() => {
         settled = true;
       });
       await vi.advanceTimersByTimeAsync(300);
       expect(settled).toBe(true);
-      expect([await outcome, hops]).toEqual(['ERR_URL_FETCH_FAILED', [URL_A, 'https://hooks.caller-fixture.net/next']]);
+      expect(await outcome).toBe('ERR_URL_FETCH_FAILED');
     } finally {
       vi.useRealTimers();
     }

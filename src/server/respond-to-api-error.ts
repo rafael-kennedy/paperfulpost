@@ -18,7 +18,7 @@ function fromHTTPException(error: HTTPException): AppError {
   return new AppError('ERR_INTERNAL', { cause: error });
 }
 
-export function buildErrorBody(appError: AppError, requestRef: string) {
+function buildErrorBody(appError: AppError, requestRef: string) {
   const entry = PUBLIC_ERROR_CODES[appError.code];
   return {
     error: {

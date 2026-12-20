@@ -6,10 +6,12 @@
 // the address it checked, sending the original Host header and TLS server
 // name. A DNS answer that changes between check and connect (rebinding)
 // has nothing to swap: the connection never resolves the name again.
-// Redirects are resolved and checked again per hop. Unit 4 runs this in
-// the relay's container and supplies the connector there.
+// No redirect is followed: a 3xx is the endpoint's answer, so a signed
+// body never reaches a host the account did not register (verify-17
+// V17-2). Unit 4 runs this in the relay's container and supplies the
+// connector there.
 import { createAppError } from '@/errors/app-error';
-import { checkCallerURL, FETCH_MAX_REDIRECTS, type FetchGuardOptions } from '@/fetch/fetch-contract';
+import { checkCallerURL, type FetchGuardOptions } from '@/fetch/fetch-contract';
 
 export type RelayResolver = (hostname: string) => Promise<readonly string[]>;
 
@@ -20,16 +22,13 @@ export type RelayResolver = (hostname: string) => Promise<readonly string[]>;
 // drops the connection and rejects once signal aborts.
 export type RelayConnector = (target: { readonly address: string; readonly hostname: string; readonly request: Request; readonly signal: AbortSignal }) => Promise<Response>;
 
-// The whole exchange, every hop from the first lookup to the last byte of
-// the answer, ends after this (unit 4, verify-17 V17-3).
-export const RELAY_DEADLINE_MS = 10_000;
+// The whole exchange, from the lookup to the last byte of the answer,
+// ends after this (unit 4, verify-17 V17-3).
+const RELAY_DEADLINE_MS = 10_000;
 
 export type RelayOptions = FetchGuardOptions & {
   readonly resolve: RelayResolver;
   readonly connect: RelayConnector;
-  // refuse: a redirect is the answer, not followed (webhook delivery: a
-  // signed body never goes to a host the account did not register).
-  readonly redirects?: 'follow' | 'refuse';
   readonly deadlineMs?: number;
 };
 
@@ -82,8 +81,6 @@ function parseGroups(text: string): number[] | null {
   });
 }
 
-// Sixteen bytes, or null. Accepts "::" compression and a trailing dotted
-// IPv4 part; zone IDs are refused.
 // Splits a trailing dotted IPv4 part off, standing two zero groups in for
 // it; null when that part is not an IPv4 address.
 function splitDottedTail(text: string): { rest: string; tail: number[] } | null {
@@ -93,6 +90,8 @@ function splitDottedTail(text: string): { rest: string; tail: number[] } | null 
   return tail === null ? null : { rest: `${text.slice(0, dotted.index)}:0:0`, tail };
 }
 
+// Sixteen bytes, or null. Accepts "::" compression and a trailing dotted
+// IPv4 part; zone IDs are refused.
 function parseIPv6(text: string): number[] | null {
   const split = splitDottedTail(text.toLowerCase());
   if (split === null) return null;
@@ -117,7 +116,6 @@ function isPublicIPv4(bytes: readonly number[]): boolean {
   return !BLOCKED_V4.some((range) => matchesCIDR(bytes, range));
 }
 
-// The IPv4 address an IPv6 address stands for, if any.
 // Prefixes whose last 32 bits are an IPv4 address: IPv4-mapped
 // ::ffff:0:0/96, IPv4-translated ::ffff:0:0:0/96, IPv4-compatible ::/96
 // and well-known NAT64 64:ff9b::/96.
@@ -126,13 +124,14 @@ const IPV4_TAIL_PREFIXES: readonly CIDR[] = [
   [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 96], [[0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0], 96],
 ];
 
+// The IPv4 address an IPv6 address stands for, if any.
 function readEmbeddedIPv4(bytes: readonly number[]): number[] | null {
   if (IPV4_TAIL_PREFIXES.some((range) => matchesCIDR(bytes, range))) return bytes.slice(12, 16);
   if (matchesCIDR(bytes, [[0x20, 0x02], 16])) return bytes.slice(2, 6);
   return null;
 }
 
-export function isPublicAddress(address: string): boolean {
+function isPublicAddress(address: string): boolean {
   const v4 = parseIPv4(address);
   if (v4 !== null) return isPublicIPv4(v4);
   const v6 = parseIPv6(address.replace(/^\[|\]$/gu, ''));
@@ -157,29 +156,19 @@ async function resolveChecked(hostname: string, resolve: RelayResolver): Promise
   return first;
 }
 
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+type RelayInit = { readonly method: 'POST'; readonly headers: Readonly<Record<string, string>>; readonly body?: Uint8Array };
 
-async function relayHops(raw: string, init: RelayInit, options: RelayOptions & { readonly signal: AbortSignal }): Promise<Response> {
-  const { signal } = options;
-  let url = checkCallerURL(raw, options);
-  for (let hop = 0; ; hop += 1) {
-    const hostname = url.hostname.toLowerCase().replace(/\.$/u, '');
-    const address = await resolveChecked(hostname, options.resolve);
-    signal.throwIfAborted();
-    const request = new Request(url, { method: init.method, headers: init.headers, redirect: 'manual', ...(init.body === undefined ? {} : { body: new Uint8Array(init.body) }) });
-    const response = await options.connect({ address, hostname, request, signal });
-    const location = response.headers.get('location');
-    if (options.redirects === 'refuse' || !REDIRECT_STATUSES.has(response.status) || location === null) return response;
-    await response.body?.cancel();
-    if (hop >= FETCH_MAX_REDIRECTS || !URL.canParse(location, url)) throw createAppError('ERR_URL_FETCH_FAILED');
-    url = checkCallerURL(new URL(location, url).toString(), options);
-  }
+async function relayOnce(raw: string, init: RelayInit, options: RelayOptions & { readonly signal: AbortSignal }): Promise<Response> {
+  const url = checkCallerURL(raw, options);
+  const hostname = url.hostname.toLowerCase().replace(/\.$/u, '');
+  const address = await resolveChecked(hostname, options.resolve);
+  options.signal.throwIfAborted();
+  const request = new Request(url, { method: init.method, headers: init.headers, redirect: 'manual', ...(init.body === undefined ? {} : { body: new Uint8Array(init.body) }) });
+  return options.connect({ address, hostname, request, signal: options.signal });
 }
 
-type RelayInit = { readonly method: 'POST' | 'GET'; readonly headers: Readonly<Record<string, string>>; readonly body?: Uint8Array };
-
-// One deadline for the whole exchange, across hops: a slow lookup, a slow
-// connect or an answer dripped a byte at a time all end at deadlineMs.
+// One deadline for the whole exchange: a slow lookup, a slow connect or an
+// answer dripped a byte at a time all end at deadlineMs.
 export async function relayFetch(raw: string, init: RelayInit, options: RelayOptions): Promise<Response> {
   const controller = new AbortController();
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -191,7 +180,7 @@ export async function relayFetch(raw: string, init: RelayInit, options: RelayOpt
     controller.abort();
   }, options.deadlineMs ?? RELAY_DEADLINE_MS);
   try {
-    return await Promise.race([relayHops(raw, init, { ...options, signal: controller.signal }), deadline]);
+    return await Promise.race([relayOnce(raw, init, { ...options, signal: controller.signal }), deadline]);
   } finally {
     clearTimeout(timer);
     // Ends any connection still open once the answer (or the error) is in.

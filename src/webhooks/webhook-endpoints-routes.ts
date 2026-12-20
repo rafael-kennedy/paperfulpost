@@ -21,10 +21,12 @@ import { runIdempotentRoute } from '@/server/run-idempotent-route';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { openMetadataField, sealMetadataField, type SealingContext, type VaultClient } from '@/vault/vault-contract';
 import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';
+import { PAYLOAD_STYLES } from '@/webhooks/build-webhook-body';
 
-export const MAX_ENDPOINTS_PER_MODE = 16;
+const payloadStyleSchema = z.enum(PAYLOAD_STYLES);
+
+const MAX_ENDPOINTS_PER_MODE = 16;
 const TAG = ['Webhook endpoints'];
-const PAYLOAD_STYLES = ['rich', 'doorbell'] as const;
 
 // ["*"] subscribes to every event type, as in Stripe; otherwise a list of
 // types. An empty list is refused, so it can never be read as "all" or
@@ -37,14 +39,14 @@ const enabledEventsSchema = z.array(z.enum([ALL_EVENTS, ...EVENT_TYPES])).min(1)
 const endpointBodySchema = z.object({
   url: z.string().max(2048),
   enabled_events: enabledEventsSchema.default([ALL_EVENTS]),
-  payload_style: z.enum(PAYLOAD_STYLES).default('rich'),
+  payload_style: payloadStyleSchema.default('rich'),
   metadata: metadataSchema.optional(),
 }).openapi('WebhookEndpointCreate');
 
 const endpointUpdateSchema = z.object({
   url: z.string().max(2048).optional(),
   enabled_events: enabledEventsSchema.optional(),
-  payload_style: z.enum(PAYLOAD_STYLES).optional(),
+  payload_style: payloadStyleSchema.optional(),
   metadata: metadataSchema.optional().openapi({ description: 'Merged into the stored metadata: each key given replaces its value, and a key set to null is removed.' }),
 }).openapi('WebhookEndpointUpdate');
 
@@ -55,7 +57,7 @@ const endpointSchema = z.object({
   created: z.string(),
   url: z.string(),
   enabled_events: z.array(z.string()),
-  payload_style: z.enum(PAYLOAD_STYLES),
+  payload_style: payloadStyleSchema,
   secret: z.string().nullable().openapi({ description: 'The signing secret, only in the create response. A create replayed with the same Idempotency-Key (after a lost response, for example) returns secret: null; delete the endpoint and create it again to get a new secret.' }),
   metadata: metadataSchema,
 }).openapi('WebhookEndpoint');
@@ -98,7 +100,6 @@ const endpointColumns = {
   url: webhookEndpointsTable.url, enabledEvents: webhookEndpointsTable.enabledEvents, payloadStyle: webhookEndpointsTable.payloadStyle,
   dataKeyWrapped: webhookEndpointsTable.dataKeyWrapped, keyVersion: webhookEndpointsTable.keyVersion, metadataSealed: webhookEndpointsTable.metadataSealed,
 };
-const styleSchema = z.enum(PAYLOAD_STYLES);
 const modeSchema = z.enum(MODES);
 
 type EndpointRow = {
@@ -116,7 +117,7 @@ async function toEndpointObject(vault: VaultClient, row: EndpointRow, secret: st
   const sealing = toEndpointSealing(row);
   return {
     id: row.id, object: 'webhook_endpoint', livemode: row.mode === 'live', created: toISO(row.createdAt), url: row.url,
-    enabled_events: row.enabledEvents, payload_style: styleSchema.parse(row.payloadStyle), secret,
+    enabled_events: row.enabledEvents, payload_style: payloadStyleSchema.parse(row.payloadStyle), secret,
     metadata: sealing === null ? {} : await openMetadataField(vault, sealing, row.metadataSealed),
   };
 }
@@ -243,8 +244,8 @@ export function createWebhookEndpointsRoutes() {
       direction: 'desc',
       table: webhookEndpointsTable,
       columns: { position: [webhookEndpointsTable.createdAt], id: webhookEndpointsTable.id },
-      findCursor: async (id) => (await tx.select({ id: webhookEndpointsTable.id }).from(webhookEndpointsTable)
-        .where(and(eq(webhookEndpointsTable.id, id), isNull(webhookEndpointsTable.deletedAt))))[0] ?? null,
+      cursorExists: async (id) => (await tx.select({ id: webhookEndpointsTable.id }).from(webhookEndpointsTable)
+        .where(and(eq(webhookEndpointsTable.id, id), isNull(webhookEndpointsTable.deletedAt)))).length > 0,
       select: async (cursor, orderBy, limit) => tx.select(endpointColumns).from(webhookEndpointsTable)
         .where(and(isNull(webhookEndpointsTable.deletedAt), cursor)).orderBy(...orderBy).limit(limit),
     }));

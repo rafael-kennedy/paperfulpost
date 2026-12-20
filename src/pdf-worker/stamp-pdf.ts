@@ -14,7 +14,8 @@ import { createAppError, createParamError } from '@/errors/app-error';
 import { createPageCopier, embedOriginalPage } from '@/pdf-worker/embed-original-page';
 import { findDrawnCorners } from '@/pdf-worker/find-drawn-corners';
 import type { CheckedPDF } from '@/pdf-worker/inspect-pdf';
-import { boxesOverlap, IDENTITY, multiplyMatrices, type Box, type Matrix } from '@/pdf-worker/page-frame';
+import { boxesOverlap, IDENTITY, multiplyMatrices, type Box, type Matrix, type PageFrame } from '@/pdf-worker/page-frame';
+import { decodeBase64 } from '@/crypto/crypto-contract';
 import { PDF_PARAM, type ResolvedField, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
 import { checkStampOrder } from '@/pdf-worker/check-stamp-order';
 import type { PDFLayout } from '@/pdf-worker/read-pdf-layout';
@@ -36,14 +37,13 @@ export type StampSource = {
 export type Stamping = {
   readonly document: PDFDocument;
   readonly fonts: StampFonts;
+  // The grey logo of the page stamp and the black one of the cover sheet;
+  // null when unbranded.
   readonly logo: PDFImage | null;
+  readonly blackLogo: PDFImage | null;
   readonly instructions: StampInstructions;
   readonly total: number;
 };
-
-export function decodeBase64(text: string): Uint8Array {
-  return Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
-}
 
 export function formatMatrix(matrix: Matrix): string {
   return matrix.map(formatNumber).join(' ');
@@ -55,7 +55,7 @@ export function addRawContent(document: PDFDocument, page: PDFPage, text: string
 
 // pdfjs's text boxes come from font widths, which can fall a little short
 // of the drawn glyphs; the white-out covers a point more on each side.
-export const TAG_PAD = 1;
+const TAG_PAD = 1;
 
 // The stamp: a white ground, the logo, the hint and the QR code.
 function stampPage(stamping: Stamping, page: PDFPage, at: { readonly corner: StampCorner; readonly number: number }): void {
@@ -76,19 +76,32 @@ export function finishPage(stamping: Stamping, page: PDFPage, stamp: { readonly 
   if (stamp !== null && stamping.instructions.branding === 'standard') stampPage(stamping, page, stamp);
 }
 
-export function readTagBoxes(fields: readonly ResolvedField[], page: number): Box[] {
+function readTagBoxes(fields: readonly ResolvedField[], page: number): Box[] {
   return fields.filter((field) => field.source === 'tag' && field.page === page).flatMap((field) => field.tagBoxes);
+}
+
+// A page with no free corner is drawn at 96%, anchored top left, to make
+// room for the stamp.
+export function shrinkMatrix(frame: PageFrame, shrunk: boolean): Matrix {
+  return shrunk ? [SHRINK_SCALE, 0, 0, SHRINK_SCALE, 0, (1 - SHRINK_SCALE) * frame.height] : IDENTITY;
+}
+
+// White rectangles over the page's text tags, under the page's shrink;
+// empty when the page has none.
+export function formatWhiteOut(fields: readonly ResolvedField[], at: { readonly page: number; readonly shrink: Matrix }): string {
+  const boxes = readTagBoxes(fields, at.page)
+    .map((box) => `${formatNumber(box.x - TAG_PAD)} ${formatNumber(box.y - TAG_PAD)} ${formatNumber(box.width + 2 * TAG_PAD)} ${formatNumber(box.height + 2 * TAG_PAD)} re`);
+  return boxes.length === 0 ? '' : `q ${formatMatrix(at.shrink)} cm 1 g\n${boxes.join('\n')}\nf\nQ\n`;
 }
 
 // Where the stamp can go on each of the caller's pages: corners free of
 // both drawing and text, or null when all four are taken.
 export async function chooseCorners(source: StampSource) {
-  const drawn = await findDrawnCorners(source.checked.analysisCopy, (frame) => listStampRegions(frame));
+  const drawn = await findDrawnCorners(source.checked.analysisCopy);
   return drawn.map(({ frame, taken }, index) => {
     const textBoxes = source.layout.pages[index]?.textBoxes ?? [];
-    const regions = listStampRegions(frame);
-    const free = regions.map((region, corner) => taken[corner] !== true && !textBoxes.some((box) => boxesOverlap(box, region)));
-    return { frame, corner: chooseStampCorner(free.map((isFree) => !isFree)) };
+    const occupied = listStampRegions(frame).map((region, corner) => taken[corner] === true || textBoxes.some((box) => boxesOverlap(box, region)));
+    return { frame, corner: chooseStampCorner(occupied) };
   });
 }
 
@@ -105,7 +118,33 @@ export async function startStamping(source: StampSource, at: { readonly total: n
   };
   const branded = source.instructions.branding === 'standard';
   const logo = branded ? await document.embedPng(decodeBase64(LOGO_GREY_PNG_BASE64)) : null;
-  return { document, fonts, logo, instructions: source.instructions, total };
+  const blackLogo = branded ? await document.embedPng(decodeBase64(LOGO_BLACK_PNG_BASE64)) : null;
+  return { document, fonts, logo, blackLogo, instructions: source.instructions, total };
+}
+
+// The cover sheet, first in every stamped document.
+export function addCover(stamping: Stamping): PDFPage {
+  const cover = addCoverSheet(stamping.document, { fonts: stamping.fonts, logo: stamping.blackLogo });
+  finishPage(stamping, cover, null);
+  return cover;
+}
+
+// The sheets after the caller's pages: the appended signature page when
+// no field was placed, then the unbranded return sheet.
+export function addClosingSheets(stamping: Stamping, source: StampSource): PDFPage[] {
+  const sheets: PDFPage[] = [];
+  if (source.fields[0]?.source === 'appended') {
+    const appended = addAppendedSignaturePage(stamping.document, stamping.fonts);
+    finishPage(stamping, appended, { corner: 'bottom_right', number: stamping.total });
+    sheets.push(appended);
+  }
+  if (source.instructions.branding === 'unbranded' && source.instructions.reference !== null) {
+    const firstWords = source.layout.pages.map((page) => readFirstWords(page.text));
+    const sheet = addReturnSheet(stamping.document, { fonts: stamping.fonts, reference: source.instructions.reference, firstWords });
+    finishPage(stamping, sheet, null);
+    sheets.push(sheet);
+  }
+  return sheets;
 }
 
 // One page code per page the signer returns, or none and a reference.
@@ -137,27 +176,20 @@ export async function stampPDF(source: StampSource, surplus: readonly number[]):
   const stamping = await startStamping(source, { total, firstObject: 0 });
   const { document } = stamping;
   const branded = source.instructions.branding === 'standard';
-  const blackLogo = branded ? await document.embedPng(decodeBase64(LOGO_BLACK_PNG_BASE64)) : null;
-  finishPage(stamping, addCoverSheet(document, { fonts: stamping.fonts, logo: blackLogo }), null);
+  addCover(stamping);
   const copier = createPageCopier(original, document);
   original.getPages().forEach((sourcePage, index) => {
     const placed = corners[index];
     if (placed === undefined) throw createAppError('ERR_INTERNAL');
     const { frame } = placed;
-    const shrink: Matrix = branded && placed.corner === null ? [SHRINK_SCALE, 0, 0, SHRINK_SCALE, 0, (1 - SHRINK_SCALE) * frame.height] : IDENTITY;
+    const shrink = shrinkMatrix(frame, branded && placed.corner === null);
     const page = document.addPage([frame.width, frame.height]);
     const name = page.node.newXObject('PfpPage', embedOriginalPage(copier, sourcePage, frame));
-    const whiteOut = readTagBoxes(source.fields, index + 1)
-      .map((box) => `${formatNumber(box.x - TAG_PAD)} ${formatNumber(box.y - TAG_PAD)} ${formatNumber(box.width + 2 * TAG_PAD)} ${formatNumber(box.height + 2 * TAG_PAD)} re`);
-    const whiteOutText = whiteOut.length === 0 ? '' : `q ${formatMatrix(shrink)} cm 1 g\n${whiteOut.join('\n')}\nf\nQ\n`;
+    const whiteOutText = formatWhiteOut(source.fields, { page: index + 1, shrink });
     const pushes = surplus[index] ?? 0;
     addRawContent(document, page, `q ${formatMatrix(multiplyMatrices(frame.matrix, shrink))} cm ${'q '.repeat(pushes)}${name.toString()} Do ${'Q '.repeat(pushes + 1)}\n${whiteOutText}`);
     finishPage(stamping, page, { corner: placed.corner ?? 'bottom_right', number: index + 1 });
   });
-  if (appended) finishPage(stamping, addAppendedSignaturePage(document, stamping.fonts), { corner: 'bottom_right', number: total });
-  if (!branded && source.instructions.reference !== null) {
-    const firstWords = source.layout.pages.map((page) => readFirstWords(page.text));
-    finishPage(stamping, addReturnSheet(document, { fonts: stamping.fonts, reference: source.instructions.reference, firstWords }), null);
-  }
+  addClosingSheets(stamping, source);
   return document.save({ useObjectStreams: true, addDefaultPage: false, updateFieldAppearances: false });
 }

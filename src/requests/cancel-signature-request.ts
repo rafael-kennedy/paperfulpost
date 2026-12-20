@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
 import { createAppError } from '@/errors/app-error';
 import { requestsTable } from '@/requests/requests-schema';
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
-import { readRequestSealings, transitionSignatureRequest } from '@/requests/requests-contract';
+import { readRequestSealing, transitionSignatureRequest } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { runAccountTransaction, type APIContext } from '@/server/api-context';
@@ -26,7 +26,7 @@ export async function cancelSignatureRequest(c: APIContext, requestID: string, b
     if (status === undefined) throw createAppError('ERR_NOT_FOUND');
     if (!CANCELABLE.includes(status)) throw createAppError('ERR_REQUEST_NOT_CANCELABLE');
     const recorded = await transitionSignatureRequest(tx, deps, { requestID, status: 'canceled', statusDetail: 'by_caller', outcome: null, source: 'caller' });
-    return { recorded, sealing: (await readRequestSealings(tx, [requestID])).get(requestID) ?? null };
+    return { recorded, sealing: await readRequestSealing(tx, requestID) };
   });
   await enqueueOutboxRows(deps.queue, [canceled.recorded.outboxID]);
   const body = await retrieveSignatureRequest(c, requestID);

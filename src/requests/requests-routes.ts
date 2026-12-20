@@ -22,7 +22,7 @@ import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQu
 import { createRouteApp } from '@/server/create-route-app';
 import { runIdempotentRoute } from '@/server/run-idempotent-route';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { readRequestSealings } from '@/requests/requests-contract';
+import { readRequestSealing } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 
 const TAG = ['Signature requests'];
@@ -127,7 +127,7 @@ const quoteRoute = createRoute({
 // a replay shows when the saved response is missing (V4-1) or deleted.
 async function renderRequest(c: APIContext, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const body = await retrieveSignatureRequest(c, requestID);
-  const sealing = (await runAccountTransaction(c, async (tx) => readRequestSealings(tx, [requestID]))).get(requestID) ?? null;
+  const sealing = await runAccountTransaction(c, async (tx) => readRequestSealing(tx, requestID));
   return { body, savedBody: body, sealing };
 }
 

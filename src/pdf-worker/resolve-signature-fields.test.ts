@@ -191,7 +191,7 @@ describe('signature fields', () => {
     // The verifier's page of 32,000 tags took 18 s in our code before the
     // cap was checked as fields are found. The near-miss after them would
     // fail differently if the scan went on past the 101st.
-    const layout = await readPDFLayout((await inspectPDF(makePDF([{ texts: [...tags(32_000), { text: '{{Sign}}', x: 300, y: 400 }] }]), 'file')).analysisCopy, 'file');
+    const layout = await readPDFLayout((await inspectPDF(makePDF([{ texts: [...tags(32_000), { text: '{{Sign}}', x: 300, y: 400 }] }]))).analysisCopy);
     const started = process.cpuUsage();
     expect(() => resolveSignatureFields(layout, [])).toThrow(expect.objectContaining({ code: 'ERR_INVALID_REQUEST', param: 'signature_fields' }));
     expect(checkCPUBudget(started, 0.25)).toBe(true);

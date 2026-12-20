@@ -23,7 +23,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import type { uploadFromPath } from 'paperful/node';
 
-export const MAX_PDF_BYTES = 100 * 1024 * 1024;
+const MAX_PDF_BYTES = 100 * 1024 * 1024;
 
 const FILES_DIRECTORY_UNSET = 'file_path is off: PAPERFUL_MCP_FILES_DIR is not set. Set it to a directory that holds only the PDFs this server may send, then restart the server. file (a file_ ID or https URL) and page_count still work.';
 

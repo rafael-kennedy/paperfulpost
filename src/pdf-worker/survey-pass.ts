@@ -288,10 +288,6 @@ function peekItem(cursor: PDFCursor): number {
   return peekByte(cursor);
 }
 
-function readKeyword(cursor: PDFCursor): string {
-  return readWord(cursor);
-}
-
 // Rows of every table count against one cap, as an xref stream's do
 // (verify-21, V21-3).
 function readTableItem(state: PassState, offset: number, table: XrefTable): void {
@@ -310,7 +306,7 @@ async function readItems(state: PassState): Promise<void> {
       continue;
     }
     const keyword = await parseItem(state, (cursor) => {
-      const word = readKeyword(cursor);
+      const word = readWord(cursor);
       cursor.position = 0;
       return word;
     }, 64);

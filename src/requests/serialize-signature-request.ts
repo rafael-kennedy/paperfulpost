@@ -18,7 +18,7 @@ export function toRequestSealing(row: { readonly id: string; readonly accountID:
   return { accountID: row.accountID, mode: row.mode, subjectID: row.id, dataKeyWrapped: row.dataKeyWrapped, keyVersion: row.keyVersion };
 }
 
-export const requestColumns = {
+const requestColumns = {
   id: requestsTable.id, accountID: requestsTable.accountID, mode: requestsTable.mode, status: requestsTable.status,
   statusDetail: requestsTable.statusDetail, outcome: requestsTable.outcome, delivery: requestsTable.delivery, branding: requestsTable.branding,
   attestation: requestsTable.attestation, disposition: requestsTable.disposition, holdDays: requestsTable.holdDays,

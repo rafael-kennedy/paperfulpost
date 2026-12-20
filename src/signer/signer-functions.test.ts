@@ -103,6 +103,16 @@ describe('signer and PDF link resolution', () => {
     expect(functions.map((row) => row.name)).toEqual(['files_resolve_download', 'pdf_resolve', 'signer_frame_origins', 'signer_resolve']);
   });
 
+  // signer_resolve hands the signer page what it shows and nothing else:
+  // no wrapped key, no account ID, no status (plan 0005, B3).
+  it('returns only the signer page fields from signer_resolve', async () => {
+    const columns = await app.sql<{ name: string }>(`
+      select unnest(proargnames) as name from pg_proc where proname = 'signer_resolve' offset 2`);
+    expect(columns.map((row) => row.name)).toEqual([
+      'request_id', 'mode', 'page_count', 'support_contact', 'embed_origins', 'account_name', 'stamped_object_key', 'link_generation',
+    ]);
+  });
+
   it('stores no raw signer or PDF token anywhere', async () => {
     const { context, account, other } = await arrange();
     const more = await seedRequest(context, account, { status: 'requires_action' });

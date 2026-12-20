@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 // built into dist-intake/, which only the local intake-dev Worker serves
 // (workers/intake-dev/wrangler.jsonc); the API Worker's dist/ never holds
 // them. scripts/run-dev.mjs builds it before wrangler dev starts.
-export const intakeViteConfig = defineConfig({
+// Vite reads the default export (rule 5 waiver).
+export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   build: {
@@ -21,5 +22,3 @@ export const intakeViteConfig = defineConfig({
   },
 });
 
-// Vite reads the default export (rule 5 waiver).
-export default intakeViteConfig;

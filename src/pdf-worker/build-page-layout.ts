@@ -6,7 +6,7 @@
 // viewer, and the space a scan of the printed page is in. Plan 0001,
 // Signature blocks: coordinates honor /Rotate and CropBox.
 
-export type DisplayedRect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+type DisplayedRect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 
 // The visible area ([x0, y0, x1, y1] in user space, CropBox clipped to the
 // MediaBox) and the display rotation, as pdfjs reports them.

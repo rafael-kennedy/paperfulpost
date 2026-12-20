@@ -51,7 +51,7 @@ export function normalizeHint(typed: string): string | null {
 // rendered pixels. The server numbers scan pages from its own page count
 // of each file, so a file the renderer could not read or counted
 // differently never shifts another file's pages (verify-20, V20-4).
-export const cropSchema = z.object({
+const cropSchema = z.object({
   source: z.number().int().min(0).max(MAX_SCAN_PAGES - 1),
   page: z.number().int().min(1).max(MAX_SCAN_PAGES),
   claimed_text: z.string().max(64),

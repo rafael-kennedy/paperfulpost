@@ -3,7 +3,7 @@
 import type { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
 import { fingerprintRequest, readIdempotencyKey, runIdempotent, type BindClaim, type IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { readRequestSealings } from '@/requests/requests-contract';
+import { readRequestSealing } from '@/requests/requests-contract';
 import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
 import type { SealingContext } from '@/vault/vault-contract';
 
@@ -34,8 +34,8 @@ export async function runIdempotentRoute<Body>(c: APIContext, route: IdempotentR
     responseSchema: route.responseSchema,
     renderCurrent: route.renderCurrent ?? (async () => Promise.reject(createAppError('ERR_INTERNAL'))),
     readSealing: route.readSealing ?? (async (requestID) => {
-      const sealing = (await runAccountTransaction(c, async (tx) => readRequestSealings(tx, [requestID]))).get(requestID);
-      if (sealing === undefined) throw createAppError('ERR_INTERNAL');
+      const sealing = await runAccountTransaction(c, async (tx) => readRequestSealing(tx, requestID));
+      if (sealing === null) throw createAppError('ERR_INTERNAL');
       return sealing;
     }),
   }, route.status, work);

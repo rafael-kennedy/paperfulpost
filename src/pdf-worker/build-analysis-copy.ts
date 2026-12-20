@@ -30,6 +30,7 @@
 // written unfiltered, so pdfjs inflates nothing we did not count. What
 // we have not modelled is left to the Worker's CPU and memory limits:
 // the request then fails with a 5xx, and nothing is stored or charged.
+import { PDF_PARAM } from '@/pdf-worker/pdf-worker-contract';
 import { PDFArray, PDFBool, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFContext, type PDFObject } from 'pdf-lib';
 import { createParamError } from '@/errors/app-error';
 import { canonicalizeContent, CANONICAL_UNBOUNDED } from '@/pdf-worker/canonicalize-content';
@@ -40,7 +41,7 @@ import { rewriteCMap, type CodeBudget } from '@/pdf-worker/rewrite-cmap';
 
 // What readPDFLayout (and unit 3's operator list pass) may be given: only
 // this module builds one.
-export type AnalysisCopy = { readonly kind: 'analysis_copy'; readonly bytes: Uint8Array; readonly pageCount: number };
+export type AnalysisCopy = { readonly kind: 'analysis_copy'; readonly bytes: Uint8Array };
 
 // All the content decoded to build the copy, forms nobody draws included:
 // the document cap on content (verify-09, V9-4). The copy is written
@@ -382,15 +383,15 @@ async function writeCopy(document: PDFDocument): Promise<Uint8Array> {
 // The analysis copy of a document pdf-lib has parsed, its content caps
 // checked. pdf_unprocessable when a cap is passed, a stream cannot be
 // decoded or bounded, or the copy cannot be written.
-export async function buildAnalysisCopy(document: PDFDocument, param: string): Promise<AnalysisCopy> {
+export async function buildAnalysisCopy(document: PDFDocument): Promise<AnalysisCopy> {
   try {
     const bytes = await writeCopy(document);
     // Measured on a parse of the bytes pdfjs will get, not on the objects
     // they were written from.
     const written = await PDFDocument.load(bytes, { updateMetadata: false });
     chargeDocument(written);
-    return { kind: 'analysis_copy', bytes, pageCount: written.getPageCount() };
+    return { kind: 'analysis_copy', bytes };
   } catch {
-    throw createParamError('ERR_PDF_UNPROCESSABLE', param);
+    throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   }
 }

@@ -1,6 +1,6 @@
 # CLI
 
-`paperful` ships in the `paperful` package, which is not published yet. Run it from the repository root with `pnpm -s paperful COMMAND` (the same as `node --experimental-strip-types packages/paperful/src/cli-main.ts COMMAND`). It works with test keys only.
+`paperful` ships in the `paperful` package, which is not published yet. Run it from the repository root with `pnpm -s paperful COMMAND` (the same as `node packages/paperful/src/cli-main.ts COMMAND`). It works with test keys only.
 
 | Command | What it does |
 | --- | --- |

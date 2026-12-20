@@ -6,10 +6,9 @@
 // it while its window is open, and polling and resend still reach the
 // event. A body that is neither shape is logged and dropped.
 import { sql } from 'drizzle-orm';
-import { runInTransaction } from '@/database/database-contract';
 import { logEvent } from '@/server/log-event';
 import { WEBHOOK_DEAD_LETTER_QUEUE_NAME, webhookMessageSchema } from '@/webhooks/webhooks-contract';
-import type { WebhookDeps } from '@/webhooks/webhook-deps';
+import { runAsQueue, type WebhookDeps } from '@/webhooks/webhook-deps';
 
 export async function handleDeadLetter(deps: WebhookDeps, body: unknown): Promise<void> {
   const parsed = webhookMessageSchema.safeParse(body);
@@ -20,7 +19,7 @@ export async function handleDeadLetter(deps: WebhookDeps, body: unknown): Promis
   const message = parsed.data;
   logEvent({ level: 'error', code: 'ERR_INTERNAL', queue: WEBHOOK_DEAD_LETTER_QUEUE_NAME });
   if (message.kind === 'outbox') return;
-  await runInTransaction(deps.openDatabase(), { role: 'pfp_queue_webhooks', apiKeyHMAC: null, clockOverride: deps.clock.override() }, async (tx) => {
+  await runAsQueue(deps, async (tx) => {
     await tx.execute(sql`select delivery_dead_letter(${message.deliveryID}::uuid, ${message.attempt})`);
   });
 }

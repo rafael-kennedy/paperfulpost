@@ -8,5 +8,5 @@ beforeAll(() => {
   };
 });
 
-// OH_DEBUG_ERRORS=1 prints the cause of 500s (fake data only in tests).
-(globalThis as { OH_DEBUG?: boolean }).OH_DEBUG = process.env['OH_DEBUG_ERRORS'] === '1';
+// PFP_DEBUG_ERRORS=1 prints the cause of 500s (fake data only in tests).
+(globalThis as { PFP_DEBUG?: boolean }).PFP_DEBUG = process.env['PFP_DEBUG_ERRORS'] === '1';

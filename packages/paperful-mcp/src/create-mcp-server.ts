@@ -84,39 +84,32 @@ export function readFilesDirectory(env: Readonly<Record<string, string | undefin
 export function createMCPServer(client: Paperful, options: MCPServerOptions): McpServer {
   const server = new McpServer({ name: 'paperful', version: '0.1.0' });
 
-  server.registerTool('create_quote', {
-    title: 'Price a signature request',
-    description: 'Prices a wet-ink signature request without creating one or charging anything. Give a file, a file_path, or a page_count.',
-    inputSchema: quoteShape,
-  }, async ({ file, file_path: filePath, ...fields }) => {
-    const picked = await pickFile({ file, file_path: filePath }, { allowNone: true, filesDirectory: options.filesDirectory });
-    if (typeof picked === 'string') return { content: [{ type: 'text', text: picked }], isError: true };
+  // Both creates take the PDF the same three ways (file, file_path, or a
+  // quote's page_count) and close what they opened.
+  type FileFields = { readonly file?: string | undefined; readonly file_path?: string | undefined };
+  const createWithFile = (allowNone: boolean, send: (fields: unknown, file: PickedFile['fields']) => Promise<unknown>) => async ({ file, file_path: filePath, ...fields }: FileFields) => {
+    const picked = await pickFile({ file, file_path: filePath }, { allowNone, filesDirectory: options.filesDirectory });
+    if (typeof picked === 'string') return { content: [{ type: 'text' as const, text: picked }], isError: true };
     try {
-      const params: CreateQuoteParams = { ...(dropUndefined(fields) as Omit<CreateQuoteParams, 'file'>), ...picked.fields };
-      return asText(await client.quotes.create(params));
+      return asText(await send(dropUndefined(fields), picked.fields));
     } catch (error) {
       return asFailure(error);
     } finally {
       await picked.close();
     }
-  });
+  };
+
+  server.registerTool('create_quote', {
+    title: 'Price a signature request',
+    description: 'Prices a wet-ink signature request without creating one or charging anything. Give a file, a file_path, or a page_count.',
+    inputSchema: quoteShape,
+  }, createWithFile(true, async (fields, file) => client.quotes.create({ ...(fields as Omit<CreateQuoteParams, 'file'>), ...file })));
 
   server.registerTool('create_signature_request', {
     title: 'Create a signature request',
     description: 'Creates a signature request for a human to sign on paper. In test mode nothing is mailed or charged. With the default delivery the response carries signer_url (the signer opens it) and pdf_url, each shown once: hand signer_url to the person. Poll get_signature_request for the outcome.',
     inputSchema: documentShape,
-  }, async ({ file, file_path: filePath, ...fields }) => {
-    const picked = await pickFile({ file, file_path: filePath }, { allowNone: false, filesDirectory: options.filesDirectory });
-    if (typeof picked === 'string') return { content: [{ type: 'text', text: picked }], isError: true };
-    try {
-      const params: CreateSignatureRequestParams = { ...(dropUndefined(fields) as Omit<CreateSignatureRequestParams, 'file'>), ...picked.fields };
-      return asText(await client.signatureRequests.create(params));
-    } catch (error) {
-      return asFailure(error);
-    } finally {
-      await picked.close();
-    }
-  });
+  }, createWithFile(false, async (fields, file) => client.signatureRequests.create({ ...(fields as Omit<CreateSignatureRequestParams, 'file'>), ...file })));
 
   server.registerTool('get_signature_request', {
     title: 'Get a signature request',

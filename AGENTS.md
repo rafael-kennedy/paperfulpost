@@ -18,7 +18,7 @@ read the one that applies to your task, not all of them.
 | Typecheck | `pnpm typecheck` |
 | Lint (ESLint, dependency-cruiser, code and em-dash checks, glossary, Knip) | `pnpm lint` |
 | All tests | `pnpm test` |
-| One test file | `pnpm exec vitest run src/server/serve-cached.test.ts` |
+| One test file | `pnpm exec vitest run src/server/http-security.test.ts` |
 
 ## Rules for every task
 

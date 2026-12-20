@@ -10,11 +10,9 @@ const buttonVariants = cva(
         primary: 'border-ink bg-ink text-paper hover:bg-ink-soft',
         secondary: 'border-rule-strong bg-paper text-ink hover:bg-paper-deep',
         danger: 'border-ink-red bg-paper text-ink-red hover:bg-paper-deep',
-        quiet: 'border-transparent bg-transparent text-ink-blue underline underline-offset-4 hover:text-ink px-0',
       },
       size: { normal: '', small: 'px-3 py-1 text-sm' },
     },
-    compoundVariants: [{ tone: 'quiet', className: 'px-0' }],
     defaultVariants: { tone: 'primary', size: 'normal' },
   },
 );

@@ -50,7 +50,33 @@ async function post(body: string, signature: string | null, origin = origins.gua
   });
 }
 
+// Sends the head and part of a body, then hangs up.
+async function hangUpMidBody(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const outgoing = request(`${origins.guarded}${RELAY_PATH}`, { method: 'POST', agent: false, headers: { 'content-length': '1000' } });
+    outgoing.on('error', () => { resolve(); });
+    outgoing.write('{"url":', () => { setTimeout(() => { outgoing.destroy(); resolve(); }, 50); });
+  });
+}
+
+// An over-size body gets its 413, though the server may reset the
+// connection right after, while the client is still sending.
+async function postOversize(): Promise<number> {
+  return new Promise((resolve) => {
+    const outgoing = request(`${origins.guarded}${RELAY_PATH}`, { method: 'POST', agent: false }, (response) => { resolve(response.statusCode ?? 0); response.resume(); });
+    outgoing.on('error', () => { resolve(-1); });
+    outgoing.end('x'.repeat(600 * 1024));
+  });
+}
+
 describe('relay server', () => {
+  it('keeps serving after a client hangs up mid-body, and answers 413 to an over-size body', async () => {
+    await hangUpMidBody();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await postOversize()).toBe(413);
+    expect((await post('{}', null)).status).toBe(401);
+  });
+
   it('refuses an unsigned or wrongly signed delivery, and guards a signed one', async () => {
     const body = JSON.stringify({ url: 'https://10.0.0.1/hook', headers: {}, body: encodeBase64URL(new TextEncoder().encode('{}')) });
     expect((await post(body, null)).status).toBe(401);

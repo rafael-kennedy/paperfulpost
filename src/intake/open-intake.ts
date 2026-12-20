@@ -12,9 +12,9 @@ import { createParamError } from '@/errors/app-error';
 import { runIntakeTransaction, type IntakeDeps } from '@/intake/intake-context';
 import { MAX_SCAN_BYTES, MAX_SCAN_PAGES, sniffScanKind } from '@/intake/intake-shared';
 import type { ScanKind } from '@/pdf-worker/pdf-worker-contract';
-import type { DocumentSealingContext } from '@/vault/vault-contract';
+import { sealBytes, type DocumentSealingContext } from '@/vault/vault-contract';
 
-export type IntakeSource = { readonly object_key: string; readonly kind: ScanKind; readonly pages: number };
+type IntakeSource = { readonly object_key: string; readonly kind: ScanKind; readonly pages: number };
 
 export function decodeUploadBase64(text: string): Uint8Array {
   try {
@@ -50,10 +50,6 @@ async function checkFiles(deps: IntakeDeps, files: readonly Uint8Array[]): Promi
   return checked;
 }
 
-async function collectStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
 export async function openIntake(deps: IntakeDeps, files: readonly Uint8Array[]): Promise<string> {
   const checked = await checkFiles(deps, files);
   const intakeID = createPublicID('itk');
@@ -62,8 +58,7 @@ export async function openIntake(deps: IntakeDeps, files: readonly Uint8Array[])
   try {
     for (const [index, file] of checked.entries()) {
       const objectKey = `intake/${intakeID}/${String(index)}`;
-      const body = new Response(new Uint8Array(file.bytes)).body ?? new ReadableStream();
-      const sealed = await collectStream(await deps.vault.sealDocument(intakeSealing({ intakeID, ...key }, objectKey), body));
+      const sealed = await sealBytes(deps.vault, intakeSealing({ intakeID, ...key }, objectKey), file.bytes);
       await deps.blobs.put(objectKey, sealed, 'application/octet-stream');
       sources.push({ object_key: objectKey, kind: file.kind, pages: file.pages });
     }

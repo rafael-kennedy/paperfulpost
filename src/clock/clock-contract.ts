@@ -25,5 +25,6 @@ export function createTestClock(start: Date): TestClock {
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
+export const DAY = 24 * HOUR;
 
 export const systemClock: Clock = { now: () => new Date(), override: () => null };

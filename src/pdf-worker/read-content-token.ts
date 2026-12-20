@@ -21,7 +21,7 @@ const IS_REGULAR: readonly boolean[] = Array.from({ length: 256 }, (_, byte) => 
 
 // regular: a run of regular bytes (numbers, operators, true, false, null);
 // bracket: "<<", ">>" or one other delimiter, as written.
-export type ContentTokenKind = 'regular' | 'name' | 'literal_string' | 'hex_string' | 'comment' | 'bracket';
+type ContentTokenKind = 'regular' | 'name' | 'literal_string' | 'hex_string' | 'comment' | 'bracket';
 
 export type ContentToken = { readonly kind: ContentTokenKind; readonly start: number; readonly end: number };
 

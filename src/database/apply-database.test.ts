@@ -4,7 +4,7 @@
 // session limits to the application logins only.
 import { PGlite } from '@electric-sql/pglite';
 import { describe, expect, it } from 'vitest';
-import { applyDatabase, applyMigrations, applyRoles, rollbackMigration } from '@/database/apply-database';
+import { applyDatabase, applyMigrations, applyRoles, readMigrationTags, rollbackMigration } from '@/database/apply-database';
 import { createPGliteRunner } from '@/test-utils/test-database';
 
 // Every login role that is, directly or through other roles, a member of
@@ -70,16 +70,8 @@ describe('migrations', () => {
     const runner = createPGliteRunner(pg);
     try {
       await applyDatabase(runner, { local: false });
-      await rollbackMigration(runner, '0009_signer_city_state');
-      await rollbackMigration(runner, '0008_event_log_position');
-      await rollbackMigration(runner, '0007_streaming_pdf');
-      await rollbackMigration(runner, '0006_prototype_loop');
-      await rollbackMigration(runner, '0005_webhook_delivery_claims');
-      await rollbackMigration(runner, '0004_signer_link_id');
-      await rollbackMigration(runner, '0003_signature_field_deletion');
-      await rollbackMigration(runner, '0002_api_fixes');
-      await rollbackMigration(runner, '0001_api');
-      await rollbackMigration(runner, '0000_initial');
+      // Newest first, each down file undoing exactly its own migration.
+      for (const tag of (await readMigrationTags()).reverse()) await rollbackMigration(runner, tag);
       const left = await runner.query<{ n: number }>(
         `select count(*)::int as n from pg_tables where schemaname = 'public' and tablename <> '__migrations'`);
       expect(left[0]?.n).toBe(0);

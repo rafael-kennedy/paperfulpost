@@ -13,12 +13,13 @@
 import { PDFArray, PDFBool, PDFDict, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFContext, type PDFObject, type PDFPage } from 'pdf-lib';
 import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
 import { MAX_PAGE_CONTENT_BYTES } from '@/pdf-worker/measure-content-streams';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 // filters: the form dict's /Filter and /DecodeParms as PDF text; joined:
 // the bytes are a decoded join, still to be compressed.
 export type FormContent = { readonly bytes: Uint8Array; readonly filters: string; readonly joined: boolean };
 
-const LINE_FEED = 0x0a;
+const LINE_FEED = new Uint8Array([0x0a]);
 const MAX_PLAIN_DEPTH = 4;
 const FILTER_KEYS = ['Filter', 'DecodeParms'] as const;
 
@@ -69,14 +70,7 @@ function listContentStreams(context: PDFContext, page: PDFPage): PDFRawStream[] 
 
 function joinDecoded(streams: readonly PDFRawStream[]): Uint8Array {
   const parts = streams.map((stream) => decodeStreamBounded(stream, MAX_PAGE_CONTENT_BYTES));
-  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length + 1, 0));
-  let at = 0;
-  for (const part of parts) {
-    joined.set(part, at);
-    joined[at + part.length] = LINE_FEED;
-    at += part.length + 1;
-  }
-  return joined;
+  return concatBytes(parts.flatMap((part) => [part, LINE_FEED]));
 }
 
 // The page's content as viewers read it: every stream decoded, joined
