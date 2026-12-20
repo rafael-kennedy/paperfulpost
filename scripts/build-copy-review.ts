@@ -97,7 +97,7 @@ const hints = await readHints();
 // matching their text. The page lists them apart so he can skip or
 // override them.
 const approvedNow = listApprovedCopyKeys();
-const approvalRecords: Readonly<Record<string, { readonly basis?: string }>> = approvals.en;
+const approvalRecords: Readonly<Record<string, { readonly sha256: string; readonly basis?: string }>> = approvals.en;
 const tacitKeys = new Set([...approvedNow].filter((key) => approvalRecords[key]?.basis === 'tacit'));
 const text = drafts.en as Readonly<Record<string, string>>;
 const items = new Map<string, ReviewItem>();
