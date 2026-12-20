@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR |
+| Status | Approved |
 | Requested by | Rafael |
 | Author | Claude Code, Fable 5.2 |
 | Date | 2026-12-20 |
@@ -518,6 +518,7 @@ change. Development uses generated fixtures only.
 | 1 | asr-01.md | CHANGES REQUIRED (0 blocker, 8 major, 5 minor) |
 | 2 | asr-02.md | CHANGES REQUIRED (0 blocker, 3 major, 7 minor) |
 | 3 | asr-03.md | CHANGES REQUIRED (0 blocker, 1 major, 6 minor) |
+| 4 | asr-04.md | APPROVED (0 blocker, 0 major, 6 minor) |
 
 ### Rebuttals
 
@@ -545,6 +546,20 @@ All asr-03 findings are taken. R3-1: goal 1 is a statement about what a
 Worker bundles, enforced on the runtime graph with no waiver; the
 type-only edge to the response type is named and explained. R3-2 to
 R3-7: in the text.
+
+asr-04 minors, taken during execution: R4-1, a lint selector refuses
+`as AuthenticatedKey` outside `authenticate-api-key.ts`, and the brand
+is described as a guard against accident, not against a determined
+author. R4-2, the blame samples are the two inline upload seals,
+`sealAndStoreStampedPDF`'s context line and two lines unit 2 does not
+rewrite; where unit 2 did rewrite a line, the reader runs blame again
+from that commit's parent. R4-3, the new ESLint entries are appended to
+the existing rule arrays of each block they apply to, checked with
+`--print-config` on one file per block. R4-4, each new
+dependency-cruiser rule is shown to fire once on a scratch violation,
+and the `NOT_FEATURES` edit is in unit 1. R4-5, "the plan" alone joins
+the patterns where it points at a plan document; D4 is a second policy
+edit. R4-6, four rounds ran against three planned.
 
 ## Verification
 
