@@ -19,7 +19,7 @@ export type IssuedLinkColumns = {
 // The link ID: 128 random bits.
 const LINK_ID_BYTES = 16;
 
-export async function issueSignerLinks(deps: APIDeps): Promise<{ links: IssuedLinks; columns: IssuedLinkColumns }> {
+export async function issueSignerLinks(deps: Pick<APIDeps, 'origins' | 'secrets' | 'clock'>): Promise<{ links: IssuedLinks; columns: IssuedLinkColumns }> {
   const signerToken = generateRandomToken();
   const linkID = generateRandomToken(LINK_ID_BYTES);
   const pdfToken = generateRandomToken();

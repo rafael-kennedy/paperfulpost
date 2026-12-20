@@ -19,7 +19,7 @@ import { logDebugCause, logEvent, METRIC_EVENTS_HORIZON_HELD } from '@/logging/l
 import { enqueueFirstAttempts, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { readRequestSealings } from '@/requests/requests-contract';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/api-kit/api-context';
+import { readAPIKey, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
 import { createRouteApp } from '@/api-kit/create-route-app';
 import { fetchPage } from '@/api-kit/fetch-page';
@@ -131,7 +131,7 @@ async function logHeldEvents(c: APIContext, tx: AppTransaction): Promise<void> {
 }
 
 async function retrieveEvent(c: APIContext, eventID: string): Promise<EventObject> {
-  const event = await runAccountTransaction(c, async (tx) => {
+  const event = await runAccountTransaction(readAccountScope(c), async (tx) => {
     const rows = await tx.select(eventColumns).from(eventsTable).where(and(eq(eventsTable.id, eventID), gte(eventsTable.createdAt, retentionStart(c))));
     return (await serializeEvents(c, tx, rows))[0];
   });
@@ -149,7 +149,7 @@ export function createEventsRoutes() {
     // as the rows, so the snapshot that defines it is the one that reads.
     const settled = sql`${eventsTable.transactionID} < pg_snapshot_xmin(pg_current_snapshot())`;
     const retained = retainedFrom(c);
-    const listed = await runAccountTransaction(c, async (tx) => {
+    const listed = await runAccountTransaction(readAccountScope(c), async (tx) => {
       const page = await fetchPage(c.req.valid('query'), {
         direction: 'asc',
         table: eventsTable,
@@ -169,7 +169,7 @@ export function createEventsRoutes() {
     // Before the transaction, as recordEvent does, so the window is open
     // whenever the row it leaves undispatched exists.
     await touchOutboxMarker(deps.outboxMarker, deps.clock.now());
-    const deliveries = await runAccountTransaction(c, async (tx) => {
+    const deliveries = await runAccountTransaction(readAccountScope(c), async (tx) => {
       const rows = await queryRows(tx, sql`select * from event_resend(${eventID}) as id`);
       return rows.map((row) => z.object({ id: z.uuid() }).parse(row).id);
     });

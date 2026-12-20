@@ -14,17 +14,20 @@ import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import { readRequestSealing } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { runAccountTransaction, type APIContext } from '@/api-kit/api-context';
+import { runAccountTransaction, type AccountScope } from '@/api-kit/api-context';
+
+// What this file reaches besides the database and the clock.
+type Scope = AccountScope<'vault' | 'origins' | 'secrets'>;
 
 const TEST_LINK_HOURS = 24;
 
 // bind (V4-1): a retry after a lost response replays the request without
 // links instead of rotating them again.
-export async function rotateSignerLinks(c: APIContext, requestID: string, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
-  const deps = c.var.deps;
+export async function rotateSignerLinks(scope: Scope, requestID: string, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
+  const deps = scope.deps;
   const issued = await issueSignerLinks(deps);
   const now = deps.clock.now();
-  const sealing = await runAccountTransaction(c, async (tx) => {
+  const sealing = await runAccountTransaction(scope, async (tx) => {
     await bind(tx, requestID);
     const exists = await tx.select({ id: requestsTable.id }).from(requestsTable).where(eq(requestsTable.id, requestID));
     if (exists.length === 0) throw createAppError('ERR_NOT_FOUND');
@@ -37,6 +40,6 @@ export async function rotateSignerLinks(c: APIContext, requestID: string, bind: 
     if (updated.length === 0) throw createAppError('ERR_LINKS_UNAVAILABLE');
     return readRequestSealing(tx, requestID);
   });
-  const body = await retrieveSignatureRequest(c, requestID, issued.links);
+  const body = await retrieveSignatureRequest(scope, requestID, issued.links);
   return { body, savedBody: { ...body, signer_url: null, pdf_url: null }, sealing };
 }

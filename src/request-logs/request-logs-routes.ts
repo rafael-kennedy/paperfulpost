@@ -3,7 +3,7 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import { and, eq, gte } from 'drizzle-orm';
 import { requestLogsTable } from '@/request-logs/request-logs-schema';
-import { runAccountTransaction } from '@/api-kit/api-context';
+import { runAccountTransaction, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, jsonResponse, listSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
 import { createRouteApp } from '@/api-kit/create-route-app';
 import { fetchPage } from '@/api-kit/fetch-page';
@@ -37,7 +37,7 @@ export function createRequestLogsRoutes() {
   const app = createRouteApp();
   app.openapi(listRoute, async (c) => {
     const since = gte(requestLogsTable.createdAt, new Date(c.var.deps.clock.now().getTime() - RETENTION_MS));
-    const page = await runAccountTransaction(c, async (tx) => fetchPage(c.req.valid('query'), {
+    const page = await runAccountTransaction(readAccountScope(c), async (tx) => fetchPage(c.req.valid('query'), {
       direction: 'desc',
       table: requestLogsTable,
       columns: { position: [requestLogsTable.createdAt], id: requestLogsTable.id },

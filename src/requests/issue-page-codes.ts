@@ -20,7 +20,7 @@ export type IssuedPageCodes = {
 };
 
 export async function issuePageCodes(
-  deps: APIDeps,
+  deps: Pick<APIDeps, 'secrets' | 'clock'>,
   request: { readonly requestID: string; readonly accountID: string; readonly mode: Mode; readonly branding: 'standard' | 'unbranded'; readonly returnedPages: number },
 ): Promise<IssuedPageCodes> {
   const branded = request.branding === 'standard';

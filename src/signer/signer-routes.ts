@@ -48,18 +48,22 @@ const signerRowSchema = z.object({
 });
 type SignerRow = z.infer<typeof signerRowSchema>;
 
-async function runPublic<T>(deps: APIDeps, work: Parameters<typeof runInTransaction<T>>[2]): Promise<T> {
+// The signer routes run as pfp_public on their own connection, and never
+// reach an account's tables.
+type SignerDeps = Pick<APIDeps, 'publicDatabase' | 'clock' | 'secrets'>;
+
+async function runPublic<T>(deps: SignerDeps, work: Parameters<typeof runInTransaction<T>>[2]): Promise<T> {
   return runInTransaction(deps.publicDatabase, { role: 'pfp_public', apiKeyHMAC: null, clockOverride: deps.clock.override() }, work);
 }
 
 // The HMACs of a signer token and of its page's link ID.
 type SignerKeys = { readonly tokenHMAC: string; readonly linkHMAC: string };
 
-async function hashSignerKeys(deps: APIDeps, token: string, linkID: string): Promise<SignerKeys> {
+async function hashSignerKeys(deps: SignerDeps, token: string, linkID: string): Promise<SignerKeys> {
   return { tokenHMAC: await computeHMAC(deps.secrets.signerLinkPepper, token), linkHMAC: await computeHMAC(deps.secrets.signerLinkPepper, linkID) };
 }
 
-async function resolveSigner(deps: APIDeps, keys: SignerKeys): Promise<SignerRow | null> {
+async function resolveSigner(deps: SignerDeps, keys: SignerKeys): Promise<SignerRow | null> {
   const rows = await runPublic(deps, async (tx) => queryRows(tx, sql`
     select request_id, mode, page_count, support_contact, embed_origins, account_name, stamped_object_key, link_generation
     from signer_resolve(${keys.tokenHMAC}, ${keys.linkHMAC})`));
@@ -68,13 +72,13 @@ async function resolveSigner(deps: APIDeps, keys: SignerKeys): Promise<SignerRow
 
 const sessionSchema = z.object({ h: z.string().min(1), l: z.string().min(1), t: z.number().int() });
 
-async function createSessionValue(deps: APIDeps, keys: SignerKeys): Promise<string> {
+async function createSessionValue(deps: SignerDeps, keys: SignerKeys): Promise<string> {
   return createSignedValue(deps.secrets.signerSessionKey, { h: keys.tokenHMAC, l: keys.linkHMAC, t: deps.clock.now().getTime() });
 }
 
 // The HMACs a session cookie holds, or null when it is forged, unreadable
 // or older than 30 minutes.
-async function readSessionValue(deps: APIDeps, value: string): Promise<SignerKeys | null> {
+async function readSessionValue(deps: SignerDeps, value: string): Promise<SignerKeys | null> {
   const session = await readSignedValue(deps.secrets.signerSessionKey, value, (raw) => sessionSchema.safeParse(raw).data ?? null);
   if (session === null) return null;
   const age = deps.clock.now().getTime() - session.t;
@@ -113,7 +117,7 @@ function serializeSignerData(signer: SignerRow): SignerData {
   };
 }
 
-async function readFrameOrigins(deps: APIDeps, linkID: string): Promise<string[]> {
+async function readFrameOrigins(deps: SignerDeps, linkID: string): Promise<string[]> {
   const linkHMAC = await computeHMAC(deps.secrets.signerLinkPepper, linkID);
   const rows = await runPublic(deps, async (tx) => queryRows(tx, sql`select signer_frame_origins(${linkHMAC}) as origins`));
   return z.array(z.object({ origins: z.array(z.string()) })).parse(rows)[0]?.origins ?? [];

@@ -24,10 +24,17 @@ import { isUniqueViolation, type AppTransaction } from '@/database/database-cont
 import { filesTable } from '@/files/files-schema';
 import type { InspectedPDF } from '@/pdf-worker/pdf-worker-contract';
 import { readAPIKey, readOwnHosts, type APIContext, type APIDeps } from '@/api-kit/api-context';
+import type { BlobStore } from '@/blobs/blobs-contract';
 import { readUploadBody, type UploadBody } from '@/api-kit/read-upload-body';
-import { sealBytes, type DocumentSealingContext, type SealingContext } from '@/vault/vault-contract';
+import { sealBytes, type DocumentSealingContext, type SealingContext, type VaultClient } from '@/vault/vault-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
 import { readStreamBytes, streamBytes } from '@/bytes/bytes-contract';
+
+// What reading or writing a stored object takes.
+export type StoredObjectDeps = { readonly vault: VaultClient; readonly blobs: BlobStore };
+// What the upload pipeline takes: storage, the pdf Worker's survey, and the
+// guarded fetch for a file sent by URL.
+export type UploadDeps = Pick<APIDeps, 'vault' | 'blobs' | 'pdf' | 'fetcher' | 'origins'>;
 
 export type PDFSource = { readonly received: ReceivedPDF } | { readonly url: string } | { readonly fileID: string };
 
@@ -66,7 +73,7 @@ export type StoredFile = {
 // An uploaded PDF as a file to insert: the upload pipeline (receivePDF,
 // below) stored its objects. The page count of a whole file is the pdf
 // Worker's /inspect answer on the kept copy.
-export async function toStoredFile(deps: APIDeps, received: ReceivedPDF, param: string): Promise<StoredFile> {
+export async function toStoredFile(deps: Pick<UploadDeps, 'pdf'>, received: ReceivedPDF, param: string): Promise<StoredFile> {
   if (received.stored === null) throw createAppError('ERR_INTERNAL');
   const pageCount = received.document.kind === 'incremental' ? received.document.pageCount : (await deps.pdf.inspectPDF(received.document.bytes, param)).pageCount;
   return { ...received.stored, inspected: { pageCount, sha256: received.sha256, byteSize: received.byteSize } };
@@ -75,7 +82,7 @@ export async function toStoredFile(deps: APIDeps, received: ReceivedPDF, param: 
 // A scan file (purpose scan) under its own key, its sealing bound to kind
 // result_scan and its file ID. The caller inserts the row, as for an
 // upload.
-export async function sealAndStoreScan(deps: Pick<APIDeps, 'vault' | 'blobs'>, owner: { readonly accountID: string; readonly mode: Mode }, document: PreparedPDF): Promise<StoredFile> {
+export async function sealAndStoreScan(deps: StoredObjectDeps, owner: { readonly accountID: string; readonly mode: Mode }, document: PreparedPDF): Promise<StoredFile> {
   const fileID = createPublicID('file');
   const key = await deps.vault.createDataKey({ ...owner, subjectID: fileID });
   const context: DocumentSealingContext = { ...owner, subjectID: fileID, ...key, document: { kind: 'result_scan', objectID: fileID } };
@@ -121,7 +128,7 @@ export async function findAttachableFile(tx: AppTransaction, fileID: string, par
 }
 
 // A stored object of a file, opened through the vault as a stream.
-async function openFileObject(deps: Pick<APIDeps, 'vault' | 'blobs'>, context: SealingContext, at: { readonly objectKey: string; readonly kind: 'original' | 'skeleton' }): Promise<ReadableStream<Uint8Array>> {
+async function openFileObject(deps: StoredObjectDeps, context: SealingContext, at: { readonly objectKey: string; readonly kind: 'original' | 'skeleton' }): Promise<ReadableStream<Uint8Array>> {
   const sealed = await deps.blobs.getStream(at.objectKey);
   if (sealed === null) throw createAppError('ERR_VAULT_OPEN_FAILED');
   return deps.vault.openDocument({ ...context, document: { kind: at.kind, objectID: context.subjectID } }, sealed);
@@ -135,18 +142,18 @@ function attachedSealing(owner: { readonly accountID: string; readonly mode: Mod
 // 15 MB, or 10 MB for files stored before the streaming revision). It
 // passed inspectPDF, the inflate guard included, when it was uploaded,
 // and the vault refuses any object that was changed since.
-export async function loadStoredPDF(deps: APIDeps, owner: { readonly accountID: string; readonly mode: Mode }, file: AttachableFile): Promise<Uint8Array> {
+export async function loadStoredPDF(deps: StoredObjectDeps, owner: { readonly accountID: string; readonly mode: Mode }, file: AttachableFile): Promise<Uint8Array> {
   return readStreamBytes(await openFileObject(deps, attachedSealing(owner, file), { objectKey: file.objectKey, kind: 'original' }));
 }
 
 // The skeleton bundle of a file stamped incrementally.
-export async function loadSkeletonBundle(deps: APIDeps, owner: { readonly accountID: string; readonly mode: Mode }, file: AttachableFile & { readonly skeletonObjectKey: string }): Promise<Uint8Array> {
+export async function loadSkeletonBundle(deps: StoredObjectDeps, owner: { readonly accountID: string; readonly mode: Mode }, file: AttachableFile & { readonly skeletonObjectKey: string }): Promise<Uint8Array> {
   return readStreamBytes(await openFileObject(deps, attachedSealing(owner, file), { objectKey: file.skeletonObjectKey, kind: 'skeleton' }));
 }
 
 // The caller's original as a stream, for an incremental download, which
 // sends it before the tail.
-export async function openOriginalPDF(deps: Pick<APIDeps, 'vault' | 'blobs'>, context: SealingContext, objectKey: string): Promise<ReadableStream<Uint8Array>> {
+export async function openOriginalPDF(deps: StoredObjectDeps, context: SealingContext, objectKey: string): Promise<ReadableStream<Uint8Array>> {
   return openFileObject(deps, context, { objectKey, kind: 'original' });
 }
 
@@ -154,7 +161,7 @@ export async function openOriginalPDF(deps: Pick<APIDeps, 'vault' | 'blobs'>, co
 // "stamped" and its object key. Returns the key; the caller stores it in
 // requests.stamped_object_key in its own transaction and removes the
 // object if that transaction fails.
-export async function sealAndStoreStampedPDF(deps: APIDeps, sealing: SealingContext, bytes: Uint8Array): Promise<string> {
+export async function sealAndStoreStampedPDF(deps: StoredObjectDeps, sealing: SealingContext, bytes: Uint8Array): Promise<string> {
   const objectKey = `documents/${sealing.mode}/${sealing.accountID}/${sealing.subjectID}/stamped`;
   const context: DocumentSealingContext = { ...sealing, document: { kind: 'stamped', objectID: objectKey } };
   const sealed = await sealBytes(deps.vault, context, bytes);
@@ -171,7 +178,7 @@ export function rethrowFileAlreadyUsed(error: unknown, param: string): never {
 
 // Deletes stored objects by key. A failure is an error: delete_data must
 // not report success while a document remains.
-export async function removeStoredObjects(deps: APIDeps, objectKeys: readonly string[]): Promise<void> {
+export async function removeStoredObjects(deps: Pick<StoredObjectDeps, 'blobs'>, objectKeys: readonly string[]): Promise<void> {
   for (const key of objectKeys) await deps.blobs.remove(key);
 }
 
@@ -200,7 +207,7 @@ export async function readDownloadPath(signingKey: string, segment: string, now:
 }
 
 // A stamped PDF opened through the vault, as a stream for the download.
-export async function openStampedPDF(deps: { readonly vault: APIDeps['vault']; readonly blobs: APIDeps['blobs'] }, context: SealingContext, objectKey: string): Promise<ReadableStream<Uint8Array>> {
+export async function openStampedPDF(deps: StoredObjectDeps, context: SealingContext, objectKey: string): Promise<ReadableStream<Uint8Array>> {
   const sealed = await deps.blobs.getStream(objectKey);
   if (sealed === null) throw createAppError('ERR_NOT_FOUND');
   return deps.vault.openDocument({ ...context, document: { kind: 'stamped', objectID: objectKey } }, sealed);
@@ -284,7 +291,7 @@ export function listUploadObjects(stored: StoredUpload | null): string[] {
   return stored.skeletonObjectKey === null ? [stored.objectKey] : [stored.objectKey, stored.skeletonObjectKey];
 }
 
-async function sealInto(deps: APIDeps, at: { readonly key: string; readonly context: DocumentSealingContext }, stream: ReadableStream<Uint8Array>): Promise<void> {
+async function sealInto(deps: UploadDeps, at: { readonly key: string; readonly context: DocumentSealingContext }, stream: ReadableStream<Uint8Array>): Promise<void> {
   await deps.blobs.putStream(at.key, await deps.vault.sealDocument(at.context, stream), 'application/octet-stream');
 }
 
@@ -299,7 +306,7 @@ function pickFailure(meter: Meter, results: readonly PromiseSettledResult<unknow
 
 type Pending = { readonly owner: Owner; readonly fileID: string; readonly key: { readonly dataKeyWrapped: string; readonly keyVersion: number } };
 
-async function readDocument(deps: APIDeps, stream: ReadableStream<Uint8Array>, at: { readonly pending: Pending | null; readonly param: string }) {
+async function readDocument(deps: UploadDeps, stream: ReadableStream<Uint8Array>, at: { readonly pending: Pending | null; readonly param: string }) {
   const { meter, stream: metered } = meterStream(regroupStream(stream), at.param);
   const { pending } = at;
   const fanned = pending === null ? null : fanOutStream(metered, 2);
@@ -337,7 +344,7 @@ function decideDocument(read: Read, param: string): ReceivedDocument {
   return { kind: 'whole', bytes: read.kept };
 }
 
-async function storeSkeleton(deps: APIDeps, pending: Pending, bundle: Uint8Array): Promise<string> {
+async function storeSkeleton(deps: UploadDeps, pending: Pending, bundle: Uint8Array): Promise<string> {
   const key = `${objectKeyFor(pending.owner, pending.fileID)}/skeleton`;
   const context: DocumentSealingContext = { ...fileSealing(pending.owner, { fileID: pending.fileID, ...pending.key }), document: { kind: 'skeleton', objectID: pending.fileID } };
   await sealInto(deps, { key, context }, streamBytes(bundle));
@@ -348,7 +355,7 @@ async function storeSkeleton(deps: APIDeps, pending: Pending, bundle: Uint8Array
 // sealed original (and an incremental file's skeleton) are stored under a
 // new file ID and data key, and removed again if anything fails. The
 // caller inserts the files row and removes the objects if that fails.
-async function receivePDF(deps: APIDeps, stream: ReadableStream<Uint8Array>, at: { readonly owner: Owner | null; readonly param: string }): Promise<ReceivedPDF> {
+async function receivePDF(deps: UploadDeps, stream: ReadableStream<Uint8Array>, at: { readonly owner: Owner | null; readonly param: string }): Promise<ReceivedPDF> {
   const fileID = createPublicID('file');
   const pending = at.owner === null ? null : { owner: at.owner, fileID, key: await deps.vault.createDataKey({ ...at.owner, subjectID: fileID }) };
   const written: string[] = pending === null ? [] : [objectKeyFor(pending.owner, fileID)];
@@ -365,7 +372,7 @@ async function receivePDF(deps: APIDeps, stream: ReadableStream<Uint8Array>, at:
 
 // The stored objects of a new file: an incremental file's skeleton is
 // sealed and stored beside its original.
-async function finishStored(deps: APIDeps, at: { readonly pending: Pending; readonly document: ReceivedDocument; readonly written: string[] }): Promise<StoredUpload> {
+async function finishStored(deps: UploadDeps, at: { readonly pending: Pending; readonly document: ReceivedDocument; readonly written: string[] }): Promise<StoredUpload> {
   const { pending, document } = at;
   const objectKey = objectKeyFor(pending.owner, pending.fileID);
   let skeletonObjectKey: string | null = null;
@@ -378,7 +385,7 @@ async function finishStored(deps: APIDeps, at: { readonly pending: Pending; read
 
 // A PDF by URL: fetched once through the fetch guard, as a stream, into
 // the same pipeline.
-export async function receivePDFFromURL(deps: APIDeps, url: string, at: { readonly owner: Owner | null; readonly param: string }): Promise<ReceivedPDF> {
+export async function receivePDFFromURL(deps: UploadDeps, url: string, at: { readonly owner: Owner | null; readonly param: string }): Promise<ReceivedPDF> {
   try {
     const fetched = await safeFetchStream(url, { fetcher: deps.fetcher, ownHosts: readOwnHosts(deps), maxBytes: MAX_PDF_BYTES });
     if (fetched.truncated) throw createParamError('ERR_FILE_TOO_LARGE', at.param);
@@ -395,7 +402,7 @@ export async function receivePDFFromURL(deps: APIDeps, url: string, at: { readon
   }
 }
 
-async function removeUpload(deps: APIDeps, received: ReceivedPDF): Promise<void> {
+async function removeUpload(deps: Pick<UploadDeps, 'blobs'>, received: ReceivedPDF): Promise<void> {
   for (const key of listUploadObjects(received.stored)) await deps.blobs.remove(key);
 }
 
@@ -415,7 +422,7 @@ export async function readPDFUploadBody<Schema extends z.ZodType>(c: APIContext,
 // stored objects and removes them if it fails before they are committed;
 // if it never starts (a replayed or refused Idempotency-Key), they are
 // removed here.
-export async function runWithUpload<T>(deps: APIDeps, received: ReceivedPDF | null, run: (claim: () => void) => Promise<T>): Promise<T> {
+export async function runWithUpload<T>(deps: Pick<UploadDeps, 'blobs'>, received: ReceivedPDF | null, run: (claim: () => void) => Promise<T>): Promise<T> {
   const claim = { taken: false };
   try {
     return await run(() => {

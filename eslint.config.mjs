@@ -11,6 +11,19 @@ import eslintComments from '@eslint-community/eslint-plugin-eslint-comments';
 
 const RULES = 'docs/architecture/conventions.md';
 
+// An operation names the dependencies it uses: Pick<APIDeps, ...> or
+// AccountScope<...>, never the whole bag. Only the API's own shell, which
+// builds and hands out the bag, is exempt (the last blocks of this file).
+const wholeBagSyntax = [
+  { selector: "TSTypeAnnotation > TSTypeReference[typeName.name='APIDeps']", message: 'Take only the dependencies you use: Pick<APIDeps, ...>, or AccountScope<...> when acting for a key (src/api-kit/api-context.ts). A signature that lists what it touches is what lets a fix stay local.' },
+  { selector: "TSTypeReference[typeName.name='AccountScope'] > TSTypeParameterInstantiation > TSTypeOperator[operator='keyof'] > TSTypeReference[typeName.name='APIDeps']", message: 'Name the dependencies this operation uses in AccountScope<...>; keyof APIDeps is the whole bag again.' },
+];
+// An authenticated key is made only by authenticateAPIKey, from the
+// database's answer.
+const forgedKeySyntax = [
+  { selector: ":matches(TSAsExpression, TSTypeAssertion) > TSTypeReference[typeName.name='AuthenticatedKey']", message: 'Only authenticateAPIKey (src/api-kit/authenticate-api-key.ts) makes an AuthenticatedKey. Get one through the app.' },
+];
+
 const restrictedSyntax = [
   { selector: 'ImportExpression', message: `No dynamic import(); import statically so grep finds the caller. See ${RULES}#greppability rule 6.` },
   { selector: 'MemberExpression[computed=true] > TemplateLiteral.property', message: `No string-built keys; use a literal registry keyed by a closed union. See ${RULES}#greppability rule 6.` },
@@ -22,6 +35,8 @@ const restrictedSyntax = [
   { selector: "ThrowStatement > NewExpression[callee.name='Error']", message: `Throw createAppError(CODE) from @/errors/app-error. See ${RULES}#code rule 22.` },
   { selector: "CallExpression[callee.object.name='JSON'][callee.property.name='parse']", message: `JSON.parse only in boundary modules, followed by a schema. See ${RULES}#code rule 17.` },
   { selector: "TSAsExpression:not([typeAnnotation.type='TSTypeReference'][typeAnnotation.typeName.name='const'])", message: `\`as\` only inside boundary validators (files named *-shared.ts, *-contract.ts, env, database). Narrow with a schema instead. See ${RULES}#code rule 20.` },
+  ...wholeBagSyntax,
+  ...forgedKeySyntax,
 ];
 
 // Boundary code (validators, tests, tooling): `as` and JSON.parse allowed.
@@ -165,5 +180,39 @@ export default tseslint.config(
     files: ['**/*.mjs'],
     ...tseslint.configs.disableTypeChecked,
     languageOptions: { ...tseslint.configs.disableTypeChecked.languageOptions, globals: { URL: 'readonly', fetch: 'readonly', process: 'readonly', console: 'readonly', setTimeout: 'readonly' } },
+  },
+  {
+    // Hono's request context stays in route files, app factories and the
+    // API kit. Everything else takes plain values, so it can be read,
+    // called and tested without a web framework. The two named files: the
+    // upload contract reads an HTTP body, and the request schemas use the
+    // OpenAPI-aware schema library, not a context.
+    files: ['src/**/*.ts', 'src/**/*.tsx'],
+    ignores: ['src/**/*-routes.ts', 'src/**/create-*-app.ts', 'src/api-kit/**', 'src/api/**', 'src/http/**', 'src/**/*.test.ts', 'src/**/*.test.tsx', 'src/test-utils/**',
+      'src/files/files-contract.ts', 'src/requests/signature-request-schemas.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': ['error', {
+        paths: [
+          ...['hono', '@hono/zod-openapi', '@hono/zod-validator'].map((name) => ({ name, message: 'Only *-routes.ts, create-*-app.ts and src/api-kit/ import the web framework. Take an AccountScope or plain values instead.' })),
+          { name: '@/api-kit/api-context', importNames: ['APIContext', 'APIHonoEnv', 'readAPIKey', 'readAccountScope'], message: 'The request context stays in *-routes.ts. Take an AccountScope<...> naming the dependencies you use.' },
+        ],
+        patterns: [{ group: ['hono/*'], message: 'Only *-routes.ts, create-*-app.ts and src/api-kit/ import the web framework.' }],
+      }],
+    },
+  },
+  {
+    // The API's shell defines the dependency bag and hands it out.
+    files: ['src/api-kit/api-context.ts', 'src/api/create-api-app.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...restrictedSyntax.filter((rule) => !wholeBagSyntax.includes(rule))] },
+  },
+  {
+    files: ['src/api/api-worker.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...boundarySyntax.filter((rule) => !wholeBagSyntax.includes(rule))] },
+  },
+  {
+    // The boundary validator of the database's identity answer, and the
+    // one maker of an AuthenticatedKey.
+    files: ['src/api-kit/authenticate-api-key.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...boundarySyntax.filter((rule) => !forgedKeySyntax.includes(rule))] },
   },
 );

@@ -14,7 +14,7 @@ import { MODES } from '@/accounts/accounts-shared';
 import { createAppError, createParamError } from '@/errors/app-error';
 import { EVENT_TYPES } from '@/events/events-shared';
 import { checkCallerURL } from '@/fetch/fetch-contract';
-import { readAPIKey, readOwnHosts, runAccountTransaction, type APIContext } from '@/api-kit/api-context';
+import { readAPIKey, readOwnHosts, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, mergeMetadata, metadataSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
 import { createRouteApp } from '@/api-kit/create-route-app';
 import { fetchPage } from '@/api-kit/fetch-page';
@@ -151,7 +151,7 @@ async function selectEndpoint(c: APIContext, tx: AppTransaction, endpointID: str
 
 // For a replay: the key of an endpoint this account has, deleted or not.
 async function readEndpointSealing(c: APIContext, endpointID: string): Promise<SealingContext> {
-  const row = (await runAccountTransaction(c, async (tx) => tx.select(endpointColumns).from(webhookEndpointsTable).where(eq(webhookEndpointsTable.id, endpointID))))[0];
+  const row = (await runAccountTransaction(readAccountScope(c), async (tx) => tx.select(endpointColumns).from(webhookEndpointsTable).where(eq(webhookEndpointsTable.id, endpointID))))[0];
   const sealing = row === undefined ? null : toEndpointSealing(row);
   if (sealing === null) throw createAppError('ERR_INTERNAL');
   return sealing;
@@ -162,7 +162,7 @@ const countSchema = z.object({ n: z.number().int() });
 // The endpoint as it is now, without its secret, for a replay whose saved
 // response is missing (V4-1).
 async function renderEndpoint(c: APIContext, endpointID: string): Promise<IdempotentOutcome<EndpointObject>> {
-  const row = (await runAccountTransaction(c, async (tx) => tx.select(endpointColumns).from(webhookEndpointsTable).where(eq(webhookEndpointsTable.id, endpointID))))[0];
+  const row = (await runAccountTransaction(readAccountScope(c), async (tx) => tx.select(endpointColumns).from(webhookEndpointsTable).where(eq(webhookEndpointsTable.id, endpointID))))[0];
   if (row === undefined) throw createAppError('ERR_INTERNAL');
   const endpoint = await toEndpointObject(c.var.deps.vault, row, null);
   return { body: endpoint, savedBody: endpoint, sealing: sealingOf(endpoint, toEndpointSealing(row)) };
@@ -181,7 +181,7 @@ async function createEndpoint(c: APIContext, input: z.infer<typeof endpointBodyS
   const sealing: SealingContext | null = Object.keys(metadata).length === 0 ? null : { ...subject, ...(await deps.vault.createDataKey(subject)) };
   const metadataSealed = sealing === null ? null : await sealMetadataField(deps.vault, sealing, metadata);
   const now = deps.clock.now();
-  const created = await runAccountTransaction(c, async (tx) => {
+  const created = await runAccountTransaction(readAccountScope(c), async (tx) => {
     await bind(tx, endpointID);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('webhook_endpoints:' || app_current_account_id() || ':' || app_current_mode(), 0))`);
     const count = countSchema.parse((await queryRows(tx, sql`select count(*)::int as n from webhook_endpoints where deleted_at is null`))[0]).n;
@@ -212,7 +212,7 @@ async function sealMetadataChanges(c: APIContext, row: EndpointRow, changes: Rea
 
 async function updateEndpoint(c: APIContext, endpointID: string, input: z.infer<typeof endpointUpdateSchema>): Promise<{ endpoint: EndpointObject; sealing: SealingContext | null }> {
   const url = input.url === undefined ? undefined : checkEndpointURL(c, input.url);
-  return runAccountTransaction(c, async (tx) => {
+  return runAccountTransaction(readAccountScope(c), async (tx) => {
     const row = await selectEndpointRow(tx, endpointID, { lock: true });
     const sealed = input.metadata === undefined ? null : await sealMetadataChanges(c, row, input.metadata);
     await tx.update(webhookEndpointsTable).set({
@@ -241,7 +241,7 @@ export function createWebhookEndpointsRoutes() {
     return c.json(created, 201);
   });
   app.openapi(routes.list, async (c) => {
-    const page = await runAccountTransaction(c, async (tx) => fetchPage(c.req.valid('query'), {
+    const page = await runAccountTransaction(readAccountScope(c), async (tx) => fetchPage(c.req.valid('query'), {
       direction: 'desc',
       table: webhookEndpointsTable,
       columns: { position: [webhookEndpointsTable.createdAt], id: webhookEndpointsTable.id },
@@ -253,7 +253,7 @@ export function createWebhookEndpointsRoutes() {
     const endpoints = await Promise.all(page.rows.map(async (row) => toEndpointObject(c.var.deps.vault, row, null)));
     return c.json({ object: 'list' as const, data: endpoints, has_more: page.hasMore }, 200);
   });
-  app.openapi(routes.retrieve, async (c) => c.json(await runAccountTransaction(c, async (tx) => selectEndpoint(c, tx, c.req.valid('param').id)), 200));
+  app.openapi(routes.retrieve, async (c) => c.json(await runAccountTransaction(readAccountScope(c), async (tx) => selectEndpoint(c, tx, c.req.valid('param').id)), 200));
   app.openapi(routes.update, async (c) => {
     const { id } = c.req.valid('param');
     const input = c.req.valid('json');
@@ -267,7 +267,7 @@ export function createWebhookEndpointsRoutes() {
   });
   app.openapi(routes.remove, async (c) => {
     const { id } = c.req.valid('param');
-    await runAccountTransaction(c, async (tx) => {
+    await runAccountTransaction(readAccountScope(c), async (tx) => {
       await selectEndpointRow(tx, id, { lock: false });
       await tx.update(webhookEndpointsTable).set({ deletedAt: c.var.deps.clock.now() }).where(eq(webhookEndpointsTable.id, id));
     });

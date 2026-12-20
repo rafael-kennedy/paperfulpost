@@ -12,18 +12,21 @@ import {
 } from '@/requests/serialize-signature-request';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { RequestStatus } from '@/requests/requests-shared';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/api-kit/api-context';
+import { runAccountTransaction, type AccountScope } from '@/api-kit/api-context';
 import { isReservedMetadataKey } from '@/api-kit/api-schemas';
 import { fetchPage, type PageQuery } from '@/api-kit/fetch-page';
 
-export async function retrieveSignatureRequest(c: APIContext, requestID: string, links: IssuedLinks | null = null): Promise<SignatureRequestObject> {
-  const loaded = await runAccountTransaction(c, async (tx) => {
+// What this file reaches besides the database and the clock.
+type Scope = AccountScope<'vault'>;
+
+export async function retrieveSignatureRequest(scope: Scope, requestID: string, links: IssuedLinks | null = null): Promise<SignatureRequestObject> {
+  const loaded = await runAccountTransaction(scope, async (tx) => {
     const records = await selectRequestRecords(tx, { where: eq(requestsTable.id, requestID) });
     return { records, children: await readRequestChildren(tx, records.map((record) => record.id)) };
   });
   const record = loaded.records[0];
   if (record === undefined) throw createAppError('ERR_NOT_FOUND');
-  return serializeSignatureRequest(c.var.deps.vault, record, { children: loaded.children, links });
+  return serializeSignatureRequest(scope.deps.vault, record, { children: loaded.children, links });
 }
 
 export type ListRequestsFilters = {
@@ -60,10 +63,10 @@ function buildConditions(filters: ListRequestsFilters, metadataHMACs: readonly s
   return conditions;
 }
 
-export async function listSignatureRequests(c: APIContext, query: { readonly page: PageQuery; readonly filters: ListRequestsFilters; readonly metadata: Readonly<Record<string, string>> }): Promise<{ data: SignatureRequestObject[]; has_more: boolean }> {
-  const key = readAPIKey(c);
-  const vault = c.var.deps.vault;
-  const loaded = await runAccountTransaction(c, async (tx) => {
+export async function listSignatureRequests(scope: Scope, query: { readonly page: PageQuery; readonly filters: ListRequestsFilters; readonly metadata: Readonly<Record<string, string>> }): Promise<{ data: SignatureRequestObject[]; has_more: boolean }> {
+  const key = scope.key;
+  const vault = scope.deps.vault;
+  const loaded = await runAccountTransaction(scope, async (tx) => {
     const metadataHMACs = Object.keys(query.metadata).length === 0 ? [] : await computeMetadataFilterHMACs(vault, (await readAccountProfile(tx, key.accountID)).indexKey, query.metadata);
     const conditions = buildConditions(query.filters, metadataHMACs);
     const page = await fetchPage(query.page, {

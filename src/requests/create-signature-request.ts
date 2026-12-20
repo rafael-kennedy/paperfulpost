@@ -17,6 +17,7 @@ import { createAppError, createParamError } from '@/errors/app-error';
 import {
   findAttachableFile, insertStoredFile, loadSkeletonBundle, loadStoredPDF, readPDFSource, removeStoredObjects, rethrowFileAlreadyUsed,
   listUploadObjects, receivePDFFromURL, sealAndStoreStampedPDF, type AttachableFile, type PDFSource, type ReceivedDocument, type ReceivedPDF, type StoredFile,
+  type UploadDeps,
 } from '@/files/files-contract';
 import { issuePageCodes, type IssuedPageCodes } from '@/requests/issue-page-codes';
 import { issueSignerLinks, type IssuedLinkColumns } from '@/requests/issue-signer-links';
@@ -25,18 +26,21 @@ import type { RequestedField, ResolvedField } from '@/pdf-worker/pdf-worker-cont
 import { checkRequestOptions, readSignerPlace, sealSignerAndMetadata, type SealedSigner } from '@/requests/seal-signer-and-metadata';
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import type { CreateRequestInput, SignatureRequestObject } from '@/requests/signature-request-schemas';
-import { readAPIKey, runAccountTransaction, type APIContext, type APIDeps } from '@/api-kit/api-context';
+import { runAccountTransaction, type APIDeps, type AccountScope } from '@/api-kit/api-context';
 import { readAccountProfile } from '@/accounts/accounts-contract';
 import { assertEndpointExists, enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 import { recordEvent, type RecordedEvent } from '@/events/events-contract';
 import { API_VERSION } from '@/events/events-shared';
 import { logDebugCause, logEvent } from '@/logging/logging-contract';
-import { readRequestSnapshot, transitionSignatureRequest } from '@/requests/requests-contract';
+import { readRequestSnapshot, transitionSignatureRequest, type TransitionDeps } from '@/requests/requests-contract';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import type { AccountIndexKey, SealingContext } from '@/vault/vault-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
 import { DAY } from '@/clock/clock-contract';
 import { isMailedDelivery } from '@/requests/requests-shared';
+
+// What this file reaches besides the database and the clock.
+type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'mail' | 'queue' | 'secrets'>;
 
 // Decision A4: 50 test requests per account per UTC day.
 const TEST_DAILY_CREATE_LIMIT = 50;
@@ -107,7 +111,7 @@ function statusDetailFor(delivery: CreateRequestInput['delivery']): string {
   return isMailedDelivery(delivery) ? 'printing' : 'delivered';
 }
 
-async function insertRequestRows(tx: AppTransaction, deps: APIDeps, written: Written): Promise<void> {
+async function insertRequestRows(tx: AppTransaction, deps: Pick<APIDeps, 'clock'>, written: Written): Promise<void> {
   const { accountID, mode } = written.sealing;
   const now = deps.clock.now();
   const owner = { requestID: written.requestID, accountID, mode, now };
@@ -134,9 +138,9 @@ async function insertRequestRows(tx: AppTransaction, deps: APIDeps, written: Wri
 // The one commit. bind ties the Idempotency-Key claim to the request in
 // the same transaction (V4-1), so a retry replays this request and a slow
 // attempt whose claim was taken over rolls back here.
-async function writeRequest(c: APIContext, written: Written, bind: BindClaim): Promise<RecordedEvent> {
-  const deps = c.var.deps;
-  return runAccountTransaction(c, async (tx) => {
+async function writeRequest(scope: Scope, written: Written, bind: BindClaim): Promise<RecordedEvent> {
+  const deps = scope.deps;
+  return runAccountTransaction(scope, async (tx) => {
     await bind(tx, written.requestID);
     await enforceTestDailyLimit(tx, written.sealing.mode, true);
     if (written.newFile === null) await assertFileUnused(tx, written.fileID);
@@ -152,14 +156,14 @@ async function writeRequest(c: APIContext, written: Written, bind: BindClaim): P
 // would (nothing is mailed for a request that failed to write). If the
 // provider or the transition fails, the request stays at printing and the
 // failure is logged; the create itself has succeeded.
-async function mailLetter(c: APIContext, letter: { readonly sealing: SealingContext; readonly bytes: () => Promise<Uint8Array> }): Promise<void> {
-  const deps = c.var.deps;
+async function mailLetter(scope: Scope, letter: { readonly sealing: SealingContext; readonly bytes: () => Promise<Uint8Array> }): Promise<void> {
+  const deps = scope.deps;
   const requestID = letter.sealing.subjectID;
   let sent: Awaited<ReturnType<APIDeps['mail']['sendLetter']>> | null = null;
   try {
     const mailed = await deps.mail.sendLetter({ sealing: letter.sealing, bytes: await letter.bytes() });
     sent = mailed;
-    const recorded = await runAccountTransaction(c, async (tx) => {
+    const recorded = await runAccountTransaction(scope, async (tx) => {
       await tx.update(requestsTable).set({ letterObjectKey: mailed.objectKey, mailTrackingID: mailed.trackingID }).where(eq(requestsTable.id, requestID));
       return transitionSignatureRequest(tx, deps, {
         requestID, status: 'awaiting_signer', statusDetail: 'in_mail', outcome: null, source: 'mail', custody: { tracking_id: mailed.trackingID },
@@ -192,7 +196,7 @@ type FieldsCall = { readonly requested: readonly RequestedField[]; readonly para
 // The pdf Worker inspects the document (the inflate guard first), reads
 // its text from the analysis copy and resolves the fields, in one call: on
 // the skeleton of a file stamped incrementally, else on the PDF itself.
-async function resolveFields(deps: APIDeps, basis: StampBasis, call: FieldsCall) {
+async function resolveFields(deps: Pick<APIDeps, 'pdf'>, basis: StampBasis, call: FieldsCall) {
   return basis.kind === 'incremental' ? deps.pdf.resolveSkeletonFields(basis.bundle, call) : deps.pdf.resolvePDFFields(basis.bytes, call);
 }
 
@@ -203,7 +207,7 @@ function toBasis(document: ReceivedDocument): StampBasis {
 // An attached file passed inspection at upload and passes it again here.
 // The page count priced is the one stored at upload; the same bytes must
 // still give it.
-async function resolveAttachedFile(deps: APIDeps, owner: { readonly accountID: string; readonly mode: Mode }, input: { readonly file: AttachableFile; readonly requested: readonly RequestedField[] }): Promise<ResolvedDocument> {
+async function resolveAttachedFile(deps: Pick<APIDeps, 'vault' | 'blobs' | 'pdf'>, owner: { readonly accountID: string; readonly mode: Mode }, input: { readonly file: AttachableFile; readonly requested: readonly RequestedField[] }): Promise<ResolvedDocument> {
   const { file } = input;
   const basis: StampBasis = file.skeletonObjectKey === null
     ? { kind: 'whole', bytes: await loadStoredPDF(deps, owner, file) }
@@ -213,7 +217,7 @@ async function resolveAttachedFile(deps: APIDeps, owner: { readonly accountID: s
   return { pageCount: file.pageCount, newFile: null, fields: answer.fields, pushes: answer.pushes, basis };
 }
 
-async function resolveReceived(deps: APIDeps, received: ReceivedPDF, requested: readonly RequestedField[]): Promise<ResolvedDocument> {
+async function resolveReceived(deps: Pick<APIDeps, 'pdf'>, received: ReceivedPDF, requested: readonly RequestedField[]): Promise<ResolvedDocument> {
   const basis = toBasis(received.document);
   const answer = await resolveFields(deps, basis, { requested, param: 'file' });
   const { pageCount } = answer.inspected;
@@ -225,9 +229,9 @@ async function resolveReceived(deps: APIDeps, received: ReceivedPDF, requested: 
 // The stamped PDF, from the pdf Worker: the whole stamped PDF, or the tail
 // appended to the original. The pages returned are the document's and any
 // appended signature page.
-async function stampDocument(c: APIContext, request: { readonly requestID: string; readonly input: CreateRequestInput; readonly document: ResolvedDocument }) {
-  const deps = c.var.deps;
-  const key = readAPIKey(c);
+async function stampDocument(scope: Scope, request: { readonly requestID: string; readonly input: CreateRequestInput; readonly document: ResolvedDocument }) {
+  const deps = scope.deps;
+  const key = scope.key;
   const { input, document } = request;
   const returnedPages = document.pageCount + (document.fields[0]?.source === 'appended' ? 1 : 0);
   const pageCodes = await issuePageCodes(deps, { requestID: request.requestID, accountID: key.accountID, mode: key.mode, branding: input.branding, returnedPages });
@@ -244,12 +248,12 @@ type CreateBody = { readonly input: CreateRequestInput; readonly upload: Receive
 // Everything before the commit: preflight, the document, the stamp and the
 // sealed rows. stored collects each object it stores, for
 // createSignatureRequest to remove if the request is never committed.
-async function prepareRequest(c: APIContext, body: CreateBody, stored: string[]) {
-  const deps = c.var.deps;
-  const key = readAPIKey(c);
+async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) {
+  const deps = scope.deps;
+  const key = scope.key;
   const { input } = body;
   const source = readPDFSource(input.file, body.upload, 'file');
-  const preflight = await runAccountTransaction(c, async (tx) => readPreflight(tx, key, { source, webhookEndpoint: input.webhook_endpoint }));
+  const preflight = await runAccountTransaction(scope, async (tx) => readPreflight(tx, key, { source, webhookEndpoint: input.webhook_endpoint }));
   checkRequestOptions(input, { mode: key.mode, features: preflight.features });
   const requested = input.signature_fields ?? [];
   let document: ResolvedDocument;
@@ -263,7 +267,7 @@ async function prepareRequest(c: APIContext, body: CreateBody, stored: string[])
   }
   const price = priceRequest(preflight.priceList, { pageCount: document.pageCount, branding: input.branding });
   const requestID = createPublicID('sr');
-  const { pageCodes, stamped } = await stampDocument(c, { requestID, input, document });
+  const { pageCodes, stamped } = await stampDocument(scope, { requestID, input, document });
   const subject = { accountID: key.accountID, mode: key.mode, subjectID: requestID };
   const sealing: SealingContext = { ...subject, ...(await deps.vault.createDataKey(subject)) };
   const signer = await sealSignerAndMetadata(deps.vault, { sealing, indexKey: preflight.indexKey }, input);
@@ -283,8 +287,8 @@ async function prepareRequest(c: APIContext, body: CreateBody, stored: string[])
   return { written, issued, letter };
 }
 
-export async function createSignatureRequest(c: APIContext, body: CreateBody, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
-  const deps = c.var.deps;
+export async function createSignatureRequest(scope: Scope, body: CreateBody, bind: BindClaim): Promise<IdempotentOutcome<SignatureRequestObject>> {
+  const deps = scope.deps;
   // Objects this create stored, removed if it fails before its commit
   // (V4-2). The try ends at the commit: from then on a charged request
   // points at them, so nothing after it may remove them.
@@ -292,15 +296,15 @@ export async function createSignatureRequest(c: APIContext, body: CreateBody, bi
   let prepared;
   let recorded;
   try {
-    prepared = await prepareRequest(c, body, stored);
-    recorded = await writeRequest(c, prepared.written, bind);
+    prepared = await prepareRequest(scope, body, stored);
+    recorded = await writeRequest(scope, prepared.written, bind);
   } catch (error) {
     await removeStoredObjects(deps, stored);
     throw error;
   }
   const { written, issued, letter } = prepared;
   await enqueueOutboxRows(deps.queue, [recorded.outboxID]);
-  if (isMailedDelivery(written.input.delivery)) await mailLetter(c, { sealing: written.sealing, bytes: letter });
-  const created = await retrieveSignatureRequest(c, written.requestID, issued.links);
+  if (isMailedDelivery(written.input.delivery)) await mailLetter(scope, { sealing: written.sealing, bytes: letter });
+  const created = await retrieveSignatureRequest(scope, written.requestID, issued.links);
   return { body: created, savedBody: { ...created, signer_url: null, pdf_url: null }, sealing: written.sealing };
 }

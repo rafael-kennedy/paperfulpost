@@ -3,7 +3,7 @@
 import type { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
 import { fingerprintRequest, readIdempotencyKey, runIdempotent, type BindClaim, type IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/api-kit/api-context';
+import { readAPIKey, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import type { SealingContext } from '@/vault/vault-contract';
 
 export type IdempotentRoute<Body> = {
@@ -28,7 +28,7 @@ export async function runIdempotentRoute<Body>(c: APIContext, route: IdempotentR
     fingerprint: await fingerprintRequest({ method: c.req.method, path: c.req.path, body: route.body, uploadSHA256: route.uploadSHA256 ?? null }),
     route: `${c.req.method} ${c.req.path}`,
     owner: { accountID: key.accountID, mode: key.mode, now: deps.clock.now() },
-    transact: async (transaction) => runAccountTransaction(c, transaction),
+    transact: async (transaction) => runAccountTransaction(readAccountScope(c), transaction),
     vault: deps.vault,
     responseSchema: route.responseSchema,
     renderCurrent: route.renderCurrent ?? (async () => Promise.reject(createAppError('ERR_INTERNAL'))),

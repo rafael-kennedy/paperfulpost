@@ -18,7 +18,7 @@ import { recordRequestLog } from '@/request-logs/request-logs-contract';
 import { createRequestLogsRoutes } from '@/request-logs/request-logs-routes';
 import { createRequestsRoutes } from '@/requests/requests-routes';
 import { createSignerRoutes } from '@/signer/signer-routes';
-import { runAccountTransaction, type APIContext, type APIDeps, type APIHonoEnv } from '@/api-kit/api-context';
+import { runAccountTransaction, type APIContext, type APIDeps, type APIHonoEnv, readAccountScope } from '@/api-kit/api-context';
 import { authenticateAPIKey, readRawAPIKey } from '@/api-kit/authenticate-api-key';
 import { securityHeaders } from '@/http/http-contract';
 import { logDebugCause, logEvent } from '@/logging/logging-contract';
@@ -40,7 +40,7 @@ async function logCall(c: APIContext): Promise<void> {
   const key = c.var.apiKey;
   if (key === undefined) return;
   try {
-    await runAccountTransaction(c, async (tx) => recordRequestLog(tx, {
+    await runAccountTransaction(readAccountScope(c), async (tx) => recordRequestLog(tx, {
       accountID: key.accountID, mode: key.mode, apiKeyID: key.keyID, method: c.req.method, url: c.req.url,
       status: c.res.status, requestRef: c.var.requestRef, at: c.var.deps.clock.now(),
     }));

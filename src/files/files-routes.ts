@@ -14,7 +14,7 @@ import { filesTable } from '@/files/files-schema';
 import {
   insertStoredFile, listUploadObjects, readPDFSource, readPDFUploadBody, receivePDFFromURL, removeStoredObjects, runWithUpload, toStoredFile, type ReceivedPDF,
 } from '@/files/files-contract';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/api-kit/api-context';
+import { readAPIKey, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, metadataSchema } from '@/api-kit/api-schemas';
 import { createRouteApp } from '@/api-kit/create-route-app';
 import { runIdempotentRoute } from '@/api-kit/run-idempotent-route';
@@ -69,7 +69,7 @@ function toFileSealing(row: FileRecord): SealingContext | null {
 }
 
 async function readFileRow(c: APIContext, fileID: string) {
-  const row = (await runAccountTransaction(c, async (tx) => tx.select({
+  const row = (await runAccountTransaction(readAccountScope(c), async (tx) => tx.select({
     id: filesTable.id, accountID: filesTable.accountID, mode: filesTable.mode, createdAt: filesTable.createdAt, purpose: filesTable.purpose,
     byteSize: filesTable.byteSize, pageCount: filesTable.pageCount, deletedAt: filesTable.deletedAt, dataKeyWrapped: filesTable.dataKeyWrapped,
     keyVersion: filesTable.keyVersion, metadataSealed: filesTable.metadataSealed,
@@ -123,7 +123,7 @@ async function createFile(c: APIContext, body: FileBody, bind: BindClaim): Promi
   const sealing: SealingContext = { accountID: key.accountID, mode: key.mode, subjectID: stored.fileID, dataKeyWrapped: stored.dataKeyWrapped, keyVersion: stored.keyVersion };
   try {
     const metadataSealed = await sealMetadataField(deps.vault, sealing, body.input.metadata ?? {});
-    await runAccountTransaction(c, async (tx) => {
+    await runAccountTransaction(readAccountScope(c), async (tx) => {
       await bind(tx, stored.fileID);
       await insertStoredFile(tx, { ...stored, metadataSealed }, { accountID: key.accountID, mode: key.mode, now: deps.clock.now() });
     });

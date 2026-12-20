@@ -20,12 +20,15 @@ import { selectRequestRecords } from '@/requests/serialize-signature-request';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import { mergeMetadata } from '@/api-kit/api-schemas';
 import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/api-kit/api-context';
+import { runAccountTransaction, type AccountScope } from '@/api-kit/api-context';
 
-export async function updateRequestMetadata(c: APIContext, requestID: string, changes: Readonly<Record<string, unknown>>): Promise<IdempotentOutcome<SignatureRequestObject>> {
-  const deps = c.var.deps;
-  const key = readAPIKey(c);
-  const sealing = await runAccountTransaction(c, async (tx) => {
+// What this file reaches besides the database and the clock.
+type Scope = AccountScope<'vault'>;
+
+export async function updateRequestMetadata(scope: Scope, requestID: string, changes: Readonly<Record<string, unknown>>): Promise<IdempotentOutcome<SignatureRequestObject>> {
+  const deps = scope.deps;
+  const key = scope.key;
+  const sealing = await runAccountTransaction(scope, async (tx) => {
     await tx.select({ id: requestsTable.id }).from(requestsTable).where(eq(requestsTable.id, requestID)).for('update');
     const record = (await selectRequestRecords(tx, { where: eq(requestsTable.id, requestID) }))[0];
     if (record === undefined) throw createAppError('ERR_NOT_FOUND');
@@ -42,6 +45,6 @@ export async function updateRequestMetadata(c: APIContext, requestID: string, ch
     }
     return requestSealing;
   });
-  const body = await retrieveSignatureRequest(c, requestID);
+  const body = await retrieveSignatureRequest(scope, requestID);
   return { body, savedBody: body, sealing };
 }

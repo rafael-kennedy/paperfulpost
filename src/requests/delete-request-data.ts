@@ -14,18 +14,21 @@ import { removeStoredObjects } from '@/files/files-contract';
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { runAccountTransaction, type APIContext } from '@/api-kit/api-context';
+import { runAccountTransaction, type AccountScope } from '@/api-kit/api-context';
+
+// What this file reaches besides the database and the clock.
+type Scope = AccountScope<'vault' | 'blobs'>;
 
 const keyRowSchema = z.object({ object_key: z.string() });
 
-export async function deleteRequestData(c: APIContext, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
-  const objectKeys = await runAccountTransaction(c, async (tx) =>
+export async function deleteRequestData(scope: Scope, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
+  const objectKeys = await runAccountTransaction(scope, async (tx) =>
     (await queryRows(tx, sql`select object_key from request_delete_data(${requestID})`)).map((row) => keyRowSchema.parse(row).object_key));
   for (const objectKey of objectKeys) {
-    await removeStoredObjects(c.var.deps, [objectKey]);
-    await runAccountTransaction(c, async (tx) => tx.execute(sql`select request_object_removed(${requestID}, ${objectKey})`));
+    await removeStoredObjects(scope.deps, [objectKey]);
+    await runAccountTransaction(scope, async (tx) => tx.execute(sql`select request_object_removed(${requestID}, ${objectKey})`));
   }
-  const body = await retrieveSignatureRequest(c, requestID);
+  const body = await retrieveSignatureRequest(scope, requestID);
   // Nothing about the request is personal any more, so the saved copy is
   // plain.
   return { body, savedBody: body, sealing: null };

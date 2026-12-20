@@ -6,7 +6,7 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import { sql } from 'drizzle-orm';
 import { queryRows } from '@/database/database-contract';
-import { readAPIKey, runAccountTransaction } from '@/api-kit/api-context';
+import { readAPIKey, runAccountTransaction, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, jsonResponse } from '@/api-kit/api-schemas';
 import { createRouteApp } from '@/api-kit/create-route-app';
 
@@ -30,7 +30,7 @@ export function createBillingRoutes() {
   const app = createRouteApp();
   app.openapi(balanceRoute, async (c) => {
     const key = readAPIKey(c);
-    const sums = sumsSchema.parse((await runAccountTransaction(c, async (tx) => queryRows(tx, sql`
+    const sums = sumsSchema.parse((await runAccountTransaction(readAccountScope(c), async (tx) => queryRows(tx, sql`
       select
         coalesce(sum(cents) filter (where state = 'refundable'), 0)::int as refundable,
         coalesce(sum(cents) filter (where state = 'settled' and settled_at >= date_trunc('month', app_now() at time zone 'UTC') at time zone 'UTC'), 0)::int as settled_month,
