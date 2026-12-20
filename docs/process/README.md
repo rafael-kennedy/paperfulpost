@@ -18,7 +18,9 @@ request ▶ plan ▶ ASR ─┬▶ approved ▶ execute ▶ verify ─┬▶ act
    Data model changes follow [generators.md](generators.md). Every commit
    carries a `Plan:` trailer; commits touching policy also carry
    `Approved-by:`. No check-ins with Rafael except blocking open
-   decisions (see [planning.md](planning.md)).
+   decisions (see [planning.md](planning.md)). When a feature lands,
+   remove options, parameters and result columns that no production
+   caller uses.
 4. **Verify.** A fresh agent checks the finished work against the approved
    plan. See [verification.md](verification.md).
 5. **Actuals.** Token usage is appended to the plan.

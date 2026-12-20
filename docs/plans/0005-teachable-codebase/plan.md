@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Verified; awaiting merge |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-20 |
@@ -313,7 +313,7 @@ only generated fixtures.
 
 | # | Decision | Kind | Recommended default | Tradeoff | Gates units |
 |---|---|---|---|---|---|
-| D1 | Policy changes proposed in the lessons doc | blocking | Listed, not committed | Rafael decides each | none |
+| D1 | Policy changes proposed in the lessons doc | blocking | Listed, not committed | Rafael decides each | none. Decided 2026-12-20: 1 (reworded by Rafael: extract when a second usage is likely) and 2 applied; 3 left to the rule 24 change in another thread |
 | D2 | Delete `serve-cached.ts` and point `AGENTS.md`'s one-test-file command at another test | blocking (policy file) | Approve | Keeping it leaves 90 dead lines in the teaching copy | the serve-cached deletion only |
 
 ## ASR history
@@ -412,6 +412,18 @@ None raised.
   All are still this machine (verify-01, V1-1).
 - `containers/relay/Dockerfile` now pins `node:22.18-slim`, since its
   command relies on default type stripping (V1-3).
+- With checkout fixed, CI reached two gates that had never run on main
+  since 2026-12-17, and both failed on history that predates this plan:
+  - Secrets scan: six gitleaks findings, none a secret (the public
+    Standard Webhooks test vector in four tests, and `-u "$PAPERFUL_KEY:"`
+    in two curl examples). Their fingerprints are in `.gitleaksignore`
+    with the reason.
+  - Dependency audit: vitepress 1.x pins vite 5, which has high and
+    critical advisories. A pnpm override moves vitepress's vite to 6.4.6
+    or later; the docs site builds with it. No new package.
+  - Browser tests: one test opens the Vite server as `127.0.0.1`, which
+    was refused on the CI runner, where `localhost` binds only `::1`.
+    Vite now binds `127.0.0.1` by address.
 - All units ran in the orchestrator's Opus session, as the plan said.
 
 ## Token actuals

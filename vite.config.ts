@@ -13,6 +13,10 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: {
+    // IPv4 loopback by address: the browser tests open this server as both
+    // localhost and 127.0.0.1 (two origins), and "localhost" alone binds
+    // only ::1 where the machine resolves it to IPv6 first.
+    host: '127.0.0.1',
     port: 5173,
     strictPort: true,
   },
