@@ -196,7 +196,7 @@ export default tseslint.config(
           ...['hono', '@hono/zod-openapi', '@hono/zod-validator'].map((name) => ({ name, message: 'Only *-routes.ts, create-*-app.ts and src/api-kit/ import the web framework. Take an AccountScope or plain values instead.' })),
           { name: '@/api-kit/api-context', importNames: ['APIContext', 'APIHonoEnv', 'readAPIKey', 'readAccountScope'], message: 'The request context stays in *-routes.ts. Take an AccountScope<...> naming the dependencies you use.' },
         ],
-        patterns: [{ group: ['hono/*'], message: 'Only *-routes.ts, create-*-app.ts and src/api-kit/ import the web framework.' }],
+        patterns: [{ group: ['hono/*', '@hono/*'], message: 'Only *-routes.ts, create-*-app.ts and src/api-kit/ import the web framework.' }],
       }],
     },
   },

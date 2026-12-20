@@ -20,6 +20,13 @@ git blame -C -C --ignore-revs-file .git-blame-ignore-revs <file>
 
 The commit it lands on ends with a `Plan:` trailer naming the plan.
 
+If that commit changed the line and did not introduce it, run blame
+again from its parent:
+
+```sh
+git blame -C -C --ignore-revs-file .git-blame-ignore-revs <commit>^ -- <file>
+```
+
 ## Local development
 
 ```sh

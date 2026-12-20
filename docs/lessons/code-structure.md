@@ -242,7 +242,8 @@ is one word.
 
 What was done: operations take an `AccountScope<K>`. `K` lists the
 dependencies the file uses, in one line near its top. The key inside the
-scope is a branded type only `authenticateAPIKey` can produce, so "this
+scope is a branded type only `authenticateAPIKey` is meant to produce
+(a literal does not type-check, and lint refuses a cast), so "this
 caller was authenticated" is a fact the type checker carries. Lint keeps
 Hono types and the whole dependency bag out of operation files.
 
@@ -259,9 +260,9 @@ stream, and reading stored files back. They share a table and little
 else. A fix to download links meant scrolling past the stream meter.
 
 What was done: `src/uploads/` owns receiving, `src/files/` owns files at
-rest. A test written first pins every storage key and sealing context
-from literals, so the split could not quietly change where bytes live
-or what key opens them.
+rest. A test written first pins the storage key and sealing context of
+every document a request stores, from literals, so the split could not
+quietly change where bytes live or what key opens them.
 
 Two ideas were dropped in review, and the reasons are worth more than
 the ideas:
@@ -279,7 +280,7 @@ hypothesis.
 
 ## 12. Comments addressed to the wrong reader
 
-About 1,600 comment lines in 286 files cited a plan, unit, review
+About 870 comment lines in about 250 files cited a plan, unit, review
 finding or decision ("plan 0002, unit 4, R1-25"; "not in plan A").
 Each told an auditor where a line came from. None told a maintainer
 anything without the plan archive open, and phrases like "plan B" meant
@@ -323,7 +324,8 @@ maintaining it.
 ## Proposed policy changes
 
 For Rafael. None of these are in effect. Item 3 is superseded by
-conventions rule 24 (plan 0006), which bans the IDs outright.
+the proposed conventions rule 24 (plan 0006), once approved, which bans
+the IDs outright.
 
 1. `docs/architecture/conventions.md`: "Extract on the second copy of a
    helper, except in parsers of untrusted input, where copies stay

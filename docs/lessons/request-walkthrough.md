@@ -12,8 +12,8 @@ after it.
 
 | Folder | What it is | Who may import it |
 |---|---|---|
-| `src/api/` | The API Worker's shell: entry, middleware order, route mounting | Nobody. It is a leaf. |
-| `src/api-kit/` | What a route file needs: context types, schemas, idempotency wiring, upload body parsing | Route files, `requests`, `uploads` |
+| `src/api/` | The API Worker's shell: entry, middleware order, route mounting | Nobody, tests and test utilities aside. It is a leaf. |
+| `src/api-kit/` | What a route file needs: context types, schemas, idempotency wiring, upload body parsing | Route files, `requests`, `uploads`, tests |
 | `src/http/` | Security headers, shared by every Worker that answers HTTP | Any Worker |
 | `src/logging/` | The one structured log call | Anything |
 | `src/<feature>/` | A feature. Other features enter through `<feature>-contract.ts` only | Per the contract |
@@ -33,7 +33,7 @@ It decides: which real thing stands behind each dependency.
 
 ### 2. `src/api/create-api-app.ts`: the order of checks
 
-Every route shares one sequence: request ID, security headers, a rate
+Every `/v1` route shares one sequence: request ID, security headers, a rate
 limit by connection, the API version, key authentication, a rate limit
 by key, and a request log row afterwards. The order is the security
 property. The connection limit runs before the key is looked up so that
@@ -45,17 +45,17 @@ It decides: what happens to every request before any feature sees it.
 
 `authenticateAPIKey` hashes the raw key and looks it up. It returns an
 `AuthenticatedKey`. That type carries a brand: a property keyed by a
-symbol no other file can name. So the type checker refuses any
-`AuthenticatedKey` this function did not make, and lint refuses a cast
-to it anywhere else.
+symbol no other file can name. So an `AuthenticatedKey` cannot be made
+by accident: a literal does not type-check, and lint refuses a cast to
+it outside this file.
 
 It decides: whether there is a caller, and which account and mode.
 
 ### 4. `src/requests/requests-routes.ts`: HTTP in, HTTP out
 
 The route declares its OpenAPI shape, reads the body, and calls one
-operation. It is the last file on the path that knows about Hono. For
-create, it wraps the work in two helpers:
+operation. It is the last file on the path that handles the request
+object, apart from two helpers it calls. For create, those are:
 
 - `readPDFUploadBody` and `runWithUpload` (stop 5), because the body may
   carry a PDF.
@@ -146,7 +146,7 @@ It decides: nothing new. It hands off.
 | You want to | Open | You can ignore |
 |---|---|---|
 | Add a field to the create body | `src/requests/signature-request-schemas.ts`, then stop 7 | Stops 1 to 3, 5 |
-| Change a size or page limit on uploads | `src/uploads/uploads-contract.ts` | Everything in `src/requests/` |
+| Change a size or page limit on uploads | `src/files/files-shared.ts` | Everything in `src/requests/` |
 | Add a check every route must pass | `src/api/create-api-app.ts` | Every feature folder |
 | Give an operation a new dependency | Its `type Scope` line | The route: its scope already fits |
 | Add a binding | `src/api/api-worker.ts`, `APIDeps`, the wrangler config | Operations that do not name it |
@@ -165,3 +165,10 @@ git blame -C -C --ignore-revs-file .git-blame-ignore-revs <file>
 commits that only moved files or only rewrote comments. The commit you
 land on ends with a `Plan:` trailer, and that plan holds the reasoning
 and its reviews.
+
+If that commit changed the line and did not introduce it, run blame
+again from its parent:
+
+```sh
+git blame -C -C --ignore-revs-file .git-blame-ignore-revs <commit>^ -- <file>
+```

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Approved |
+| Status | Verified; awaiting merge |
 | Requested by | Rafael |
 | Author | Claude Code, Fable 5.2 |
 | Date | 2026-12-20 |
@@ -79,8 +79,8 @@ for the reasons plan 0005 gave.
   0005, lessons section 4).
 - Moving logic between TypeScript and SQL. The split is the security
   structure (principles section 4).
-- Policy text. Proposed policy changes are listed for Rafael; the one
-  policy edit this plan needs is decision D2.
+- Policy text. Proposed policy changes are listed for Rafael; the
+  policy edits this plan needs are decisions D2 and D4.
 - Dead columns (plan 0005 follow-up); they need migrations.
 
 ## Approach
@@ -565,6 +565,7 @@ edit. R4-6, four rounds ran against three planned.
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | verify-01.md | FINDINGS (0 blocker, 0 major, 6 minor), all fixed or recorded |
 
 ## Concerns
 
@@ -610,15 +611,70 @@ None raised.
 - e2e: 7 of 7 passed with the preinstalled Chromium
   (`PLAYWRIGHT_CHROMIUM_PATH`). `devtools.e2e.ts`, failing in plan
   0005's environment, passes here.
+- `.git-blame-ignore-revs` leaves out the import-path commit `9eb46ab`.
+  It also holds real changes (`readSealing`, `API_VERSION`, `toISO`, the
+  runtime config), so blame should stop there.
+- R4-5: "the plan" alone did not become a lint pattern. It matches too
+  much ordinary prose ("the price plan"). The three pointers were
+  reworded by hand.
+- After verify-01: one more comment-only commit repaired and rewrapped
+  what the ID removal left ragged (V1-1, V1-2). It is in
+  `.git-blame-ignore-revs`. The other minors were fixed as proposed.
 - ASR ran four rounds against three planned (R4-6).
 
 ## Token actuals
 
-_Appended after completion._
-
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| 0 to 6 | Plan writing, four revisions, and units 0, 1, 2, 3, 4, 6, in one orchestrator session | 1.75M | about 1.5M | not known | about 0.9 | `estimated` from context sizes and turn counts; the session has no counter |
+| 7 | ASR rounds 1 to 4 | 300k | 613.6k (141.8k, 155.1k, 144.5k, 172.2k) | not reported apart | 2.05 | Harness usage per reviewer agent |
+| 8 | Verification round 1 | 200k | 258.4k | not reported apart | 1.29 | Harness usage for the verifier agent |
+| | **Total** | 2.25M | about 2.4M | | about 1.05 | Mixed; the first row is an estimate |
 
 ## Retrospective
 
-_Required if any ratio exceeds 1.5._
+Required: ASR ran at 2.05 times its estimate.
+
+| Field | Value |
+|---|---|
+| Estimate | 300k for ASR; 2.25M total |
+| Actual | 613.6k for ASR; about 2.4M total |
+| Ratio | 2.05 for ASR; about 1.05 total |
+| Units over 1.5x | 7 (ASR rounds) |
+
+### Where the tokens went
+
+For the ASR rows only, by the reviewers' own reports.
+
+| Activity | Approx. share |
+|---|---|
+| Reading code and docs | 70% |
+| Writing code and docs | 10% |
+| Test runs and output | 5% |
+| ASR rounds | (this row is the unit) |
+| Rework after failure | 0% |
+| Other | 15% |
+
+### Root cause
+
+Two causes. Each round cost about 150k, not the 100k assumed, because a
+fresh reviewer must reread the process docs, the plan and the code it
+cites; none of that carries over. And there were four rounds, not three,
+because the first draft asserted that groups of call sites were alike
+(seven commit-then-enqueue sites, the inline sealing calls) without
+listing them. Reviewers disproved the claims by reading each site, which
+is what the plan should have done.
+
+### Estimate wrong, or work wrong?
+
+Both. The per-round figure was low for a plan that touches about 300
+files. The extra round was the plan's fault.
+
+### Proposed process change
+
+1. `docs/process/planning.md` calibration table (policy, needs Rafael):
+   an ASR round on a cross-cutting plan is 150k, not 100k.
+2. `docs/process/templates/plan.md` (policy, needs Rafael): where a plan
+   says "N sites share this shape", it lists the N sites and what sits
+   between their steps. This is lessons proposal 5 seen from the
+   planning side.
