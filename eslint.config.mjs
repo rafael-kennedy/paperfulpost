@@ -108,15 +108,15 @@ export default tseslint.config(
     rules: { 'no-restricted-syntax': ['error', ...boundarySyntax] },
   },
   {
-    // The published SDK, CLI and MCP server (plan 0002, unit 16, Deviations).
+    // The published SDK, CLI and MCP server.
     // A package is compiled by plain tsc and shipped, so it cannot lean on
     // the repo's @/ alias: ./ imports with the .ts extension are allowed
     // (rewritten at build), ../ stays banned. Everything in it talks to the
     // network, a file or the terminal, so it is boundary code (rules 17 and
     // 20). Classes stay banned except in paperful-error.ts (below), and the
     // console stays banned in library code, which ships to integrators and
-    // holds keys and webhook secrets (verify-33, V33-5), and so do
-    // process.stdout and process.stderr (verify-34, V34-6): the CLI writes
+    // holds keys and webhook secrets, and so do
+    // process.stdout and process.stderr: the CLI writes
     // through its CLIEnvironment, which only cli-main.ts and mcp-main.ts
     // wire to the process.
     files: ['packages/*/src/**/*.ts'],
@@ -125,10 +125,10 @@ export default tseslint.config(
       'no-restricted-syntax': ['error', ...packageSyntax],
       'no-restricted-properties': ['error', ...['log', 'error', 'warn', 'info', 'debug', 'trace', 'dir', 'table'].map((property) => ({
         object: 'console', property,
-        message: 'No console in the SDK library: it ships to integrators and holds keys and webhook secrets. The CLI writes through CLIEnvironment.out and err (verify-33, V33-5).',
+        message: 'No console in the SDK library: it ships to integrators and holds keys and webhook secrets. The CLI writes through CLIEnvironment.out and err.',
       })), ...['stdout', 'stderr'].map((property) => ({
         object: 'process', property,
-        message: 'No process.stdout or process.stderr in the SDK library: it ships to integrators and holds keys and webhook secrets. The CLI writes through CLIEnvironment.out and err (verify-34, V34-6).',
+        message: 'No process.stdout or process.stderr in the SDK library: it ships to integrators and holds keys and webhook secrets. The CLI writes through CLIEnvironment.out and err.',
       }))],
     },
   },

@@ -8,24 +8,24 @@ const FEATURE = '^src/([^/]+)/';
 // that mounts every feature's routes, the kit route files build from,
 // seed and test utilities.
 const NOT_FEATURES = '^src/(ui|web|api|api-kit|seed|test-utils)/';
-// Named exceptions, each recorded in the plan's Deviations: the one error
+// Named exceptions: the one error
 // constructor (rule 22 names it), and Drizzle schemas, which must reference
 // each other's tables for foreign keys.
 const SHARED_INFRASTRUCTURE = ['^src/errors/app-error\\.ts$', '^src/database/classification\\.ts$'];
-// What only the pdf Worker may load (verify-11, V11-3), and its one door.
+// What only the pdf Worker may load, and its one door.
 const PDF_PARSERS = 'node_modules/(pdf-lib|@pdf-lib|unpdf|pdfjs-dist|pako)/';
-// The signer page's one fetch boundary (plan 0002, unit 3, R3-3): browser
+// The signer page's one fetch boundary: browser
 // code, held to the same rule as .tsx files.
 const SIGNER_API_CLIENT = '^src/signer/signer-api-client\\.ts$';
-// The dev intake page's fetch boundary (plan 0002, unit 5p, R4-1), the
+// The dev intake page's fetch boundary, the
 // second recorded rule 29 exception, held to the same rule.
 const INTAKE_API_CLIENT = '^src/intake/intake-api-client\\.ts$';
-// The dev intake's sandboxed renderer (unit 5p, R4-4): browser code that
+// The dev intake's sandboxed renderer: browser code that
 // runs pdfjs-dist on a scan inside a sandboxed frame, never in a Worker.
 const INTAKE_RENDERER = '^src/intake/render-scan-browser\\.ts$';
 // Every deployable Worker entry: the main of each workers/*/wrangler.jsonc
 // but the dev intake's, read from the configs so a new Worker is covered
-// as soon as it has a config (verify-20, V20-7).
+// as soon as it has a config.
 const DEPLOYED_WORKERS = listDeployedWorkerPattern(path.join(__dirname, 'workers'), __dirname);
 const PDF_WORKER_CONTRACT = '^src/pdf-worker/pdf-worker-contract\\.ts$';
 
@@ -90,21 +90,21 @@ module.exports = {
     },
     {
       name: 'pdf-parsers-only-in-pdf-worker',
-      comment: 'Plan 0002, Deviations, "PDF analysis in its own Worker" (verify-11, V11-3): pdf-lib, unpdf (pdfjs) and pako run only in the pdf Worker, so API code reaches src/pdf-worker/ only through pdf-worker-contract.ts. Tests and test-utils may call the pdf app in process.',
+      comment: 'PDF analysis runs in its own Worker: pdf-lib, unpdf (pdfjs) and pako run only in the pdf Worker, so API code reaches src/pdf-worker/ only through pdf-worker-contract.ts. Tests and test-utils may call the pdf app in process.',
       severity: 'error',
       from: { path: '^src/', pathNot: ['^src/pdf-worker/', '^src/test-utils/', '\\.test\\.tsx?$', INTAKE_RENDERER] },
       to: { path: [PDF_PARSERS, '^src/pdf-worker/'], pathNot: PDF_WORKER_CONTRACT },
     },
     {
       name: 'intake-renderer-parses-in-the-browser-only',
-      comment: 'Plan 0002, unit 5p (R4-4): the sandboxed renderer may load pdfjs-dist, and only it; it reaches no pdf Worker module.',
+      comment: 'The sandboxed renderer may load pdfjs-dist, and only it; it reaches no pdf Worker module.',
       severity: 'error',
       from: { path: INTAKE_RENDERER },
       to: { path: ['node_modules/(pdf-lib|@pdf-lib|unpdf|pako)/', '^src/pdf-worker/'] },
     },
     {
       name: 'dev-intake-never-deployed',
-      comment: 'Plan 0002, unit 5p (R4-1): no module a deployable Worker bundles reaches src/intake/, the local-only dev intake.',
+      comment: 'No module a deployable Worker bundles reaches src/intake/, the local-only dev intake.',
       severity: 'error',
       from: { path: DEPLOYED_WORKERS },
       to: { path: '^src/intake/', reachable: true },
@@ -118,14 +118,14 @@ module.exports = {
     },
     {
       name: 'pdf-worker-sends-nothing',
-      comment: 'verify-11, V11-5 and verify-12, V12-3: the pdf Worker imports no socket or HTTP client module (cloudflare:sockets, or node:net, tls, http, https, http2 or dgram), so the only way out is fetch, which disable-egress.ts disables. Its Worker also runs without nodejs_compat.',
+      comment: 'The pdf Worker imports no socket or HTTP client module (cloudflare:sockets, or node:net, tls, http, https, http2 or dgram), so the only way out is fetch, which disable-egress.ts disables. Its Worker also runs without nodejs_compat.',
       severity: 'error',
       from: { path: '^src/pdf-worker/' },
       to: { path: '^(cloudflare:sockets|(node:)?(net|tls|http|https|http2|dgram))$' },
     },
     {
       name: 'packages-and-scripts-stay-out-of-src',
-      comment: 'verify-33, V33-5: the SDK, CLI, MCP server (packages/) and local tooling (scripts/) are Node code that never runs in a Worker. Only the devtools tests in src/devtools/ and test files may import them, through the @sdk, @mcp, @scripts and paperful aliases.',
+      comment: 'The SDK, CLI, MCP server (packages/) and local tooling (scripts/) are Node code that never runs in a Worker. Only the devtools tests in src/devtools/ and test files may import them, through the @sdk, @mcp, @scripts and paperful aliases.',
       severity: 'error',
       from: { path: '^src/', pathNot: ['^src/devtools/', '\\.test\\.tsx?$'] },
       to: { path: ['^packages/', '^scripts/'] },

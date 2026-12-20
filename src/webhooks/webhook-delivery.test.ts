@@ -1,7 +1,6 @@
-// Plan 0002 Tests, Events and webhooks (unit 4): what a receiver gets
+// What a receiver gets
 // through the real path (API write, outbox, queue consumer, vault signer,
-// fetch guard), that it goes to the event's own account and mode only
-// (R2-6), that a duplicate queue message sends nothing twice, and the
+// fetch guard), that it goes to the event's own account and mode only, that a duplicate queue message sends nothing twice, and the
 // retry schedule.
 import { describe, expect, it } from 'vitest';
 import { seedAccount, seedPriceList, seedWebhookEndpoint, type SeededAccount } from '@/seed/scenarios/scenario-builders';
@@ -99,7 +98,7 @@ describe('webhook bodies', () => {
   });
 });
 
-describe('cross-account delivery (R2-6)', () => {
+describe('cross-account delivery', () => {
   it("delivers an event to its own account's endpoints of its own mode, and nowhere else", async () => {
     const context = startScenario(app, 405);
     await seedPriceList(context);
@@ -185,7 +184,7 @@ describe('retries', () => {
   });
 });
 
-// verify-17 V17-4: a crash retried without end would strand the delivery
+// A crash retried without end would strand the delivery
 // pending with its claim set, and a resend whose send failed would leave
 // its deliveries unsent.
 describe('crash retries and lost sends', () => {
