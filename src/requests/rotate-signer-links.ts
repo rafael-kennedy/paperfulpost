@@ -11,7 +11,7 @@ import { createAppError } from '@/errors/app-error';
 import { issueSignerLinks } from '@/requests/issue-signer-links';
 import { requestsTable } from '@/requests/requests-schema';
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
-import { readRequestSealings } from '@/requests/requests-contract';
+import { readRequestSealing } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { runAccountTransaction, type APIContext } from '@/server/api-context';
@@ -35,7 +35,7 @@ export async function rotateSignerLinks(c: APIContext, requestID: string, bind: 
     );
     const updated = await tx.update(requestsTable).set({ ...issued.columns, updatedAt: now }).where(linkable).returning({ id: requestsTable.id });
     if (updated.length === 0) throw createAppError('ERR_LINKS_UNAVAILABLE');
-    return (await readRequestSealings(tx, [requestID])).get(requestID) ?? null;
+    return readRequestSealing(tx, requestID);
   });
   const body = await retrieveSignatureRequest(c, requestID, issued.links);
   return { body, savedBody: { ...body, signer_url: null, pdf_url: null }, sealing };

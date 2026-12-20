@@ -3,7 +3,7 @@
 // (R1-9), and the one status transition (unit 4).
 import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { refundOpenCharges, settleCallerEndCharges, settleChargesOnReceipt } from '@/billing/billing-contract';
+import { refundOpenCharges, settleCharges } from '@/billing/billing-contract';
 import type { AppTransaction } from '@/database/database-contract';
 import { computeHMAC } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
@@ -39,6 +39,10 @@ export async function readRequestSealings(tx: AppTransaction, requestIDs: readon
     dataKeyWrapped: requestsTable.dataKeyWrapped, keyVersion: requestsTable.keyVersion,
   }).from(requestsTable).where(inArray(requestsTable.id, [...requestIDs]));
   return new Map(rows.map((row) => [row.id, toRequestSealing({ ...row, mode: modeSchema.parse(row.mode) })]));
+}
+
+export async function readRequestSealing(tx: AppTransaction, requestID: string): Promise<SealingContext | null> {
+  return (await readRequestSealings(tx, [requestID])).get(requestID) ?? null;
 }
 
 // The one transition of a request's public status (plan 0002, unit 4,
@@ -133,11 +137,11 @@ function isCallerEnd(step: RequestStep): boolean {
 async function applyCharges(tx: AppTransaction, step: RequestStep): Promise<void> {
   const { requestID } = step;
   if ((step.status === 'processing' && step.statusDetail === 'received') || step.status === 'completed') {
-    await settleChargesOnReceipt(tx, requestID);
-    await settleCallerEndCharges(tx, requestID);
+    await settleCharges(tx, requestID, 'first_return_received');
+    await settleCharges(tx, requestID, 'caller_end');
   }
   if (step.status !== 'canceled' && step.status !== 'expired') return;
-  if (isCallerEnd(step)) await settleCallerEndCharges(tx, requestID);
+  if (isCallerEnd(step)) await settleCharges(tx, requestID, 'caller_end');
   await refundOpenCharges(tx, requestID);
 }
 

@@ -24,8 +24,9 @@ import type { AppTransaction } from '@/database/database-contract';
 import { createAppError, createParamError } from '@/errors/app-error';
 import { idempotencyKeysTable } from '@/idempotency/idempotency-schema';
 import type { SealingContext, VaultClient } from '@/vault/vault-contract';
+import { DAY } from '@/clock/clock-contract';
 
-const KEY_TTL_MS = 24 * 60 * 60 * 1000;
+const KEY_TTL_MS = DAY;
 // A claim with no saved response and no bound object is a lease (V3-10):
 // if the isolate dies before the work commits, a retry after this long
 // takes the key over instead of getting idempotency_key_in_use for 24

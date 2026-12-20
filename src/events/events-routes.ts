@@ -23,14 +23,14 @@ import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema, toISO } from '@/server/api-schemas';
 import { createRouteApp } from '@/server/create-route-app';
 import { fetchPage } from '@/server/fetch-page';
+import { DAY } from '@/clock/clock-contract';
 
 const TAG = ['Events'];
-const DAY_MS = 24 * 60 * 60 * 1000;
-const RETENTION_MS = 30 * DAY_MS;
+const RETENTION_MS = 30 * DAY;
 // How far before the retention window the list's lower bound is taken
 // (retainedFrom). It must exceed the longest transaction that writes an
 // event; app transactions are a few statements under 30 s timeouts.
-const RETAINED_MARGIN_MS = DAY_MS;
+const RETAINED_MARGIN_MS = DAY;
 // A held event this old is logged (verify-34, V34-4).
 const HORIZON_HELD_LOG_MS = 60 * 1000;
 

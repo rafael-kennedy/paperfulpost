@@ -2,7 +2,7 @@
 // charged (plan 0006, Billing). A request stores its own lines, so a price
 // change never rewrites one. Test mode charges the same lines with no
 // money behind them; the ledger and top-ups are plan C.
-import { and, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
 import { createAppError } from '@/errors/app-error';
@@ -93,28 +93,21 @@ export async function readRequestPrices(tx: AppTransaction, requestIDs: readonly
 
 // Refunds every line still refundable. It closes every canceled and
 // every expired request (plan 0004): work not done comes back, and so does
-// the creation fee unless settleCallerEndCharges settled it first, which
+// the creation fee unless settleCharges settled it first at a caller end, which
 // it does on an end the caller caused or accepted.
 export async function refundOpenCharges(tx: AppTransaction, requestID: string): Promise<void> {
   await tx.update(requestChargesTable).set({ state: 'refunded', refundedAt: sql`app_now()` })
-    .where(and(sql`${requestChargesTable.requestID} = ${requestID}`, sql`${requestChargesTable.state} = 'refundable'`));
+    .where(and(eq(requestChargesTable.requestID, requestID), eq(requestChargesTable.state, 'refundable')));
 }
 
-async function settleLines(tx: AppTransaction, requestID: string, settlesOn: string): Promise<void> {
+// Settles the refundable lines that settle on this moment:
+// - first_return_received: the pages line, when the first return arrives
+//   (unit 4's transition to processing / received).
+// - caller_end: the creation fee (plan 0004), when the request reaches an
+//   end the caller caused or accepted: first return, completed, caller
+//   cancel, account close or expiry. It stays refundable on a lob_failure
+//   or by_staff cancel, so refundOpenCharges returns it.
+export async function settleCharges(tx: AppTransaction, requestID: string, settlesOn: 'first_return_received' | 'caller_end'): Promise<void> {
   await tx.update(requestChargesTable).set({ state: 'settled', settledAt: sql`app_now()` })
-    .where(and(sql`${requestChargesTable.requestID} = ${requestID}`, sql`${requestChargesTable.state} = 'refundable'`, sql`${requestChargesTable.settlesOn} = ${settlesOn}`));
-}
-
-// The pages line settles when the first return arrives (settles_on
-// first_return_received, unit 4's transition to processing / received).
-export async function settleChargesOnReceipt(tx: AppTransaction, requestID: string): Promise<void> {
-  await settleLines(tx, requestID, 'first_return_received');
-}
-
-// The creation fee (settles_on caller_end, plan 0004) settles when the
-// request reaches an end the caller caused or accepted: first return,
-// completed, caller cancel, account close or expiry. It stays refundable
-// on a lob_failure or by_staff cancel, so refundOpenCharges returns it.
-export async function settleCallerEndCharges(tx: AppTransaction, requestID: string): Promise<void> {
-  await settleLines(tx, requestID, 'caller_end');
+    .where(and(eq(requestChargesTable.requestID, requestID), eq(requestChargesTable.state, 'refundable'), eq(requestChargesTable.settlesOn, settlesOn)));
 }

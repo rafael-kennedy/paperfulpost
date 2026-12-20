@@ -20,6 +20,11 @@ export const REQUEST_STATUSES = ['awaiting_signer', 'processing', 'requires_acti
 export const REQUEST_OUTCOMES = ['signed', 'refused', 'rejected'] as const;
 export type RequestOutcome = (typeof REQUEST_OUTCOMES)[number];
 export const DELIVERY_METHODS = ['link', 'mail', 'mail_with_return_envelope', 'email'] as const;
+
+// The deliveries that print and post a letter.
+export function isMailedDelivery(delivery: string): boolean {
+  return delivery === 'mail' || delivery === 'mail_with_return_envelope';
+}
 export const BRANDING_STYLES = ['standard', 'unbranded'] as const;
 export const ORIGINAL_DISPOSITIONS = ['destroy', 'hold'] as const;
 export const SIGNATURE_FIELD_SOURCES = ['tag', 'anchor', 'rect', 'appended'] as const;

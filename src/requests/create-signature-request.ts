@@ -39,10 +39,11 @@ import { transitionSignatureRequest } from '@/requests/requests-contract';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import type { AccountIndexKey, SealingContext } from '@/vault/vault-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
+import { DAY } from '@/clock/clock-contract';
+import { isMailedDelivery } from '@/requests/requests-shared';
 
 // Decision A4: 50 test requests per account per UTC day.
 const TEST_DAILY_CREATE_LIMIT = 50;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const countSchema = z.object({ n: z.number().int() });
 
@@ -106,12 +107,8 @@ type Written = {
   readonly stampedLayout: 'whole' | 'incremental';
 };
 
-function isMailed(delivery: CreateRequestInput['delivery']): boolean {
-  return delivery === 'mail' || delivery === 'mail_with_return_envelope';
-}
-
 function statusDetailFor(delivery: CreateRequestInput['delivery']): string {
-  return isMailed(delivery) ? 'printing' : 'delivered';
+  return isMailedDelivery(delivery) ? 'printing' : 'delivered';
 }
 
 async function insertRequestRows(tx: AppTransaction, deps: APIDeps, written: Written): Promise<void> {
@@ -127,7 +124,7 @@ async function insertRequestRows(tx: AppTransaction, deps: APIDeps, written: Wri
     keepEnvelopeImage: input.keep_envelope_image, fileID: written.fileID, webhookEndpointID: input.webhook_endpoint ?? null,
     pageCount: written.pageCount, stampedObjectKey: written.stampedObjectKey, stampedLayout: written.stampedLayout, dataKeyWrapped: written.sealing.dataKeyWrapped, keyVersion: written.sealing.keyVersion,
     ...written.links, ...written.signer.columns, ...readSignerPlace(input.signer, mode), apiVersion: API_VERSION,
-    expiresAt: new Date(now.getTime() + input.expires_in_days * DAY_MS), createdAt: now, updatedAt: now,
+    expiresAt: new Date(now.getTime() + input.expires_in_days * DAY), createdAt: now, updatedAt: now,
   });
   await tx.insert(signatureFieldsTable).values(buildFieldRows(written.fields, owner));
   await tx.insert(pageCodesTable).values(written.pageCodes.rows);
@@ -274,7 +271,7 @@ type Mailing = { readonly delivery: CreateRequestInput['delivery']; readonly sea
 // A mailed request goes to the mail provider after the create commits;
 // once the letter is recorded the request is read again for the 201.
 async function mailIfMailed<T>(c: APIContext, created: T, mailing: Mailing): Promise<T | Awaited<ReturnType<typeof reloadRequest>>> {
-  if (!isMailed(mailing.delivery)) return created;
+  if (!isMailedDelivery(mailing.delivery)) return created;
   return (await mailLetter(c, { sealing: mailing.sealing, bytes: mailing.letter })) ? reloadRequest(c, mailing.requestID) : created;
 }
 

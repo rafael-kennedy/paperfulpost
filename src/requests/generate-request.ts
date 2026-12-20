@@ -3,7 +3,8 @@ import { BRANDING_STYLES, DELIVERY_METHODS, ORIGINAL_DISPOSITIONS, REQUEST_OUTCO
 import type { Rng } from '@/seed/create-rng';
 import { pickFakeAddress } from '@/seed/fake-people';
 import { generateOpaqueText, generateTypedID } from '@/seed/generate-random-text';
-import { daysAfterSeed, SEED_DAY_MS } from '@/seed/seed-instant';
+import { daysAfterSeed } from '@/seed/seed-instant';
+import { DAY } from '@/clock/clock-contract';
 
 export type RequestRow = typeof requestsTable.$inferInsert & { readonly id: string; readonly status: RequestStatus };
 
@@ -73,7 +74,7 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
     letterObjectKey: null,
     mailTrackingID: null,
     apiVersion: '2027-01-15',
-    expiresAt: new Date(createdAt.getTime() + rng.integer(7, 180) * SEED_DAY_MS),
+    expiresAt: new Date(createdAt.getTime() + rng.integer(7, 180) * DAY),
     ...pickTimeline(status, rng),
     dataDeletedAt: null,
     createdAt,
