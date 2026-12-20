@@ -357,8 +357,14 @@ None raised.
 - Execution began before Rafael answered the round-4 escalation card,
   on its recommended option (approve as revised). Every unit is its own
   commit, so any one can be reverted.
-- D2 is unanswered, so `serve-cached.ts` and its test remain. The lessons
-  doc lists it as a follow-up.
+- D2: approved by Rafael ("Approve both", project thread,
+  2026-12-20 12:35 UTC, covering D2 and the CI checkout fix). `serve-cached.ts`, its
+  test and `EdgeCache` are deleted, and `AGENTS.md`'s one-test-file
+  example points at `src/server/http-security.test.ts`.
+- CI's `actions/checkout@v4` cannot fetch from this SHA-256 repository,
+  so every run on main had failed since 2026-12-17. The workflow now
+  checks out with plain git in a SHA-256 repository. Not in the original
+  plan; done under the same instruction.
 - Unit 3 items not done, each for a reason:
   - The files-contract open-helper merge: the stamped and original
     openers differ in error code and object ID, so one body would need

@@ -154,7 +154,19 @@ hostile input only when the copies are identical in limits and failure.
 Lesson: an abstraction with one caller and one implementation is a
 detour. Inline it until a second caller arrives.
 
-## 6. Comments that outlived their code
+## 6. Template code that was never wired
+
+`src/server/serve-cached.ts`, its test and the `EdgeCache` type came from
+the template this repo started from and were never called. The test kept
+them alive twice over: it passed, and `AGENTS.md` named it as the example
+for running one test file. Deleting the code meant editing that policy
+file, with Rafael's approval (plan decision D2). The example now points
+at `src/server/http-security.test.ts`, which covers live code.
+
+Lesson: a passing test proves only that the code it tests works, not
+that anything uses it. Point examples at code on a production path.
+
+## 7. Comments that outlived their code
 
 - Headers carried trails of plan, unit and review IDs ("plan 0002, unit
   5p, R4-7"). The history is in git and in `docs/plans/`; a header should
@@ -171,7 +183,7 @@ detour. Inline it until a second caller arrives.
 Lesson: a comment is code that no test runs. Keep it short enough that
 the person changing the code below it will also change it.
 
-## 7. Process notes
+## 8. Process notes
 
 - The performance check (`pnpm measure:pdf`) failed once on the branch
   with `pdf_unprocessable`, then passed on the same commit and on the
@@ -193,10 +205,6 @@ the person changing the code below it will also change it.
 - Dead columns: `webhook_deliveries.payload_sealed` and its index,
   `accounts.frozen_at` and `frozen_reason`. Dropping them needs
   migrations, and plan C may still use the frozen columns.
-- `src/server/serve-cached.ts` and its test: copied from the template,
-  never wired. `AGENTS.md` names the test as its one-test-file example,
-  so deleting it waits on Rafael's approval of that policy edit (plan
-  decision D2).
 - The e2e suites each read the seeded test key and build a sample PDF.
   The PDFs differ on purpose (one page versus two), and the key reader is
   one line, so they stay.
@@ -215,5 +223,3 @@ For Rafael. None of these are in effect.
 3. `docs/architecture/conventions.md`, comments: "File headers say what
    and why. Plan and review IDs only where they justify a security or
    privacy control."
-4. `AGENTS.md`: point the one-test-file command at a test that exercises
-   live code, so `serve-cached.ts` can go (D2).

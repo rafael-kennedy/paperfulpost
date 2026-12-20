@@ -52,10 +52,3 @@ export function readHyperdriveURL(env: WorkerEnv, name: string): string {
   if (!parsed.success) throw createAppError('ERR_CONFIG_INVALID');
   return parsed.data.connectionString;
 }
-
-// The edge cache (plan 0004). Workers expose caches.default, which the DOM
-// CacheStorage type lacks; Node (tests) has no Cache API at all.
-export type EdgeCache = {
-  readonly match: (request: Request) => Promise<Response | undefined>;
-  readonly put: (request: Request, response: Response) => Promise<void>;
-};
