@@ -216,6 +216,12 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 
 403, `authentication_error`. This download link is not valid or has expired. Download the document again from the signer page.
 
+<a id="insufficient_balance"></a>
+
+## insufficient_balance
+
+402, `balance_error`. The live balance does not cover this request. Top up the balance in the dashboard and retry.
+
 <a id="test_mode_daily_limit"></a>
 
 ## test_mode_daily_limit

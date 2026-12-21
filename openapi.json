@@ -441,6 +441,7 @@
                   "live_mode_unavailable",
                   "file_link_invalid",
                   "csrf_rejected",
+                  "insufficient_balance",
                   "test_mode_daily_limit",
                   "rate_limited",
                   "service_misconfigured",

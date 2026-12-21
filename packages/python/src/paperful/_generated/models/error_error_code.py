@@ -17,6 +17,7 @@ class ErrorErrorCode(StrEnum):
     FILE_TOO_LARGE = "file_too_large"
     IDEMPOTENCY_KEY_IN_USE = "idempotency_key_in_use"
     IDEMPOTENCY_KEY_REUSED = "idempotency_key_reused"
+    INSUFFICIENT_BALANCE = "insufficient_balance"
     INTERNAL_ERROR = "internal_error"
     INVALID_API_KEY = "invalid_api_key"
     LINKS_UNAVAILABLE = "links_unavailable"

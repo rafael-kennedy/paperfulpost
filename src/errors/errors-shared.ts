@@ -22,6 +22,8 @@ export const ERR_IDEMPOTENCY_KEY_IN_USE = 'ERR_IDEMPOTENCY_KEY_IN_USE';
 export const ERR_NOT_AVAILABLE_YET = 'ERR_NOT_AVAILABLE_YET';
 export const ERR_FEATURE_UNAVAILABLE = 'ERR_FEATURE_UNAVAILABLE';
 export const ERR_TEST_MODE_DAILY_LIMIT = 'ERR_TEST_MODE_DAILY_LIMIT';
+// A live charge larger than the account's available balance.
+export const ERR_INSUFFICIENT_BALANCE = 'ERR_INSUFFICIENT_BALANCE';
 export const ERR_ENDPOINT_LIMIT_REACHED = 'ERR_ENDPOINT_LIMIT_REACHED';
 export const ERR_EMBED_ORIGIN_LIMIT_REACHED = 'ERR_EMBED_ORIGIN_LIMIT_REACHED';
 export const ERR_SETTING_INVALID = 'ERR_SETTING_INVALID';
@@ -99,6 +101,7 @@ export const PUBLIC_ERROR_CODES = {
   ERR_LIVE_MODE_UNAVAILABLE: { status: 401, type: 'authentication_error', code: 'live_mode_unavailable', message: 'Live mode is not available yet. Use a pfp_test_ key.' },
   ERR_FILE_LINK_INVALID: { status: 403, type: 'authentication_error', code: 'file_link_invalid', message: 'This download link is not valid or has expired. Download the document again from the signer page.' },
   ERR_CSRF_REJECTED: { status: 403, type: 'authentication_error', code: 'csrf_rejected', message: 'The request did not come from the signer page. Reload the page and try again.' },
+  ERR_INSUFFICIENT_BALANCE: { status: 402, type: 'balance_error', code: 'insufficient_balance', message: 'The live balance does not cover this request. Top up the balance in the dashboard and retry.' },
   ERR_TEST_MODE_DAILY_LIMIT: { status: 429, type: 'rate_limit_error', code: 'test_mode_daily_limit', message: 'This account created 50 test signature requests today (UTC). Try again tomorrow.' },
   ERR_RATE_LIMITED: { status: 429, type: 'rate_limit_error', code: 'rate_limited', message: 'Too many requests. Slow down and retry with backoff.' },
   ERR_CONFIG_INVALID: { status: 500, type: 'api_error', code: 'service_misconfigured', message: 'The service is misconfigured. Retry later; we have been alerted.' },

@@ -280,6 +280,8 @@ pub enum ErrorErrorCode {
     FileLinkInvalid,
     #[serde(rename = "csrf_rejected")]
     CsrfRejected,
+    #[serde(rename = "insufficient_balance")]
+    InsufficientBalance,
     #[serde(rename = "test_mode_daily_limit")]
     TestModeDailyLimit,
     #[serde(rename = "rate_limited")]
@@ -347,6 +349,7 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::LiveModeUnavailable => f.write_str("live_mode_unavailable"),
             Self::FileLinkInvalid => f.write_str("file_link_invalid"),
             Self::CsrfRejected => f.write_str("csrf_rejected"),
+            Self::InsufficientBalance => f.write_str("insufficient_balance"),
             Self::TestModeDailyLimit => f.write_str("test_mode_daily_limit"),
             Self::RateLimited => f.write_str("rate_limited"),
             Self::ServiceMisconfigured => f.write_str("service_misconfigured"),
@@ -397,6 +400,7 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "live_mode_unavailable" => Ok(Self::LiveModeUnavailable),
             "file_link_invalid" => Ok(Self::FileLinkInvalid),
             "csrf_rejected" => Ok(Self::CsrfRejected),
+            "insufficient_balance" => Ok(Self::InsufficientBalance),
             "test_mode_daily_limit" => Ok(Self::TestModeDailyLimit),
             "rate_limited" => Ok(Self::RateLimited),
             "service_misconfigured" => Ok(Self::ServiceMisconfigured),
