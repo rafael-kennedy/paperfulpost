@@ -1456,6 +1456,49 @@ C4 (go-live gate and freeze):
   four required). Business name changes are now audited with the other
   account settings.
 
+C5 (charging):
+
+- Settle and refund entries are written by an `after update` trigger on
+  `request_charges` (`app_request_charge_ledger` in
+  `src/billing/billing-functions.sql`), one entry per line with the line
+  code as `reason`, not by TypeScript calls beside `settleCharges` and
+  `refundOpenCharges`: the dev intake role (and later plan B's staff and
+  C7b's provider paths) update lines directly and hold no grant on
+  `ledger_append`. The trigger refuses a line leaving `settled` or
+  `refunded`, or a change to its cents. A refund to a `closed` account
+  from a transition leaves its `close_account` task row for the task
+  sweep rather than sending it after commit.
+- The charge is one `charge` entry per create for the request total,
+  through `chargeAccount(tx, deps, {owner, price})`, which stores the
+  lines, appends the entry and records `balance.low` (both modes,
+  `data.object` null, `object_id` the account) when `available` crosses
+  from at or above `low_balance_cents` to below it.
+- The letter's lines (`outbound_letter`, `outbound_page`,
+  `return_envelope`) settle on `lob_accepted`, which the transition to
+  `awaiting_signer / in_mail` and the first return also fire, so the fake
+  provider's letters settle; C7b settles on Lob's 2xx with
+  `settleCharges(tx, id, 'lob_accepted')`.
+- `outbound_page` is charged for each page of the caller's document:
+  a quote cannot know whether a signature page is appended, so quote and
+  create agree only on the document's pages. `outbound_letter` covers
+  Lob's address page and our cover sheet; an appended signature page and
+  the unbranded return sheet are not charged.
+- Hold is charged by the year begun (`ceil(hold_days / 365)`) and
+  settles on `hold_filed`, as this plan says (plan 0001 had it settle at
+  create).
+- Placeholder prices are decision C1's proposed defaults, in
+  `TEST_PRICE_LINES` (seeds and tests only), marked pending Rafael's
+  decision. C1 proposes no release price, so `release` is not seeded and
+  `priceRelease` returns no line until a row exists.
+- A live mailed create or quote with no `outbound_letter` row answers
+  `ERR_CONFIG_INVALID`'s existing public form, `500 service_misconfigured`.
+- A live create first compares the cached `available` with the price
+  (`readAvailableBalance`, `checkBalanceCovers`) before stamping, and
+  `ledger_append` re-checks under the lock in the commit.
+- The ledger download is `GET /dashboard/api/{mode}/ledger.csv`, a plain
+  dashboard route outside `openapi.json`, with `available_after_cents`
+  per entry and spreadsheet formulas neutralized in the note column.
+
 ## Token actuals
 
 _Appended after completion._

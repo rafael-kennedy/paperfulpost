@@ -103,6 +103,34 @@ begin
 end
 $$;
 
+-- The ledger side of a charged line leaving refundable: a settle entry
+-- when it settles, a refund entry when it is refunded, each for the line's
+-- cents and naming the line, through ledger_append (which locks the
+-- balance after the request row the transition already holds). Every role
+-- that settles or refunds a line (the API, the intake, staff, the provider
+-- paths) therefore moves the ledger in the same transaction. A line that
+-- leaves settled or refunded, or whose cents change, raises: the ledger
+-- has already counted it. Other updates (a test moving rows to live) pass.
+create or replace function app_request_charge_ledger() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if old.state = new.state and old.cents = new.cents then
+    return new;
+  end if;
+  if old.state <> 'refundable' or old.cents <> new.cents then
+    perform app_raise('ERR_INTERNAL');
+  end if;
+  if new.cents > 0 then
+    perform ledger_append(new.account_id, new.mode, case new.state when 'settled' then 'settle' else 'refund' end, new.cents,
+      new.request_id, null, null, new.line);
+  end if;
+  return new;
+end
+$$;
+
+create trigger request_charges_ledger after update on request_charges
+  for each row execute function app_request_charge_ledger();
+
 -- Takes one slot of a spend budget: the account's share (where the
 -- budget has one) and the global cap, both or neither. Months and days are
 -- UTC. Answers whether the slot was taken, which cap refused it

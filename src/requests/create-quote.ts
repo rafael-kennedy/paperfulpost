@@ -11,6 +11,7 @@ import { findAttachableFile } from '@/files/files-contract';
 import { readPDFSource, receivePDFFromURL, type ReceivedPDF, type UploadDeps } from '@/uploads/uploads-contract';
 import { checkRequestOptions } from '@/requests/seal-signer-and-metadata';
 import { toPriceObject } from '@/requests/serialize-signature-request';
+import { readPriceOptions } from '@/requests/read-price-options';
 import type { quoteBodySchema, quoteSchema } from '@/requests/signature-request-schemas';
 import { runAccountTransaction, type AccountScope } from '@/api-kit/api-context';
 
@@ -47,7 +48,7 @@ export async function createQuote(scope: Scope, body: { readonly input: QuoteInp
     livemode: key.mode === 'live',
     created: toISO(scope.deps.clock.now()),
     page_count: priced.pageCount,
-    price: toPriceObject(priceRequest(priced.priceList, { pageCount: priced.pageCount, branding: body.input.branding })),
+    price: toPriceObject(priceRequest(priced.priceList, readPriceOptions(body.input, { mode: key.mode, pageCount: priced.pageCount }))),
     metadata: body.input.metadata ?? {},
   };
 }

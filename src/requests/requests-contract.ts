@@ -126,15 +126,20 @@ function isCallerEnd(step: RequestStep): boolean {
 }
 
 // What each transition does to the request's charges:
+// - the letter in the mail: settle the letter's lines;
 // - first return received, and completed (which need not pass received):
-//   settle the pages line and the creation fee;
+//   settle the letter's lines (a return proves the letter went out), the
+//   pages line and the creation fee;
 // - every canceled and every expired: settle the fee on a caller end,
 //   then refund every line still refundable, so nothing not done is kept.
-// Cancel is allowed only before a return or from requires_action, where
-// lines settled at receipt stay settled.
+// Attestation and hold settle on the staff paths' own events. Cancel is allowed
+// only before a return or from requires_action, where lines settled at
+// receipt stay settled.
 async function applyCharges(tx: AppTransaction, step: RequestStep): Promise<void> {
   const { requestID } = step;
+  if (step.status === 'awaiting_signer' && step.statusDetail === 'in_mail') await settleCharges(tx, requestID, 'lob_accepted');
   if ((step.status === 'processing' && step.statusDetail === 'received') || step.status === 'completed') {
+    await settleCharges(tx, requestID, 'lob_accepted');
     await settleCharges(tx, requestID, 'first_return_received');
     await settleCharges(tx, requestID, 'caller_end');
   }

@@ -10,7 +10,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
-import { insertRequestCharges, priceRequest, readPriceList, type Price } from '@/billing/billing-contract';
+import { chargeAccount, checkBalanceCovers, priceRequest, readAvailableBalance, readPriceList, type Price } from '@/billing/billing-contract';
 import { createPublicID } from '@/crypto/crypto-contract';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { createAppError, createParamError } from '@/errors/app-error';
@@ -35,6 +35,7 @@ import type { AccountIndexKey, SealingContext } from '@/vault/vault-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
 import { DAY } from '@/clock/clock-contract';
 import { isMailedDelivery } from '@/requests/requests-shared';
+import { readPriceOptions } from '@/requests/read-price-options';
 
 // What this file reaches besides the database and the clock.
 type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'mail' | 'queue' | 'secrets'>;
@@ -63,6 +64,7 @@ type Preflight = {
   readonly indexKey: AccountIndexKey;
   readonly features: readonly string[];
   readonly priceList: ReadonlyMap<string, number>;
+  readonly available: number;
   readonly attachFile: AttachableFile | null;
 };
 
@@ -72,7 +74,7 @@ async function readPreflight(tx: AppTransaction, key: { readonly accountID: stri
   if (input.webhookEndpoint !== undefined) await assertEndpointExists(tx, input.webhookEndpoint, 'webhook_endpoint');
   const attachFile = 'fileID' in input.source ? await findAttachableFile(tx, input.source.fileID, 'file') : null;
   if (attachFile !== null) await assertFileUnused(tx, attachFile.fileID);
-  return { ...profile, priceList: await readPriceList(tx), attachFile };
+  return { ...profile, priceList: await readPriceList(tx), available: await readAvailableBalance(tx), attachFile };
 }
 
 async function assertFileUnused(tx: AppTransaction, fileID: string): Promise<void> {
@@ -108,7 +110,8 @@ function statusDetailFor(delivery: CreateRequestInput['delivery']): string {
   return isMailedDelivery(delivery) ? 'printing' : 'delivered';
 }
 
-async function insertRequestRows(tx: AppTransaction, deps: Pick<APIDeps, 'clock'>, written: Written): Promise<void> {
+// Returns the balance.low event the charge recorded, if any.
+async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps, written: Written): Promise<RecordedEvent | null> {
   const { accountID, mode } = written.sealing;
   const now = deps.clock.now();
   const owner = { requestID: written.requestID, accountID, mode, now };
@@ -128,24 +131,28 @@ async function insertRequestRows(tx: AppTransaction, deps: Pick<APIDeps, 'clock'
   if (written.signer.metadataHMACs.length > 0) {
     await tx.insert(metadataIndexTable).values(written.signer.metadataHMACs.map((entryHMAC) => ({ requestID: written.requestID, accountID, mode, entryHMAC })));
   }
-  await insertRequestCharges(tx, owner, written.price);
+  const balanceLow = await chargeAccount(tx, deps, { owner, price: written.price });
   await tx.execute(sql`select custody_append(${written.requestID}, 'request.created', ${JSON.stringify({ page_count: written.pageCount, delivery: input.delivery, branding: input.branding })}::jsonb)`);
+  return balanceLow;
 }
 
 // The one commit. bind ties the Idempotency-Key claim to the request in
 // the same transaction, so a retry replays this request and a slow
-// attempt whose claim was taken over rolls back here.
-async function writeRequest(scope: Scope, written: Written, bind: BindClaim): Promise<RecordedEvent> {
+// attempt whose claim was taken over rolls back here. The charge is in it
+// too: a live create the balance cannot cover rolls back whole. Returns
+// the outbox rows to send.
+async function writeRequest(scope: Scope, written: Written, bind: BindClaim): Promise<string[]> {
   const deps = scope.deps;
   return runAccountTransaction(scope, async (tx) => {
     await bind(tx, written.requestID);
     await enforceTestDailyLimit(tx, written.sealing.mode, true);
     if (written.newFile === null) await assertFileUnused(tx, written.fileID);
-    await insertRequestRows(tx, deps, written);
+    const balanceLow = await insertRequestRows(tx, deps, written);
     const { sealing, snapshot } = await readRequestSnapshot(tx, deps.vault, written.requestID);
-    return recordEvent(tx, deps, {
+    const created = await recordEvent(tx, deps, {
       type: 'signature_request.created', owner: sealing, objectID: written.requestID, apiVersion: API_VERSION, request: { sealing, snapshot },
     });
+    return balanceLow === null ? [created.outboxID] : [created.outboxID, balanceLow.outboxID];
   }).catch((error: unknown) => rethrowFileAlreadyUsed(error, 'file'));
 }
 
@@ -262,7 +269,8 @@ async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) 
   } else {
     document = await resolveAttachedFile(deps, key, { file: preflight.attachFile, requested });
   }
-  const price = priceRequest(preflight.priceList, { pageCount: document.pageCount, branding: input.branding });
+  const price = priceRequest(preflight.priceList, readPriceOptions(input, { mode: key.mode, pageCount: document.pageCount }));
+  checkBalanceCovers(preflight.available, { mode: key.mode, price });
   const requestID = createPublicID('sr');
   const { pageCodes, stamped } = await stampDocument(scope, { requestID, input, document });
   const subject = { accountID: key.accountID, mode: key.mode, subjectID: requestID };
@@ -291,16 +299,16 @@ export async function createSignatureRequest(scope: Scope, body: CreateBody, bin
   // nothing after it may remove them.
   const stored = listUploadObjects(body.upload?.stored ?? null);
   let prepared;
-  let recorded;
+  let outboxIDs;
   try {
     prepared = await prepareRequest(scope, body, stored);
-    recorded = await writeRequest(scope, prepared.written, bind);
+    outboxIDs = await writeRequest(scope, prepared.written, bind);
   } catch (error) {
     await removeStoredObjects(deps, stored);
     throw error;
   }
   const { written, issued, letter } = prepared;
-  await enqueueOutboxRows(deps.queue, [recorded.outboxID]);
+  await enqueueOutboxRows(deps.queue, outboxIDs);
   if (isMailedDelivery(written.input.delivery)) await mailLetter(scope, { sealing: written.sealing, bytes: letter });
   const created = await retrieveSignatureRequest(scope, written.requestID, issued.links);
   return { body: created, savedBody: { ...created, signer_url: null, pdf_url: null }, sealing: written.sealing };

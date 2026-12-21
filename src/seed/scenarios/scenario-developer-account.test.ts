@@ -45,7 +45,9 @@ describe('developer account scenario', () => {
     const [hmac] = await app.vault.computeIndexHMACs(world.indexKey, [['metadata', 'caller_ref', (metadata as { caller_ref: string }).caller_ref]]);
     expect(await asKey('select request_id from metadata_index where entry_hmac = $1', [hmac])).toEqual([{ request_id: waiting.requestID }]);
     expect(await asKey('select line, cents from price_list order by line')).toEqual([
-      { line: 'creation_fee', cents: 5 }, { line: 'minimum', cents: 200 }, { line: 'pages', cents: 50 }, { line: 'unbranded', cents: 100 },
+      { line: 'attestation', cents: 300 }, { line: 'creation_fee', cents: 5 }, { line: 'hold', cents: 500 }, { line: 'minimum', cents: 200 },
+      { line: 'outbound_letter', cents: 250 }, { line: 'outbound_page', cents: 20 }, { line: 'pages', cents: 50 }, { line: 'return_envelope', cents: 50 },
+      { line: 'unbranded', cents: 100 },
     ]);
 
     // The ledger agrees with the requests' charges and the cached balance:
