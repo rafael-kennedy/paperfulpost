@@ -1,8 +1,8 @@
 // All document and field crypto. Runs only inside the vault Worker, which alone holds the KEKs, so
 // no data key, index key or webhook secret leaves it unwrapped.
-import { decodeBase64URL, encodeBase64, encodeBase64URL, signStandardWebhook } from '@/crypto/crypto-contract';
+import { decodeBase64URL, encodeBase64, encodeBase64URL, generateTOTPSecret, signStandardWebhook, verifyTOTPCode } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
-import type { DocumentSealingContext, IndexLabel, SealingContext, SealingSubject } from '@/vault/vault-contract';
+import type { DocumentSealingContext, IndexLabel, SealingContext, SealingSubject, TOTPCheck } from '@/vault/vault-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
 
 // WebCrypto AES-GCM does not stream, so documents are sealed in 64 KB
@@ -22,6 +22,7 @@ export type VaultKeys = {
   readonly documentKEK: CryptoKey;
   readonly accountKeyKEK: CryptoKey;
   readonly webhookSecretKEK: CryptoKey;
+  readonly accountSecretKEK: CryptoKey;
 };
 
 const encoder = new TextEncoder();
@@ -283,4 +284,21 @@ export async function signWebhook(
   const raw = await decryptBytes(keys.webhookSecretKEK, decodeBase64URL(request.secretWrapped), associatedData(['pfp-webhook-secret-v1', ...subjectParts(request.endpoint)]));
   const { id, timestamp, body } = request.message;
   return signStandardWebhook(decoder.decode(raw), { id, timestamp, body: encoder.encode(body) });
+}
+
+// An account user's TOTP secret, wrapped by ACCOUNT_SECRET_KEK and bound
+// to the user. The secret leaves the vault once, at enrollment, for the
+// authenticator app; every code is checked here.
+export async function issueTOTPSecret(keys: VaultKeys, userID: string): Promise<{ secret: string; secretSealed: string; keyVersion: number }> {
+  const secret = generateTOTPSecret();
+  const sealed = await encryptBytes(keys.accountSecretKEK, encoder.encode(secret), associatedData(['pfp-totp-secret-v1', userID]));
+  return { secret, secretSealed: encodeBase64URL(sealed), keyVersion: 1 };
+}
+
+// The step the code matched, or null; a step at or before lastStep never
+// matches, so a code is used once.
+export async function verifyTOTP(keys: VaultKeys, check: TOTPCheck): Promise<number | null> {
+  requireKeyVersion(check.keyVersion);
+  const raw = await decryptBytes(keys.accountSecretKEK, decodeBase64URL(check.secretSealed), associatedData(['pfp-totp-secret-v1', check.userID]));
+  return verifyTOTPCode({ secret: decoder.decode(raw), code: check.code, at: new Date(check.at), lastStep: check.lastStep });
 }

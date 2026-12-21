@@ -16,14 +16,20 @@ import { createClientRunner, LOCAL_DATABASE_NAME, openSuperuserClient, readDevVa
 
 const apiVars = await readDevVars('api');
 const vaultVars = await readDevVars('vault');
-const required = [apiVars['API_KEY_PEPPER'], apiVars['SIGNER_LINK_PEPPER'], vaultVars['DOCUMENT_KEK'], vaultVars['ACCOUNT_KEY_KEK'], vaultVars['WEBHOOK_SECRET_KEK']];
-const [apiKeyPepper, signerLinkPepper, documentKEK, accountKeyKEK, webhookSecretKEK] = required;
-if (apiKeyPepper === undefined || signerLinkPepper === undefined || documentKEK === undefined || accountKeyKEK === undefined || webhookSecretKEK === undefined) {
+const required = [
+  apiVars['API_KEY_PEPPER'], apiVars['SIGNER_LINK_PEPPER'], vaultVars['DOCUMENT_KEK'], vaultVars['ACCOUNT_KEY_KEK'], vaultVars['WEBHOOK_SECRET_KEK'], vaultVars['ACCOUNT_SECRET_KEK'],
+];
+const [apiKeyPepper, signerLinkPepper, documentKEK, accountKeyKEK, webhookSecretKEK, accountSecretKEK] = required;
+if (apiKeyPepper === undefined || signerLinkPepper === undefined || documentKEK === undefined || accountKeyKEK === undefined || webhookSecretKEK === undefined
+  || accountSecretKEK === undefined) {
   console.error('Run pnpm setup:local first.');
   process.exit(1);
 }
 
-const keys = { documentKEK: await importAESKey(documentKEK), accountKeyKEK: await importAESKey(accountKeyKEK), webhookSecretKEK: await importAESKey(webhookSecretKEK) };
+const keys = {
+  documentKEK: await importAESKey(documentKEK), accountKeyKEK: await importAESKey(accountKeyKEK), webhookSecretKEK: await importAESKey(webhookSecretKEK),
+  accountSecretKEK: await importAESKey(accountSecretKEK),
+};
 const vaultApp = createVaultApp({ resolveKeys: async () => keys });
 
 const databaseName = readLocalDatabaseName();

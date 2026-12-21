@@ -53,6 +53,17 @@ type WebhookSignatureRequest = z.infer<typeof webhookSignatureRequestSchema>;
 
 // Document routes carry their context in this header; the body is the
 // document stream.
+// One TOTP code to check against a user's sealed secret at a time (ISO).
+export const totpCheckSchema = z.object({
+  userID: z.string().min(1),
+  secretSealed: z.string().min(1).max(512),
+  keyVersion: z.number().int(),
+  code: z.string().regex(/^\d{6}$/u),
+  at: z.iso.datetime(),
+  lastStep: z.number().int().nullable(),
+});
+export type TOTPCheck = z.infer<typeof totpCheckSchema>;
+
 export const VAULT_CONTEXT_HEADER = 'x-vault-context';
 
 // The sealing context travels as JSON in one header, beside a streamed body.
@@ -82,6 +93,9 @@ export type VaultClient = {
   readonly issueWebhookSecret: (endpoint: SealingSubject) => Promise<{ secret: string; secretWrapped: string; keyVersion: number }>;
   // The webhook-signature header value for one delivery.
   readonly signWebhook: (request: WebhookSignatureRequest) => Promise<string>;
+  // A new TOTP secret: shown once to the account user, stored sealed.
+  readonly issueTOTPSecret: (userID: string) => Promise<{ secret: string; secretSealed: string; keyVersion: number }>;
+  readonly verifyTOTP: (check: TOTPCheck) => Promise<number | null>;
 };
 
 const errorBodySchema = z.object({ error: z.string() });
@@ -133,6 +147,9 @@ export function createVaultClient(fetcher: (request: Request) => Promise<Respons
     issueWebhookSecret: async (endpoint) =>
       postJSON('/webhook-secrets', endpoint, z.object({ secret: z.string(), secretWrapped: z.string(), keyVersion: z.number() })),
     signWebhook: async (request) => (await postJSON('/webhook-signatures', request, z.object({ signature: z.string() }))).signature,
+    issueTOTPSecret: async (userID) =>
+      postJSON('/totp-secrets', { userID }, z.object({ secret: z.string(), secretSealed: z.string(), keyVersion: z.number() })),
+    verifyTOTP: async (check) => (await postJSON('/totp-checks', check, z.object({ step: z.number().nullable() }))).step,
   };
 }
 

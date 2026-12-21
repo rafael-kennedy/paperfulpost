@@ -46,7 +46,7 @@ async function createAccount(): Promise<void> {
   const vars = await readDevVars('vault');
   const kek = vars['ACCOUNT_KEY_KEK'] ?? fail('Run pnpm setup:local first.');
   const unused = await importAESKey(kek);
-  const vaultApp = createVaultApp({ resolveKeys: async () => ({ documentKEK: unused, accountKeyKEK: unused, webhookSecretKEK: unused }) });
+  const vaultApp = createVaultApp({ resolveKeys: async () => ({ documentKEK: unused, accountKeyKEK: unused, webhookSecretKEK: unused, accountSecretKEK: unused }) });
   const vault = createVaultClient(async (request) => vaultApp.fetch(request));
   const accountID = createPublicID('acct');
   const { indexKeyWrapped } = await vault.createAccountIndexKey(accountID);

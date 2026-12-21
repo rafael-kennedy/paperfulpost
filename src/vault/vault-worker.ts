@@ -10,6 +10,7 @@ async function readVaultKeys(raw: unknown): Promise<VaultKeys> {
     documentKEK: await importAESKey(readRequiredSecret(env['DOCUMENT_KEK'])),
     accountKeyKEK: await importAESKey(readRequiredSecret(env['ACCOUNT_KEY_KEK'])),
     webhookSecretKEK: await importAESKey(readRequiredSecret(env['WEBHOOK_SECRET_KEK'])),
+    accountSecretKEK: await importAESKey(readRequiredSecret(env['ACCOUNT_SECRET_KEK'])),
   };
 }
 

@@ -7,11 +7,11 @@ import { createAppError } from '@/errors/app-error';
 import { respondToError, validateRequest } from '@/http/http-contract';
 import {
   accountIndexKeySchema, fieldMapSchema, indexLabelSchema, sealingContextSchema, sealingSubjectSchema, readDocumentContextHeader,
-  VAULT_CONTEXT_HEADER, webhookSignatureRequestSchema,
+  totpCheckSchema, VAULT_CONTEXT_HEADER, webhookSignatureRequestSchema,
 } from '@/vault/vault-contract';
 import {
-  computeIndexHMACs, createAccountIndexKey, createDataKey, createOpenTransform, createSealTransform, issueWebhookSecret,
-  openFields, sealFields, signWebhook, type VaultKeys,
+  computeIndexHMACs, createAccountIndexKey, createDataKey, createOpenTransform, createSealTransform, issueTOTPSecret, issueWebhookSecret,
+  openFields, sealFields, signWebhook, verifyTOTP, type VaultKeys,
 } from '@/vault/vault-crypto';
 
 const fieldsRequestSchema = z.object({ context: sealingContextSchema, fields: fieldMapSchema });
@@ -84,6 +84,12 @@ export function createVaultApp(options: { readonly resolveKeys: () => Promise<Va
 
   app.post('/webhook-signatures', validateRequest('json', webhookSignatureRequestSchema), async (c) =>
     c.json({ signature: await signWebhook(await options.resolveKeys(), c.req.valid('json')) }));
+
+  app.post('/totp-secrets', validateRequest('json', z.object({ userID: z.string().min(1) })), async (c) =>
+    c.json(await issueTOTPSecret(await options.resolveKeys(), c.req.valid('json').userID)));
+
+  app.post('/totp-checks', validateRequest('json', totpCheckSchema), async (c) =>
+    c.json({ step: await verifyTOTP(await options.resolveKeys(), c.req.valid('json')) }));
 
   return app;
 }
