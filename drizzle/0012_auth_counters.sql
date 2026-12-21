@@ -1,0 +1,2 @@
+ALTER TABLE "spend_counters" DROP CONSTRAINT "spend_counters_counter";--> statement-breakpoint
+ALTER TABLE "spend_counters" ADD CONSTRAINT "spend_counters_counter" CHECK ("spend_counters"."counter" in ('letter', 'verification', 'auth_email', 'signer_email', 'signer_email_live', 'signer_email_test', 'password_failure', 'second_factor_failure', 'reset_email'));

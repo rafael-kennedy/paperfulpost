@@ -114,9 +114,9 @@ describe('worker configs', () => {
     expect(worker?.assets).toBeUndefined();
   });
 
-  it('binds the vault and the pdf Worker to the API Worker as services, and nothing else to the pdf Worker', () => {
+  it('binds the vault, the pdf Worker and the auth Worker to the API Worker as services, and nothing else to the pdf Worker', () => {
     const api = configs.find(({ folder }) => folder === 'api')?.config;
-    expect(api?.services).toEqual([{ binding: 'VAULT', service: 'pfp-vault' }, { binding: 'PDF', service: 'pfp-pdf' }]);
+    expect(api?.services).toEqual([{ binding: 'VAULT', service: 'pfp-vault' }, { binding: 'PDF', service: 'pfp-pdf' }, { binding: 'AUTH', service: 'pfp-auth' }]);
     const pdf = configs.find(({ folder }) => folder === 'pdf')?.config;
     expect([pdf?.name, pdf?.services, pdf?.vars]).toEqual(['pfp-pdf', undefined, undefined]);
   });
@@ -213,8 +213,8 @@ describe('worker configs', () => {
     }
   });
 
-  it('binds each rate limit, in the api, files or staff Worker, with the numbers in RATE_LIMIT_RULES', () => {
-    const bound = ['api', 'files', 'staff'].flatMap((name) => configs.find(({ folder }) => folder === name)?.config.ratelimits ?? [])
+  it('binds each rate limit, in the api, files, staff or auth Worker, with the numbers in RATE_LIMIT_RULES', () => {
+    const bound = ['api', 'files', 'staff', 'auth'].flatMap((name) => configs.find(({ folder }) => folder === name)?.config.ratelimits ?? [])
       .map((binding) => ({ name: binding.name, limit: binding.simple.limit, period: binding.simple.period }));
     expect(bound).toEqual(Object.values(RATE_LIMIT_RULES).map((rule) => ({ name: rule.name, limit: rule.limit, period: rule.period })));
   });

@@ -88,6 +88,13 @@ export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) =>
     c.header('Request-Id', c.var.requestRef);
     c.header('Paperful-Version', API_VERSION);
   });
+  // The auth Worker's pages and calls, answered whole by that Worker with
+  // its own security headers (its pages alone allow Turnstile), so this
+  // is mounted before the API's headers.
+  app.all('/auth/*', async (c) => {
+    const response = await c.var.deps.auth(c.req.raw);
+    return new Response(response.body, response);
+  });
   app.use(securityHeaders());
   app.use('/v1/*', authenticate());
   app.route('/', createRequestsRoutes());

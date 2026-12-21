@@ -18,14 +18,25 @@ export const RL_SIGNER_CONNECTION = 'RL_SIGNER_CONNECTION';
 export const RL_FILES_CONNECTION = 'RL_FILES_CONNECTION';
 // Every staff host request by connection, before the Access JWT is checked.
 export const RL_STAFF_CONNECTION = 'RL_STAFF_CONNECTION';
+// The auth Worker: sign up, sign in (also every step-up password) and
+// reset by connection, sign in by email and source network, emailed links
+// by connection, and auth email sends by connection.
+export const RL_SIGN_UP_IP = 'RL_SIGN_UP_IP';
+export const RL_SIGN_IN_IP = 'RL_SIGN_IN_IP';
+export const RL_SIGN_IN_EMAIL = 'RL_SIGN_IN_EMAIL';
+export const RL_RESET_IP = 'RL_RESET_IP';
+export const RL_EMAIL_LINK = 'RL_EMAIL_LINK';
+export const RL_AUTH_EMAIL_IP = 'RL_AUTH_EMAIL_IP';
 
 export type RateLimitName = typeof RL_API_CONNECTION | typeof RL_API_KEY | typeof RL_API_POLLING | typeof RL_SIGNER_CONNECTION | typeof RL_FILES_CONNECTION
-  | typeof RL_STAFF_CONNECTION;
+  | typeof RL_STAFF_CONNECTION | typeof RL_SIGN_UP_IP | typeof RL_SIGN_IN_IP | typeof RL_SIGN_IN_EMAIL | typeof RL_RESET_IP | typeof RL_EMAIL_LINK
+  | typeof RL_AUTH_EMAIL_IP;
 
 export type RateLimitRule = { readonly name: RateLimitName; readonly limit: number; readonly period: RateLimitPeriod };
 
 // workers/api/wrangler.jsonc (workers/files/ for RL_FILES_CONNECTION,
-// workers/staff/ for RL_STAFF_CONNECTION) configures one binding per rule
+// workers/staff/ for RL_STAFF_CONNECTION, workers/auth/ for the RL_SIGN_*,
+// RL_RESET_IP, RL_EMAIL_LINK and RL_AUTH_EMAIL_IP rules) configures one binding per rule
 // with the same limit and period; worker-config.test.ts checks they agree.
 export const RATE_LIMIT_RULES: Readonly<Record<RateLimitName, RateLimitRule>> = {
   RL_API_CONNECTION: { name: RL_API_CONNECTION, limit: 600, period: 60 },
@@ -34,6 +45,12 @@ export const RATE_LIMIT_RULES: Readonly<Record<RateLimitName, RateLimitRule>> = 
   RL_SIGNER_CONNECTION: { name: RL_SIGNER_CONNECTION, limit: 120, period: 60 },
   RL_FILES_CONNECTION: { name: RL_FILES_CONNECTION, limit: 60, period: 60 },
   RL_STAFF_CONNECTION: { name: RL_STAFF_CONNECTION, limit: 120, period: 60 },
+  RL_SIGN_UP_IP: { name: RL_SIGN_UP_IP, limit: 2, period: 60 },
+  RL_SIGN_IN_IP: { name: RL_SIGN_IN_IP, limit: 5, period: 60 },
+  RL_SIGN_IN_EMAIL: { name: RL_SIGN_IN_EMAIL, limit: 5, period: 60 },
+  RL_RESET_IP: { name: RL_RESET_IP, limit: 2, period: 60 },
+  RL_EMAIL_LINK: { name: RL_EMAIL_LINK, limit: 5, period: 60 },
+  RL_AUTH_EMAIL_IP: { name: RL_AUTH_EMAIL_IP, limit: 5, period: 60 },
 };
 
 export type RateLimiter = {

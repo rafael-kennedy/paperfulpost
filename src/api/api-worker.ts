@@ -1,8 +1,8 @@
 // The API Worker (workers/api/wrangler.jsonc): /v1/*, and the
 // signer page, its built assets and its /signer/* calls. It reaches the
 // database through Hyperdrive as pfp_app (the API) and as pfp_public (the
-// signer routes), and the vault and the pdf Worker through service
-// bindings.
+// signer routes), and the vault, the pdf Worker and the auth Worker
+// (every /auth/* request) through service bindings.
 import { systemClock } from '@/clock/clock-contract';
 import { openPostgresDatabase } from '@/database/database-contract';
 import { createR2BlobStore } from '@/blobs/blobs-contract';
@@ -30,6 +30,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
   const assets = readBinding<Fetcher>(env, 'ASSETS', hasMethods('fetch'));
   const vault = readBinding<Fetcher>(env, 'VAULT', hasMethods('fetch'));
   const pdf = readBinding<Fetcher>(env, 'PDF', hasMethods('fetch'));
+  const auth = readBinding<Fetcher>(env, 'AUTH', hasMethods('fetch'));
   const vaultClient = createVaultClient(async (request) => vault.fetch(request));
   const blobs = createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'createMultipartUpload')));
   return {
@@ -38,6 +39,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     assets: async (request) => assets.fetch(request),
     vault: vaultClient,
     pdf: createPDFWorkerClient(async (request) => pdf.fetch(request)),
+    auth: async (request) => auth.fetch(request),
     blobs,
     // Test mode only: live mode will need a real mail provider.
     mail: createFakeMailProvider({ vault: vaultClient, blobs }),

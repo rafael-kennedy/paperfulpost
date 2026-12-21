@@ -59,6 +59,10 @@
     {
       "binding": "PDF",
       "service": "pfp-pdf"
+    },
+    {
+      "binding": "AUTH",
+      "service": "pfp-auth"
     }
   ],
   "kv_namespaces": [

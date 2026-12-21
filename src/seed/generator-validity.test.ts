@@ -19,7 +19,7 @@ import { generateAuthEmailToken } from '@/auth/generate-auth-email-token';
 import { accountBalancesTable, ledgerEntriesTable, spendCountersTable } from '@/billing/billing-schema';
 import { generateAccountBalance } from '@/billing/generate-account-balance';
 import { generateLedgerEntry } from '@/billing/generate-ledger-entry';
-import { generateSpendCounter } from '@/billing/generate-spend-counter';
+import { generateAuthFailureCounter, generateSpendCounter } from '@/billing/generate-spend-counter';
 import { legalAcceptancesTable, legalDocumentsTable } from '@/legal/legal-schema';
 import { generateLegalAcceptance } from '@/legal/generate-legal-acceptance';
 import { generateLegalDocument } from '@/legal/generate-legal-document';
@@ -137,6 +137,7 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateAccountBalance live', table: accountBalancesTable, build: (p, rng) => generateAccountBalance({ accountID: p.accountID, mode: 'live' }, rng) },
   { name: 'generateSpendCounter', table: spendCountersTable, build: (_p, rng) => generateSpendCounter({}, rng) },
   { name: 'generateSpendCounter account', table: spendCountersTable, build: (p, rng) => generateSpendCounter({ accountID: p.accountID }, rng) },
+  { name: 'generateAuthFailureCounter', table: spendCountersTable, build: (p, rng) => generateAuthFailureCounter({ accountID: p.accountID }, rng) },
   { name: 'generateTopUp', table: topUpsTable, build: (p, rng) => generateTopUp({ accountID: p.accountID }, rng) },
   { name: 'generatePendingTopUp', table: topUpsTable, build: (p, rng) => generatePendingTopUp({ accountID: p.accountID }, rng) },
   { name: 'generateProviderEvent', table: providerEventsTable, build: (_p, rng) => generateProviderEvent({}, rng) },

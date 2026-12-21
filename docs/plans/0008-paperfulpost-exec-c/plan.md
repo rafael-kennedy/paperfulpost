@@ -1345,6 +1345,40 @@ C1 (email and operator alerts):
 - The staff Worker's local block gains the `OPS_ALERTS` namespace (C13
   adds the others' local bindings).
 
+C2 (auth Worker):
+
+- The session cookie helpers (`readSessionToken`, `writeSessionToken`,
+  `clearSessionToken`, `computeSessionHMAC`) live in
+  `src/http/http-contract.ts`, not `src/http/session-cookie.ts`: other
+  features may import only a feature's contract (one door).
+- Failure counters (`password_failure`, `second_factor_failure`,
+  `reset_email`, hourly per account) are new `spend_counters` kinds
+  (migration 0012), not a new table. There is one user per account.
+- The TOTP secret is sealed and checked inside the vault under a new
+  `ACCOUNT_SECRET_KEK` (`POST /totp-secrets`, `/totp-checks`), so it
+  leaves the vault only at enrollment. The vault gains that secret.
+- Error codes beyond the expected two: `not_signed_in`, `sign_in_failed`,
+  `second_factor_invalid` (401), `link_invalid` (400),
+  `bot_check_failed` (403) and `mfa_state_invalid` (409). Each says
+  dashboard sign-in only.
+- The plan's test asks for the sixth sign up from one IP to be refused;
+  the carry-forward limit `RL_SIGN_UP_IP` is 2 a minute, so the test
+  refuses the third.
+- C2 adds the API Worker's local `AUTH` service binding and its
+  `/auth/*` pass-through (before its own security headers, so the auth
+  Worker's Turnstile CSP reaches the browser).
+- No `putDeadlineMarker` calls for session or email token expiry: plan
+  B's B8 helper does not exist yet.
+- Audit rows use actor `system` with the account user in `related_ids`
+  until C3 adds the `account_user` actor kind.
+- `require_step_up(interval)` reads the session token's HMAC from the
+  `pfp.session` setting, which C3's dashboard transactions must set.
+- A TOTP code on a session already past its second factor is audited as
+  `AUDIT_STEP_UP`.
+- The 0010 down migration drops `auth_email_tokens` and
+  `account_sessions` with cascade, since auth definer functions return
+  those rows (as 0006 does for `intakes`).
+
 ## Token actuals
 
 _Appended after completion._

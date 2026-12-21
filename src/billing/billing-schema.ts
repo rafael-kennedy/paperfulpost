@@ -144,8 +144,12 @@ export const accountBalancesClassified = classifyTable(accountBalancesTable, {
 
 // Slots taken against the vendor and email budgets, per period. account_id
 // is '*' for a global counter, so it has no foreign key. Written only by
-// spend_counter_take.
-const SPEND_COUNTERS = ['letter', 'verification', 'auth_email', 'signer_email', 'signer_email_live', 'signer_email_test'] as const;
+// spend_counter_take, except the auth Worker's hourly counters for the
+// account's one user (password_failure, second_factor_failure and
+// reset_email), which src/auth/auth-functions.sql writes.
+const SPEND_COUNTERS = [
+  'letter', 'verification', 'auth_email', 'signer_email', 'signer_email_live', 'signer_email_test', 'password_failure', 'second_factor_failure', 'reset_email',
+] as const;
 
 export const spendCountersTable = pgTable('spend_counters', {
   counter: text('counter').notNull(),

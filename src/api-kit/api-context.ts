@@ -39,6 +39,9 @@ export type APIDeps = {
   readonly outboxMarker: MarkerStore;
   // Outbound letters: the fake provider for test mode.
   readonly mail: MailProvider;
+  // The auth Worker (AUTH service binding), which answers every /auth/*
+  // request: its pages and its calls.
+  readonly auth: (request: Request) => Promise<Response>;
   readonly secrets: {
     readonly apiKeyPepper: string; readonly signerLinkPepper: string; readonly signerSessionKey: string; readonly filesLinkSigningKey: string;
     // Page codes and hints: their own key, shared only with the

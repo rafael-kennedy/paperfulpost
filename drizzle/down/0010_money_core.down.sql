@@ -11,8 +11,9 @@ drop table if exists "provider_events";
 drop table if exists "top_ups";
 drop table if exists "legal_acceptances";
 drop table if exists "legal_documents";
-drop table if exists "auth_email_tokens";
-drop table if exists "account_sessions";
+-- cascade drops the auth definer functions that return or take these rows.
+drop table if exists "auth_email_tokens" cascade;
+drop table if exists "account_sessions" cascade;
 drop table if exists "account_users";
 drop table if exists "account_freezes";
 alter table "webhook_endpoints" drop constraint if exists "webhook_endpoints_previous_secret";

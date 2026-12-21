@@ -43,7 +43,7 @@ async function buildAPI(database: AppDatabase = race.openDatabase('pfp_app_login
   const api = createAPIApp({
     resolveDeps: () => ({
       database, publicDatabase: database, assets: fetchTestAssets, vault, blobs, clock: systemClock, outboxMarker,
-      pdf: createPDFWorkerClient(async () => new Response(null, { status: 500 })),
+      pdf: createPDFWorkerClient(async () => new Response(null, { status: 500 })), auth: async () => new Response(null, { status: 500 }),
       rateLimiter: createMemoryRateLimiter(() => systemClock.now()), fetcher: async () => new Response(null, { status: 500 }),
       origins: TEST_ORIGINS, queue: { sendBatch: async () => undefined }, secrets: TEST_API_SECRETS, mail: createFakeMailProvider({ vault, blobs }),
     }),

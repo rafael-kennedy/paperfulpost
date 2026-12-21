@@ -13,6 +13,10 @@ import { runInTransaction, type AppDatabase, type AppTransaction, type DBRole } 
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { ScenarioDeps } from '@/seed/scenarios/scenario-builders';
 import { createAPIApp } from '@/api/create-api-app';
+import { createAuthApp } from '@/auth/create-auth-app';
+import { fakeBotCheck } from '@/bot-check/bot-check-contract';
+import { createCapturingEmailProvider } from '@/email/email-contract';
+import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
 import { createFilesApp } from '@/files/create-files-app';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
@@ -51,6 +55,15 @@ export const TEST_SECRETS = {
   pageCodePepper: `test-page-code-pepper-${'0'.repeat(16)}`,
 } as const;
 
+// The secrets the auth Worker reads.
+const TEST_AUTH_SECRETS = {
+  passwordPepper: `test-password-pepper-${'0'.repeat(16)}`,
+  sessionPepper: `test-session-pepper-${'0'.repeat(16)}`,
+  emailTokenPepper: `test-email-token-pepper-${'0'.repeat(16)}`,
+  signUpLinkKey: testKey(5),
+  apiKeyPepper: TEST_SECRETS.apiKeyPepper,
+} as const;
+
 // The secrets the API Worker reads.
 export const TEST_API_SECRETS = {
   apiKeyPepper: TEST_SECRETS.apiKeyPepper,
@@ -63,9 +76,12 @@ export const TEST_API_SECRETS = {
 // The signer page's built HTML stands in for Vite's output in tests; the
 // routes serve it as they would the real one.
 const TEST_SIGNER_HTML = '<!doctype html><title>signer page</title><div id="root"></div>';
+const TEST_AUTH_HTML = '<!doctype html><title>auth page</title><div id="root"></div>';
 
 export async function fetchTestAssets(request: Request): Promise<Response> {
-  if (new URL(request.url).pathname === '/signer.html') return new Response(TEST_SIGNER_HTML, { headers: { 'content-type': 'text/html' } });
+  const path = new URL(request.url).pathname;
+  if (path === '/signer.html') return new Response(TEST_SIGNER_HTML, { headers: { 'content-type': 'text/html' } });
+  if (path === '/auth.html') return new Response(TEST_AUTH_HTML, { headers: { 'content-type': 'text/html' } });
   return new Response('not found', { status: 404 });
 }
 
@@ -74,6 +90,7 @@ export async function importTestVaultKeys(fills: { document: number; account: nu
     documentKEK: await importAESKey(testKey(fills.document)),
     accountKeyKEK: await importAESKey(testKey(fills.account)),
     webhookSecretKEK: await importAESKey(testKey(fills.webhook)),
+    accountSecretKEK: await importAESKey(testKey(4)),
   };
 }
 
@@ -135,8 +152,19 @@ async function setupApp() {
   const fetcher = createFakeFetcher();
   const queue = createTimedQueue<WebhookMessage>(clock);
   const outboxMarker = createMemoryMarkerStore();
+  // The auth Worker, which the API app reaches for /auth/*, as the AUTH
+  // binding does. Its email and operator alerts are kept in memory.
+  const authEmail = createCapturingEmailProvider();
+  const operatorAlerts: AlertCode[] = [];
+  const auth = createAuthApp({
+    resolveDeps: () => ({
+      appEnv: 'test', appOrigin: TEST_ORIGINS.app, database: db, clock, vault, email: authEmail, botCheck: fakeBotCheck, turnstileSiteKey: null,
+      rateLimiter, alertOperator: async (code) => operatorAlerts.push(code), assets: fetchTestAssets, secrets: TEST_AUTH_SECRETS,
+    }),
+  });
   const api = createAPIApp({
     resolveDeps: () => ({
+      auth: async (request) => auth.fetch(request),
       database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
       queue, outboxMarker, secrets: TEST_API_SECRETS, mail: createFakeMailProvider({ vault, blobs }),
     }),
@@ -207,6 +235,10 @@ async function setupApp() {
     // The public API app (with the signer page) and what it reaches
     // beyond the database; the files app serves pdf_url and download links.
     api,
+    // The auth Worker's app, its sent email and its operator alerts.
+    auth,
+    authEmail,
+    operatorAlerts,
     files,
     intake,
     blobs,
@@ -275,6 +307,8 @@ async function setupApp() {
       outboxMarker.counts.reads = 0;
       outboxMarker.counts.writes = 0;
       outboxMarker.refuseWrites = false;
+      authEmail.sent.length = 0;
+      operatorAlerts.length = 0;
       webhookQueries.count = 0;
     },
     close: async (): Promise<void> => {
