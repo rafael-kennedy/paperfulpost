@@ -60,6 +60,19 @@ export const ERR_STAFF_ACCESS_REFUSED = 'ERR_STAFF_ACCESS_REFUSED';
 // A staff action by someone without an unrevoked grant of the role it
 // needs, or by a disabled staff member.
 export const ERR_STAFF_ROLE_REQUIRED = 'ERR_STAFF_ROLE_REQUIRED';
+// Dashboard sign-in (the auth Worker). A wrong password and an unknown
+// email share one code, so the answer never tells which emails exist.
+export const ERR_NOT_SIGNED_IN = 'ERR_NOT_SIGNED_IN';
+export const ERR_SIGN_IN_FAILED = 'ERR_SIGN_IN_FAILED';
+export const ERR_SECOND_FACTOR_INVALID = 'ERR_SECOND_FACTOR_INVALID';
+export const ERR_LINK_INVALID = 'ERR_LINK_INVALID';
+export const ERR_BOT_CHECK_FAILED = 'ERR_BOT_CHECK_FAILED';
+// A sensitive change needs a password (or a TOTP code with MFA on)
+// entered on this session within the last 10 minutes.
+export const ERR_STEP_UP_REQUIRED = 'ERR_STEP_UP_REQUIRED';
+// Sign up stays shut until a terms, DPA and AUP version is in effect.
+export const ERR_TERMS_UNAVAILABLE = 'ERR_TERMS_UNAVAILABLE';
+export const ERR_MFA_STATE_INVALID = 'ERR_MFA_STATE_INVALID';
 
 // The public error types (api.md, Errors), plus rate_limit_error
 // for test_mode_daily_limit and rate_limited.
@@ -109,6 +122,14 @@ export const PUBLIC_ERROR_CODES = {
   ERR_CSRF_REJECTED: { status: 403, type: 'authentication_error', code: 'csrf_rejected', message: 'The request did not come from the signer page. Reload the page and try again.' },
   ERR_STAFF_ACCESS_REFUSED: { status: 403, type: 'authentication_error', code: 'staff_access_refused', message: 'The staff console needs a staff sign-in. Sign in again through the staff login page.' },
   ERR_STAFF_ROLE_REQUIRED: { status: 403, type: 'authentication_error', code: 'staff_role_required', message: 'Your staff account does not hold the role this action needs. Ask an admin for the role.' },
+  ERR_LINK_INVALID: { status: 400, type: 'invalid_request_error', code: 'link_invalid', message: 'This email link is not valid, was already used or has expired. Ask for a new one.' },
+  ERR_MFA_STATE_INVALID: { status: 409, type: 'invalid_request_error', code: 'mfa_state_invalid', message: 'Two-step sign-in is already on, or its setup was not started. Reload the settings page and try again.' },
+  ERR_NOT_SIGNED_IN: { status: 401, type: 'authentication_error', code: 'not_signed_in', message: 'You are not signed in, or your session ended. Sign in to the dashboard again.' },
+  ERR_SIGN_IN_FAILED: { status: 401, type: 'authentication_error', code: 'sign_in_failed', message: 'The email or password is not right. Check both, or reset your password.' },
+  ERR_SECOND_FACTOR_INVALID: { status: 401, type: 'authentication_error', code: 'second_factor_invalid', message: 'The authenticator code or recovery code is not right. Enter a current code.' },
+  ERR_BOT_CHECK_FAILED: { status: 403, type: 'authentication_error', code: 'bot_check_failed', message: 'The browser check did not pass. Reload the page and try again.' },
+  ERR_STEP_UP_REQUIRED: { status: 403, type: 'authentication_error', code: 'step_up_required', message: 'Confirm your password, or your authenticator code if two-step sign-in is on, then retry within 10 minutes.' },
+  ERR_TERMS_UNAVAILABLE: { status: 503, type: 'api_error', code: 'terms_unavailable', message: 'Sign up is not open yet because the terms are not published. Try again later.' },
   ERR_INSUFFICIENT_BALANCE: { status: 402, type: 'balance_error', code: 'insufficient_balance', message: 'The live balance does not cover this request. Top up the balance in the dashboard and retry.' },
   ERR_TEST_MODE_DAILY_LIMIT: { status: 429, type: 'rate_limit_error', code: 'test_mode_daily_limit', message: 'This account created 50 test signature requests today (UTC). Try again tomorrow.' },
   ERR_RATE_LIMITED: { status: 429, type: 'rate_limit_error', code: 'rate_limited', message: 'Too many requests. Slow down and retry with backoff.' },

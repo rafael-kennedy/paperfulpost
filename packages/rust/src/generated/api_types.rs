@@ -284,6 +284,22 @@ pub enum ErrorErrorCode {
     StaffAccessRefused,
     #[serde(rename = "staff_role_required")]
     StaffRoleRequired,
+    #[serde(rename = "link_invalid")]
+    LinkInvalid,
+    #[serde(rename = "mfa_state_invalid")]
+    MfaStateInvalid,
+    #[serde(rename = "not_signed_in")]
+    NotSignedIn,
+    #[serde(rename = "sign_in_failed")]
+    SignInFailed,
+    #[serde(rename = "second_factor_invalid")]
+    SecondFactorInvalid,
+    #[serde(rename = "bot_check_failed")]
+    BotCheckFailed,
+    #[serde(rename = "step_up_required")]
+    StepUpRequired,
+    #[serde(rename = "terms_unavailable")]
+    TermsUnavailable,
     #[serde(rename = "insufficient_balance")]
     InsufficientBalance,
     #[serde(rename = "test_mode_daily_limit")]
@@ -355,6 +371,14 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::CsrfRejected => f.write_str("csrf_rejected"),
             Self::StaffAccessRefused => f.write_str("staff_access_refused"),
             Self::StaffRoleRequired => f.write_str("staff_role_required"),
+            Self::LinkInvalid => f.write_str("link_invalid"),
+            Self::MfaStateInvalid => f.write_str("mfa_state_invalid"),
+            Self::NotSignedIn => f.write_str("not_signed_in"),
+            Self::SignInFailed => f.write_str("sign_in_failed"),
+            Self::SecondFactorInvalid => f.write_str("second_factor_invalid"),
+            Self::BotCheckFailed => f.write_str("bot_check_failed"),
+            Self::StepUpRequired => f.write_str("step_up_required"),
+            Self::TermsUnavailable => f.write_str("terms_unavailable"),
             Self::InsufficientBalance => f.write_str("insufficient_balance"),
             Self::TestModeDailyLimit => f.write_str("test_mode_daily_limit"),
             Self::RateLimited => f.write_str("rate_limited"),
@@ -408,6 +432,14 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "csrf_rejected" => Ok(Self::CsrfRejected),
             "staff_access_refused" => Ok(Self::StaffAccessRefused),
             "staff_role_required" => Ok(Self::StaffRoleRequired),
+            "link_invalid" => Ok(Self::LinkInvalid),
+            "mfa_state_invalid" => Ok(Self::MfaStateInvalid),
+            "not_signed_in" => Ok(Self::NotSignedIn),
+            "sign_in_failed" => Ok(Self::SignInFailed),
+            "second_factor_invalid" => Ok(Self::SecondFactorInvalid),
+            "bot_check_failed" => Ok(Self::BotCheckFailed),
+            "step_up_required" => Ok(Self::StepUpRequired),
+            "terms_unavailable" => Ok(Self::TermsUnavailable),
             "insufficient_balance" => Ok(Self::InsufficientBalance),
             "test_mode_daily_limit" => Ok(Self::TestModeDailyLimit),
             "rate_limited" => Ok(Self::RateLimited),

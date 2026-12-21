@@ -222,6 +222,54 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 
 403, `authentication_error`. Your staff account does not hold the role this action needs. Ask an admin for the role. Staff console only; API keys never see it.
 
+<a id="link_invalid"></a>
+
+## link_invalid
+
+400, `invalid_request_error`. This email link is not valid, was already used or has expired. Ask for a new one. Dashboard sign-in only; API keys never see it.
+
+<a id="mfa_state_invalid"></a>
+
+## mfa_state_invalid
+
+409, `invalid_request_error`. Two-step sign-in is already on, or its setup was not started. Reload the settings page and try again. Dashboard sign-in only; API keys never see it.
+
+<a id="not_signed_in"></a>
+
+## not_signed_in
+
+401, `authentication_error`. You are not signed in, or your session ended. Sign in to the dashboard again. Dashboard sign-in only; API keys never see it.
+
+<a id="sign_in_failed"></a>
+
+## sign_in_failed
+
+401, `authentication_error`. The email or password is not right. Check both, or reset your password. The same answer is given for an email with no account. Dashboard sign-in only; API keys never see it.
+
+<a id="second_factor_invalid"></a>
+
+## second_factor_invalid
+
+401, `authentication_error`. The authenticator code or recovery code is not right. Enter a current code. Five wrong codes end the sign-in. Dashboard sign-in only; API keys never see it.
+
+<a id="bot_check_failed"></a>
+
+## bot_check_failed
+
+403, `authentication_error`. The browser check did not pass. Reload the page and try again. Dashboard sign-in only; API keys never see it.
+
+<a id="step_up_required"></a>
+
+## step_up_required
+
+403, `authentication_error`. Confirm your password, or your authenticator code if two-step sign-in is on, then retry within 10 minutes. Dashboard sign-in only; API keys never see it.
+
+<a id="terms_unavailable"></a>
+
+## terms_unavailable
+
+503, `api_error`. Sign up is not open yet because the terms are not published. Try again later. Dashboard sign-in only; API keys never see it.
+
 <a id="file_link_invalid"></a>
 
 ## file_link_invalid
