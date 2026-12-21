@@ -8,6 +8,7 @@ import { systemClock } from '@/clock/clock-contract';
 import { openPostgresDatabase } from '@/database/database-contract';
 import { hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readRequiredURL, type WorkerEnv } from '@/env/env-contract';
 import { createAppError } from '@/errors/app-error';
+import { readOperatorAlertDeps, sendOperatorAlert } from '@/ops-alerts/ops-alerts-contract';
 import { readRateLimitBindings } from '@/rate-limits/rate-limits-contract';
 import type { StaffDeps, StaffIdentitySource } from '@/staff/staff-context';
 import type { AccessKeyStore } from '@/staff/verify-access-jwt';
@@ -43,6 +44,7 @@ export function readStaffDeps(env: WorkerEnv, keys: AccessKeyStore, onClose: (cl
   const origin = readRequiredURL(env['STAFF_ORIGIN']);
   const assets = readBinding<Fetcher>(env, 'ASSETS', hasMethods('fetch'));
   const rateLimiter = readRateLimitBindings(env, ['RL_STAFF_CONNECTION']);
+  const alerts = readOperatorAlertDeps(env, { fetcher: async (request) => fetch(request), clock: systemClock });
   const database = openPostgresDatabase(readHyperdriveURL(env, 'DB_STAFF'));
   onClose(database.close);
   return {
@@ -51,6 +53,7 @@ export function readStaffDeps(env: WorkerEnv, keys: AccessKeyStore, onClose: (cl
     clock: systemClock,
     rateLimiter,
     identity,
+    alertOperator: async (code, ids) => sendOperatorAlert(alerts, code, ids),
     assets: async (request) => assets.fetch(request),
   };
 }

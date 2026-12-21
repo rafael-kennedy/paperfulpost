@@ -12,6 +12,7 @@ import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import { createRng } from '@/seed/create-rng';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { createStaffApp } from '@/staff/create-staff-app';
+import { ALERT_STAFF_ADMIN_BOUND } from '@/ops-alerts/ops-alerts-shared';
 import { generateStaff } from '@/staff/generate-staff';
 import { generateStaffRole } from '@/staff/generate-staff-role';
 import { readStaffDeps } from '@/staff/read-staff-deps';
@@ -58,24 +59,26 @@ function createTestStaffApp() {
   const queries = { count: 0 };
   const database = drizzle({ client: app.pg, logger: { logQuery: () => { queries.count += 1; } } });
   const keys = createAccessKeyStore({ fetcher: app.fetcher.fetch, clock: app.clock });
+  const alerts: unknown[] = [];
   const staffApp = createStaffApp({
     resolveDeps: () => ({
       origin: STAFF_ORIGIN, database, clock: app.clock, rateLimiter: createMemoryRateLimiter(() => app.clock.now()),
       identity: { kind: 'access', settings: { audience: AUDIENCE, teamOrigin: TEAM_ORIGIN }, keys },
       assets: async () => new Response('<!doctype html><title>staff</title>', { headers: { 'content-type': 'text/html' } }),
+      alertOperator: async (code, ids) => alerts.push([code, ids]),
     }),
   });
   const request = async (token: string | null, init: { method?: string; body?: string; headers?: Record<string, string>; path?: string } = {}) => staffApp.request(`${STAFF_ORIGIN}${init.path ?? '/staff-api/me'}`, {
     ...init, headers: { ...(token === null ? {} : { 'Cf-Access-Jwt-Assertion': token }), ...init.headers },
   });
-  return { request, queries };
+  return { request, queries, alerts };
 }
 
-async function grantDesk(): Promise<string> {
+async function grantDesk(role: 'receiver' | 'admin' = 'receiver'): Promise<string> {
   const rng = createRng(11);
   const staff = generateStaff({ email: 'desk@example.com' }, rng);
   await insertGeneratedRow(app.sql, staffTable, staff);
-  await insertGeneratedRow(app.sql, staffRolesTable, generateStaffRole({ staffID: staff.id, role: 'receiver' }, rng));
+  await insertGeneratedRow(app.sql, staffRolesTable, generateStaffRole({ staffID: staff.id, role }, rng));
   return staff.id;
 }
 
@@ -124,8 +127,19 @@ describe('staff host', () => {
     const other = await staff.request(await signAccessJWT({ claims: { sub: '5d1f0000-0000-4000-8000-000000000002' } }));
     expect(other.status).toBe(403);
     expect((await listAuditActions()).filter((action) => action === 'AUDIT_STAFF_ACCESS_REFUSED')).toHaveLength(1);
+    expect(staff.alerts).toEqual([]);
     // Only the granted email's own login signed in.
     expect(await app.sql('select access_subject from staff')).toEqual([{ access_subject: '5d1f0000-0000-4000-8000-000000000001' }]);
+  });
+
+  it('alerts the operator once when an admin row is bound, and for no other role', async () => {
+    app.fetcher.handlers.set(CERTS_URL, async () => new Response(await publishKeys([{ kid: 'k1', pair: teamKey }])));
+    const staffID = await grantDesk('admin');
+    const staff = createTestStaffApp();
+    const token = await signAccessJWT();
+    await staff.request(token);
+    await staff.request(token);
+    expect(staff.alerts).toEqual([[ALERT_STAFF_ADMIN_BOUND, { staffID }]]);
   });
 
   it('takes a POST only from its own origin', async () => {
@@ -156,6 +170,10 @@ describe('staff Worker config', () => {
     DB_STAFF: { connectionString: 'postgres://pfp_staff_login:local@localhost:5432/paperfulpost' },
     ASSETS: { fetch: async () => new Response('') },
     RL_STAFF_CONNECTION: { limit: async () => ({ success: true }) },
+    OPS_ALERTS: { get: async () => null, put: async () => {} },
+    DEV_MAILBOX_ORIGIN: 'http://localhost:8790',
+    OPERATOR_ALERT_EMAIL: 'operator@example.com',
+    EMAIL: { send: async () => {} },
   };
   it('uses DEV_STAFF_EMAIL only under APP_ENV local, and refuses to run with it anywhere else', async () => {
     const keys = createAccessKeyStore({ fetcher: app.fetcher.fetch, clock: app.clock });

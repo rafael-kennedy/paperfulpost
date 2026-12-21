@@ -8,6 +8,7 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { logEvent, METRIC_STAFF_ADMIN_BOUND } from '@/logging/logging-contract';
+import { ALERT_STAFF_ADMIN_BOUND } from '@/ops-alerts/ops-alerts-shared';
 import { runStaffTransaction, type StaffDeps } from '@/staff/staff-context';
 import { staffMemberSchema, type StaffMember } from '@/staff/staff-shared';
 import type { VerifiedStaffLogin } from '@/staff/verify-access-jwt';
@@ -19,7 +20,7 @@ async function recordSignIn(tx: AppTransaction, login: VerifiedStaffLogin): Prom
   return rows.length === 0 ? null : staffMemberSchema.parse(rows[0]);
 }
 
-export async function signInStaff(deps: Pick<StaffDeps, 'database' | 'clock'>, login: VerifiedStaffLogin): Promise<StaffMember | null> {
+export async function signInStaff(deps: Pick<StaffDeps, 'database' | 'clock' | 'alertOperator'>, login: VerifiedStaffLogin): Promise<StaffMember | null> {
   const answer = await runStaffTransaction(deps, login, async (tx) => {
     const signedIn = await recordSignIn(tx, login);
     if (signedIn !== null) return { member: signedIn, adminBound: false };
@@ -29,6 +30,9 @@ export async function signInStaff(deps: Pick<StaffDeps, 'database' | 'clock'>, l
     return { member, adminBound: outcome === 'bound_admin' };
   });
   // After the commit: an admin row bound to a new subject is worth a look.
-  if (answer.adminBound) logEvent({ level: 'info', metric: METRIC_STAFF_ADMIN_BOUND });
+  if (answer.adminBound) {
+    logEvent({ level: 'info', metric: METRIC_STAFF_ADMIN_BOUND });
+    await deps.alertOperator(ALERT_STAFF_ADMIN_BOUND, answer.member === null ? {} : { staffID: answer.member.staff_id });
+  }
   return answer.member;
 }

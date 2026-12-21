@@ -47,12 +47,13 @@ const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
   staff: [],
 };
 // Local webhooks go to pnpm webhooks:receive (scripts/webhook-receiver.ts),
-// whatever URL an endpoint names, so nothing leaves the machine. The
+// whatever URL an endpoint names, and local email goes to its mailbox, so
+// nothing leaves the machine. The
 // staff Worker signs every local request in as the seeded staff member
 // instead of checking an Access JWT.
 const extra: Record<WorkerName, Record<string, string>> = {
   api: {}, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' }, 'intake-dev': {},
-  staff: { DEV_STAFF_EMAIL: LOCAL_STAFF_EMAIL },
+  staff: { DEV_STAFF_EMAIL: LOCAL_STAFF_EMAIL, DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
 };
 for (const worker of WORKER_NAMES) {
   await mkdir(new URL(`../workers/${worker}/`, import.meta.url), { recursive: true });

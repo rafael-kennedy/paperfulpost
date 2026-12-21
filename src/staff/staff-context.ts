@@ -3,6 +3,8 @@
 // from which the database derives the acting staff member.
 import type { Clock } from '@/clock/clock-contract';
 import { runInTransaction, type AppDatabase, type AppTransaction } from '@/database/database-contract';
+import type { AlertIDs } from '@/ops-alerts/ops-alerts-contract';
+import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
 import type { RateLimiter } from '@/rate-limits/rate-limits-contract';
 import { setStaffSubject, type AccessKeyStore, type AccessSettings, type VerifiedStaffLogin } from '@/staff/verify-access-jwt';
 
@@ -20,6 +22,7 @@ export type StaffDeps = {
   readonly clock: Clock;
   readonly rateLimiter: RateLimiter;
   readonly identity: StaffIdentitySource;
+  readonly alertOperator: (code: AlertCode, ids: AlertIDs) => Promise<unknown>;
   // The built console page (Vite's dist-staff/), by path.
   readonly assets: (request: Request) => Promise<Response>;
 };

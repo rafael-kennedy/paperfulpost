@@ -60,7 +60,7 @@ describe('developer account scenario', () => {
 
     // The local staff Worker's stand-in login signs in as the seeded
     // staff member, with every role.
-    const staff = await signInStaff({ database: app.db, clock: app.clock }, readDevStaffLogin(LOCAL_STAFF_EMAIL, app.clock.now()));
+    const staff = await signInStaff({ database: app.db, clock: app.clock, alertOperator: async () => true }, readDevStaffLogin(LOCAL_STAFF_EMAIL, app.clock.now()));
     expect(staff).toEqual({ staff_id: world.staff.staffID, email: LOCAL_STAFF_EMAIL, roles: ['admin', 'attester', 'custodian', 'receiver', 'verifier'] });
   });
 });
