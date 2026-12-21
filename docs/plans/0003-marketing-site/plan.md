@@ -235,6 +235,11 @@ placeholders and must have his or counsel's text before deploy, which goal
    workers/site/wrangler.jsonc`. The config carries custom domain routes
    for `paperfulpost.com` and `www.paperfulpost.com`; the zone must be on
    the Cloudflare account first.
+   As of 2026-12-21 the zone is on Cloudflare (nameservers chance and
+   wally.ns.cloudflare.com), so step 4 runs in GitHub Actions once the
+   `CLOUDFLARE_API_TOKEN` secret exists. Make it from the "Edit Cloudflare
+   Workers" template with Zone Resources set to paperfulpost.com; custom
+   domains need the zone's Workers Routes: Edit.
 5. At dash.cloudflare.com select **Notifications > Add**, choose **Billing >
    Usage Based Billing**, product Workers, threshold $10, sent to Rafael.
 
@@ -441,6 +446,19 @@ These supersede earlier text where they differ.
   page shows tacit items apart and he can override any; an edit or note
   from him drops the tacit record on sync. The editor is pinned to a
   light colour scheme with readable disabled buttons.
+
+- **Launch prep (2026-12-21).** Main merged into the site branch (CI
+  checkout, knip, vite and billing test prices from plans 0004 and 0005;
+  five exports used only in their own file made private, as main's knip
+  config now requires). Legal pages: a `document` section kind renders a
+  Markdown copy key with markdown-it (raw HTML escaped), so the terms,
+  privacy policy and a new `/legal/dpa/` page carry the paperwork
+  thread's drafts. They are unapproved copy, so they join the production
+  gate. New dependency: `markdown-it`, build time only, for the legal
+  bodies; hand-rolled Markdown would miss tables. cspell skips those three
+  lines of `copy-drafts.json`, since "Customer" is a defined legal term
+  there. The deploy token needs the "Edit Cloudflare Workers" template
+  (Workers Routes on the zone), not Workers Scripts alone.
 
 ## Verification
 

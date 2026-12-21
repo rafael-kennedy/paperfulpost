@@ -132,3 +132,52 @@
 .tok-property { color: var(--color-ide-property); }
 .tok-type { color: var(--color-ide-type); }
 .tok-comment { color: var(--color-ide-dim); font-style: italic; }
+
+/* Legal documents rendered from Markdown (terms, privacy, DPA). */
+.site-document h2 {
+  margin: 2.5rem 0 1rem;
+  font-size: 1.5rem;
+}
+.site-document h3 {
+  margin: 2rem 0 0.75rem;
+  font-size: 1.2rem;
+}
+.site-document p,
+.site-document li {
+  color: var(--color-ink-soft);
+  font-size: 1.0625rem;
+  line-height: 1.65;
+}
+.site-document p {
+  margin: 0 0 1rem;
+}
+.site-document ol,
+.site-document ul {
+  margin: 0 0 1rem;
+  padding-left: 1.5rem;
+}
+.site-document ol {
+  list-style: decimal;
+}
+.site-document ul {
+  list-style: disc;
+}
+.site-document li + li {
+  margin-top: 0.4rem;
+}
+.site-document a {
+  color: var(--color-ink-blue);
+}
+.site-document table {
+  width: 100%;
+  margin: 1.5rem 0;
+  border-collapse: collapse;
+  font-size: 0.975rem;
+}
+.site-document th,
+.site-document td {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--color-rule);
+  text-align: left;
+  vertical-align: top;
+}

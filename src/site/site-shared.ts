@@ -43,7 +43,9 @@ export type SiteSection =
   | { readonly kind: 'prices'; readonly headingKey: CopyKey; readonly rows: readonly SitePriceRow[]; readonly noteKey: CopyKey }
   | { readonly kind: 'examples'; readonly headingKey: CopyKey; readonly rows: readonly SiteExampleRow[] }
   | { readonly kind: 'list'; readonly headingKey: CopyKey; readonly bodyKey?: CopyKey; readonly itemKeys: readonly CopyKey[]; readonly action?: SiteAction }
-  | { readonly kind: 'call'; readonly headingKey: CopyKey; readonly bodyKey: CopyKey; readonly actions: readonly SiteAction[] };
+  | { readonly kind: 'call'; readonly headingKey: CopyKey; readonly bodyKey: CopyKey; readonly actions: readonly SiteAction[] }
+  // A long document (terms, privacy, DPA) whose body is one Markdown copy key.
+  | { readonly kind: 'document'; readonly headingKey: CopyKey; readonly bodyKey: CopyKey };
 
 export type SitePage = {
   // The served path: '/' or '/pricing/' style, always with a trailing slash.

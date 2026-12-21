@@ -38,6 +38,7 @@ export const SITE_FOOTER: readonly { readonly headingKey: CopyKey; readonly link
   { headingKey: 'COPY_SITE_FOOTER_LEGAL', links: [
     { labelKey: 'COPY_SITE_TERMS_TITLE', href: '/legal/terms/' },
     { labelKey: 'COPY_SITE_PRIVACY_TITLE', href: '/legal/privacy/' },
+    { labelKey: 'COPY_SITE_DPA_TITLE', href: '/legal/dpa/' },
   ] },
 ];
 
@@ -339,8 +340,9 @@ export function listSitePages(day: string): readonly SitePage[] {
         { kind: 'list', headingKey: 'COPY_SITE_SECURITY_FACTS_HEADING', itemKeys: ['COPY_SITE_SECURITY_FACT_ENCRYPTION', 'COPY_SITE_SECURITY_FACT_SIGNER_DATA', 'COPY_SITE_SECURITY_FACT_SCANS', 'COPY_SITE_SECURITY_FACT_DELETE', 'COPY_SITE_SECURITY_FACT_CUSTODY'] },
       ],
     },
-    { path: '/legal/terms/', titleKey: 'COPY_SITE_TERMS_TITLE', descriptionKey: 'COPY_SITE_TERMS_DESCRIPTION', sections: [{ kind: 'hero', headingKey: 'COPY_SITE_TERMS_TITLE', bodyKey: 'COPY_SITE_TERMS_BODY', actions: [] }] },
-    { path: '/legal/privacy/', titleKey: 'COPY_SITE_PRIVACY_TITLE', descriptionKey: 'COPY_SITE_PRIVACY_DESCRIPTION', sections: [{ kind: 'hero', headingKey: 'COPY_SITE_PRIVACY_TITLE', bodyKey: 'COPY_SITE_PRIVACY_BODY', actions: [] }] },
+    { path: '/legal/terms/', titleKey: 'COPY_SITE_TERMS_TITLE', descriptionKey: 'COPY_SITE_TERMS_DESCRIPTION', sections: [{ kind: 'document', headingKey: 'COPY_SITE_TERMS_TITLE', bodyKey: 'COPY_SITE_TERMS_BODY' }] },
+    { path: '/legal/privacy/', titleKey: 'COPY_SITE_PRIVACY_TITLE', descriptionKey: 'COPY_SITE_PRIVACY_DESCRIPTION', sections: [{ kind: 'document', headingKey: 'COPY_SITE_PRIVACY_TITLE', bodyKey: 'COPY_SITE_PRIVACY_BODY' }] },
+    { path: '/legal/dpa/', titleKey: 'COPY_SITE_DPA_TITLE', descriptionKey: 'COPY_SITE_DPA_DESCRIPTION', sections: [{ kind: 'document', headingKey: 'COPY_SITE_DPA_TITLE', bodyKey: 'COPY_SITE_DPA_BODY' }] },
   ];
 }
 

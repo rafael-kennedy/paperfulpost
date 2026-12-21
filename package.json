@@ -88,6 +88,7 @@
     "eslint-plugin-react": "^7.37.5",
     "jscpd": "^5.4.3",
     "knip": "^6.55.0",
+    "markdown-it": "^15.2.0",
     "openapi-typescript": "^7.13.0",
     "pdfjs-dist": "6.5.438",
     "tailwindcss": "^4.3.5",

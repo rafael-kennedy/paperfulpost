@@ -7,6 +7,7 @@ import type { SiteAction, SiteCard, SiteCodeSample, SiteNavLink, SitePage, SiteS
 import { CodeBlock } from '@/ui/code-block';
 import { DataTable } from '@/ui/data-table';
 import { LinkButton } from '@/ui/link-button';
+import MarkdownIt from 'markdown-it';
 
 export type SiteFooterColumn = { readonly headingKey: CopyKey; readonly links: readonly SiteNavLink[] };
 
@@ -78,6 +79,24 @@ function ProseSection({ section }: { readonly section: Extract<SiteSection, { ki
         <SectionHeading copyKey={section.headingKey} />
         {section.bodyKeys.map((key) => <p key={key} className="text-lg text-ink-soft"><Copy copyKey={key} /></p>)}
       </div>
+    </Band>
+  );
+}
+
+// Legal documents' Markdown bodies. Raw HTML in the source is escaped, not
+// passed through, so a copy edit cannot add markup the CSP must then block.
+const documentMarkdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
+
+// A legal document: its title, then its Markdown body rendered at build
+// time. The review build marks the body so the editor can select it.
+function DocumentSection({ section }: { readonly section: Extract<SiteSection, { kind: 'document' }> }) {
+  const marked = use(MarkAllCopy);
+  return (
+    <Band>
+      <article className="site-document max-w-3xl">
+        <h1 className="m-0 mb-8 text-4xl"><Copy copyKey={section.headingKey} /></h1>
+        <div data-copy-key={marked ? section.bodyKey : undefined} dangerouslySetInnerHTML={{ __html: documentMarkdown.render(readCopy(section.bodyKey)) }} />
+      </article>
     </Band>
   );
 }
@@ -213,6 +232,8 @@ function SectionView({ section, index }: { readonly section: SiteSection; readon
       return <Hero section={section} />;
     case 'prose':
       return <ProseSection section={section} />;
+    case 'document':
+      return <DocumentSection section={section} />;
     case 'steps':
       return <Band tone="deep"><SectionHeading copyKey={section.headingKey} /><Cards cards={section.steps} numbered /></Band>;
     case 'cards':

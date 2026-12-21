@@ -1,9 +1,16 @@
 # Deploys the marketing site and docs to paperfulpost.com (plan 0003,
 # Runbook step 4). Runs on every push to main that touches the site, and
 # by hand from the Actions tab. Free minutes only. The one secret is
-# CLOUDFLARE_API_TOKEN, scoped to Workers Scripts: Edit on the account;
-# without it the job is skipped, not failed. The production build refuses
-# unapproved copy, so a red run here means copy still needs approval.
+# CLOUDFLARE_API_TOKEN, made from Cloudflare's "Edit Cloudflare Workers"
+# token template with Zone Resources set to paperfulpost.com: the custom
+# domains need Workers Routes: Edit on the zone as well as Workers Scripts:
+# Edit on the account. Without the token the job is skipped, not failed.
+# The CLOUDFLARE_ACCOUNT_ID variable is optional; wrangler finds the one
+# account a token can reach. With no terminal, wrangler replaces the A and
+# AAAA records on paperfulpost.com and www (the registrar's parking
+# records) with the Worker's; MX and TXT records are left alone. The
+# production build refuses unapproved copy, so a red run here means copy
+# still needs approval.
 name: deploy-site
 
 on:

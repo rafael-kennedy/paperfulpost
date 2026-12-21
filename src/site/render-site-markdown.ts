@@ -83,6 +83,8 @@ function renderSection(section: SiteSection): string {
       return [heading(section.headingKey), ...optional(section.bodyKey), renderCards(section.cards, false)].join('\n\n');
     case 'code':
       return [heading(section.headingKey), readCopy(section.bodyKey), renderSamples(section.samples)].join('\n\n');
+    case 'document':
+      return readCopy(section.bodyKey);
   }
 }
 
