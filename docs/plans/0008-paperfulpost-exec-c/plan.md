@@ -128,7 +128,7 @@ parallel against fixed tables and functions.
 | When (UTC) | Units |
 |---|---|
 | 2026-12-21 evening | C0 schema; C1 email; C7 Lob client and letter build; C9 SPA shell and brand |
-| 2026-12-22 | After C0: C2 auth, C3 session scope and dashboard API, C4 go-live gate and freeze, C5 ledger at create, C6 Stripe, C7b letter job and Lob webhook, C8 signer email |
+| 2026-12-22 | After C0: C2 auth, C3 session scope and dashboard API, C4 go-live gate and freeze, C5 ledger at create, C6 Stripe, C7b letter task and Lob webhook, C8 signer email |
 | 2026-12-23 | After C3: C10 and C11 dashboard screens; C12 close and export; C13 critical path test; verification rounds |
 | 2026-12-24 | Fixes from verification; handoff to plan B's deploy |
 
@@ -170,8 +170,8 @@ The dashboard has a session, not a key. C3 adds a second source in the
 same functions: `pfp.session` (the session token's HMAC) and
 `pfp.session_mode`. `app_current_account_id()` and `app_current_mode()`
 return the session's account and the requested mode when the session is
-unrevoked, before both `expires_at` and `idle_expires_at`, its user
-verified, the second factor done if the user has MFA (`u.mfa_enabled_at
+unrevoked, before both `expires_at` and `idle_expires_at`, the second
+factor done if the user has MFA (`u.mfa_enabled_at
 is null or s.mfa_verified_at is not null`, as OnlyHuman), the account
 neither closing nor closed, and (for `live`)
 `platform_settings.live_mode_enabled` true. A transaction that sets both
@@ -179,10 +179,13 @@ a key and a session resolves to nothing. RLS policies do not change, so
 every existing policy covers the dashboard.
 
 Who acted: C3 adds `app_current_session_id()` and
-`app_current_account_user_id()`, an `audit_events.actor_kind` value
-`account_user`, and the custody actor `account_user:<id>` in
-`app_audit` and `custody_append`, so dashboard actions are attributed
-and custody appends from a session do not hit the `notNull` actor.
+`app_current_account_user_id()`, and extends `app_audit` and
+`custody_append` in one edit with two actor kinds: `account_user`
+(custody actor `account_user:<id>`) and `staff` (custody actor
+`staff:<id>`, from `app_current_staff_id()`, which C3 declares returning
+null and plan B's B1 defines). Dashboard and staff actions are then
+attributed, and custody appends from either do not hit the `notNull`
+actor; plan B does not edit these two functions.
 
 In TypeScript, `AuthenticatedKey` becomes one arm of
 `AuthenticatedPrincipal` (`{ kind: 'key' } | { kind: 'session' }`, same
@@ -209,7 +212,7 @@ itself as separate documents, as OnlyHuman does (sign up, sign in, second
 factor, reset, email link), so only those documents carry the Turnstile
 CSP. Routes, proxied by the api Worker under `/auth/*`, every
 state-changing one behind the same `checkCSRF` Origin check as the
-dashboard API: sign up, confirm email link, sign in, second factor, sign
+dashboard API: sign up, complete sign up, sign in, second factor, sign
 out, password reset (request and complete), change email, change
 password, MFA enroll, confirm and remove, recovery codes. Passwords use
 OnlyHuman's `hashPassword` with `PASSWORD_PEPPER`. MFA secrets are sealed
@@ -223,25 +226,34 @@ day absolute and 12 hour idle expiry; `mfa_last_step` so a TOTP code
 cannot be replayed; a session revoked after 5 second-factor failures, plus
 a per-user hourly counter; the token rotated when the second factor
 completes (`p_new_token_hmac`). Sign out, password change, email change
-and completing a password reset revoke every session of the user. Step-up
-(`app_require_fresh_factor_if_mfa` and a password check, within 10
-minutes): email change, password change, MFA removal, recovery code
-regeneration, live key creation and close. An email change also emails
-the old address. Turnstile (invisible) on sign up, sign in and reset;
+and completing a password reset revoke every session of the user.
+
+**Step-up.** `account_sessions.step_up_at` is set when the user re-enters
+the password, or a TOTP code when MFA is on. The SQL helper
+`require_step_up(interval)` raises `ERR_STEP_UP_REQUIRED` unless the
+current session's `step_up_at` is within the interval. Email change,
+password change, MFA removal, recovery code regeneration, live key
+creation and close call it with 10 minutes; plan B's
+`confirmOriginalRelease` calls it with 10 minutes too; MFA stays
+optional (decision 11), so release needs no MFA enrollment. An email change also emails the old address. Turnstile (invisible) on sign up, sign in and reset;
 rate limits by connection and by email, as OnlyHuman's `RL_SIGN_UP_IP`
 family.
 
-Signup, as OnlyHuman's `sign_up`: it creates an unverified
-`account_users` row (`account_id` null) with the password hash and sends
-the confirm link. An email that is already registered gets the same
-response and timing, and an audit row; reset answers the same for known
-and unknown emails. Unverified users older than 7 days are deleted by
-the next signup (bounded batch). The confirm step creates the account
-(with its index key from the vault), links the user, records acceptance
-of the current terms and AUP (C4), and creates one test key shown once
-on the welcome screen. While no effective `legal_documents` row of each
-kind exists, confirm refuses with `terms_unavailable` and the sign up
-page says signup is not open yet. `accounts.api_version` is pinned at
+Signup is OnlyHuman's link flow: the sign up form takes only the email.
+It writes no row; it sends a link carrying `{ email, expiresAt }` sealed
+under `SIGNUP_LINK_KEY`, valid 30 minutes. The password is chosen only on
+the complete sign up page, and completion creates, in one transaction,
+the verified `account_users` row, the account (with its index key from
+the vault), acceptance of the current terms and AUP (C4), and one test
+key shown once on the welcome screen. No unverified row holds a
+password, so nobody can claim an address before its owner. An email
+that is already registered gets the same response and timing, an
+`EMAIL_ACCOUNT_EXISTS` email pointing to sign in and reset, and an audit
+row; completing a link for a registered email refuses. Reset answers the
+same for known and unknown emails. While no effective `legal_documents`
+row of each kind exists, completion refuses with `terms_unavailable` and
+the sign up page says signup is not open yet. Sign in refuses for an
+account that is `closing` or `closed`. `accounts.api_version` is pinned at
 creation, as today.
 
 ### Going live and freezing (C4)
@@ -254,11 +266,21 @@ and test databases seed placeholder rows. `legal_acceptances` records
 account, user, document ID and time. The go-live checklist in the
 dashboard shows three items: accepted the latest effective version of
 each kind; business profile (legal name, website, support contact, one
-line on use); one paid live top-up. `account_create_api_key(mode, name)`
-(definer, session identity only) issues a live key only when all three
-hold, the account is not frozen and live mode is on. A newer document
-version asks for acceptance at the next login and blocks new live keys
-until accepted; existing keys keep working.
+line on use); one paid live top-up.
+
+The gate is enforced in the database for every live-mode write, through
+both API keys and sessions, not only at key issue. `app_live_ready(account_id)`
+is true when all three items hold for the current document versions.
+A `before insert or update` trigger on live rows of `requests`,
+`api_keys` and `webhook_endpoints`, and `ledger_append` for a live
+`charge`, raise `ERR_LIVE_NOT_READY` (`403 authentication_error /
+live_not_ready`) when it is false. The go-live steps themselves
+(acceptances, profile, live top-up) and reads stay open, so an account
+can become ready. `account_create_api_key(mode, name)` (definer, session
+identity only, step-up) issues a live key only when the account is ready,
+not frozen and live mode is on. A newer document version asks for
+acceptance at the next login; until accepted, live reads work through
+existing keys and live writes refuse.
 `authenticateAPIKey` drops its hard live refusal; the database already
 refuses live identity while `live_mode_enabled` is false.
 
@@ -266,10 +288,13 @@ refuses live identity while `live_mode_enabled` is false.
 `account_freezes (account_id, reason, set_at, set_by, cleared_at)`, with
 `reason` in `dispute`, `staff_suspension` and at most one open row per
 account and reason, so the two holds are independent: the account is
-frozen while any row is open. `account_freeze(account_id, reason)` and
-`account_unfreeze(account_id, reason)` are SECURITY DEFINER and audited;
-C6 calls them for `dispute`, and plan B's staff suspend is granted them
-for `staff_suspension`. `app_account_frozen(account_id)` is the one check,
+frozen while any row is open. A lost dispute sets `lost_at` on the open
+`dispute` row, which stays open. `account_freeze(account_id, reason)` and
+`account_unfreeze(account_id, reason)` are SECURITY DEFINER and audited.
+C6 calls them for `dispute`. They are not granted to `pfp_staff`: plan
+B's admin-only definer wrapper `staff_suspend_account` (and its
+pair `staff_unsuspend_account`) calls them with the literal reason `staff_suspension`,
+so no staff path can clear a dispute freeze. `app_account_frozen(account_id)` is the one check,
 enforced in the database, so the key and session paths behave the same:
 a `before insert` trigger on `requests`, `ledger_append` for `charge`,
 `account_create_api_key` and top-up creation raise `ERR_ACCOUNT_FROZEN`
@@ -291,8 +316,9 @@ the catalog test checks both. Kinds and their effect on `available`:
 | `charge` | minus the request total | C5, in the create transaction |
 | `refund` | + the line | C5, beside `refundOpenCharges` |
 | `settle` | 0 (records the line moving to `settled`) | C5, beside `settleCharges` |
-| `refund_to_card` | minus | C12, on close |
+| `refund_to_card` | minus | C12, on close, only after Stripe accepts the refund |
 | `refund_to_card_failed` | + (Stripe reported the refund failed) | C6 |
+| `refund_owed` | minus (money owed back by hand: Stripe refused or failed the refund) | C12 and C6, with an admin task for plan B's admin |
 | `refund_fee` | minus, only if decision C8 keeps the default | C12 |
 | `dispute`, `dispute_fee` | minus | C6 |
 | `dispute_reversal` | + | C6, on a won dispute |
@@ -310,8 +336,8 @@ After each append, if `available` crossed below `accounts.low_balance_cents`,
 `balance.low` is recorded with the same transaction's outbox row.
 
 The invariant, per account and mode: `available + refundable + settled`
-equals top-ups, minus refunds to card and refund fees, plus failed
-refunds, minus disputes and dispute fees, plus reversals, plus
+equals top-ups, minus refunds to card, refunds owed and refund fees, plus
+failed refunds, minus disputes and dispute fees, plus reversals, plus
 adjustments. A property test runs random sequences
 of creates, settles, refunds, top-ups and disputes and checks it, and
 that no line is both settled and refunded (the existing check constraint).
@@ -353,17 +379,23 @@ Events:
 - `checkout.session.completed` with `payment_status: paid`: `currency`
   must be `usd` and `amount_total` must equal the top-up's amount; then
   `top_up` entry, `top_ups.paid_at`. If the account is closing or closed,
-  the close job is enqueued again so the credit goes back to the card.
+  the `close_account` task is enqueued again so the credit goes back to the card.
 - `checkout.session.expired`: `top_ups.status = expired`.
-- `charge.dispute.created`: `dispute` entry for the disputed amount,
+- `charge.dispute.created`: `top_ups.dispute_status = open`, `dispute`
+  entry for the disputed amount,
   `dispute_fee` entries mirroring the dispute's `balance_transactions`,
   `account_freeze(..., 'dispute')`.
 - `charge.dispute.closed` with `status: won`: `dispute_reversal` mirroring
-  what Stripe returned; `account_unfreeze(..., 'dispute')` if no other
-  dispute is open.
+  what Stripe returned; `top_ups.dispute_status = won`;
+  `account_unfreeze(..., 'dispute')` if no other dispute is open.
+- `charge.dispute.closed` with `status: lost`: the `dispute` entry stays;
+  `top_ups.dispute_status = lost`; `lost_at` set on the open `dispute`
+  freeze row, so the account stays frozen; and, in the same transaction,
+  `putDeadlineMarker` 30 days out for plan B's destroy path.
 - `charge.refund.updated` with `status: failed` for one of our refunds:
-  `refund_to_card_failed` entry and an operator alert; the amount is
-  listed for plan B's admin to settle by hand. A refund we did not make
+  `refund_to_card_failed` and `refund_owed` entries in one transaction
+  (so `available` stays zero and close is not reopened), an admin task
+  for plan B's admin to repay by hand, and an operator alert. A refund we did not make
   (from the Stripe dashboard) also alerts; the runbook says refunds are
   made only through close.
 - Anything else: 200 and ignored.
@@ -400,14 +432,16 @@ read, before any paid call), then calls Lob US Verifications for the
 signer address (`verifyAddress` in `mail-contract.ts`, which plan B's
 release also uses) and refuses an undeliverable result with the existing
 `address_undeliverable`. The verification takes its `spend_counters`
-slot in its own transaction before the call. The letter slot is taken in
+slot, from the global monthly cap and from a per-account monthly share of
+50 (so twenty accounts cannot exhaust the global 1,000), in its own
+transaction before the call. Test mode makes no verification call. The letter slot is taken in
 the create transaction, so a create that does not commit gives it back,
 and a definitive Lob rejection returns it.
 
-**Sending.** The create transaction writes a `send_letter` job row
-through the existing outbox, flushed to a new `pfp-jobs` queue consumed
+**Sending.** The create transaction writes a `send_letter` task row
+through the existing outbox, flushed to a new `pfp-tasks` queue consumed
 by the api Worker as `pfp_provider` (`max_retries` 10, backoff spread inside Lob's 24 hour
-idempotency window, dead letter queue `pfp-jobs-dlq`). The consumer
+idempotency window, dead letter queue `pfp-tasks-dlq`). The consumer
 posts the letter with `Idempotency-Key` set to the request ID, so a
 retry after an unknown outcome returns the same letter instead of
 printing a second one:
@@ -465,7 +499,7 @@ letter envelopes, using webhooks):
    Enterprise only; we print our own IMb on the cover sheet (plan B), so
    nothing changes.
 6. Address verification is $0.05 each on Developer. The global monthly
-   verification counter defaults to 1,000 ($50).
+   verification counter defaults to 1,000 ($50), 50 per account.
 7. `use_type` is a required letter field (not in plan 0001).
 8. Retention (help.lob.com, Data retention, checked 2026-12-21): Lob
    deletes mailpiece data, including inline addresses, after 90 days by
@@ -487,22 +521,30 @@ the sender domain must be onboarded (DNS records, plan B's runbook). The
 contract is OnlyHuman's `src/email/email-contract.ts`: a capturing
 provider locally and in tests, the Cloudflare provider in production,
 with no network fallback. Every send takes a slot first, from one of two
-separate global daily budgets (auth email, and signer email with its
-per-account share, as OnlyHuman's `email_budget_<category>`), so
-unauthenticated signups cannot use up paying accounts' signer email. At
-the limit it refuses with a logged code, and Rafael gets one alert at
-80%.
+separate global daily budgets (auth email, and signer email, as
+OnlyHuman's `email_budget_<category>`), so unauthenticated signups
+cannot use up paying accounts' signer email. Signer email also takes a
+per-account monthly share: 500 live, 20 test, so free test accounts
+cannot drain the global budget. At a limit it refuses with a logged
+code, and Rafael gets one alert at 80% of a global budget.
 
-Emails sent: email confirmation, password reset, email change (to both
-addresses), and the signer email (C8). Operator alerts go through plan
-B's `src/ops-alerts/`, the one alert sender. Stripe sends card receipts.
+Emails sent: sign up link, account exists notice, password reset, email
+change (to both addresses), and the signer email (C8).
+
+**Operator alerts** (C1). C1 builds `src/ops-alerts/`, the one alert
+sender for both plans, over the email module:
+`sendOperatorAlert(code, ids)` sends to `OPERATOR_ALERT_EMAIL`, at most
+one email per code per hour (KV key in `OPS_ALERTS`), body holding codes,
+counts and IDs only. Plan B only calls it. Stripe sends card receipts.
 Each body is copy keys (rule 32). Every interpolated value is
 HTML-escaped; the only link in any email is our own (the signer link or
 an auth link); the caller's business name and support contact are plain
 text, never links.
 
 **Signer email** (C8). For an account with `email_delivery`, a
-`delivery: "email"` create sends one email after commit with the signer
+`delivery: "email"` create sends one email after commit (the
+`email_delivery` feature is set only by plan B's admin, for enterprise
+accounts as plan 0001 says; there is no self-serve path) with the signer
 link and the caller's support contact. In live mode it goes to
 `signer.email`. In test mode it goes only to the account user's verified
 email, subject prefixed `[TEST]`, with a line naming the signer address
@@ -539,27 +581,47 @@ Close is a resumable state machine on `accounts.close_state` (`closing`,
 
 1. One transaction, holding the account's `account_balances` rows for
    update: set `closing`, revoke every key and session, enqueue a
-   `close_account` job on `pfp-jobs`. From here identity resolves to
+   `close_account` task on `pfp-tasks`. From here identity resolves to
    nothing for the account, so a create racing close either committed
    before this transaction or is refused.
-2. The job, idempotent and safe to rerun: cancel every cancelable open
+2. The task, idempotent and safe to rerun: cancel every cancelable open
    request with `account_closed` (plan 0004 keeps the creation fee);
    requests mid-transition (a letter at `printing`) finish first and the
-   job retries later. Then for each mode with positive `available`,
-   refund to card against paid top-ups newest first: each refund writes
-   its `refund_to_card` entry (and `refund_fee` if decision C8 holds) in
-   the transaction that records the refund, then calls Stripe with
-   idempotency key `close:<top_up_id>`, so a crash between the two is
-   retried with the same key. A remainder Stripe will not refund (a
-   top-up past Stripe's refund window) is listed for plan B's admin.
-3. When no open request and no positive `available` remain, set
-   `closed` and `closed_at`, and email the user.
+   task retries later. Then for each mode with positive `available`,
+   refund to card against paid top-ups newest first, skipping any with
+   an open or lost dispute. Each refund calls Stripe first, with
+   idempotency key `close:<top_up_id>`; on success it writes
+   `refund_to_card` (and `refund_fee` if decision C8 holds), keyed by
+   Stripe's refund ID, so a rerun after a crash gets the same refund
+   back and writes nothing twice. A 408, 409, 429, 5xx or timeout
+   retries the task. A refund Stripe refuses at once (any other 4xx, such
+   as a top-up past the refund window) writes no `refund_to_card`; the
+   amount is written as `refund_owed`, an admin task for plan B's admin
+   and an operator alert. Money that no refundable top-up covers is
+   written the same way.
+3. When no open request and no positive `available` remain, one
+   transaction sets `closed` and `closed_at`, puts `putDeadlineMarker`
+   for now (plan B's data deletion) and for 30 days later (plan B deletes
+   the user and profile, below), and emails the user. Because every
+   remainder becomes `refund_owed`, close never stays in `closing` for
+   money.
 
 Money that lands later (a lob_failure refund, a Checkout tab paid after
-close) enqueues the job again, which refunds it. A failed refund comes
-back through `charge.refund.updated` (C6). Data deletion, held originals
-and the 7 year records are plan B's retention work on `closed_at` (see
-Shared touch points).
+close) enqueues the task again, which refunds it. A refund that fails
+later comes back through `charge.refund.updated` (C6) as `refund_owed`.
+A `close_account` task that dead-letters (for example behind a letter
+dead-lettered at `printing`) alerts Rafael; once the letter is resolved
+by hand he re-drives it from `pfp-tasks-dlq`, and any late money enqueue
+re-drives it too.
+
+After close, plan B's deadlines Worker owns every delete (see Shared
+touch points): request data on the `now` marker; 30 days after close,
+the `account_users` row (email, password hash, MFA secret, recovery
+codes) and the profile columns (website, use case, support contact).
+The business name, legal acceptances, ledger, top-ups, audit and custody
+stay 7 years as the ledger and tax record. Until that delete, a signup
+with the closed account's email gets the `EMAIL_ACCOUNT_EXISTS` notice
+and sign in refuses; after it, the email can sign up as new.
 
 ### Dashboard (C9, C10, C11)
 
@@ -583,8 +645,9 @@ short-lived link, custody timeline); events with resend; balance (top-up,
 low balance threshold, ledger with CSV download); settings (profile,
 embed origins per mode, support contact, MFA, legal acceptances, close).
 Release confirmation is plan B's operation; C11 adds its screen, with
-the step-up above, behind a feature check so it appears when plan B
-lands. Plan B's `confirmOriginalRelease` itself calls C2's step-up check,
+the step-up above (password, or TOTP when MFA is on), behind a feature
+check so it appears when plan B lands. Plan B's
+`confirmOriginalRelease` itself calls `require_step_up('10 minutes')`,
 so the rule holds in the function, not only in the screen.
 
 Dashboard and email copy are drafted as real text, not placeholders, so
@@ -594,20 +657,20 @@ Rafael can approve it in one pass with plan B's copy approval record.
 
 | # | Unit | Model tier | Why this tier | Token estimate |
 |---|---|---|---|---|
-| C0 | Schema and money core: every table below with RLS, grants and generators; `ledger_append` with row lock and append-only trigger; `account_balances`; `account_freezes`; close state; `spend_counter_take`; `platform_settings` limit columns; `pfp-jobs` job rows in the outbox; glossary entry; scenario update; concurrency test for overspend | Opus | Append-only grants, RLS per account and mode, and the balance lock are easy to get subtly wrong and every other unit builds on them | 240k |
-| C1 | Email: `src/email/` from OnlyHuman, Cloudflare `send_email` provider, capturing provider and local mailbox, separate auth and signer budgets, escaping | Sonnet | A copy of a working module behind an existing contract shape | 90k |
-| C2 | Auth Worker: `src/auth/`, `workers/auth/`, auth pages, `pfp_auth` role, signup with email confirm and no enumeration, sessions with idle expiry and rotation, sign in, reset, change email and password, step-up, TOTP MFA with replay and failure caps, recovery codes, Turnstile, CSRF, rate limits, crypto additions, `ACCOUNT_SECRET_KEK` in the vault | Opus | Authentication and credential storage (model-tiers.md) | 420k |
-| C3 | Session identity: `AuthenticatedPrincipal`, `authenticate-session.ts`, identity helper changes with the MFA condition, session and user actor in `app_audit` and `custody_append`, `runAccountTransaction` for both kinds, `src/dashboard-api/` shell with CSRF and rate limit, routes over existing operations, webhook secret rotation with overlap, deliveries list | Opus | Changes how every RLS policy derives identity; a slip leaks across accounts | 280k |
-| C4 | Go-live gate and freeze: `src/legal/`, acceptances, business profile, `account_create_api_key` with live gate, `authenticateAPIKey` live path, `account_freeze`, `account_unfreeze`, `app_account_frozen` and its enforcement points | Opus | Permission logic deciding who may spend real money | 170k |
+| C0 | Schema and money core: every table below with RLS, grants and generators; `ledger_append` with row lock and append-only trigger; `account_balances`; `account_freezes`; close state; `spend_counter_take`; `platform_settings` limit columns; `pfp-tasks` task rows in the outbox; glossary entry; scenario update; concurrency test for overspend | Opus | Append-only grants, RLS per account and mode, and the balance lock are easy to get subtly wrong and every other unit builds on them | 240k |
+| C1 | Email: `src/email/` from OnlyHuman, Cloudflare `send_email` provider, capturing provider and local mailbox, separate auth and signer budgets with per-account monthly shares, escaping; `src/ops-alerts/` operator alert sender | Sonnet | A copy of a working module behind an existing contract shape | 90k |
+| C2 | Auth Worker: `src/auth/`, `workers/auth/`, auth pages, `pfp_auth` role, signup by sealed email link with the password set at completion and no enumeration, sessions with idle expiry and rotation, sign in, reset, change email and password, step-up (`step_up_at`, `require_step_up`), TOTP MFA with replay and failure caps, recovery codes, Turnstile, CSRF, rate limits, crypto additions, `ACCOUNT_SECRET_KEK` in the vault | Opus | Authentication and credential storage (model-tiers.md) | 420k |
+| C3 | Session identity: `AuthenticatedPrincipal`, `authenticate-session.ts`, identity helper changes with the MFA condition, `account_user` and `staff` actors in `app_audit` and `custody_append`, `runAccountTransaction` for both kinds, `src/dashboard-api/` shell with CSRF and rate limit, routes over existing operations, webhook secret rotation with overlap, deliveries list | Opus | Changes how every RLS policy derives identity; a slip leaks across accounts | 280k |
+| C4 | Go-live gate and freeze: `src/legal/`, acceptances, business profile, `app_live_ready` enforced on every live write, `authenticateAPIKey` live path, `account_freeze`, `account_unfreeze`, `app_account_frozen` and its enforcement points | Opus | Permission logic deciding who may spend real money | 170k |
 | C5 | Charging: price lines (attestation, hold, release, outbound), charge at create through `ledger_append`, ledger writes beside settle and refund, live balance check, `GET /v1/balance` from the cache, `balance.low`, ledger CSV, invariant property test | Opus | Money and concurrency | 200k |
-| C6 | Stripe: payments contract, `top_ups`, Checkout, `/webhooks/stripe/{mode}` under `pfp_provider`, expiry, disputes freeze and reverse, failed refunds, refund to card function, fake checkout for local and CI | Opus | Payment webhooks: forged or replayed events credit money | 220k |
+| C6 | Stripe: payments contract, `top_ups`, Checkout, `/webhooks/stripe/{mode}` under `pfp_provider`, expiry, disputes freeze, reverse and lost (marker), failed refunds as `refund_owed`, refund to card function, fake checkout for local and CI | Opus | Payment webhooks: forged or replayed events credit money | 220k |
 | C7 | Lob client: provider, letter build and page limit, `verifyAddress` with the balance pre-check, counters, Lob event mapping table, `outbound_events` | Sonnet | One vendor API behind an existing contract and test mode; charges and counters are C0's and C5's functions | 150k |
-| C7b | Letter job and Lob webhook: `pfp-jobs` consumer for `send_letter`, outcome handling and `lob_failure` refund, `/webhooks/lob/{mode}` signature check | Opus | A new signature scheme and the rules that refund money (model-tiers.md: first instance, money) | 150k |
+| C7b | Letter task and Lob webhook: `pfp-tasks` consumer for `send_letter`, outcome handling and `lob_failure` refund, `/webhooks/lob/{mode}` signature check | Opus | A new signature scheme and the rules that refund money (model-tiers.md: first instance, money) | 150k |
 | C8 | Signer email with test-only routing; retire the test signer login gate (Deviations) | Opus | Test mode must not become an email relay to strangers | 90k |
 | C9 | SPA shell, brand tokens, typed client | Sonnet | Follows OnlyHuman's shell | 140k |
 | C10 | Dashboard: keys, webhook endpoints, requests, events | Sonnet | Pages over C3's routes | 180k |
 | C11 | Dashboard: balance and top-up, ledger CSV, settings, go-live checklist, MFA, close flow, release confirm screen | Sonnet | Pages over C4, C5, C6 and C12 functions | 180k |
-| C12 | Close and export: export zip, close state machine and `close_account` job, refunds to card, revocation | Opus | Irreversible account action moving money back to cards | 220k |
+| C12 | Close and export: export zip, close state machine and `close_account` task, refunds to card and `refund_owed`, revocation, deadline markers | Opus | Irreversible account action moving money back to cards | 220k |
 | C13 | `@critical` Playwright path and local wiring: `setup-local.ts` secrets, local wrangler bindings and queue, seed, `worker-config.test.ts` | Sonnet | Test and config following existing patterns | 130k |
 | R | ASR rounds (4, as plan A took, about 100k each) | Opus | Auth, payments, personal data and external data flows | 400k |
 | V | Author revisions across ASR rounds | Opus | Same | 160k |
@@ -636,21 +699,21 @@ a user, a session, accepted documents, a paid top-up and ledger entries.
 
 | Table or field | Key fields | Generator | Unit |
 |---|---|---|---|
-| `account_users` | `id` (`usr_`), `account_id` (null until email confirm; unique: one user per account), `email` (unique, lower-cased), `email_verified_at`, `password_hash`, `mfa_secret_sealed`, `mfa_key_version`, `mfa_enabled_at`, `mfa_last_step`, `recovery_code_hmacs`, `created_at` | `src/auth/generate-account-user.ts` | C0 |
-| `account_sessions` | `id`, `user_id`, `account_id`, `token_hmac` (unique), `created_at`, `expires_at`, `idle_expires_at`, `mfa_verified_at`, `second_factor_at`, `second_factor_failures`, `revoked_at` | `src/auth/generate-account-session.ts` | C0 |
-| `auth_email_tokens` | `id`, `purpose` (`confirm`, `reset`, `change_email`), `token_hmac`, `user_id` or `pending_email_sealed`, `expires_at`, `used_at` | `src/auth/generate-auth-email-token.ts` | C0 |
+| `account_users` | `id` (`usr_`), `account_id` (not null, unique: one user per account; created at sign up completion), `email` (unique, lower-cased), `email_verified_at`, `password_hash`, `mfa_secret_sealed`, `mfa_key_version`, `mfa_enabled_at`, `mfa_last_step`, `recovery_code_hmacs`, `created_at` | `src/auth/generate-account-user.ts` | C0 |
+| `account_sessions` | `id`, `user_id`, `account_id`, `token_hmac` (unique), `created_at`, `expires_at`, `idle_expires_at`, `mfa_verified_at`, `step_up_at`, `second_factor_failures`, `revoked_at` | `src/auth/generate-account-session.ts` | C0 |
+| `auth_email_tokens` | `id`, `purpose` (`reset`, `change_email`; sign up uses the sealed link, no row), `token_hmac`, `user_id` or `pending_email_sealed`, `expires_at`, `used_at` | `src/auth/generate-auth-email-token.ts` | C0 |
 | `legal_documents` | `id`, `kind`, `version`, `content_sha256`, `url`, `effective_at` | `src/legal/generate-legal-document.ts` | C0 |
 | `legal_acceptances` | `account_id`, `user_id`, `document_id`, `accepted_at` | `src/legal/generate-legal-acceptance.ts` | C0 |
 | `accounts` new columns | `website`, `use_case`, `close_state` (`closing`, `closed`; null while open), `closing_at` | `generate-account.ts` updated | C0 |
-| `account_freezes` | `account_id`, `reason` (`dispute`, `staff_suspension`), `set_at`, `set_by`, `cleared_at`; unique open row per account and reason | `src/accounts/generate-account-freeze.ts` | C0 |
+| `account_freezes` | `account_id`, `reason` (`dispute`, `staff_suspension`), `set_at`, `set_by`, `lost_at` (dispute lost; plan B reads it), `cleared_at`; unique open row per account and reason | `src/accounts/generate-account-freeze.ts` | C0 |
 | `ledger_entries` | `id` (`le_`), `account_id`, `mode`, `kind`, `cents` (signed), `request_id`, `top_up_id`, `provider_object_id` (session, dispute or refund ID), `reason`, `created_at`; unique (`kind`, `provider_object_id`) | `src/billing/generate-ledger-entry.ts` | C0 |
 | `account_balances` | `account_id`, `mode`, `available_cents`, `updated_at` | with accounts | C0 |
-| `top_ups` | `id` (`tu_`), `account_id`, `mode`, `amount_cents`, `checkout_session_id` (unique), `payment_intent_id`, `status` (`pending`, `paid`, `expired`), `refunded_cents`, `created_at`, `paid_at`; refunds keyed by Stripe refund ID in `ledger_entries` | `src/payments/generate-top-up.ts` | C0 |
+| `top_ups` | `id` (`tu_`), `account_id`, `mode`, `amount_cents`, `checkout_session_id` (unique), `payment_intent_id`, `status` (`pending`, `paid`, `expired`), `dispute_status` (null, `open`, `won`, `lost`), `refunded_cents`, `created_at`, `paid_at`; refunds keyed by Stripe refund ID in `ledger_entries` | `src/payments/generate-top-up.ts` | C0 |
 | `provider_events` | `provider` (`stripe`, `lob`), `event_id`, `type`, `received_at`; primary key (`provider`, `event_id`); kept 90 days | `src/payments/generate-provider-event.ts` | C0 |
 | `spend_counters` | `counter`, `account_id` (`'*'` for global), `period_start`, `used`; primary key on all but `used` | `src/billing/generate-spend-counter.ts` | C0 |
 | `outbound_events` | `request_id`, `account_id`, `mode`, `lob_event_id` (unique), `type`, `occurred_at` | `src/mail/generate-outbound-event.ts` | C0 |
 | `webhook_endpoints` new columns | `previous_secret_wrapped`, `previous_key_version`, `previous_secret_expires_at` | `generate-webhook-endpoint.ts` updated | C0 |
-| `platform_settings` new columns | `letters_monthly_global`, `letters_monthly_account`, `letters_alert_at`, `verifications_monthly_global`, `verifications_monthly_account`, `auth_emails_daily_global`, `signer_emails_daily_global`, `signer_emails_daily_account`, `top_up_minimum_cents`, `top_up_maximum_cents`, `refund_fee_deducted` (decision C8) | `generate-platform-settings.ts` updated | C0 |
+| `platform_settings` new columns | `letters_monthly_global`, `letters_monthly_account`, `letters_alert_at`, `verifications_monthly_global`, `verifications_monthly_account`, `auth_emails_daily_global`, `signer_emails_daily_global`, `signer_emails_monthly_account_live`, `signer_emails_monthly_account_test`, `top_up_minimum_cents`, `top_up_maximum_cents`, `refund_fee_deducted` (decision C8) | `generate-platform-settings.ts` updated | C0 |
 | `price_list` rows | `attestation`, `hold`, `release`, `outbound_letter`, `outbound_page`, `return_envelope` (test values in seeds; production rows by migration after decision C1) | `generate-price-line.ts` updated | C5 |
 
 Roles: `pfp_auth` (auth Worker) and `pfp_provider` (Stripe and Lob
@@ -662,11 +725,12 @@ column is reused for Lob's letter ID, so plan 0001's `outbound_letters`
 table is not built (the signer address is already sealed on the request;
 tracking is in `outbound_events`). Recorded under Deviations.
 
-Short windows are deleted on write, with no timer: a sign in deletes the
-user's sessions 7 days past expiry; a new email token deletes the user's
-used or expired ones; each `provider_events` insert deletes up to 100 rows
-older than 90 days; each signup deletes up to 100 unverified users older
-than 7 days. C0 adds an **account user** entry to `docs/glossary.md`
+Plan B's deadlines Worker deletes the short-window rows; plan C has no
+delete job. Each writer puts the daily marker for its row's deletion
+day through plan B's `putDeadlineMarker`, in the writing transaction
+(read first and memoized per isolate, so usually no KV write): session
+create (`expires_at` plus 7 days), email token create (`expires_at`
+plus 1 day), `provider_events` insert (90 days). C0 adds an **account user** entry to `docs/glossary.md`
 (the one person who signs in to an account's dashboard; identifiers use
 `account_user`; not `member` or `owner`).
 
@@ -680,7 +744,7 @@ unless marked; Stripe, Lob, Turnstile and Email Service are faked at the
   every `account_id` table (extends `cross-account-access.test.ts`).
   Alarms on the new identity path leaking.
 - A transaction with both a key and a session resolves to no identity;
-  a revoked, expired, idle or unverified session resolves to none; live
+  a revoked, expired or idle session resolves to none; live
   mode through a session resolves to none while live mode is off. Alarms
   on identity confusion.
 - A password-only session for a user with MFA resolves to no identity and
@@ -700,10 +764,19 @@ unless marked; Stripe, Lob, Turnstile and Email Service are faked at the
   surviving recovery.
 - Signup and reset answer identically for a registered and an unknown
   email. Alarms on account enumeration.
+- An attacker submits sign up for a victim's email; no row is written;
+  the victim completes their own link with their password; only the
+  victim's password signs in. Alarms on account pre-hijacking.
+- A step-up action 11 minutes after `step_up_at` refuses with
+  `ERR_STEP_UP_REQUIRED`; re-entering the password (or TOTP with MFA)
+  allows it. Alarms on stale sessions making sensitive changes.
 - `pfp_app` cannot select `password_hash` or `mfa_secret_sealed` (catalog
   test). Alarms on credential exposure.
 - Live key creation fails until terms, DPA, AUP, profile and a paid live
-  top-up are all present, and succeeds after. Alarms on the go-live gate.
+  top-up are all present, and succeeds after. An account with a live
+  top-up but no DPA acceptance cannot create a live request or webhook
+  endpoint through a session or a key; a newer DPA version blocks live
+  writes until accepted. Alarms on the go-live gate.
 - A frozen account refuses create, charge and key issue through both a
   key and a session; its GET, `delete_data` and export work; clearing
   the dispute freeze leaves a staff freeze in place. Alarms on disputes
@@ -725,13 +798,17 @@ unless marked; Stripe, Lob, Turnstile and Email Service are faked at the
 - A test top-up then a live top-up both complete. Alarms on mode mixups
   at Stripe.
 - A dispute writes its entries and freezes; a won dispute reverses and
-  unfreezes. Alarms on chargebacks without a freeze.
+  unfreezes; a lost dispute keeps the entry and the freeze, sets
+  `lost_at` and puts a marker 30 days out. Alarms on chargebacks without
+  a freeze and on lost disputes never reaching the destroy path.
+- `pfp_staff` cannot execute `account_freeze` or `account_unfreeze`
+  (catalog). Alarms on any staff role clearing a dispute freeze.
 - Lob webhook with a bad signature or stale timestamp is rejected; each
   mapped event moves the request as the table says; a repeat is ignored.
   Alarms on forged tracking.
 - Lob 422 cancels with `lob_failure` and refunds the fee; 429, 5xx or a
   timeout after Lob accepted, then success, sends one letter with one
-  idempotency key and no refund; a send job redelivered after a crash at
+  idempotency key and no refund; a send task redelivered after a crash at
   `printing` completes it. Alarms on stuck, double or wrongly refunded
   letters.
 - The letter body has `insert_blank_page`, `perforated_page` at the cover
@@ -741,17 +818,29 @@ unless marked; Stripe, Lob, Turnstile and Email Service are faked at the
 - The 451st live letter of a month and the 101st of one account refuse
   with `outbound_capacity` before any charge; email and verification
   counters likewise. An underfunded live create makes no verification
-  call; an exhausted auth email budget leaves signer email working.
+  call, and an account past its 50 verifications a month makes none; an
+  exhausted auth email budget leaves signer email working; an account
+  past its 20 test signer emails a month leaves other accounts' signer
+  email working.
   Alarms on plan overrun and on budget exhaustion by strangers.
 - A test `delivery: "email"` sends only to the account's own address,
   prefixed `[TEST]`; a live one goes to the signer. Alarms on test mode as
   an email relay.
 - Close refuses every key and session first, cancels open requests with
   `account_closed`, refunds to card newest top-up first and records
-  `refund_to_card`; rerunning the job after a crash makes no second
-  refund; a top-up paid after close is refunded. Concurrency: a create
-  racing close either commits before it or is refused. Alarms on money
-  kept or paid twice after close.
+  `refund_to_card`; rerunning the task after a crash makes no second
+  refund; a top-up paid after close is refunded; a refund Stripe refuses
+  with a 400 writes no `refund_to_card`, writes `refund_owed`, and the
+  account still reaches `closed`; reaching `closed` puts the now and
+  30-day markers. Concurrency: a create racing close either commits
+  before it or is refused. Alarms on money kept, paid twice or misstated
+  after close, and on closed accounts never deleted.
+- Creating a session, an email token or a `provider_events` row calls
+  `putDeadlineMarker` with the row's deletion day. Alarms on short-window
+  rows kept forever.
+- Two operator alerts with one code in an hour send one email whose body
+  holds only codes, counts and IDs. Alarms on alert floods and on
+  personal data in alerts.
 - Playwright `@critical` (C13): sign up, confirm by the local mailbox,
   copy the test key, create a request, top up in test with the fake
   checkout, see the three numbers change. It is the one path tying auth,
@@ -761,17 +850,18 @@ unless marked; Stripe, Lob, Turnstile and Email Service are faked at the
 
 | Data | Classification | Read by | Written by | Logged? | Retention |
 |---|---|---|---|---|---|
-| Account user email | `confidential` | The user; auth Worker; plan B's admin | User | IDs only | Life of account plus 1 year |
-| Password hash, MFA secret, recovery code HMACs | `restricted` | `pfp_auth` only | User | Never | Life of account |
-| Session and email token HMACs | `restricted` | Identity functions; `pfp_auth` | Auth Worker | Never | Sessions 7 days after expiry; email tokens 1 day |
-| Business name, website, use case, support contact | `confidential` | The user; staff (plan B) | User | IDs only | Life of account plus 1 year |
+| Account user email | `confidential` | The user; auth Worker; plan B's admin | User | IDs only | Until 30 days after close (plan B's deadlines Worker, on plan C's marker) |
+| Password hash, MFA secret, recovery code HMACs | `restricted` | `pfp_auth` only | User | Never | Until 30 days after close, as above |
+| Session and email token HMACs | `restricted` | Identity functions; `pfp_auth` | Auth Worker | Never | Sessions 7 days after expiry; email tokens 1 day; deleted by plan B's deadlines Worker |
+| Business name | `confidential` | The user; staff (plan B) | User | IDs only | 7 years, with the ledger |
+| Website, use case, support contact | `confidential` | The user; staff (plan B) | User | IDs only | Until 30 days after close, as above |
 | Legal acceptances | `internal` | The user; staff | User | Audit event | 7 years |
 | Ledger entries, top-ups, balances | `confidential` | The account (both auth kinds); staff | Definer functions only | IDs only | 7 years |
 | Stripe session, payment intent and refund IDs | `internal` | System | `pfp_provider`, C6 | IDs | With the ledger |
 | Signer name, address and document sent to Lob | `confidential` | Lob | System | Never | Lob deletes mailpiece data after 90 days (minimum 33); not reached by `delete_data` (C7 item 8); ours unchanged (90 days) |
 | Signer email for `email_delivery` | `confidential` | Email Service in transit | System | Never | Unchanged (90 days) |
 | Lob tracking events | `confidential` | Owning account | `pfp_provider` | IDs | With the request |
-| Provider event IDs | `internal` | System | `pfp_provider` | IDs | 90 days |
+| Provider event IDs | `internal` | System | `pfp_provider` | IDs | 90 days; deleted by plan B's deadlines Worker |
 
 - **Authn.** New public routes: `/auth/*` (Turnstile and rate limits),
   `/webhooks/stripe/{mode}` and `/webhooks/lob/{mode}` (signature checked
@@ -797,7 +887,7 @@ unless marked; Stripe, Lob, Turnstile and Email Service are faked at the
   `account_user` for session actions.
 - **Breach detection.** Provider webhook signature failures and
   counter limits are logged with codes and alert Rafael through plan B's
-  ops alerts above a threshold per hour (codes and IDs only); Stripe and Lob dashboards show API key use.
+  `sendOperatorAlert` (C1) above a threshold per hour (codes and IDs only); Stripe and Lob dashboards show API key use.
 - **Dependencies.** None new. Turnstile's script loads from Cloudflare at
   run time on auth pages only.
 
@@ -843,16 +933,19 @@ unless marked; Stripe, Lob, Turnstile and Email Service are faked at the
   retries reuse one idempotency key, so Lob prints at most one), 1 signer
   email, 1 `balance.low` event. Queues bill per operation, nothing idle.
 - **Caps (defaults in `platform_settings`):** letters 450 a month global,
-  alert at 400, 100 per account; verifications 1,000 a month global, 200
-  per account; signer email 1,000 a day global, 50 per account; auth
-  email 1,000 a day global, separate. Alerts go through plan B's ops
-  alerts.
+  alert at 400, 100 per account; verifications 1,000 a month global, 50
+  a month per account; signer email 1,000 a day global, 500 a month per
+  account live and 20 test; auth email 1,000 a day global, separate.
+  Alerts go through `sendOperatorAlert` (C1).
 
 ## Bindings and secrets for plan B
 
-Plan B's first deploy adds these to the `env.production` blocks, the
-deploy order and `scripts/put-production-secrets.ts`, and deploys the
-new `pfp-auth` Worker (before `pfp-api`, which binds it). C13 adds their
+Plan B's first deploy adds these to the `env.production` blocks and the
+deploy order, and deploys the new `pfp-auth` Worker (before `pfp-api`,
+which binds it). Production deploys run from Rafael's machine
+(`pnpm deploy:production`), not CI, because GitHub environment reviewers
+need Enterprise on a private repository. The secrets below feed that
+script; nothing in CI holds a Stripe or Lob live key. C13 adds their
 local equivalents and `worker-config.test.ts` checks.
 
 | Worker | Kind | Name | Value or note |
@@ -861,20 +954,22 @@ local equivalents and `worker-config.test.ts` checks.
 | `pfp-auth` | Hyperdrive | `DB_AUTH` | login `pfp_auth_login` |
 | `pfp-auth` | service | `VAULT` | `pfp-vault` |
 | `pfp-auth` | send_email | `EMAIL` | sender `no-reply@paperfulpost.com` |
-| `pfp-auth` | vars | `EMAIL_FROM`, `TURNSTILE_SITE_KEY`, `APP_ORIGIN` | |
-| `pfp-auth` | secrets | `PASSWORD_PEPPER`, `SESSION_PEPPER`, `EMAIL_TOKEN_PEPPER`, `API_KEY_PEPPER`, `TURNSTILE_SECRET_KEY` | |
+| `pfp-auth` | vars | `EMAIL_FROM`, `TURNSTILE_SITE_KEY`, `APP_ORIGIN`, `OPERATOR_ALERT_EMAIL` | |
+| `pfp-auth` | secrets | `PASSWORD_PEPPER`, `SESSION_PEPPER`, `EMAIL_TOKEN_PEPPER`, `SIGNUP_LINK_KEY`, `API_KEY_PEPPER`, `TURNSTILE_SECRET_KEY` | |
+| `pfp-auth` | KV | `DEADLINES`, `OPS_ALERTS` | plan B's `DEADLINES` namespace; `OPS_ALERTS` new (C1) |
 | `pfp-auth` | rate limits | `RL_SIGN_UP_IP`, `RL_SIGN_IN_IP`, `RL_SIGN_IN_EMAIL`, `RL_RESET_IP`, `RL_EMAIL_LINK` | |
 | `pfp-api` | service | `AUTH` | `pfp-auth` |
 | `pfp-api` | Hyperdrive | `DB_PROVIDER` | login `pfp_provider_login` |
 | `pfp-api` | send_email | `EMAIL` | as above |
-| `pfp-api` | queue producer and consumer | `JOBS` | `pfp-jobs`, `max_retries` 10, dead letter `pfp-jobs-dlq` |
-| `pfp-api` | vars | `EMAIL_FROM`, `MAIL_FROM_ADDRESS` (PO box, JSON) | |
+| `pfp-api` | queue producer and consumer | `TASKS` | `pfp-tasks`, `max_retries` 10, dead letter `pfp-tasks-dlq` |
+| `pfp-api` | vars | `EMAIL_FROM`, `MAIL_FROM_ADDRESS` (PO box, JSON), `OPERATOR_ALERT_EMAIL` | |
+| `pfp-api` | KV | `DEADLINES`, `OPS_ALERTS` | as above |
 | `pfp-api` | secrets | `SESSION_PEPPER`, `STRIPE_SECRET_KEY_TEST`, `STRIPE_SECRET_KEY_LIVE`, `STRIPE_WEBHOOK_SECRET_TEST`, `STRIPE_WEBHOOK_SECRET_LIVE`, `LOB_API_KEY_TEST`, `LOB_API_KEY_LIVE`, `LOB_WEBHOOK_SECRET_TEST`, `LOB_WEBHOOK_SECRET_LIVE` | |
 | `pfp-api` | rate limits | `RL_DASHBOARD_SESSION`, `RL_PROVIDER_WEBHOOK` | |
 | `pfp-vault` | secret | `ACCOUNT_SECRET_KEK` | generated offline by Rafael, escrowed (decision 19) |
 
-Outside Workers, for the runbook: create the `pfp-jobs` queue and its
-dead letter queue; onboard `paperfulpost.com` to Email Service (DNS
+Outside Workers, for the runbook: create the `pfp-tasks` queue and its
+dead letter queue and the `OPS_ALERTS` KV namespace; onboard `paperfulpost.com` to Email Service (DNS
 records); a Turnstile widget for `app.paperfulpost.com`; Stripe webhook
 endpoints `https://app.paperfulpost.com/webhooks/stripe/test` and
 `/live` with the event types in C6; Lob webhooks at
@@ -889,17 +984,19 @@ Rafael approves them; `live_mode_enabled` flipped last.
 |---|---|---|
 | `workers/*/wrangler.jsonc`, `scripts/setup-local.ts` | Local bindings and secrets (C13) | `env.production` blocks, runbook |
 | `src/database/create-roles.sql`, `function-grants.json`, `bound-login-sessions.sql` | `pfp_auth`, `pfp_provider` | Staff roles. Both append; merge conflicts are expected and mechanical |
-| `src/database/identity-helpers.sql` | Session identity (C3) | Staff identity. Recommend each puts its helpers in its feature's SQL and only the two `app_current_*` functions are shared; C3 lands first |
-| Freeze (one mechanism, plan C owns) | `account_freezes`, SECURITY DEFINER `account_freeze` and `account_unfreeze` granted to plan B's staff role for reason `staff_suspension`, `app_account_frozen`, enforcement on key and session paths, code `account_frozen` (C4) | Staff suspend and unsuspend call them and emit `account.suspended`; no `suspended_at` columns or `account_suspended` code; the staff-work rule and lost-dispute clock for frozen accounts |
+| `src/database/identity-helpers.sql`, `src/custody/custody-functions.sql` | Session identity; `app_audit` and `custody_append` gain actor kinds `account_user` and `staff` in one edit, with `app_current_staff_id()` declared returning null (C3) | B1 defines `app_current_staff_id()` and its staff helpers in its own SQL; does not edit `app_audit` or `custody_append`; C3 lands first |
+| Freeze (one mechanism, plan C owns) | `account_freezes` with `lost_at`, SECURITY DEFINER `account_freeze` and `account_unfreeze` (not granted to `pfp_staff`), `app_account_frozen`, enforcement on key and session paths, code `account_frozen` (C4) | Admin-only definer wrappers `staff_suspend_account` and `staff_unsuspend_account` call them with `staff_suspension`; no `suspended_at` columns or `account_suspended` code; the staff-work rule for frozen accounts |
+| `putDeadlineMarker` (plan B's B8) | Calls it: close completion (now, and 30 days for user and profile), lost dispute (30 days), and on write for sessions, email tokens and `provider_events` (their deletion day) | Deadlines Worker owns every retention delete: closed-account request data, user and profile 30 days after close, the lost-dispute destroy path, plan C's short-window rows |
 | Charges | `chargeAccount`, prices and lines (`attestation`, `hold`, `release`) in `billing-contract.ts` (C5) | Settle events `attestation_done`, `hold_filed`, `release_accepted`; admin `adjustment` |
-| Close (plan C owns) | Revoke keys and sessions first, cancel open requests, refund to card, reconcile failed refunds, resumable state to `closed`, export (C12) | B9: only data deletion, originals and purge once `close_state = closed`; no `closeAccount` cancel or refund, no `refundBalanceToCard` call |
+| Close (plan C owns) | Revoke keys and sessions first, cancel open requests, refund to card, `refund_owed` with an admin task for refused or failed refunds, resumable state to `closed`, markers, export (C12) | B9: only data deletion, originals and purge once `close_state = closed`; no `closeAccount` cancel or refund, no `refundBalanceToCard` call; admin list of `refund_owed` tasks |
 | `src/ui/`, `src/ui/tokens.css` | Brand tokens (C9) | Staff console primitives; both append |
 | `src/copy/copy-drafts.json` | Dashboard, auth and email keys | Copy approval record at first deploy |
 | `src/errors/errors-shared.ts`, `src/audit/audit-shared.ts`, `src/events/events-shared.ts` | New codes, actions, `balance.low` | Their own; append only |
-| Release of originals | Confirm screen (C11); `app_require_fresh_factor_if_mfa` and the password step-up (C2) | `confirmOriginalRelease` calls the step-up check itself |
+| Release of originals | Confirm screen with step-up prompt (C11); `account_sessions.step_up_at` and `require_step_up(interval)` (C2) | `confirmOriginalRelease` calls `require_step_up('10 minutes')` (password, or TOTP when MFA is on); MFA enrollment not required (decision 11) |
 | Processors | Decision C2 lists Email Service | B1 adds Email Service to its Cloudflare row |
-| Operator alerts | Uses `src/ops-alerts/` | One alert sender (`src/ops-alerts/`) |
-| Short-window deletes | Sessions, email tokens, provider events, unverified users deleted on write (Data model) | Nothing |
+| Operator alerts | Builds `src/ops-alerts/` `sendOperatorAlert` over `src/email/` (C1) | Calls it only |
+| Production deploy | Bindings and secrets list above | `pnpm deploy:production` from Rafael's machine; no production secret in CI |
+| `email_delivery` feature | Signer email (C8) | Admin sets it per account |
 | `src/mail/mail-contract.ts` | `verifyAddress` with Lob (C7) | Release calls it |
 
 ## Open decisions for Rafael
@@ -924,6 +1021,7 @@ box), 9 (counsel packet), 10 (domain), 14 (processor rows, now C2), 19
 | Round | File | Verdict |
 |---|---|---|
 | 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED (2 blockers, 12 majors, 9 minors) |
+| 2 | [asr-02.md](asr-02.md) | CHANGES REQUIRED (1 blocker, 6 majors, 3 minors) |
 
 Round 1, all findings fixed in the plan:
 
@@ -951,9 +1049,30 @@ Round 1, all findings fixed in the plan:
 | R1-22 | C7b on Opus |
 | R1-23 | Email: escaping, one link, support contact as plain text |
 
+Round 2, all findings fixed in the plan, with plan B applying the mirror
+side of R2-1, R2-5, R2-6 and R2-8:
+
+| ID | Where fixed |
+|---|---|
+| R2-1 | C12 step 3 puts `putDeadlineMarker` (now and 30 days) when close completes; C6 handles `charge.dispute.closed` lost (entry stays, freeze stays with `lost_at`, 30 day marker); plan B's deadlines Worker owns every retention delete, plan C writers put daily markers for sessions, email tokens and `provider_events`; plan C's own deletes removed; touch points; tests |
+| R2-2 | Auth (C2): OnlyHuman's sealed-link signup; password set only at completion; no unverified row; pre-hijack test |
+| R2-3 | Going live (C4): `app_live_ready` enforced in the database on every live write through keys and sessions; test |
+| R2-4 | Close (C12): Stripe called first, `refund_to_card` only on success; refused or failed refunds become `refund_owed` with an admin task; disputed top-ups skipped; close always reaches `closed`; test |
+| R2-5 | Email: C1 builds `src/ops-alerts/` `sendOperatorAlert`; plan B only calls it; bindings; test |
+| R2-6 | Close (C12) and Security table: plan B deletes the user row and profile columns 30 days after close on plan C's marker; business name and ledger kept 7 years; re-signup rule stated |
+| R2-7 | Lob (C7) and Email: verification share 50 a month per account; signer email 500 a month live and 20 test per account; `email_delivery` set only by admin; tests |
+| R2-8 | Auth (C2): `step_up_at` and `require_step_up(interval)`; plan B calls it with 10 minutes (password, or TOTP when MFA is on; MFA stays optional, decision 11); C11 step-up prompt |
+| R2-9 | Close (C12): a dead-lettered `close_account` alerts and is re-driven from `pfp-tasks-dlq` or by late money |
+| R2-10 | Queue renamed `pfp-tasks`, binding `TASKS`, "task" in all identifiers (`job` is in `id-denylist`) |
+
+Also from plan B's round 2: freeze functions are not granted to
+`pfp_staff` (plan B's R2-3); C3 adds the `staff` actor kind beside
+`account_user` (plan B's R2-5); production deploys run from Rafael's
+machine (plan B's R2-1).
+
 ### Rebuttals
 
-_None. Every round 1 finding is fixed._
+_None. Every round 1 and round 2 finding is fixed._
 
 ## Verification
 
@@ -969,9 +1088,10 @@ _None yet._
 _Filled during execution. Expected at plan time: the test signer page
 login gate retired (C8); `outbound_letters` not built, Lob's letter ID in
 `requests.mail_tracking_id` (C0); new error codes
-`page_limit_for_return_envelope` (C7) and `terms_unavailable` (C2); a
+`page_limit_for_return_envelope` (C7), `terms_unavailable` and
+`step_up_required` (C2), and `live_not_ready` (C4); a
 freeze refuses test mode too (decision C7); letters sent from the
-`pfp-jobs` queue on the api Worker, not a jobs Worker (C7b)._
+`pfp-tasks` queue on the api Worker, not a separate Worker (C7b)._
 
 ## Token actuals
 
