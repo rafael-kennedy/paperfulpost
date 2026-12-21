@@ -5,54 +5,23 @@
 // and revoked only here, and a rotated webhook secret overlaps for 24
 // hours.
 import { describe, expect, it } from 'vitest';
-import { accountSessionsTable, accountUsersTable } from '@/auth/auth-schema';
-import { generateAccountSession } from '@/auth/generate-account-session';
-import { generateAccountUser, generateAccountUserWithMFA } from '@/auth/generate-account-user';
 import { HOUR } from '@/clock/clock-contract';
-import { generateRandomToken, signStandardWebhook } from '@/crypto/crypto-contract';
-import { computeSessionHMAC } from '@/http/http-contract';
-import { insertGeneratedRow } from '@/seed/insert-generated-row';
-import { seedAccount, seedPriceList, seedRequest, type ScenarioContext, type SeededAccount } from '@/seed/scenarios/scenario-builders';
+import { signStandardWebhook } from '@/crypto/crypto-contract';
+import { seedPriceList, seedRequest, type ScenarioContext } from '@/seed/scenarios/scenario-builders';
+import { callDashboard as callDashboardAs, seedSignedInAccount, type DashboardCall, type SignedInAccount } from '@/test-utils/dashboard-client';
 import { startScenario } from '@/test-utils/scenario';
-import { TEST_API_SECRETS, TEST_ORIGINS, useTestApp } from '@/test-utils/setup-app';
+import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode, type APIResponse } from '@/test-utils/test-client';
 import { createRequestThroughAPI, registerReceiver } from '@/test-utils/webhook-fixtures';
 
 const app = useTestApp();
 
-type DashboardCall = { readonly json?: unknown; readonly origin?: string | null; readonly token?: string | null; readonly bearer?: string };
-
-// The dashboard page's calls: the session cookie, the app Origin and JSON.
 async function callDashboard(method: string, path: string, options: DashboardCall): Promise<APIResponse> {
-  const headers = new Headers({ 'cf-connecting-ip': '198.51.100.20' });
-  const origin = options.origin === undefined ? TEST_ORIGINS.app : options.origin;
-  if (origin !== null) headers.set('origin', origin);
-  if (options.token !== undefined && options.token !== null) headers.set('cookie', `__Host-pfp_session=${options.token}`);
-  if (options.bearer !== undefined) headers.set('authorization', `Bearer ${options.bearer}`);
-  if (method !== 'GET') headers.set('content-type', 'application/json');
-  const response = await app.api.request(`${TEST_ORIGINS.app}/dashboard/api${path}`, {
-    method, headers, body: method === 'GET' ? null : JSON.stringify(options.json ?? {}),
-  });
-  const text = await response.text();
-  return { status: response.status, headers: response.headers, body: (text === '' ? {} : JSON.parse(text)) as Record<string, unknown> };
+  return callDashboardAs(app, { method, path }, options);
 }
 
-type Signed = { readonly account: SeededAccount; readonly userID: string; readonly token: string };
-
-// An account with its user signed in: a session row holding the HMAC of a
-// fresh token, as the auth Worker writes one.
-async function signInAccount(context: ScenarioContext, options: { readonly mfa?: boolean; readonly mfaVerified?: boolean } = {}): Promise<Signed> {
-  const account = await seedAccount(context);
-  const user = (options.mfa === true ? generateAccountUserWithMFA : generateAccountUser)({ accountID: account.accountID }, context.rng);
-  await insertGeneratedRow(app.sql, accountUsersTable, user);
-  const token = generateRandomToken();
-  const now = app.clock.now();
-  await insertGeneratedRow(app.sql, accountSessionsTable, generateAccountSession({
-    userID: user.id, accountID: account.accountID, tokenHMAC: await computeSessionHMAC(TEST_API_SECRETS.sessionPepper, token),
-    createdAt: now, expiresAt: new Date(now.getTime() + 7 * 24 * HOUR), idleExpiresAt: new Date(now.getTime() + HOUR),
-    mfaVerifiedAt: options.mfaVerified === true ? now : null,
-  }, context.rng));
-  return { account, userID: user.id, token };
+async function signInAccount(context: ScenarioContext, options: { readonly mfa?: boolean; readonly mfaVerified?: boolean } = {}): Promise<SignedInAccount> {
+  return seedSignedInAccount(app, context, options);
 }
 
 describe('dashboard API', () => {
@@ -69,7 +38,7 @@ describe('dashboard API', () => {
     expect(errorCode(await callDashboard('GET', list, { token: pending.token }))).toBe('not_signed_in');
     const verified = await signInAccount(context, { mfa: true, mfaVerified: true });
     expect((await callDashboard('GET', list, { token: verified.token })).status).toBe(200);
-    // Live mode does not exist yet: signed in, but refused.
+    // Live mode is switched off: signed in, but refused.
     expect(errorCode(await callDashboard('GET', '/live/v1/signature_requests', { token: signed.token }))).toBe('live_mode_unavailable');
     expect(errorCode(await callDashboard('GET', '/prod/v1/signature_requests', { token: signed.token }))).toBe('route_not_found');
   });

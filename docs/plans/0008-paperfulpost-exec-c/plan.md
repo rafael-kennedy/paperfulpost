@@ -1417,6 +1417,45 @@ C3 (session identity and dashboard API):
   bodies included, because `checkCSRF` requires it.
 - No custody timeline route yet; C10 adds it if its screen needs one.
 
+C4 (go-live gate and freeze):
+
+- The gate and the freeze checks pass for a superuser caller
+  (`app_caller_is_superuser()`, the role outside the definer call), so
+  the database owner arranging state in tests and the seed can still
+  insert live and frozen rows directly, as it already bypasses RLS. Every
+  request role and every definer function reached from one is held.
+  `seedLiveReadiness` (`src/seed/scenarios/seed-live-readiness.ts`) makes
+  an account ready for tests that charge in live mode as `pfp_app`.
+- Live key creation keeps the existing name `api_key_create(name, hmac,
+  hint)` (the plan's `account_create_api_key`); the mode is the
+  session's. It checks the freeze, then readiness, then step-up, so an
+  account that is not ready is told so before being asked for a
+  password. The dev admin command still makes test keys only.
+- `account_freeze` and `account_unfreeze` take `(account_id, reason,
+  dispute_id)` and return whether a row changed; a repeated freeze for
+  one dispute changes nothing, and a dispute ID already held by another
+  account raises `ERR_INTERNAL`. Unfreezing a lost dispute raises
+  `ERR_ACCOUNT_FROZEN` (the hold stands) rather than a new code. Added
+  `account_freeze_mark_lost(account_id, dispute_id)` (also granted to no
+  role) so C6 sets `lost_at` through this file, opening the row if the
+  created event never came. A staff suspension's `set_by` is
+  `staff:<id>` from `app_current_staff_id()`, else `system`.
+- Top-up creation is refused for a frozen account by a `before insert`
+  trigger on `top_ups` (as on `requests`), so C6 needs no call of its
+  own. No request role inserts top-ups yet, so that trigger is untested
+  until C6 adds its definer function.
+- `authenticateAPIKey` no longer refuses `pfp_live_` keys itself; a live
+  key that does not resolve while live mode is off still answers
+  `live_mode_unavailable`, read through `app_live_mode_enabled()`, now
+  granted to `pfp_app`.
+- Dashboard-only routes, per mode: `GET /legal_documents` (versions in
+  effect, each with `accepted`), `POST /legal_acceptances` (`{documents:
+  [id]}`, only versions in effect), `GET /go_live` (the three items,
+  `live_ready`, `frozen`, `live_mode_enabled`), `GET` and `POST
+  /account_profile` (name, https website, support contact, use case; all
+  four required). Business name changes are now audited with the other
+  account settings.
+
 ## Token actuals
 
 _Appended after completion._

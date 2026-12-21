@@ -3,19 +3,22 @@
 // mode is the path's; the database grants it only if the session may use
 // it. Under /v1 it serves the public API's own routes and operations
 // unchanged, so the dashboard reaches exactly what a key reaches; beside
-// them sit the dashboard-only routes (keys, secret rotation, deliveries).
+// them sit the dashboard-only routes (keys, secret rotation, deliveries,
+// the business profile, legal acceptance and the go-live checklist).
 //
 // The order of checks, shared by every route: the mode, the CSRF Origin
 // check (the session is a cookie), a rate limit by connection, the
 // session, then a rate limit by session. No response is cached.
 import { Hono, type MiddlewareHandler } from 'hono';
 import { MODES, type Mode } from '@/accounts/accounts-shared';
+import { createAccountProfileRoutes } from '@/accounts/account-profile-routes';
 import { createAPIKeysRoutes } from '@/accounts/api-keys-routes';
 import { createBillingRoutes } from '@/billing/billing-routes';
 import { createAppError } from '@/errors/app-error';
 import { createEventsRoutes } from '@/events/events-routes';
 import { createFilesRoutes } from '@/files/files-routes';
 import { checkCSRF, readSessionToken } from '@/http/http-contract';
+import { createLegalRoutes } from '@/legal/legal-routes';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { createRequestLogsRoutes } from '@/request-logs/request-logs-routes';
 import { createRequestsRoutes } from '@/requests/requests-routes';
@@ -57,5 +60,7 @@ export function createDashboardAPIApp() {
   app.route('/:mode', createRequestLogsRoutes());
   app.route('/:mode', createAPIKeysRoutes());
   app.route('/:mode', createWebhookDashboardRoutes());
+  app.route('/:mode', createAccountProfileRoutes());
+  app.route('/:mode', createLegalRoutes());
   return app;
 }
