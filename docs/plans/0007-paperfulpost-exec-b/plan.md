@@ -1260,6 +1260,19 @@ _Filled during execution._ Recorded at plan time:
   verified in SQL; `verify-access-jwt.ts` is the single setter.
 - R2 uses the `enam` location hint, not a US jurisdiction (plan 0001
   decision 20), which R2 does not offer.
+- B10a: `OPERATOR_ALERT_EMAIL` is not a var in any production block. The
+  secrets script puts it on the Worker, which a config var of the same
+  name would block, and its value is an email address that must not be
+  committed. The config test exempts that one name.
+- B10a: values that are not resource IDs but are not known yet are also
+  `pending:` strings: `ACCESS_AUD`, `ACCESS_TEAM_ORIGIN`,
+  `TURNSTILE_SITE_KEY`, `MAIL_FROM_ADDRESS`. `workers/production-ids.json`
+  is a flat object of pending name to value.
+- B10a: rate limit numbers the plans do not give: `RL_DASHBOARD_SESSION`
+  250 per 10 s, `RL_PROVIDER_WEBHOOK` 600 per minute, `RL_SIGN_UP_IP` and
+  `RL_RESET_IP` 2, `RL_SIGN_IN_IP`, `RL_SIGN_IN_EMAIL` and
+  `RL_EMAIL_LINK` 5 per minute.
+- B10a: `scripts/list-deployed-workers.cjs` skips a config with no `main`.
 
 ## Token actuals
 

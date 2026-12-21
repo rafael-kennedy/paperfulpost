@@ -3,7 +3,7 @@
 // nothing reaches it over HTTP. It connects to Postgres as
 // pfp_queue_webhooks_login, which may only call the outbox and delivery
 // functions. The sweeper reads one KV key (OUTBOX_STATE) and touches the
-// database only within 15 minutes of a state change. Local values only:
+// database only within 15 minutes of a state change. Top-level values are local only:
 // APP_ENV and the local receiver origin are set by .dev.vars, env.production
 // sets APP_ENV for deploys, and the first-deploy runbook creates the queue
 // (4-day retention), its dead-letter queue pfp-webhooks-dlq, the KV namespace
@@ -81,8 +81,62 @@
   },
   "env": {
     "production": {
+      "name": "pfp-webhooks",
       "workers_dev": false,
       "preview_urls": false,
+      "hyperdrive": [
+        {
+          "binding": "DB_QUEUE",
+          "id": "pending:pfp_queue_webhooks_login"
+        }
+      ],
+      "services": [
+        {
+          "binding": "VAULT",
+          "service": "pfp-vault"
+        }
+      ],
+      "kv_namespaces": [
+        {
+          "binding": "OUTBOX_STATE",
+          "id": "pending:pfp-outbox-state"
+        },
+        {
+          "binding": "OPS_ALERTS",
+          "id": "pending:pfp-ops-alerts"
+        }
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "WEBHOOK_QUEUE",
+            "queue": "pfp-webhooks"
+          }
+        ],
+        "consumers": [
+          {
+            "queue": "pfp-webhooks",
+            "max_batch_size": 10,
+            "max_batch_timeout": 1,
+            "max_retries": 5,
+            "dead_letter_queue": "pfp-webhooks-dlq"
+          },
+          {
+            "queue": "pfp-webhooks-dlq",
+            "max_batch_size": 10,
+            "max_batch_timeout": 1,
+            "max_retries": 100
+          }
+        ]
+      },
+      "send_email": [
+        {
+          "name": "EMAIL",
+          "allowed_sender_addresses": [
+            "no-reply@paperfulpost.com"
+          ]
+        }
+      ],
       "vars": {
         "APP_ENV": "production",
         "APP_ORIGIN": "https://app.paperfulpost.com",

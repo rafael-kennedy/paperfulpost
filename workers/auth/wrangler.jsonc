@@ -1,0 +1,102 @@
+// The auth Worker: reached only through the API Worker's service binding
+// named AUTH, so it has no route. Its entry module and local bindings are
+// added with the Worker; until it has a main, the deploy skips it.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "pfp-auth",
+  "workers_dev": false,
+  "preview_urls": false,
+  "env": {
+    "production": {
+      "name": "pfp-auth",
+      "workers_dev": false,
+      "preview_urls": false,
+      "hyperdrive": [
+        {
+          "binding": "DB_AUTH",
+          "id": "pending:pfp_auth_login"
+        }
+      ],
+      "services": [
+        {
+          "binding": "VAULT",
+          "service": "pfp-vault"
+        }
+      ],
+      "kv_namespaces": [
+        {
+          "binding": "DEADLINES",
+          "id": "pending:pfp-deadlines"
+        },
+        {
+          "binding": "OPS_ALERTS",
+          "id": "pending:pfp-ops-alerts"
+        }
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+          "allowed_sender_addresses": [
+            "no-reply@paperfulpost.com"
+          ]
+        }
+      ],
+      "ratelimits": [
+        {
+          "name": "RL_SIGN_UP_IP",
+          "namespace_id": "2008",
+          "simple": {
+            "limit": 2,
+            "period": 60
+          }
+        },
+        {
+          "name": "RL_SIGN_IN_IP",
+          "namespace_id": "2009",
+          "simple": {
+            "limit": 5,
+            "period": 60
+          }
+        },
+        {
+          "name": "RL_SIGN_IN_EMAIL",
+          "namespace_id": "2010",
+          "simple": {
+            "limit": 5,
+            "period": 60
+          }
+        },
+        {
+          "name": "RL_RESET_IP",
+          "namespace_id": "2011",
+          "simple": {
+            "limit": 2,
+            "period": 60
+          }
+        },
+        {
+          "name": "RL_EMAIL_LINK",
+          "namespace_id": "2012",
+          "simple": {
+            "limit": 5,
+            "period": 60
+          }
+        },
+        {
+          "name": "RL_AUTH_EMAIL_IP",
+          "namespace_id": "2013",
+          "simple": {
+            "limit": 5,
+            "period": 60
+          }
+        }
+      ],
+      "vars": {
+        "APP_ENV": "production",
+        "APP_ORIGIN": "https://app.paperfulpost.com",
+        "EMAIL_FROM": "no-reply@paperfulpost.com",
+        "TURNSTILE_SITE_KEY": "pending:pfp-turnstile-site-key"
+      }
+    }
+  }
+}

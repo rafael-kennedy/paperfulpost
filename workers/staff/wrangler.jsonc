@@ -1,0 +1,96 @@
+// The staff console Worker, behind Cloudflare Access on its own host.
+// Invocation logs are off: they record request URLs. Its entry module and
+// local bindings are added with the Worker; until it has a main, the
+// deploy skips it.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "pfp-staff",
+  "workers_dev": false,
+  "preview_urls": false,
+  "env": {
+    "production": {
+      "name": "pfp-staff",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [
+        {
+          "pattern": "staff.paperfulpost.com",
+          "custom_domain": true
+        }
+      ],
+      "observability": {
+        "enabled": true,
+        "logs": {
+          "invocation_logs": false
+        }
+      },
+      "hyperdrive": [
+        {
+          "binding": "DB_STAFF",
+          "id": "pending:pfp_staff_login"
+        }
+      ],
+      "services": [
+        {
+          "binding": "VAULT",
+          "service": "pfp-vault"
+        },
+        {
+          "binding": "PDF",
+          "service": "pfp-pdf"
+        }
+      ],
+      "kv_namespaces": [
+        {
+          "binding": "OUTBOX_STATE",
+          "id": "pending:pfp-outbox-state"
+        },
+        {
+          "binding": "DEADLINES",
+          "id": "pending:pfp-deadlines"
+        },
+        {
+          "binding": "OPS_ALERTS",
+          "id": "pending:pfp-ops-alerts"
+        }
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "WEBHOOK_QUEUE",
+            "queue": "pfp-webhooks"
+          }
+        ]
+      },
+      "r2_buckets": [
+        {
+          "binding": "DOCUMENTS",
+          "bucket_name": "pfp-documents"
+        }
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+          "allowed_sender_addresses": [
+            "no-reply@paperfulpost.com"
+          ]
+        }
+      ],
+      "ratelimits": [
+        {
+          "name": "RL_STAFF_CONNECTION",
+          "namespace_id": "2014",
+          "simple": {
+            "limit": 120,
+            "period": 60
+          }
+        }
+      ],
+      "vars": {
+        "APP_ENV": "production",
+        "ACCESS_AUD": "pending:pfp-staff-access-aud",
+        "ACCESS_TEAM_ORIGIN": "pending:pfp-staff-access-team-origin"
+      }
+    }
+  }
+}

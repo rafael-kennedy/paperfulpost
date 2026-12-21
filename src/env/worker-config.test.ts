@@ -1,6 +1,6 @@
-// Breakage alarms for the Worker configs (the vault and pdf
-// and webhooks Workers have no route; APP_ENV is set only by .dev.vars locally and env.production at
-// deploy). The API Worker has no route until its first deploy. The
+// Breakage alarms for the Worker configs: what each production block
+// binds and routes, what is never public, and the deploy order. APP_ENV is
+// set only by .dev.vars locally and env.production at deploy. The
 // intake-dev Worker is local only.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -11,33 +11,70 @@ import { z } from 'zod';
 import { RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { WEBHOOK_DEAD_LETTER_MAX_RETRIES, WEBHOOK_DEAD_LETTER_QUEUE_NAME, WEBHOOK_MAX_CRASH_RETRIES, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
 
-const configSchema = z.object({
+const bindingsShape = {
+  hyperdrive: z.array(z.object({ binding: z.string(), id: z.string(), localConnectionString: z.string().optional() })).optional(),
+  kv_namespaces: z.array(z.object({ binding: z.string(), id: z.string() })).optional(),
+  r2_buckets: z.array(z.object({ binding: z.string(), bucket_name: z.string() })).optional(),
+  services: z.array(z.object({ binding: z.string(), service: z.string() })).optional(),
+  send_email: z.array(z.object({ name: z.string() })).optional(),
+  ratelimits: z.array(z.object({ name: z.string(), namespace_id: z.string(), simple: z.object({ limit: z.number(), period: z.number() }) })).optional(),
+  queues: z.object({
+    producers: z.array(z.object({ binding: z.string(), queue: z.string() })).optional(),
+    consumers: z.array(z.object({ queue: z.string(), max_retries: z.number().optional(), dead_letter_queue: z.string().optional() })).optional(),
+  }).optional(),
+};
+
+const environmentSchema = z.object({
+  ...bindingsShape,
   name: z.string(),
-  main: z.string(),
+  vars: z.record(z.string(), z.string()).optional(),
+  workers_dev: z.boolean().optional(),
+  preview_urls: z.boolean().optional(),
+  route: z.unknown().optional(),
+  routes: z.array(z.object({ pattern: z.string(), custom_domain: z.boolean() })).optional(),
+  observability: z.unknown().optional(),
+  triggers: z.object({ crons: z.array(z.string()) }).optional(),
+});
+
+const configSchema = z.object({
+  ...bindingsShape,
+  // Every top-level Hyperdrive binding is a local one.
+  hyperdrive: z.array(z.object({ binding: z.string(), id: z.string(), localConnectionString: z.string() })).optional(),
+  name: z.string(),
+  main: z.string().optional(),
   workers_dev: z.boolean().optional(),
   preview_urls: z.boolean().optional(),
   route: z.unknown().optional(),
   routes: z.unknown().optional(),
   assets: z.object({ directory: z.string() }).optional(),
-  hyperdrive: z.array(z.object({ binding: z.string(), localConnectionString: z.string() })).optional(),
   observability: z.unknown().optional(),
-  services: z.array(z.object({ binding: z.string(), service: z.string() })).optional(),
-  ratelimits: z.array(z.object({ name: z.string(), simple: z.object({ limit: z.number(), period: z.number() }) })).optional(),
   vars: z.record(z.string(), z.string()).optional(),
-  queues: z.object({
-    producers: z.array(z.object({ binding: z.string(), queue: z.string() })).optional(),
-    consumers: z.array(z.object({ queue: z.string(), max_retries: z.number().optional(), dead_letter_queue: z.string().optional() })).optional(),
-  }).optional(),
-  env: z.record(z.string(), z.object({
-    vars: z.record(z.string(), z.string()).optional(),
-    workers_dev: z.boolean().optional(),
-    preview_urls: z.boolean().optional(),
-    route: z.unknown().optional(),
-    routes: z.unknown().optional(),
-  })).optional(),
+  env: z.record(z.string(), environmentSchema).optional(),
 });
 
 const workersRoot = new URL('../../workers/', import.meta.url);
+
+type Bindings = Pick<z.infer<typeof environmentSchema>, keyof typeof bindingsShape | 'vars'>;
+
+// Set on the Worker by the secrets script, which a var of the same name in
+// the config would block.
+const NAMES_SET_OUTSIDE_CONFIG = new Set(['var OPERATOR_ALERT_EMAIL']);
+
+// Each binding by kind and name, with the settings that must not differ
+// between local and production (IDs, origins and logins do differ).
+function listBindings(block: Bindings): Map<string, unknown> {
+  return new Map<string, unknown>([
+    ...(block.hyperdrive ?? []).map((entry) => [`hyperdrive ${entry.binding}`, null] as const),
+    ...(block.kv_namespaces ?? []).map((entry) => [`kv ${entry.binding}`, null] as const),
+    ...(block.r2_buckets ?? []).map((entry) => [`r2 ${entry.binding}`, entry.bucket_name] as const),
+    ...(block.services ?? []).map((entry) => [`service ${entry.binding}`, entry.service] as const),
+    ...(block.send_email ?? []).map((entry) => [`email ${entry.name}`, null] as const),
+    ...(block.ratelimits ?? []).map((entry) => [`rate limit ${entry.name}`, [entry.namespace_id, entry.simple]] as const),
+    ...(block.queues?.producers ?? []).map((entry) => [`producer ${entry.binding}`, entry.queue] as const),
+    ...(block.queues?.consumers ?? []).map((entry) => [`consumer ${entry.queue}`, entry] as const),
+    ...Object.keys(block.vars ?? {}).map((name) => [`var ${name}`, null] as const),
+  ]);
+}
 
 function readConfigs() {
   // A folder without a wrangler.jsonc holds only local .dev.vars.
@@ -84,15 +121,96 @@ describe('worker configs', () => {
     expect([pdf?.name, pdf?.services, pdf?.vars]).toEqual(['pfp-pdf', undefined, undefined]);
   });
 
-  it('gives the API Worker no route or workers.dev URL before its first deploy, and https origins in production', () => {
-    const api = configs.find(({ folder }) => folder === 'api')?.config;
-    expect(api?.main).toBe('../../src/api/api-worker.ts');
-    for (const environment of [api, ...Object.values(api?.env ?? {})]) {
-      expect({ workers_dev: environment?.workers_dev, preview_urls: environment?.preview_urls, route: environment?.route, routes: environment?.routes })
-        .toEqual({ workers_dev: false, preview_urls: false, route: undefined, routes: undefined });
+  const deployable = configs.filter(({ folder }) => folder !== 'intake-dev');
+
+  it('gives every deployable Worker a production block under its own name, with no workers.dev or preview URL', () => {
+    for (const { folder, config } of deployable) {
+      const production = config.env?.['production'];
+      expect(production?.name, folder).toBe(config.name);
+      for (const environment of [config, production]) {
+        expect([environment?.workers_dev, environment?.preview_urls], folder).toEqual([false, false]);
+      }
     }
-    const production = api?.env?.['production']?.vars ?? {};
-    expect([production['APP_ORIGIN'], production['FILES_ORIGIN']]).toEqual(['https://app.paperfulpost.com', 'https://files.paperfulpost.com']);
+  });
+
+  it('routes only the app, files and staff hosts, and only in production', () => {
+    const routed = deployable.flatMap(({ folder, config }) => {
+      expect([config.route, config.routes, config.env?.['production']?.route], folder).toEqual([undefined, undefined, undefined]);
+      return (config.env?.['production']?.routes ?? []).map((route) => [folder, route.pattern, route.custom_domain]);
+    });
+    expect(routed).toEqual([
+      ['api', 'app.paperfulpost.com', true],
+      ['files', 'files.paperfulpost.com', true],
+      ['staff', 'staff.paperfulpost.com', true],
+    ]);
+  });
+
+  it('points production at the https origins', () => {
+    const origins = Object.fromEntries(['APP_ORIGIN', 'FILES_ORIGIN', 'STAFF_ORIGIN'].map((name) => [
+      name, [...new Set(deployable.flatMap(({ config }) => config.env?.['production']?.vars?.[name] ?? []))],
+    ]));
+    expect(origins).toEqual({
+      APP_ORIGIN: ['https://app.paperfulpost.com'],
+      FILES_ORIGIN: ['https://files.paperfulpost.com'],
+      STAFF_ORIGIN: ['https://staff.paperfulpost.com'],
+    });
+  });
+
+  // Environments inherit no bindings, so one added locally alone would be
+  // missing at deploy.
+  it('repeats every local binding in the production block, with the same target', () => {
+    for (const { folder, config } of deployable) {
+      const production = listBindings(config.env?.['production'] ?? {});
+      for (const [binding, target] of listBindings(config)) {
+        if (NAMES_SET_OUTSIDE_CONFIG.has(binding)) continue;
+        expect(production.has(binding), `${folder}: ${binding}`).toBe(true);
+        if (target !== null) expect(production.get(binding), `${folder}: ${binding}`).toEqual(target);
+      }
+    }
+  });
+
+  it('gives production resources a real or pending ID, never a local one or a DEV_ variable', () => {
+    const localIDs = new Set(configs.flatMap(({ config }) => [...(config.hyperdrive ?? []), ...(config.kv_namespaces ?? [])]).map((entry) => entry.id));
+    for (const { folder, config } of deployable) {
+      const production = config.env?.['production'];
+      for (const entry of [...(production?.hyperdrive ?? []), ...(production?.kv_namespaces ?? [])]) {
+        expect(entry.id, folder).toMatch(/^(pending:[\w-]+|[\da-f]{32})$/u);
+        expect(localIDs, folder).not.toContain(entry.id);
+      }
+      expect((production?.hyperdrive ?? []).filter((entry) => entry.localConnectionString !== undefined), folder).toEqual([]);
+      expect(Object.keys(production?.vars ?? {}).filter((name) => name.startsWith('DEV_')), folder).toEqual([]);
+    }
+  });
+
+  it('leaves no pending value for a resource workers/production-ids.json names', () => {
+    const idsFile = new URL('production-ids.json', workersRoot);
+    const named = existsSync(idsFile) ? Object.keys(z.record(z.string(), z.string()).parse(JSON.parse(readFileSync(idsFile, 'utf8')))) : [];
+    const blocks = JSON.stringify(deployable.map(({ config }) => config.env));
+    expect(named.filter((name) => blocks.includes(`"pending:${name}"`))).toEqual([]);
+  });
+
+  it('deploys every Worker with a production block once, each after the Workers it binds', () => {
+    const deployOrder = z.array(z.string()).parse(JSON.parse(readFileSync(new URL('../../scripts/deploy-order.json', import.meta.url), 'utf8')));
+    expect(deployOrder).toEqual(['vault', 'pdf', 'auth', 'webhooks', 'deadlines', 'files', 'staff', 'api']);
+    expect(deployOrder.toSorted()).toEqual(configs.filter(({ config }) => config.env?.['production'] !== undefined).map(({ folder }) => folder).toSorted());
+  });
+
+  it('runs the deadlines Worker hourly and keeps staff invocation logs, which record URLs, off', () => {
+    const production = (name: string) => configs.find(({ folder }) => folder === name)?.config.env?.['production'];
+    expect(production('deadlines')?.triggers).toEqual({ crons: ['0 * * * *'] });
+    expect(production('staff')?.observability).toEqual({ enabled: true, logs: { invocation_logs: false } });
+  });
+
+  // Production deploys run from the owner's machine only, so CI holds no
+  // production credential and never deploys.
+  it('keeps production secrets and deploys out of the CI workflows', () => {
+    const workflows = new URL('../../.github/workflows/', import.meta.url);
+    const files = readdirSync(workflows);
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      expect(readFileSync(new URL(file, workflows), 'utf8'), file)
+        .not.toMatch(/CLOUDFLARE_API_TOKEN|NEON_OWNER_URL|NEON_API_KEY|PFP_SMOKE_TEST_KEY|wrangler deploy[^\n]*--env[ =]production|deploy:production/u);
+    }
   });
 
   it('binds each rate limit, in the api or files Worker, with the numbers in RATE_LIMIT_RULES', () => {
@@ -166,6 +284,8 @@ describe('worker configs', () => {
         mkdirSync(join(scratch, 'workers', folder ?? ''), { recursive: true });
         writeFileSync(join(scratch, 'workers', folder ?? '', 'wrangler.jsonc'), `// comment\n${JSON.stringify({ name: folder, main })}\n`);
       }
+      mkdirSync(join(scratch, 'workers', 'unbuilt'));
+      writeFileSync(join(scratch, 'workers', 'unbuilt', 'wrangler.jsonc'), JSON.stringify({ name: 'unbuilt' }));
       const pattern = new RegExp(listPattern(join(scratch, 'workers'), scratch), 'u');
       expect(['src/api/api-worker.ts', 'src/added/added-worker.ts', 'src/intake/intake-dev-worker.ts'].map((path) => pattern.test(path))).toEqual([true, true, false]);
     } finally {

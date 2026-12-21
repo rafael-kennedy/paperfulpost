@@ -1,0 +1,76 @@
+// The deadlines Worker: an hourly cron and no route. Its entry module and
+// local bindings are added with the Worker; until it has a main, the
+// deploy skips it.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "pfp-deadlines",
+  "workers_dev": false,
+  "preview_urls": false,
+  "env": {
+    "production": {
+      "name": "pfp-deadlines",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": {
+        "crons": [
+          "0 * * * *"
+        ]
+      },
+      "hyperdrive": [
+        {
+          "binding": "DB_DEADLINES",
+          "id": "pending:pfp_deadlines_login"
+        },
+        {
+          "binding": "DB_PURGE",
+          "id": "pending:pfp_purge_login"
+        }
+      ],
+      "services": [
+        {
+          "binding": "VAULT",
+          "service": "pfp-vault"
+        }
+      ],
+      "kv_namespaces": [
+        {
+          "binding": "OUTBOX_STATE",
+          "id": "pending:pfp-outbox-state"
+        },
+        {
+          "binding": "DEADLINES",
+          "id": "pending:pfp-deadlines"
+        },
+        {
+          "binding": "OPS_ALERTS",
+          "id": "pending:pfp-ops-alerts"
+        }
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "WEBHOOK_QUEUE",
+            "queue": "pfp-webhooks"
+          }
+        ]
+      },
+      "r2_buckets": [
+        {
+          "binding": "DOCUMENTS",
+          "bucket_name": "pfp-documents"
+        }
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+          "allowed_sender_addresses": [
+            "no-reply@paperfulpost.com"
+          ]
+        }
+      ],
+      "vars": {
+        "APP_ENV": "production"
+      }
+    }
+  }
+}
