@@ -46,7 +46,7 @@ if (manual) {
     if (run.status !== 0) process.exit(run.status ?? 1);
   }
 }
-for (const config of ['vite.config.ts', 'vite.intake.config.ts']) {
+for (const config of ['vite.config.ts', 'vite.intake.config.ts', 'vite.auth.config.ts']) {
   const build = spawnSync('pnpm', ['exec', 'vite', 'build', '-c', config, '--logLevel', 'warn'], { stdio: 'inherit', env });
   if (build.status !== 0) process.exit(build.status ?? 1);
 }
@@ -96,7 +96,7 @@ async function waitFor(origin) {
 const wrangler = (names, ports) => ['exec', 'wrangler', 'dev', ...configs(names), ...sharedState, ...quiet, ...ports];
 // The sessions, in start order: each starts once the one before answers.
 const SESSIONS = [
-  { args: wrangler(['api', 'vault', 'pdf'], ['--inspector-port', '9229']), ready: 'http://localhost:8787/' },
+  { args: wrangler(['api', 'auth', 'vault', 'pdf'], ['--inspector-port', '9229']), ready: 'http://localhost:8787/' },
   { args: wrangler(['files', 'vault'], ['--inspector-port', '9231']), ready: 'http://localhost:8789/' },
   { args: ['-s', 'webhooks:receive'], ready: 'http://localhost:8790/received' },
   { args: wrangler(['webhooks', 'vault'], ['--port', '8791', '--inspector-port', '9232']), ready: 'http://localhost:8791/', cron: true },

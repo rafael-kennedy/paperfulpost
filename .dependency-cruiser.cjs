@@ -21,6 +21,9 @@ const INTAKE_API_CLIENT = '^src/intake/intake-api-client\\.ts$';
 // The staff console page's fetch boundary, the third recorded rule 29
 // exception, held to the same rule.
 const STAFF_API_CLIENT = '^src/staff/staff-api-client\\.ts$';
+// The auth pages' fetch boundary, the fourth recorded rule 29 exception,
+// held to the same rule.
+const AUTH_API_CLIENT = '^src/auth/auth-api-client\\.ts$';
 // The dev intake's sandboxed renderer: browser code that
 // runs pdfjs-dist on a scan inside a sandboxed frame, never in a Worker.
 const INTAKE_RENDERER = '^src/intake/render-scan-browser\\.ts$';
@@ -75,10 +78,10 @@ module.exports = {
       name: 'browser-never-reaches-server',
       comment: 'Rule 31: browser code imports server modules only with import type.',
       severity: 'error',
-      from: { path: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, INTAKE_API_CLIENT, STAFF_API_CLIENT] },
+      from: { path: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, INTAKE_API_CLIENT, STAFF_API_CLIENT, AUTH_API_CLIENT] },
       to: {
         path: '^src/',
-        pathNot: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, INTAKE_API_CLIENT, STAFF_API_CLIENT, '-shared\\.ts$', '^src/copy/copy-drafts\\.json$', '^src/errors/app-error\\.ts$'],
+        pathNot: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, INTAKE_API_CLIENT, STAFF_API_CLIENT, AUTH_API_CLIENT, '-shared\\.ts$', '^src/copy/copy-drafts\\.json$', '^src/errors/app-error\\.ts$'],
         dependencyTypesNot: ['type-only'],
       },
     },

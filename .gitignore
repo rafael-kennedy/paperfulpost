@@ -165,6 +165,7 @@ test-results/
 tmp/
 dist-intake/
 dist-staff/
+dist-auth/
 
 # Python SDK
 .venv/

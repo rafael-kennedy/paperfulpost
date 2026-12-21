@@ -1378,6 +1378,10 @@ C2 (auth Worker):
 - The 0010 down migration drops `auth_email_tokens` and
   `account_sessions` with cascade, since auth definer functions return
   those rows (as 0006 does for `intakes`).
+- `CheckboxField` is copied from OnlyHuman into `src/ui/form-controls.tsx`
+  for the legal documents box. The Turnstile loader is
+  `src/auth/turnstile-browser.ts`; `src/auth/auth-api-client.ts` is the
+  fourth recorded rule 29 fetch exception.
 
 ## Token actuals
 

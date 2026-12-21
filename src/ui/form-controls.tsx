@@ -1,6 +1,7 @@
 // Form controls, from OnlyHuman's src/ui/form-controls.tsx: the text input
-// and labelled field as they are there, and the file field taking several
-// files for the dev intake. Only what this repo uses is copied.
+// and labelled field as they are there, the checkbox field for the auth
+// pages' legal documents, and the file field taking several files for the
+// dev intake. Only what this repo uses is copied.
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import { useId } from 'react';
 import { joinClassNames } from '@/ui/class-names';
@@ -31,6 +32,16 @@ export function Field({ label, hint, error, children }: FieldProps) {
       {hint === undefined ? null : <p id={hintID} className="text-sm text-ink-soft">{hint}</p>}
       {children({ id, describedBy, invalid: errorID !== undefined })}
       {errorID === undefined ? null : <p id={errorID} className="text-sm text-ink-red">{error}</p>}
+    </div>
+  );
+}
+
+export function CheckboxField({ label, checked, onChange }: { label: ReactNode; checked: boolean; onChange: (checked: boolean) => void }) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-2">
+      <input id={id} type="checkbox" className="mt-1 size-4 accent-ink" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <label htmlFor={id}>{label}</label>
     </div>
   );
 }
