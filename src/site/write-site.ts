@@ -170,7 +170,7 @@ async function resolvesTo(outDirectory: string, href: string): Promise<boolean> 
 }
 
 // Every internal href in the site's own pages and twins points at a file.
-export async function findBrokenLinks(outDirectory: string, pages: readonly SitePage[]): Promise<readonly string[]> {
+async function findBrokenLinks(outDirectory: string, pages: readonly SitePage[]): Promise<readonly string[]> {
   const broken: string[] = [];
   const files = [...pages.map((page) => join(outDirectory, htmlFileOf(page.path))), ...pages.map((page) => join(outDirectory, markdownPathOf(page.path)))];
   for (const file of files) {

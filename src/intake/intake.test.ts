@@ -93,7 +93,7 @@ describe('intake match and complete', () => {
     ['canceled', `update requests set status = 'canceled', status_detail = 'by_caller', canceled_at = now() where id = $1`, 'ERR_TRANSITION_INVALID'],
     ['completed', `update requests set status = 'completed', status_detail = null, outcome = 'signed', completed_at = now() where id = $1`, 'ERR_TRANSITION_INVALID'],
     ['expired', `update requests set status = 'expired', status_detail = null where id = $1`, 'ERR_TRANSITION_INVALID'],
-    ['data-deleted', `update requests set data_deleted_at = now(), signer_name_sealed = null, signer_address_sealed = null, metadata_sealed = null, name_hmac = null, address_hmac = null, signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null where id = $1`, 'ERR_REQUEST_DATA_DELETED'],
+    ['data-deleted', `update requests set data_deleted_at = now(), signer_name_sealed = null, signer_address_sealed = null, metadata_sealed = null, name_hmac = null, address_hmac = null, signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null, signer_city = null, signer_state = null where id = $1`, 'ERR_REQUEST_DATA_DELETED'],
   ])('refuses to complete a %s request', async (_name, arrangeSQL, code) => {
     const { client } = await arrange(505);
     const stamped = await createStamped(client);

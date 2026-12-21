@@ -9,6 +9,7 @@ import { createAppError, createParamError } from '@/errors/app-error';
 import { throwValidationError } from '@/server/respond-to-api-error';
 import type { APIContext } from '@/server/api-context';
 import { MAX_FIELD_BYTES, readMultipartStream, type MultipartField } from '@/server/read-upload-stream';
+import { isReservedMetadataKey } from '@/server/api-schemas';
 
 // The upload cap plus room for the other fields and part headers.
 const MULTIPART_OVERHEAD_BYTES = MAX_FIELD_BYTES + 64 * 1024;
@@ -18,16 +19,15 @@ const MULTIPART_OVERHEAD_BYTES = MAX_FIELD_BYTES + 64 * 1024;
 type FieldNode = string | FieldTree;
 type FieldTree = Map<string, FieldNode>;
 
-// Names that reach Object.prototype or a constructor through a plain
-// object. Refused outright, never skipped, so a caller learns at once.
-const FORBIDDEN_SEGMENTS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
-
 function splitBracketPath(name: string): string[] | null {
   const match = /^([A-Za-z0-9_]+)((?:\[[A-Za-z0-9_]*\])*)$/u.exec(name);
   if (match === null) return null;
   const rest = [...(match[2] ?? '').matchAll(/\[([A-Za-z0-9_]*)\]/gu)].map((part) => part[1] ?? '');
   const path = [match[1] ?? '', ...rest];
-  return path.some((segment) => FORBIDDEN_SEGMENTS.has(segment)) ? null : path;
+  // A segment that reaches Object.prototype or a constructor through a
+  // plain object is refused outright, never skipped, so a caller learns
+  // at once.
+  return path.some(isReservedMetadataKey) ? null : path;
 }
 
 function setPath(target: FieldTree, path: readonly string[], value: string): void {

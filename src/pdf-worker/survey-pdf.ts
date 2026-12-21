@@ -8,14 +8,14 @@
 // carry safely is a rewrite verdict with its reason.
 import { MAX_PDF_BYTES } from '@/files/files-shared';
 import { buildSkeleton, type Skeleton } from '@/pdf-worker/build-skeleton';
-import { inspectPDF, type CheckedPDF } from '@/pdf-worker/inspect-pdf';
+import type { CheckedPDF } from '@/pdf-worker/inspect-pdf';
 import { checkStampOrder } from '@/pdf-worker/check-stamp-order';
 import { readFormContent } from '@/pdf-worker/read-form-content';
-import { readPDFLayout } from '@/pdf-worker/read-pdf-layout';
+import { readCheckedLayout } from '@/pdf-worker/read-pdf-layout';
 import {
   encodeSkeletonBundle, encodeSurveyAnswer, MAX_TAIL_CONTENT_BYTES, PDF_PARAM, type RewriteReason, type SkeletonPageMap,
 } from '@/pdf-worker/pdf-worker-contract';
-import { createNameCheck, surveyPass } from '@/pdf-worker/survey-pdf-stream';
+import { createNameCheck, surveyPass } from '@/pdf-worker/survey-pass';
 import { buildXrefView } from '@/pdf-worker/survey-xref-view';
 import { createParamError } from '@/errors/app-error';
 
@@ -73,13 +73,11 @@ export async function surveyPDF(body: ReadableStream<Uint8Array>): Promise<Uint8
 // The skeleton through today's inspection and text read, then what the
 // tail needs of each page.
 async function answerSkeleton(skeleton: Skeleton): Promise<Uint8Array> {
-  const checked = await inspectPDF(skeleton.bytes, PDF_PARAM);
-  if (checked.inspected.pageCount !== skeleton.pageMap.pages.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   // The stamp reads the skeleton's text as /skeleton/fields and
   // /skeleton/stamp will: a file it cannot read is refused here, at
   // upload, not at create (verify-24, V24-4).
-  const layout = await readPDFLayout(checked.analysisCopy, PDF_PARAM);
-  if (layout.pages.length !== checked.inspected.pageCount) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
+  const { checked } = await readCheckedLayout(skeleton.bytes);
+  if (checked.inspected.pageCount !== skeleton.pageMap.pages.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   if (!fitsTail(checked, skeleton.pageMap)) return rewrite(new Set(['too_complex']));
   const pageMap = await addSurplus(skeleton.pageMap, checked);
   if (typeof pageMap === 'string') return rewrite(new Set([pageMap]));

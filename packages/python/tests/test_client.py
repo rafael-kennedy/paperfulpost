@@ -46,6 +46,14 @@ def test_idempotency_key_survives_a_retry_and_the_response_is_a_model():
     assert seen[0].headers["paperful-version"] == "2027-01-15"
 
 
+def test_a_retry_after_that_is_not_a_finite_number_falls_back_to_backoff():
+    seen, waits = [], []
+    busy = [httpx.Response(429, json=EVENT_ERROR, headers={"retry-after": value}) for value in ("nan", "inf")]
+    client = make_client([*busy, httpx.Response(201, json=REQUEST)], seen, waits)
+    client.signature_requests.create(file="file_1", signer={"name": "Example Signer"})
+    assert len(waits) == 2 and all(0 < wait <= 8 for wait in waits)
+
+
 def test_a_refusal_is_not_retried_and_maps_the_error():
     seen = []
     client = make_client([httpx.Response(400, json={"error": {"type": "invalid_request_error", "code": "address_undeliverable", "message": "Check line1.", "param": "signer.address.line1", "doc_url": "d", "request_id": "req_9"}})], seen)

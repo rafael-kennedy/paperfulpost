@@ -20,7 +20,7 @@ import { uploadFromPath } from 'paperful/node';
 
 const API = 'http://localhost:8787';
 const RECEIVER = 'http://localhost:8790/received';
-const CLI = ['--experimental-strip-types', '--no-warnings', 'packages/paperful/src/cli-main.ts'];
+const CLI = ['packages/paperful/src/cli-main.ts'];
 const EMBEDDER = 'http://localhost:5173/e2e/sdk-embed-example.html';
 
 async function writeSamplePDF(path: string): Promise<void> {

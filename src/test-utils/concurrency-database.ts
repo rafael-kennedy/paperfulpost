@@ -2,8 +2,7 @@
 // reached as the superuser to seed and as the real login roles to race.
 import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { applyDatabase } from '@/database/apply-database';
-import type { SQLRunner } from '@/database/sql-runner';
+import { applyDatabase, type SQLRunner } from '@/database/apply-database';
 import type { AppDatabase } from '@/database/database-contract';
 import { computeHMAC } from '@/crypto/crypto-contract';
 import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';
@@ -30,9 +29,9 @@ function loginURL(login: string): string {
   return url.toString();
 }
 
-export type RaceCall = { readonly login: string; readonly apiKeyHMAC: string | null; readonly text: string; readonly params?: readonly unknown[] };
+type RaceCall = { readonly login: string; readonly apiKeyHMAC: string | null; readonly text: string; readonly params?: readonly unknown[] };
 
-export type RecordedStatement = { readonly text: string; readonly params: readonly unknown[] };
+type RecordedStatement = { readonly text: string; readonly params: readonly unknown[] };
 
 export type RaceDatabase = {
   readonly context: ScenarioContext;
@@ -128,4 +127,14 @@ export async function openRaceDatabase(): Promise<RaceDatabase> {
       await superuser.end();
     },
   };
+}
+
+// Returns once some session waits on a lock, or settled() turns true, or
+// after about 5 s: the point at which a race test lets the other side go.
+export async function waitForLockWait(race: RaceDatabase, settled: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 200 && !settled(); attempt += 1) {
+    const waiting = await race.owner(`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+    if (waiting.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 }

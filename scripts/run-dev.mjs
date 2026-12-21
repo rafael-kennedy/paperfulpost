@@ -1,14 +1,14 @@
 // pnpm dev: builds the signer page into dist/ and the dev intake page
-// into dist-intake/, then wrangler dev runs plan A's Workers (api, vault
+// into dist-intake/, then wrangler dev runs the API Workers (api, vault
 // and pdf) in one local workerd session on port 8787 (the app origin,
 // which serves the built page); a second wrangler dev runs the files
 // Worker on 8789 (the files origin), sharing the first one's local R2
-// state; the local-only intake-dev Worker (unit 5p) runs on 8788 in its
+// state; the local-only intake-dev Worker runs on 8788 in its
 // own session with its own vault and pdf copies, sharing the same state.
 // Vite serves the stand-in embedder (e2e/embed-example.html) on 5173.
 // Ctrl-C stops them all. Restart after changing either page.
 //
-// Webhooks (unit 4): the local receiver (scripts/webhook-receiver.ts)
+// Webhooks: the local receiver (scripts/webhook-receiver.ts)
 // listens on 8790, and a fourth wrangler dev runs the webhooks Worker on
 // 8791 with its own vault copy, consuming the pfp-webhooks queue the API
 // sends to (wrangler's dev registry connects the two sessions' queue) and
@@ -25,7 +25,7 @@
 // once every origin answers.
 //
 // pnpm manual (--manual) runs the same stack with its local R2 and KV
-// state in .wrangler/manual/ instead (plan 0002, unit 5p, R4-7), and on
+// state in .wrangler/manual/ instead, and on
 // its own database, paperfulpost_manual, set up and seeded fresh at each
 // start (verify-20, V20-10), so a scan of a real signature and its
 // signer's details never sit in the state agents use; pnpm manual:wipe
@@ -68,9 +68,11 @@ process.on('SIGTERM', stopAll);
 
 function start(child) {
   children.push(child);
+  // The first failure decides the exit code: the sessions stopped after
+  // it exit cleanly and must not overwrite it.
   child.on('exit', (code) => {
+    if (!stopping && code !== 0) process.exitCode = code ?? 1;
     stopAll();
-    process.exitCode = code ?? 0;
   });
 }
 
@@ -87,26 +89,36 @@ async function waitFor(origin) {
   }
   if (!stopping) {
     console.error(`run-dev: ${origin} did not answer within 2 minutes.`);
+    process.exitCode = 1;
     stopAll();
   }
 }
 
-// Every session start is guarded: once stopping is set (a session exited,
-// Ctrl-C, or a wait timed out), nothing new is spawned, so stopAll has
-// already signalled every child that will ever run (verify-14, V14-2).
-if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['api', 'vault', 'pdf']), ...sharedState, ...quiet, '--inspector-port', '9229'], { stdio: 'inherit', env }));
-if (!stopping) await waitFor('http://localhost:8787/');
-if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['files', 'vault']), ...sharedState, ...quiet, '--inspector-port', '9231'], { stdio: 'inherit', env }));
-if (!stopping) await waitFor('http://localhost:8789/');
-if (!stopping) start(spawn('pnpm', ['-s', 'webhooks:receive'], { stdio: 'inherit', env }));
-if (!stopping) await waitFor('http://localhost:8790/received');
-if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['webhooks', 'vault']), ...sharedState, ...quiet, '--port', '8791', '--inspector-port', '9232'], { stdio: 'inherit', env }));
-if (!stopping) await waitFor('http://localhost:8791/');
+const wrangler = (names, ports) => ['exec', 'wrangler', 'dev', ...configs(names), ...sharedState, ...quiet, ...ports];
+// The sessions, in start order: each starts once the one before answers.
+const SESSIONS = [
+  { args: wrangler(['api', 'vault', 'pdf'], ['--inspector-port', '9229']), ready: 'http://localhost:8787/' },
+  { args: wrangler(['files', 'vault'], ['--inspector-port', '9231']), ready: 'http://localhost:8789/' },
+  { args: ['-s', 'webhooks:receive'], ready: 'http://localhost:8790/received' },
+  { args: wrangler(['webhooks', 'vault'], ['--port', '8791', '--inspector-port', '9232']), ready: 'http://localhost:8791/', cron: true },
+  { args: wrangler(['intake-dev', 'vault', 'pdf'], ['--inspector-port', '9230']), ready: 'http://localhost:8788/' },
+  { args: ['exec', 'vite'], ready: null },
+];
+
 // The every-minute cron, by hand; a failed tick is logged and the next
 // one runs anyway.
-if (!stopping) cron = setInterval(() => {
-  fetch('http://localhost:8791/cdn-cgi/local/scheduled?cron=*+*+*+*+*').catch((error) => console.error(`run-dev: sweeper tick failed: ${String(error)}`));
-}, 60_000);
-if (!stopping) start(spawn('pnpm', ['exec', 'wrangler', 'dev', ...configs(['intake-dev', 'vault', 'pdf']), ...sharedState, ...quiet, '--inspector-port', '9230'], { stdio: 'inherit', env }));
-if (!stopping) await waitFor('http://localhost:8788/');
-if (!stopping) start(spawn('pnpm', ['exec', 'vite'], { stdio: 'inherit', env }));
+function startCron() {
+  cron = setInterval(() => {
+    fetch('http://localhost:8791/cdn-cgi/local/scheduled?cron=*+*+*+*+*').catch((error) => console.error(`run-dev: sweeper tick failed: ${String(error)}`));
+  }, 60_000);
+}
+
+// Once stopping is set (a session exited, Ctrl-C, or a wait timed out),
+// nothing new is spawned, so stopAll has already signalled every child
+// that will ever run (verify-14, V14-2).
+for (const session of SESSIONS) {
+  if (stopping) break;
+  start(spawn('pnpm', session.args, { stdio: 'inherit', env }));
+  if (session.ready !== null) await waitFor(session.ready);
+  if (session.cron === true && !stopping) startCron();
+}

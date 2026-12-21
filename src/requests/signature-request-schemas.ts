@@ -12,7 +12,7 @@ function integerParam(min: number, max: number) {
   return z.union([z.number(), z.string().regex(/^-?\d+$/u).transform(Number)]).pipe(z.number().int().min(min).max(max));
 }
 function numberParam(min: number, max: number) {
-  return z.union([z.number(), z.string().regex(/^-?\d+(\.\d+)?$/u).transform(Number)]).pipe(z.number().min(min).max(max));
+  return z.union([z.number(), z.string().regex(/^-?\d+(\.\d+)?([eE][-+]?\d+)?$/u).transform(Number)]).pipe(z.number().min(min).max(max));
 }
 
 // US only in v1 (plan 0006). postal_code "00000" is the test address that
@@ -25,9 +25,22 @@ const addressSchema = z.object({
   postal_code: z.string().regex(/^\d{5}(-\d{4})?$/u),
 });
 
+// Signer coordinates (plan 0003): checked, then discarded. Nothing reads
+// them after validation until local PO boxes exist (D1), so they are never
+// sealed, stored, logged or echoed. Bounds and descriptions sit on each
+// property so the spec and the reference pages carry them.
+const COORDINATES_NOTE = 'Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field.';
+const coordinatesSchema = z.object({
+  latitude: numberParam(-90, 90).openapi({ minimum: -90, maximum: 90, description: `Latitude in decimal degrees. ${COORDINATES_NOTE}` }),
+  longitude: numberParam(-180, 180).openapi({ minimum: -180, maximum: 180, description: `Longitude in decimal degrees. ${COORDINATES_NOTE}` }),
+}).openapi('SignerCoordinates');
+
 const signerSchema = z.object({
   name: z.string().trim().min(1).max(200),
-  address: addressSchema.optional(),
+  address: addressSchema.optional().openapi({
+    description: 'The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted.',
+  }),
+  coordinates: coordinatesSchema.optional(),
   email: z.email().max(254).optional(),
 });
 
@@ -94,7 +107,7 @@ export const metadataBodySchema = z.object({ metadata: metadataSchema }).openapi
   description: 'Merged into the stored metadata: each key given replaces its value, and a key set to null is removed.',
 });
 
-export const priceSchema = z.object({
+const priceSchema = z.object({
   currency: z.literal('usd'),
   total: z.number().int(),
   lines: z.array(z.object({
@@ -105,7 +118,9 @@ export const priceSchema = z.object({
     state: z.enum(['refundable', 'settled', 'refunded']),
     settles_on: z.string(),
   })),
-}).openapi('Price');
+}).openapi('Price', {
+  description: 'Charged at create, in cents. A line stays refundable until its settles_on event. pages settles when the first return is received; creation_fee (part of the pages price, not added to it) settles on caller_end: a return, a caller cancel or an expiry. A cancel or an expiry with nothing returned refunds every other line still refundable. A request we end (the letter was rejected for mailing, or staff canceled it) refunds every line, the creation fee included. amount may differ from quantity times unit_amount (the minimum, and the creation fee carved out of pages). total excludes refunded lines.',
+});
 
 export const signatureRequestSchema = z.object({
   id: z.string(),

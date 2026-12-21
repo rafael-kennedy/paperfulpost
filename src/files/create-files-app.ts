@@ -52,7 +52,7 @@ const fileRowSchema = z.object({
 type FileRow = z.infer<typeof fileRowSchema>;
 
 // The path as logged: the token or link replaced.
-export function redactFilesPath(path: string): string {
+function redactFilesPath(path: string): string {
   return path.replace(/^\/(p|d)\/.*$/u, '/$1/[redacted]');
 }
 
@@ -118,7 +118,7 @@ export function createFilesApp(options: { readonly resolveDeps: (c: Context<File
     c.set('deps', options.resolveDeps(c));
     await next();
   });
-  app.use(securityHeaders({ extraScriptSources: [], noReferrer: true }));
+  app.use(securityHeaders({ noReferrer: true }));
   app.use(async (c, next) => {
     await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_FILES_CONNECTION, c.req.header('cf-connecting-ip') ?? 'unknown');
     await next();

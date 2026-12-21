@@ -3,7 +3,7 @@
 import type { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
 import { fingerprintRequest, readIdempotencyKey, runIdempotent, type BindClaim, type IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { readRequestSealings } from '@/requests/requests-contract';
+import { readRequestSealing } from '@/requests/requests-contract';
 import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
 import type { SealingContext } from '@/vault/vault-contract';
 
@@ -27,14 +27,15 @@ export async function runIdempotentRoute<Body>(c: APIContext, route: IdempotentR
   const result = await runIdempotent({
     key: readIdempotencyKey(c.req.header('idempotency-key')),
     fingerprint: await fingerprintRequest({ method: c.req.method, path: c.req.path, body: route.body, uploadSHA256: route.uploadSHA256 ?? null }),
+    route: `${c.req.method} ${c.req.path}`,
     owner: { accountID: key.accountID, mode: key.mode, now: deps.clock.now() },
     transact: async (transaction) => runAccountTransaction(c, transaction),
     vault: deps.vault,
     responseSchema: route.responseSchema,
     renderCurrent: route.renderCurrent ?? (async () => Promise.reject(createAppError('ERR_INTERNAL'))),
     readSealing: route.readSealing ?? (async (requestID) => {
-      const sealing = (await runAccountTransaction(c, async (tx) => readRequestSealings(tx, [requestID]))).get(requestID);
-      if (sealing === undefined) throw createAppError('ERR_INTERNAL');
+      const sealing = await runAccountTransaction(c, async (tx) => readRequestSealing(tx, requestID));
+      if (sealing === null) throw createAppError('ERR_INTERNAL');
       return sealing;
     }),
   }, route.status, work);

@@ -21,7 +21,7 @@ import { selectIntake, type IntakeRow } from '@/intake/read-intake';
 import type { ScanKind } from '@/pdf-worker/pdf-worker-contract';
 import { REQUEST_STATUSES } from '@/requests/requests-shared';
 import { transitionSignatureRequest } from '@/requests/requests-contract';
-import type { DocumentSealingContext } from '@/vault/vault-contract';
+import { openBytes, type DocumentSealingContext } from '@/vault/vault-contract';
 import { enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 
 export type IntakeOutcome = 'signed' | 'refused';
@@ -46,15 +46,11 @@ async function readOpenIntake(deps: IntakeDeps, intakeID: string): Promise<Opene
   });
 }
 
-async function collectStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
 async function openSource(deps: IntakeDeps, intake: IntakeRow, objectKey: string): Promise<Uint8Array> {
   const stored = await deps.blobs.get(objectKey);
   if (stored === null || intake.data_key_wrapped === null) throw createAppError('ERR_VAULT_OPEN_FAILED');
   const sealing = intakeSealing({ intakeID: intake.intake_id, dataKeyWrapped: intake.data_key_wrapped, keyVersion: intake.key_version }, objectKey);
-  return collectStream(await deps.vault.openDocument(sealing, new Response(new Uint8Array(stored.bytes)).body ?? new ReadableStream()));
+  return openBytes(deps.vault, sealing, stored.bytes);
 }
 
 // Scan page n (1-based across every file, in upload order) as its file's
@@ -132,5 +128,5 @@ export async function readIntakeResult(deps: IntakeDeps, intakeID: string): Prom
     accountID: row.account_id, mode: 'test', subjectID: row.file_id, dataKeyWrapped: row.data_key_wrapped, keyVersion: row.key_version,
     document: { kind: 'result_scan', objectID: row.file_id },
   };
-  return collectStream(await deps.vault.openDocument(sealing, new Response(new Uint8Array(stored.bytes)).body ?? new ReadableStream()));
+  return openBytes(deps.vault, sealing, stored.bytes);
 }

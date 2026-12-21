@@ -13,7 +13,7 @@ import { generateIntake } from '@/intake/generate-intake';
 import { intakesTable } from '@/intake/intake-schema';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { seedAccount, seedRequest } from '@/seed/scenarios/scenario-builders';
-import { openRaceDatabase, type RaceDatabase } from '@/test-utils/concurrency-database';
+import { openRaceDatabase, type RaceDatabase, waitForLockWait } from '@/test-utils/concurrency-database';
 
 let race: RaceDatabase;
 
@@ -24,14 +24,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await race.close();
 });
-
-async function waitForLockWait(settled: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 200 && !settled(); attempt += 1) {
-    const waiting = await race.owner(`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-    if (waiting.length > 0) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
 
 function describeError(error: unknown): string {
   const cause = typeof error === 'object' && error !== null && 'cause' in error ? error.cause : error;
@@ -55,7 +47,7 @@ describe('delete_data racing a Complete on an open intake', () => {
       deletion = race.callAs({ login: 'pfp_app_login', apiKeyHMAC: account.testKey.hmac, text: 'select * from request_delete_data($1)', params: [request.requestID] }).finally(() => {
         deleteSettled = true;
       });
-      await waitForLockWait(() => deleteSettled);
+      await waitForLockWait(race, () => deleteSettled);
       // The request is canceled, so Complete is refused, but only after it
       // has locked the request.
       completed = await tx.execute(sql`select * from intake_complete('refused', '[]'::jsonb)`).then(() => 'completed', describeError);

@@ -1,16 +1,12 @@
 // Copy check (conventions rule 32; plan 0002, unit 3): every COPY_ key a
-// source file names has a draft, and every draft is used. Adapted from
-// OnlyHuman's check-copy.ts without the approval export, which plan A has
-// no store for yet (see src/copy/copy-shared.ts).
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+// source file names has a draft, and every draft is used. Approval records
+// wait for a copy store (see src/copy/copy-shared.ts).
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 
 function listFiles(directory: string): string[] {
-  return readdirSync(directory).flatMap((name) => {
-    const path = join(directory, name);
-    return statSync(path).isDirectory() ? listFiles(path) : [path];
-  });
+  return readdirSync(directory, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
 }
 
 const draftsSchema = z.object({ en: z.record(z.string(), z.string()) });

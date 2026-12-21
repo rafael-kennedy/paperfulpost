@@ -12,17 +12,13 @@
 // once and never swept again.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { queryRows, runInTransaction, type AppTransaction } from '@/database/database-contract';
+import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { enqueueFirstAttempts } from '@/webhooks/webhooks-contract';
-import type { WebhookDeps } from '@/webhooks/webhook-deps';
+import { runAsQueue, type WebhookDeps } from '@/webhooks/webhook-deps';
 
 const targetSchema = z.object({ endpoint_id: z.string() });
 const recordedSchema = z.object({ id: z.uuid().nullable() });
 const idSchema = z.object({ id: z.uuid() });
-
-async function runAsQueue<T>(deps: WebhookDeps, work: (tx: AppTransaction) => Promise<T>): Promise<T> {
-  return runInTransaction(deps.openDatabase(), { role: 'pfp_queue_webhooks', apiKeyHMAC: null, clockOverride: deps.clock.override() }, work);
-}
 
 async function recordDeliveries(tx: AppTransaction, outboxID: string): Promise<string[]> {
   const targets = (await queryRows(tx, sql`select endpoint_id from outbox_targets(${outboxID}::uuid)`)).map((row) => targetSchema.parse(row).endpoint_id);

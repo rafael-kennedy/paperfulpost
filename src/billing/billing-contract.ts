@@ -2,16 +2,16 @@
 // charged (plan 0006, Billing). A request stores its own lines, so a price
 // change never rewrites one. Test mode charges the same lines with no
 // money behind them; the ledger and top-ups are plan C.
-import { and, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
 import { createAppError } from '@/errors/app-error';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { requestChargesTable } from '@/billing/billing-schema';
 
-export type ChargeState = 'refundable' | 'settled' | 'refunded';
+type ChargeState = 'refundable' | 'settled' | 'refunded';
 
-export type PriceLine = {
+type PriceLine = {
   readonly code: string;
   readonly quantity: number;
   readonly unitAmount: number;
@@ -35,20 +35,30 @@ export async function readPriceList(tx: AppTransaction): Promise<ReadonlyMap<str
 }
 
 // $0.50 a page with a $2.00 minimum, as one "pages" line, plus $1.00 for
-// unbranded. Lines missing from the price list (postage, attestation and
-// hold until decision 12 and plan C) are not charged.
+// unbranded. When the list has a creation_fee row (5 cents, plan 0004),
+// that much is carved out of the pages line into its own line, so the
+// total is unchanged; it is capped at the pages amount. The fee settles
+// on an end the caller caused or accepted (settles_on caller_end) and is
+// refunded when we end the request. Lines come back sorted by code, the
+// order readRequestPrices reads them, so a quote and its create agree.
+// Lines missing from the price list (postage, attestation and hold until
+// decision 12 and plan C) are not charged.
 export function priceRequest(list: ReadonlyMap<string, number>, options: { readonly pageCount: number; readonly branding: 'standard' | 'unbranded' }): Price {
   const perPage = list.get('pages');
   if (perPage === undefined) throw createAppError('ERR_CONFIG_INVALID');
   const minimum = list.get('minimum') ?? 0;
+  const pagesAmount = Math.max(perPage * options.pageCount, minimum);
+  const fee = Math.min(list.get('creation_fee') ?? 0, pagesAmount);
   const lines: PriceLine[] = [{
-    code: 'pages', quantity: options.pageCount, unitAmount: perPage, amount: Math.max(perPage * options.pageCount, minimum),
+    code: 'pages', quantity: options.pageCount, unitAmount: perPage, amount: pagesAmount - fee,
     state: 'refundable', settlesOn: 'first_return_received',
   }];
+  if (fee > 0) lines.push({ code: 'creation_fee', quantity: 1, unitAmount: fee, amount: fee, state: 'refundable', settlesOn: 'caller_end' });
   const unbranded = list.get('unbranded');
   if (options.branding === 'unbranded' && unbranded !== undefined) {
     lines.push({ code: 'unbranded', quantity: 1, unitAmount: unbranded, amount: unbranded, state: 'refundable', settlesOn: 'first_return_received' });
   }
+  lines.sort((a, b) => (a.code < b.code ? -1 : 1));
   return { currency: 'usd', total: lines.reduce((sum, line) => sum + line.amount, 0), lines };
 }
 
@@ -81,42 +91,23 @@ export async function readRequestPrices(tx: AppTransaction, requestIDs: readonly
   }));
 }
 
-// Refunds every line still refundable: on cancel, work not done comes
-// back (plan 0006, Billing); on expiry, after settleChargesOnExpiry, the
-// lines whose work can no longer happen. Plan A has no creation fee.
+// Refunds every line still refundable. It closes every canceled and
+// every expired request (plan 0004): work not done comes back, and so does
+// the creation fee unless settleCharges settled it first at a caller end, which
+// it does on an end the caller caused or accepted.
 export async function refundOpenCharges(tx: AppTransaction, requestID: string): Promise<void> {
   await tx.update(requestChargesTable).set({ state: 'refunded', refundedAt: sql`app_now()` })
-    .where(and(sql`${requestChargesTable.requestID} = ${requestID}`, sql`${requestChargesTable.state} = 'refundable'`));
+    .where(and(eq(requestChargesTable.requestID, requestID), eq(requestChargesTable.state, 'refundable')));
 }
 
-async function settleLines(tx: AppTransaction, requestID: string, settlesOn: string): Promise<void> {
+// Settles the refundable lines that settle on this moment:
+// - first_return_received: the pages line, when the first return arrives
+//   (unit 4's transition to processing / received).
+// - caller_end: the creation fee (plan 0004), when the request reaches an
+//   end the caller caused or accepted: first return, completed, caller
+//   cancel, account close or expiry. It stays refundable on a lob_failure
+//   or by_staff cancel, so refundOpenCharges returns it.
+export async function settleCharges(tx: AppTransaction, requestID: string, settlesOn: 'first_return_received' | 'caller_end'): Promise<void> {
   await tx.update(requestChargesTable).set({ state: 'settled', settledAt: sql`app_now()` })
-    .where(and(sql`${requestChargesTable.requestID} = ${requestID}`, sql`${requestChargesTable.state} = 'refundable'`, sql`${requestChargesTable.settlesOn} = ${settlesOn}`));
-}
-
-// The pages line settles when the first return arrives (settles_on
-// first_return_received, unit 4's transition to processing / received).
-export async function settleChargesOnReceipt(tx: AppTransaction, requestID: string): Promise<void> {
-  await settleLines(tx, requestID, 'first_return_received');
-}
-
-// Expiry, per the parent plan's Billing table (plan 0001, decision 13, and
-// its test "an expired one refunds attestation only"). Each line Plan A
-// charges, and the ones later plans add, against that table:
-// - pages (the Base line): "Expired with no return: not refunded", and
-//   "the base [settles] when the first envelope is received or the
-//   request expires", so it settles here.
-// - unbranded (an add-on to the base, settles_on first_return_received):
-//   its work, the unbranded print, is done once mailed, so it settles with
-//   the base.
-// - Attestation (plan C): refunded when the "request ends without an
-//   attestation being done"; an expired request never gets one, so it is
-//   refunded, by refundOpenCharges after this.
-// - Hold settles at create; outbound mail and return envelope settle when
-//   Lob accepts the letter; release is charged only on a confirmed
-//   release. None is still refundable here in the normal path.
-const SETTLES_ON_EXPIRY: readonly string[] = ['first_return_received'];
-
-export async function settleChargesOnExpiry(tx: AppTransaction, requestID: string): Promise<void> {
-  for (const settlesOn of SETTLES_ON_EXPIRY) await settleLines(tx, requestID, settlesOn);
+    .where(and(eq(requestChargesTable.requestID, requestID), eq(requestChargesTable.state, 'refundable'), eq(requestChargesTable.settlesOn, settlesOn)));
 }

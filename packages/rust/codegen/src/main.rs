@@ -38,11 +38,25 @@ fn mark_secrets(schemas: &mut Value) {
     entries.insert("SecretText".into(), serde_json::json!({ "type": "string" }));
 }
 
+// A number-or-string union (a numeric parameter that multipart sends as
+// text, such as a signer coordinate) with bounds would make typify emit
+// `Variant0`/`Variant1` instead of the `Number`/`String` variants every
+// rectangle field has. The API checks the bounds, so they are removed.
+fn is_number_or_string(entries: &serde_json::Map<String, Value>) -> bool {
+    let Some(Value::Array(variants)) = entries.get("anyOf") else { return false };
+    let types: Vec<&str> = variants.iter().filter_map(|variant| variant.get("type").and_then(Value::as_str)).collect();
+    variants.len() == 2 && types == ["number", "string"]
+}
+
 fn rewrite(node: &mut Value) {
     match node {
         Value::Object(entries) => {
             for constraint in ["pattern", "minLength", "maxLength", "format", "default"] {
                 entries.remove(constraint);
+            }
+            if is_number_or_string(entries) {
+                entries.remove("minimum");
+                entries.remove("maximum");
             }
             if let Some(Value::String(target)) = entries.get_mut("$ref") {
                 *target = target.replace("#/components/schemas/", "#/definitions/");

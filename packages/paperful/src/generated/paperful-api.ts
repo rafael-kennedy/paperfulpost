@@ -52,7 +52,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel a signature request
-         * @description Revokes the signer and PDF links and refunds lines not yet settled. Only while awaiting the signer or requiring action.
+         * @description Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee, which settles. Only while awaiting the signer or requiring action. A request that expires with nothing returned is refunded the same way.
          */
         post: operations["cancelSignatureRequest"];
         delete?: never;
@@ -434,6 +434,7 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** @description Charged at create, in cents. A line stays refundable until its settles_on event. pages settles when the first return is received; creation_fee (part of the pages price, not added to it) settles on caller_end: a return, a caller cancel or an expiry. A cancel or an expiry with nothing returned refunds every other line still refundable. A request we end (the letter was rejected for mailing, or staff canceled it) refunds every line, the creation fee included. amount may differ from quantity times unit_amount (the minimum, and the creation fee carved out of pages). total excludes refunded lines. */
         Price: {
             /** @enum {string} */
             currency: "usd";
@@ -465,6 +466,7 @@ export interface components {
             file?: string;
             signer: {
                 name: string;
+                /** @description The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted. */
                 address?: {
                     line1: string;
                     line2?: string;
@@ -472,6 +474,7 @@ export interface components {
                     state: string;
                     postal_code: string;
                 };
+                coordinates?: components["schemas"]["SignerCoordinates"];
                 /** Format: email */
                 email?: string;
             };
@@ -510,6 +513,12 @@ export interface components {
             signature_fields?: (components["schemas"]["SignatureFieldRect"] | components["schemas"]["SignatureFieldAnchor"])[];
             webhook_endpoint?: string;
             metadata?: components["schemas"]["Metadata"];
+        };
+        SignerCoordinates: {
+            /** @description Latitude in decimal degrees. Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field. */
+            latitude: number | string;
+            /** @description Longitude in decimal degrees. Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field. */
+            longitude: number | string;
         };
         /** @description A rectangle in PDF points on the page as displayed: x and y from the lower left corner of its CropBox, after its /Rotate. It must lie on the page. */
         SignatureFieldRect: {
@@ -570,6 +579,7 @@ export interface components {
             page_count?: number | string;
             signer: {
                 name: string;
+                /** @description The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted. */
                 address?: {
                     line1: string;
                     line2?: string;
@@ -577,6 +587,7 @@ export interface components {
                     state: string;
                     postal_code: string;
                 };
+                coordinates?: components["schemas"]["SignerCoordinates"];
                 /** Format: email */
                 email?: string;
             };

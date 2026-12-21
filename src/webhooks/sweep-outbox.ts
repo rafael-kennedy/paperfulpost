@@ -10,11 +10,11 @@
 // next tick tries again.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { queryRows, runInTransaction } from '@/database/database-contract';
+import { queryRows } from '@/database/database-contract';
 import { readOutboxMarker, SWEEP_WINDOW_MS } from '@/events/events-contract';
-import type { WebhookDeps } from '@/webhooks/webhook-deps';
+import { runAsQueue, type WebhookDeps } from '@/webhooks/webhook-deps';
 
-export const SWEEP_BATCH = 500;
+const SWEEP_BATCH = 500;
 
 const idSchema = z.object({ id: z.uuid() });
 
@@ -23,8 +23,7 @@ const idSchema = z.object({ id: z.uuid() });
 export async function sweepOutbox(deps: WebhookDeps): Promise<number | null> {
   const last = await readOutboxMarker(deps.outboxMarker);
   if (last === null || deps.clock.now().getTime() - last.getTime() > SWEEP_WINDOW_MS) return null;
-  const options = { role: 'pfp_queue_webhooks', apiKeyHMAC: null, clockOverride: deps.clock.override() } as const;
-  return runInTransaction(deps.openDatabase(), options, async (tx) => {
+  return runAsQueue(deps, async (tx) => {
     const ids = (await queryRows(tx, sql`select outbox_pending(${SWEEP_BATCH}) as id`)).map((row) => idSchema.parse(row).id);
     await deps.queue.sendBatch(ids.map((outboxID) => ({ body: { kind: 'outbox', outboxID } })));
     return ids.length;

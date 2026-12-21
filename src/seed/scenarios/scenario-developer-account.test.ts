@@ -40,7 +40,7 @@ describe('developer account scenario', () => {
     const [hmac] = await app.vault.computeIndexHMACs(world.indexKey, [['metadata', 'caller_ref', (metadata as { caller_ref: string }).caller_ref]]);
     expect(await asKey('select request_id from metadata_index where entry_hmac = $1', [hmac])).toEqual([{ request_id: waiting.requestID }]);
     expect(await asKey('select line, cents from price_list order by line')).toEqual([
-      { line: 'minimum', cents: 200 }, { line: 'pages', cents: 50 }, { line: 'unbranded', cents: 100 },
+      { line: 'creation_fee', cents: 5 }, { line: 'minimum', cents: 200 }, { line: 'pages', cents: 50 }, { line: 'unbranded', cents: 100 },
     ]);
   });
 });

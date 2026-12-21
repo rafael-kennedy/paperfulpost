@@ -6,9 +6,11 @@ import type { Mode } from '@/accounts/accounts-shared';
 import { createParamError } from '@/errors/app-error';
 import type { CreateRequestInput } from '@/requests/signature-request-schemas';
 import type { AccountIndexKey, IndexLabel, SealingContext, VaultClient } from '@/vault/vault-contract';
+import { isMailedDelivery } from '@/requests/requests-shared';
 
 // Magic test address (R1-19): USPS "cannot deliver" to postal_code 00000.
-// 00001 creates normally and becomes undeliverable when advanced (unit 4).
+// 00001 creates normally and becomes undeliverable when advanced
+// (advance-signature-request.ts).
 const UNDELIVERABLE_TEST_POSTAL_CODE = '00000';
 
 function checkEmailDelivery(input: Pick<CreateRequestInput, 'delivery' | 'signer'>, features: readonly string[]): void {
@@ -18,8 +20,7 @@ function checkEmailDelivery(input: Pick<CreateRequestInput, 'delivery' | 'signer
 }
 
 export function checkRequestOptions(input: Pick<CreateRequestInput, 'delivery' | 'signer'>, account: { readonly mode: Mode; readonly features: readonly string[] }): void {
-  const mailed = input.delivery === 'mail' || input.delivery === 'mail_with_return_envelope';
-  if (mailed && input.signer.address === undefined) throw createParamError('ERR_PARAMETER_MISSING', 'signer.address');
+  if (isMailedDelivery(input.delivery) && input.signer.address === undefined) throw createParamError('ERR_PARAMETER_MISSING', 'signer.address');
   checkEmailDelivery(input, account.features);
   if (account.mode === 'test' && input.signer.address?.postal_code.startsWith(UNDELIVERABLE_TEST_POSTAL_CODE) === true) {
     throw createParamError('ERR_ADDRESS_UNDELIVERABLE', 'signer.address.postal_code');
@@ -27,6 +28,16 @@ export function checkRequestOptions(input: Pick<CreateRequestInput, 'delivery' |
 }
 
 type Address = NonNullable<CreateRequestInput['signer']['address']>;
+
+export type SignerPlace = { readonly signerCity: string | null; readonly signerState: string | null };
+
+// The plain city and state kept for franchise planning (plan 0003): live
+// requests only, since test signers are fake, and only from the postal
+// address, never from coordinates (D1). delete_data nulls both.
+export function readSignerPlace(signer: CreateRequestInput['signer'], mode: Mode): SignerPlace {
+  if (mode !== 'live' || signer.address === undefined) return { signerCity: null, signerState: null };
+  return { signerCity: signer.address.city.trim(), signerState: signer.address.state };
+}
 
 // One fixed key order, so the same address always has the same HMAC.
 function canonicalAddress(address: Address): string {

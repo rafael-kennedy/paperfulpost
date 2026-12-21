@@ -7,7 +7,7 @@
 // when they are the target. A test request whose signer postal code is
 // 00001 (the magic address) comes back undeliverable once it is in the
 // mail.
-import { readStatusDetails, type RequestOutcome, type RequestStatus } from '@/requests/requests-shared';
+import type { RequestOutcome, RequestStatus } from '@/requests/requests-shared';
 
 export type WalkPosition = { readonly status: RequestStatus; readonly statusDetail: string | null };
 export type WalkStep = WalkPosition & { readonly outcome: RequestOutcome | null };
@@ -24,10 +24,13 @@ const PATH: readonly WalkPosition[] = [
   { status: 'processing', statusDetail: 'checking' },
   { status: 'processing', statusDetail: 'attesting' },
 ];
-const RECEIVED = 4;
-const DELIVERED = 2;
+const indexOfDetail = (statusDetail: string): number => PATH.findIndex((step) => step.statusDetail === statusDetail);
+const IN_MAIL = indexOfDetail('in_mail');
+const DELIVERED = indexOfDetail('delivered');
+const RECEIVED = indexOfDetail('received');
 // requires_action waits on the caller just before a return is received
-// again (a missing page arrives, a fixed document is mailed back).
+// again (a missing page arrives, a fixed document is mailed back), so it
+// sits between the step before received and received itself.
 const REQUIRES_ACTION = RECEIVED - 0.5;
 const PROCESSING_PROBLEMS: readonly string[] = ['content_mismatch', 'missing_page', 'blank_field', 'unreadable'];
 
@@ -38,7 +41,7 @@ function pathIndex(position: WalkPosition): number {
 
 function isRequired(index: number, facts: WalkFacts): boolean {
   if (index === RECEIVED) return true;
-  return facts.mailed && (index === 1 || index === DELIVERED);
+  return facts.mailed && (index === IN_MAIL || index === DELIVERED);
 }
 
 // Path positions strictly after from and up to (excluding) end that the
@@ -68,12 +71,6 @@ function targetIndex(target: WalkTarget): { readonly index: number; readonly aft
   return { index: PATH.length, after: 0 };
 }
 
-function isValidTarget(target: WalkTarget): boolean {
-  const details = readStatusDetails(target.status);
-  const detailOK = details.length === 0 ? target.statusDetail === null : details.includes(target.statusDetail ?? '');
-  return detailOK && (target.status === 'completed') === (target.outcome !== null);
-}
-
 // The magic undeliverable address: the walk stops in the mail.
 function stopUndeliverable(steps: readonly WalkStep[], facts: WalkFacts): WalkStep[] {
   if (!facts.undeliverable || !facts.mailed) return [...steps];
@@ -82,8 +79,6 @@ function stopUndeliverable(steps: readonly WalkStep[], facts: WalkFacts): WalkSt
   return [...steps.slice(0, cut), { status: 'requires_action', statusDetail: 'undeliverable', outcome: null }];
 }
 
-// The steps from current to target, or null when the target is not ahead
-// of the request (the caller gets transition_invalid).
 // Whether the target lies ahead of the request at path index from.
 function isAhead(target: WalkTarget, placed: { readonly index: number }, from: number): boolean {
   const onPath = target.status === 'awaiting_signer' || target.status === 'processing';
@@ -92,12 +87,16 @@ function isAhead(target: WalkTarget, placed: { readonly index: number }, from: n
   return true;
 }
 
+// The steps from current to target, or null when the target is not ahead
+// of the request (the caller gets transition_invalid). The route has
+// already checked the target's detail and outcome against its status.
 export function planAdvanceWalk(current: WalkPosition, target: WalkTarget, facts: WalkFacts): WalkStep[] | null {
-  if (!isValidTarget(target)) return null;
   const from = pathIndex(current);
   const placed = targetIndex(target);
   if (from < 0 || placed === null || !isAhead(target, placed, from)) return null;
-  const leadIn = target.status === 'canceled' || target.status === 'expired' ? [] : requiredBetween(from, placed.after, facts);
   const last: WalkStep = { status: target.status, statusDetail: target.statusDetail, outcome: target.outcome };
-  return stopUndeliverable([...leadIn, last], facts);
+  // canceled and expired end the request where it is: no lead-in, and the
+  // magic address has nothing to stop.
+  if (target.status === 'canceled' || target.status === 'expired') return [last];
+  return stopUndeliverable([...requiredBetween(from, placed.after, facts), last], facts);
 }

@@ -64,6 +64,10 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateRequest', table: requestsTable, build: (p, rng) => generateRequest({ accountID: p.accountID }, rng) },
   { name: 'generateRequestIncremental', table: requestsTable, build: (p, rng) => generateRequestIncremental({ accountID: p.accountID, fileID: p.fileID }, rng) },
   { name: 'generateRequestInMail', table: requestsTable, build: (p, rng) => generateRequestInMail({ accountID: p.accountID }, rng) },
+  // Live rows carry the plain city and state (plan 0003).
+  { name: 'generateRequest live', table: requestsTable, build: (p, rng) => generateRequest({ accountID: p.accountID, mode: 'live' }, rng) },
+  { name: 'generateRequestInMail live', table: requestsTable, build: (p, rng) => generateRequestInMail({ accountID: p.accountID, mode: 'live' }, rng) },
+  { name: 'generateRequestWithDeletedData live', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID, mode: 'live' }, rng) },
   { name: 'generateIntake', table: intakesTable, build: (_p, rng) => generateIntake({}, rng) },
   { name: 'generateClosedIntake', table: intakesTable, build: (p, rng) => generateClosedIntake({ requestID: p.requestID }, rng) },
   { name: 'generateIntakePage', table: intakePagesTable, build: (p, rng) => generateIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },

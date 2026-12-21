@@ -9,6 +9,7 @@
 import { createParamError } from '@/errors/app-error';
 import { PDF_PARAM } from '@/pdf-worker/pdf-worker-contract';
 import type { PDFCursor } from '@/pdf-worker/read-pdf-object';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 export type ByteQueue = {
   // File offset of the next unread byte.
@@ -34,16 +35,6 @@ export type ByteQueue = {
 };
 
 const EMPTY = new Uint8Array(0);
-
-function concatParts(parts: readonly Uint8Array[], length: number): Uint8Array {
-  const joined = new Uint8Array(length);
-  let at = 0;
-  for (const part of parts) {
-    joined.set(part, at);
-    at += part.length;
-  }
-  return joined;
-}
 
 // Horspool's search (verify-24, V24-5): the byte under the marker's last
 // position says how far the marker can move, so a run of bytes that
@@ -145,7 +136,7 @@ function addPiece(found: Found, piece: Uint8Array): void {
 }
 
 function finishFound(found: Found): { readonly length: number; readonly bytes: Uint8Array | null; readonly end: Uint8Array } {
-  return { length: found.length, bytes: found.keep ? concatParts(found.parts, found.length) : null, end: found.end };
+  return { length: found.length, bytes: found.keep ? concatBytes(found.parts) : null, end: found.end };
 }
 
 // The marker may start in the head's last bytes and end in the next
@@ -159,7 +150,7 @@ function findAcrossBoundary(chunks: Chunks, marker: Uint8Array): number | null {
   const next = chunks.list[chunks.first + 1];
   const rest = headOf(chunks);
   if (next === undefined || rest.length >= marker.length || next.length < marker.length - 1) return null;
-  const at = findMarker(concatParts([rest, next.subarray(0, marker.length - 1)], rest.length + marker.length - 1), marker);
+  const at = findMarker(concatBytes([rest, next.subarray(0, marker.length - 1)]), marker);
   return at < rest.length ? at : -1;
 }
 

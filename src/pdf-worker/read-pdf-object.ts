@@ -1,5 +1,5 @@
 // PDF object syntax (ISO 32000-1, 7.3) over one buffer, for the streaming
-// survey (survey-pdf-stream.ts). Values are plain data. A value that runs
+// survey (survey-pass.ts). Values are plain data. A value that runs
 // off the end of a buffer that is not yet complete throws NEED_MORE, and
 // the survey reads more and tries again; anything malformed throws
 // PDF_MALFORMED, which the survey treats as a damaged file. Every name is
@@ -7,7 +7,7 @@
 
 export type PDFRefValue = { readonly kind: 'ref'; readonly num: number; readonly gen: number };
 export type PDFNameValue = { readonly kind: 'name'; readonly name: string };
-export type PDFStringValue = { readonly kind: 'string'; readonly bytes: Uint8Array };
+type PDFStringValue = { readonly kind: 'string'; readonly bytes: Uint8Array };
 export type PDFDictValue = { readonly kind: 'dict'; readonly entries: Map<string, PDFValue> };
 export type PDFValue = number | boolean | null | PDFRefValue | PDFNameValue | PDFStringValue | PDFDictValue | readonly PDFValue[];
 
@@ -41,11 +41,11 @@ export function malformed(): never {
   throw PDF_MALFORMED;
 }
 
-export function isWhitespace(byte: number): boolean {
+function isWhitespace(byte: number): boolean {
   return byte === 0x20 || byte === 0x0a || byte === 0x0d || byte === 0x09 || byte === 0x0c || byte === 0x00;
 }
 
-export function isDelimiter(byte: number): boolean {
+function isDelimiter(byte: number): boolean {
   return byte === 0x28 || byte === 0x29 || byte === 0x3c || byte === 0x3e || byte === 0x5b || byte === 0x5d || byte === 0x7b || byte === 0x7d || byte === 0x2f || byte === 0x25;
 }
 

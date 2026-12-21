@@ -34,12 +34,11 @@ $$;
 -- request (verify-13, V13-3), so neither opens another request's page.
 create or replace function signer_resolve(p_token_hmac text, p_link_hmac text)
 returns table (
-  request_id text, account_id text, mode text, status text, status_detail text, page_count integer,
-  expires_at timestamptz, data_key_wrapped text, key_version integer, support_contact text, embed_origins text[],
+  request_id text, mode text, page_count integer, support_contact text, embed_origins text[],
   account_name text, stamped_object_key text, link_generation text
 )
 language sql stable security definer set search_path = public, pg_temp as $$
-  select r.id, r.account_id, r.mode, r.status, r.status_detail, r.page_count, r.expires_at, r.data_key_wrapped, r.key_version,
+  select r.id, r.mode, r.page_count,
     a.support_contact,
     array(select e.origin from embed_origins e where e.account_id = r.account_id and e.mode = r.mode order by e.origin),
     a.name, r.stamped_object_key, app_signer_link_generation(r)

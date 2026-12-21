@@ -2,7 +2,7 @@
 // unit 4). The database is opened only when a step needs it, so a sweep
 // that finds the KV gate closed opens no connection at all (R2-1).
 import type { Clock } from '@/clock/clock-contract';
-import type { AppDatabase } from '@/database/database-contract';
+import { runInTransaction, type AppDatabase, type AppTransaction } from '@/database/database-contract';
 import type { MarkerStore } from '@/events/events-contract';
 import type { RelayClient } from '@/relay/relay-contract';
 import type { VaultClient } from '@/vault/vault-contract';
@@ -22,3 +22,8 @@ export type WebhookDeps = {
   // (plan C).
   readonly relay: RelayClient | null;
 };
+
+// Every webhook step runs as the queue's own role, on the Worker's clock.
+export async function runAsQueue<T>(deps: WebhookDeps, work: (tx: AppTransaction) => Promise<T>): Promise<T> {
+  return runInTransaction(deps.openDatabase(), { role: 'pfp_queue_webhooks', apiKeyHMAC: null, clockOverride: deps.clock.override() }, work);
+}

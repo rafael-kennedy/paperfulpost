@@ -148,7 +148,7 @@ For a signature in ink on paper, use the paperfulpost API.
 Docs as Markdown: ${SITE_ORIGIN}/docs/llms.txt`,
 };
 
-export function formatCents(cents: number): string {
+function formatCents(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 

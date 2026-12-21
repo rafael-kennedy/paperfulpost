@@ -14,12 +14,12 @@ import { createAppError } from '@/errors/app-error';
 export const RELAY_SIGNATURE_HEADER = 'x-relay-signature';
 export const RELAY_PATH = '/deliver';
 
-export const relayDeliverySchema = z.object({
+const relayDeliverySchema = z.object({
   url: z.string().max(2048),
   headers: z.record(z.string(), z.string().max(4096)),
   body: z.string().max(400 * 1024),
 });
-export type RelayDelivery = z.infer<typeof relayDeliverySchema>;
+type RelayDelivery = z.infer<typeof relayDeliverySchema>;
 
 const relayAnswerSchema = z.object({ status: z.number().int().min(100).max(599) });
 
@@ -31,7 +31,7 @@ export type RelayClient = {
 // gives up a little later, so an attempt always ends well inside the
 // 2-minute claim window and a redelivered message never sends a duplicate
 // while it is still running (verify-17 V17-3).
-export const RELAY_CLIENT_TIMEOUT_MS = 15_000;
+const RELAY_CLIENT_TIMEOUT_MS = 15_000;
 
 // The Worker's side. fetcher is the Worker's own fetch; the relay URL is
 // configuration, never caller input.

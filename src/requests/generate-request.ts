@@ -1,8 +1,10 @@
 import type { requestsTable } from '@/requests/requests-schema';
 import { BRANDING_STYLES, DELIVERY_METHODS, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUS_DETAILS, REQUEST_STATUSES, type RequestStatus } from '@/requests/requests-shared';
 import type { Rng } from '@/seed/create-rng';
+import { pickFakeAddress } from '@/seed/fake-people';
 import { generateOpaqueText, generateTypedID } from '@/seed/generate-random-text';
-import { daysAfterSeed, SEED_DAY_MS } from '@/seed/seed-instant';
+import { daysAfterSeed } from '@/seed/seed-instant';
+import { DAY } from '@/clock/clock-contract';
 
 export type RequestRow = typeof requestsTable.$inferInsert & { readonly id: string; readonly status: RequestStatus };
 
@@ -44,7 +46,7 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
   const createdAt = daysAfterSeed(-rng.integer(0, 20));
   const linked = LINKED_STATUSES.includes(status);
   const mailed = rng.chance(0.4);
-  return {
+  const row: RequestRow = {
     id: generateTypedID(rng, 'sr'),
     mode: 'test',
     status,
@@ -72,17 +74,25 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
     letterObjectKey: null,
     mailTrackingID: null,
     apiVersion: '2027-01-15',
-    expiresAt: new Date(createdAt.getTime() + rng.integer(7, 180) * SEED_DAY_MS),
+    expiresAt: new Date(createdAt.getTime() + rng.integer(7, 180) * DAY),
     ...pickTimeline(status, rng),
     dataDeletedAt: null,
     createdAt,
     updatedAt: createdAt,
     ...overrides,
   };
+  return { ...pickPlace(row, rng), ...row };
 }
 
-// After delete_data (R3-2): no documents, signer fields, metadata, links
-// or index HMACs remain. Only canceled or final requests get here.
+// City and state (plan 0003) are drawn after every other field, so the
+// other fields keep the values a seed gave them before. Live rows with an
+// address only, as the API stores them; an override wins.
+function pickPlace(row: RequestRow, rng: Rng): { signerCity: string | null; signerState: string | null } {
+  if (row.mode !== 'live' || row.signerAddressSealed == null || row.signerCity !== undefined) return { signerCity: null, signerState: null };
+  const place = pickFakeAddress(rng);
+  return { signerCity: place.city, signerState: place.state };
+}
+
 // A request stamped incrementally (plan 0002, Revision: streaming upload
 // and incremental stamping): its stamped object is the tail appended to
 // its file's original, so it always names a file.
@@ -90,11 +100,13 @@ export function generateRequestIncremental(overrides: Partial<RequestRow> & { re
   return generateRequest({ stampedLayout: 'incremental', ...overrides }, rng);
 }
 
+// After delete_data (R3-2): no documents, signer fields, metadata, links
+// or index HMACs remain. Only canceled or final requests get here.
 export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
   return generateRequest({
     status: rng.pick(['completed', 'canceled', 'expired'] as const),
     stampedObjectKey: null, signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null,
-    signerNameSealed: null, signerAddressSealed: null, nameHMAC: null, addressHMAC: null, metadataSealed: null,
+    signerNameSealed: null, signerAddressSealed: null, nameHMAC: null, addressHMAC: null, signerCity: null, signerState: null, metadataSealed: null,
     dataDeletedAt: daysAfterSeed(0),
     ...overrides,
   }, rng);

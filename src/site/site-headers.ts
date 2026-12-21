@@ -30,7 +30,7 @@ const DOCS_CSP = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-export function isDocsPath(pathname: string): boolean {
+function isDocsPath(pathname: string): boolean {
   return pathname === '/docs' || pathname.startsWith('/docs/');
 }
 

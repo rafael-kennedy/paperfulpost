@@ -11,21 +11,21 @@
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { MODES } from '@/accounts/accounts-shared';
-import { queryRows, runInTransaction, type AppTransaction } from '@/database/database-contract';
+import { queryRows } from '@/database/database-contract';
 import { AppError, createAppError } from '@/errors/app-error';
 import { openEventSnapshot } from '@/events/events-contract';
 import { safeFetch } from '@/fetch/fetch-contract';
 import { logDebugCause, logEvent } from '@/server/log-event';
 import { buildWebhookBody, PAYLOAD_STYLES, type ClaimedEvent } from '@/webhooks/build-webhook-body';
 import { MAX_DELIVERY_ATTEMPTS, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
-import type { WebhookDeps } from '@/webhooks/webhook-deps';
+import { runAsQueue, type WebhookDeps } from '@/webhooks/webhook-deps';
 
 export const MAX_RESPONSE_BYTES = 256 * 1024;
 
 // Seconds to wait after a failed attempt n before attempt n + 1.
 const RETRY_DELAYS_SECONDS: readonly number[] = [60, 300, 1800, 7200, 21_600, 43_200, 43_200, 43_200, 43_200, 43_200];
 
-export function readRetryDelaySeconds(failedAttempt: number): number | null {
+function readRetryDelaySeconds(failedAttempt: number): number | null {
   if (failedAttempt >= MAX_DELIVERY_ATTEMPTS) return null;
   return RETRY_DELAYS_SECONDS[failedAttempt - 1] ?? null;
 }
@@ -39,10 +39,6 @@ const claimSchema = z.object({
 type Claim = z.infer<typeof claimSchema>;
 
 export type DeliveryAttempt = { readonly deliveryID: string; readonly attempt: number };
-
-async function runAsQueue<T>(deps: WebhookDeps, work: (tx: AppTransaction) => Promise<T>): Promise<T> {
-  return runInTransaction(deps.openDatabase(), { role: 'pfp_queue_webhooks', apiKeyHMAC: null, clockOverride: deps.clock.override() }, work);
-}
 
 async function claimAttempt(deps: WebhookDeps, attempt: DeliveryAttempt): Promise<Claim | null> {
   const rows = await runAsQueue(deps, async (tx) => queryRows(tx, sql`select * from delivery_claim(${attempt.deliveryID}::uuid, ${attempt.attempt})`));

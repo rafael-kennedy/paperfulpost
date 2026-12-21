@@ -782,7 +782,7 @@ for Metadata {
         Self(value)
     }
 }
-///`Price`
+///Charged at create, in cents. A line stays refundable until its settles_on event. pages settles when the first return is received; creation_fee (part of the pages price, not added to it) settles on caller_end: a return, a caller cancel or an expiry. A cancel or an expiry with nothing returned refunds every other line still refundable. A request we end (the letter was rejected for mailing, or staff canceled it) refunds every line, the creation fee included. amount may differ from quantity times unit_amount (the minimum, and the creation fee carved out of pages). total excludes refunded lines.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -1510,17 +1510,7 @@ impl ::std::convert::From<SignatureFieldAnchor> for QuoteCreateSignatureFieldsIt
     }
 }
 ///`QuoteCreateSigner`
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq, PartialOrd)]
 pub struct QuoteCreateSigner {
     #[serde(
         default,
@@ -1528,6 +1518,12 @@ pub struct QuoteCreateSigner {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub address: ::std::option::Option<QuoteCreateSignerAddress>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub coordinates: ::std::option::Option<SignerCoordinates>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1541,7 +1537,7 @@ impl QuoteCreateSigner {
         ::std::default::Default::default()
     }
 }
-///`QuoteCreateSignerAddress`
+///The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -2748,17 +2744,7 @@ for SignatureRequestCreateSignatureFieldsItem {
     }
 }
 ///`SignatureRequestCreateSigner`
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq, PartialOrd)]
 pub struct SignatureRequestCreateSigner {
     #[serde(
         default,
@@ -2766,6 +2752,12 @@ pub struct SignatureRequestCreateSigner {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub address: ::std::option::Option<SignatureRequestCreateSignerAddress>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub coordinates: ::std::option::Option<SignerCoordinates>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2779,7 +2771,7 @@ impl SignatureRequestCreateSigner {
         ::std::default::Default::default()
     }
 }
-///`SignatureRequestCreateSignerAddress`
+///The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -3485,6 +3477,59 @@ pub struct SignatureRequestTracking {
 impl SignatureRequestTracking {
     pub fn builder() -> builder::SignatureRequestTracking {
         ::std::default::Default::default()
+    }
+}
+///`SignerCoordinates`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq, PartialOrd)]
+pub struct SignerCoordinates {
+    ///Latitude in decimal degrees. Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field.
+    pub latitude: SignerCoordinatesLatitude,
+    ///Longitude in decimal degrees. Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field.
+    pub longitude: SignerCoordinatesLongitude,
+}
+impl SignerCoordinates {
+    pub fn builder() -> builder::SignerCoordinates {
+        ::std::default::Default::default()
+    }
+}
+///Latitude in decimal degrees. Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(untagged)]
+pub enum SignerCoordinatesLatitude {
+    Number(f64),
+    String(::std::string::String),
+}
+impl ::std::convert::From<f64> for SignerCoordinatesLatitude {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::fmt::Display for SignerCoordinatesLatitude {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match self {
+            Self::Number(x) => x.fmt(f),
+            Self::String(x) => x.fmt(f),
+        }
+    }
+}
+///Longitude in decimal degrees. Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(untagged)]
+pub enum SignerCoordinatesLongitude {
+    Number(f64),
+    String(::std::string::String),
+}
+impl ::std::convert::From<f64> for SignerCoordinatesLongitude {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::fmt::Display for SignerCoordinatesLongitude {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match self {
+            Self::Number(x) => x.fmt(f),
+            Self::String(x) => x.fmt(f),
+        }
     }
 }
 ///`WebhookEndpoint`
@@ -5415,6 +5460,10 @@ pub mod builder {
             ::std::option::Option<super::QuoteCreateSignerAddress>,
             ::std::string::String,
         >,
+        coordinates: ::std::result::Result<
+            ::std::option::Option<super::SignerCoordinates>,
+            ::std::string::String,
+        >,
         email: ::std::result::Result<
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
@@ -5425,6 +5474,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 address: Ok(::std::default::Default::default()),
+                coordinates: Ok(::std::default::Default::default()),
                 email: Ok(::std::default::Default::default()),
                 name: Err("no value supplied for name".to_string()),
             }
@@ -5442,6 +5492,18 @@ pub mod builder {
                 .try_into()
                 .map_err(|e| {
                     format!("error converting supplied value for address: {e}")
+                });
+            self
+        }
+        pub fn coordinates<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<super::SignerCoordinates>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.coordinates = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for coordinates: {e}")
                 });
             self
         }
@@ -5473,6 +5535,7 @@ pub mod builder {
         ) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 address: value.address?,
+                coordinates: value.coordinates?,
                 email: value.email?,
                 name: value.name?,
             })
@@ -5482,6 +5545,7 @@ pub mod builder {
         fn from(value: super::QuoteCreateSigner) -> Self {
             Self {
                 address: Ok(value.address),
+                coordinates: Ok(value.coordinates),
                 email: Ok(value.email),
                 name: Ok(value.name),
             }
@@ -6728,6 +6792,10 @@ pub mod builder {
             ::std::option::Option<super::SignatureRequestCreateSignerAddress>,
             ::std::string::String,
         >,
+        coordinates: ::std::result::Result<
+            ::std::option::Option<super::SignerCoordinates>,
+            ::std::string::String,
+        >,
         email: ::std::result::Result<
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
@@ -6738,6 +6806,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 address: Ok(::std::default::Default::default()),
+                coordinates: Ok(::std::default::Default::default()),
                 email: Ok(::std::default::Default::default()),
                 name: Err("no value supplied for name".to_string()),
             }
@@ -6755,6 +6824,18 @@ pub mod builder {
                 .try_into()
                 .map_err(|e| {
                     format!("error converting supplied value for address: {e}")
+                });
+            self
+        }
+        pub fn coordinates<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<super::SignerCoordinates>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.coordinates = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for coordinates: {e}")
                 });
             self
         }
@@ -6787,6 +6868,7 @@ pub mod builder {
         ) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 address: value.address?,
+                coordinates: value.coordinates?,
                 email: value.email?,
                 name: value.name?,
             })
@@ -6797,6 +6879,7 @@ pub mod builder {
         fn from(value: super::SignatureRequestCreateSigner) -> Self {
             Self {
                 address: Ok(value.address),
+                coordinates: Ok(value.coordinates),
                 email: Ok(value.email),
                 name: Ok(value.name),
             }
@@ -7558,6 +7641,70 @@ pub mod builder {
     for SignatureRequestTracking {
         fn from(_value: super::SignatureRequestTracking) -> Self {
             Self { outbound: Ok(()) }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct SignerCoordinates {
+        latitude: ::std::result::Result<
+            super::SignerCoordinatesLatitude,
+            ::std::string::String,
+        >,
+        longitude: ::std::result::Result<
+            super::SignerCoordinatesLongitude,
+            ::std::string::String,
+        >,
+    }
+    impl ::std::default::Default for SignerCoordinates {
+        fn default() -> Self {
+            Self {
+                latitude: Err("no value supplied for latitude".to_string()),
+                longitude: Err("no value supplied for longitude".to_string()),
+            }
+        }
+    }
+    impl SignerCoordinates {
+        pub fn latitude<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::SignerCoordinatesLatitude>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.latitude = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for latitude: {e}")
+                });
+            self
+        }
+        pub fn longitude<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::SignerCoordinatesLongitude>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.longitude = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for longitude: {e}")
+                });
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<SignerCoordinates> for super::SignerCoordinates {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: SignerCoordinates,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                latitude: value.latitude?,
+                longitude: value.longitude?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::SignerCoordinates> for SignerCoordinates {
+        fn from(value: super::SignerCoordinates) -> Self {
+            Self {
+                latitude: Ok(value.latitude),
+                longitude: Ok(value.longitude),
+            }
         }
     }
     #[derive(Clone, Debug)]

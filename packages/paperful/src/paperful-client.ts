@@ -5,7 +5,7 @@
 // helpers. A factory rather than `new Paperful()`: the repository's
 // conventions allow classes only for errors (plan 0002, Deviations).
 import type { components } from './generated/paperful-api.ts';
-import { API_VERSION, DEFAULT_BASE_URL, sendRequest, type RequestOptions, type TransportOptions } from './http-transport.ts';
+import { API_VERSION, DEFAULT_BASE_URL, sendRequest, type RequestOptions, type RequestSpec, type TransportOptions } from './http-transport.ts';
 import { createPagedList, type ListPage, type PagedList } from './paginate.ts';
 import { toUploadSource, type UploadInput } from './upload-input.ts';
 import { verifyWebhook, type VerifyWebhookOptions, type WebhookDelivery, type WebhookHeaders } from './verify-webhook.ts';
@@ -46,7 +46,20 @@ export type PaperfulOptions = {
   readonly sleep?: (milliseconds: number) => Promise<void>;
 };
 
-type Send = <T>(spec: Parameters<typeof sendRequest>[1]) => Promise<T>;
+type Send = <T>(spec: RequestSpec) => Promise<T>;
+
+// The Idempotency-Key header field of a create, when the caller set one.
+function keyOf(options: RequestOptions | undefined): { readonly idempotencyKey?: string } {
+  return options?.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey };
+}
+
+// A list endpoint walked page by page from starting_after.
+function listAt<T extends { readonly id: string }>(send: Send, path: string, params: ListParams): PagedList<T> {
+  return createPagedList(
+    async (cursor) => send<ListPage<T>>({ method: 'GET', path, query: { ...params, ...(cursor === undefined ? {} : { starting_after: cursor }) } }),
+    params.starting_after,
+  );
+}
 
 // An ID as one path segment, the rule the Python and Rust SDKs share.
 // Empty, `.` and `..` are refused because URL parsing drops or collapses
@@ -60,14 +73,13 @@ function idSegment(id: string): string {
 
 function createSignatureRequests(send: Send) {
   const post = async <T>(path: string, options: RequestOptions | undefined, json?: unknown): Promise<T> =>
-    send<T>({ method: 'POST', path, ...(json === undefined ? {} : { json }), ...(options?.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }) });
+    send<T>({ method: 'POST', path, ...(json === undefined ? {} : { json }), ...keyOf(options) });
   return {
     // file: a file_ ID, an https URL, or the PDF itself (Blob, bytes,
     // stream, or uploadFromPath from paperful/node), streamed to the API.
     create: async (params: CreateSignatureRequestParams, options?: RequestOptions): Promise<SignatureRequest> => sendWithFile(send, { path: '/v1/signature_requests', params, options }),
     retrieve: async (id: string): Promise<SignatureRequest> => send<SignatureRequest>({ method: 'GET', path: `/v1/signature_requests/${idSegment(id)}` }),
-    list: (params: ListSignatureRequestsParams = {}): PagedList<SignatureRequest> => createPagedList(
-      async (cursor) => send<ListPage<SignatureRequest>>({ method: 'GET', path: '/v1/signature_requests', query: { ...params, ...(cursor === undefined ? {} : { starting_after: cursor }) } }), params.starting_after),
+    list: (params: ListSignatureRequestsParams = {}): PagedList<SignatureRequest> => listAt<SignatureRequest>(send, '/v1/signature_requests', params),
     cancel: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/cancel`, options),
     // Issues new signer_url and pdf_url and revokes the old ones.
     issueSignerLink: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/signer_link`, options),
@@ -82,7 +94,7 @@ type FileCall = { readonly path: string; readonly params: { readonly file?: Uplo
 async function sendWithFile<T>(send: Send, call: FileCall): Promise<T> {
   const { path, options } = call;
   const { file, ...fields } = call.params;
-  const key = options?.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey };
+  const key = keyOf(options);
   if (file === undefined || typeof file === 'string') return send<T>({ method: 'POST', path, json: file === undefined ? fields : { ...fields, file }, ...key });
   return send<T>({ method: 'POST', path, upload: { fields, file: toUploadSource(file) }, ...key });
 }
@@ -92,10 +104,9 @@ function createWebhookEndpoints(send: Send) {
   return {
     // The signing secret is in this response only; keep it.
     create: async (params: Schemas['WebhookEndpointCreate'], options?: RequestOptions): Promise<WebhookEndpoint> =>
-      send<WebhookEndpoint>({ method: 'POST', path: '/v1/webhook_endpoints', json: params, ...(options?.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }) }),
+      send<WebhookEndpoint>({ method: 'POST', path: '/v1/webhook_endpoints', json: params, ...keyOf(options) }),
     retrieve: async (id: string): Promise<WebhookEndpoint> => send<WebhookEndpoint>({ method: 'GET', path: idPath(id) }),
-    list: (params: ListParams = {}): PagedList<WebhookEndpoint> => createPagedList(
-      async (cursor) => send<ListPage<WebhookEndpoint>>({ method: 'GET', path: '/v1/webhook_endpoints', query: { ...params, ...(cursor === undefined ? {} : { starting_after: cursor }) } }), params.starting_after),
+    list: (params: ListParams = {}): PagedList<WebhookEndpoint> => listAt<WebhookEndpoint>(send, '/v1/webhook_endpoints', params),
     update: async (id: string, params: Schemas['WebhookEndpointUpdate']): Promise<WebhookEndpoint> => send<WebhookEndpoint>({ method: 'POST', path: idPath(id), json: params }),
     delete: async (id: string): Promise<Schemas['WebhookEndpointDeleted']> => send<Schemas['WebhookEndpointDeleted']>({ method: 'DELETE', path: idPath(id) }),
   };
@@ -105,8 +116,7 @@ function createEvents(send: Send) {
   return {
     // Oldest first, for 30 days: poll with starting_after set to the last
     // event seen.
-    list: (params: ListParams = {}): PagedList<PaperfulEvent> => createPagedList(
-      async (cursor) => send<ListPage<PaperfulEvent>>({ method: 'GET', path: '/v1/events', query: { ...params, ...(cursor === undefined ? {} : { starting_after: cursor }) } }), params.starting_after),
+    list: (params: ListParams = {}): PagedList<PaperfulEvent> => listAt<PaperfulEvent>(send, '/v1/events', params),
     retrieve: async (id: string): Promise<PaperfulEvent> => send<PaperfulEvent>({ method: 'GET', path: `/v1/events/${idSegment(id)}` }),
     resend: async (id: string): Promise<PaperfulEvent> => send<PaperfulEvent>({ method: 'POST', path: `/v1/events/${idSegment(id)}/resend` }),
   };
@@ -141,8 +151,7 @@ export function createPaperful(apiKey: string, options: PaperfulOptions = {}) {
     events: createEvents(send),
     balance: { retrieve: async (): Promise<Balance> => send<Balance>({ method: 'GET', path: '/v1/balance' }) },
     requestLogs: {
-      list: (params: ListParams = {}): PagedList<RequestLog> => createPagedList(
-        async (cursor) => send<ListPage<RequestLog>>({ method: 'GET', path: '/v1/request_logs', query: { ...params, ...(cursor === undefined ? {} : { starting_after: cursor }) } }), params.starting_after),
+      list: (params: ListParams = {}): PagedList<RequestLog> => listAt<RequestLog>(send, '/v1/request_logs', params),
     },
     // Test mode only: live keys get 404.
     testHelpers: {

@@ -66,9 +66,9 @@ $$;
 -- mode only, not deleted, subscribed to the type, and, when the request
 -- names an endpoint, that one alone.
 create or replace function outbox_targets(p_outbox_id uuid)
-returns table (endpoint_id text, url text, payload_style text, static_ip boolean, secret_wrapped text, secret_key_version integer)
+returns table (endpoint_id text)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select w.id, w.url, w.payload_style, w.static_ip, w.secret_wrapped, w.secret_key_version
+  select w.id
   from event_outbox o
   join events e on e.id = o.event_id
   left join requests r on r.id = e.request_id and r.account_id = e.account_id and r.mode = e.mode

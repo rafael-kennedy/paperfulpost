@@ -10,14 +10,15 @@
 // file safe-fetch.ts; it is the fetch feature's contract instead, because
 // files and webhooks are other features (conventions rule 12).
 import { createAppError } from '@/errors/app-error';
+import { concatBytes } from '@/bytes/bytes-contract';
 
-export const FETCH_TIMEOUT_MS = 10_000;
-export const FETCH_MAX_REDIRECTS = 3;
+const FETCH_TIMEOUT_MS = 10_000;
+const FETCH_MAX_REDIRECTS = 3;
 const MAX_URL_LENGTH = 2048;
 
 // Hosts that are ours, with every subdomain. The Worker adds the hosts of
 // its configured origins.
-export const PAPERFUL_HOSTS = ['paperfulpost.com'] as const;
+const PAPERFUL_HOSTS = ['paperfulpost.com'] as const;
 
 // Special-use names (RFC 6761, RFC 6762, RFC 8375, RFC 7686) and common
 // private suffixes: none of them is a public host.
@@ -69,7 +70,6 @@ export type SafeFetchOptions = FetchGuardOptions & {
   readonly fetcher: (request: Request) => Promise<Response>;
   readonly maxBytes: number;
   readonly init?: { readonly method: 'GET' | 'POST'; readonly headers?: Readonly<Record<string, string>>; readonly body?: Uint8Array };
-  readonly timeoutMs?: number;
   // refuse: a redirect is the answer, not followed (webhook delivery, unit
   // 4: a signed body never goes to a host the account did not register).
   readonly redirects?: 'follow' | 'refuse';
@@ -95,21 +95,11 @@ async function readCapped(response: Response, maxBytes: number): Promise<{ bytes
     total += next.value.length;
     if (total > maxBytes) {
       await reader.cancel();
-      return { bytes: joinParts(parts, total - next.value.length), truncated: true };
+      return { bytes: concatBytes(parts), truncated: true };
     }
     parts.push(next.value);
   }
-  return { bytes: joinParts(parts, total), truncated: false };
-}
-
-function joinParts(parts: readonly Uint8Array[], total: number): Uint8Array {
-  const joined = new Uint8Array(total);
-  let offset = 0;
-  for (const part of parts) {
-    joined.set(part, offset);
-    offset += part.length;
-  }
-  return joined;
+  return { bytes: concatBytes(parts), truncated: false };
 }
 
 async function fetchOneHop(options: SafeFetchOptions, url: URL, signal: AbortSignal): Promise<Response> {
@@ -154,7 +144,7 @@ export async function safeFetch(raw: string, options: SafeFetchOptions): Promise
   const controller = new AbortController();
   const timer = setTimeout(() => {
     controller.abort();
-  }, options.timeoutMs ?? FETCH_TIMEOUT_MS);
+  }, FETCH_TIMEOUT_MS);
   try {
     const response = await fetchFinal(raw, options, controller.signal);
     const read = await readCapped(response, options.maxBytes).catch((error: unknown) => {
@@ -183,7 +173,7 @@ export async function safeFetchStream(raw: string, options: SafeFetchOptions): P
   const controller = new AbortController();
   const timer = setTimeout(() => {
     controller.abort();
-  }, options.timeoutMs ?? FETCH_TIMEOUT_MS);
+  }, FETCH_TIMEOUT_MS);
   const stop = () => {
     clearTimeout(timer);
   };

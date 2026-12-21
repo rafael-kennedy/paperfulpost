@@ -28,7 +28,7 @@ export type SitePriceRow = {
 
 // One state of a signature request, as the states section lists it.
 // `human` marks the state only the signer can move past.
-export type SiteStateRow = { readonly state: string; readonly labelKey: CopyKey; readonly human?: true };
+type SiteStateRow = { readonly state: string; readonly labelKey: CopyKey; readonly human?: true };
 
 export type SiteExampleRow = { readonly pages: number; readonly unbranded: boolean; readonly total: string };
 

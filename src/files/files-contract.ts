@@ -25,7 +25,9 @@ import { filesTable } from '@/files/files-schema';
 import type { InspectedPDF } from '@/pdf-worker/pdf-worker-contract';
 import { readAPIKey, readOwnHosts, type APIContext, type APIDeps } from '@/server/api-context';
 import { readUploadBody, type UploadBody } from '@/server/read-upload-body';
-import type { DocumentSealingContext, SealingContext } from '@/vault/vault-contract';
+import { sealBytes, type DocumentSealingContext, type SealingContext } from '@/vault/vault-contract';
+import { concatBytes } from '@/bytes/bytes-contract';
+import { readStreamBytes, streamBytes } from '@/bytes/bytes-contract';
 
 export type PDFSource = { readonly received: ReceivedPDF } | { readonly url: string } | { readonly fileID: string };
 
@@ -61,12 +63,8 @@ export type StoredFile = {
   readonly purpose?: 'document' | 'scan';
 };
 
-async function collectStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
-// An uploaded PDF as a file to insert: the pipeline stored its objects
-// (store-upload-stream.ts). The page count of a whole file is the pdf
+// An uploaded PDF as a file to insert: the upload pipeline (receivePDF,
+// below) stored its objects. The page count of a whole file is the pdf
 // Worker's /inspect answer on the kept copy.
 export async function toStoredFile(deps: APIDeps, received: ReceivedPDF, param: string): Promise<StoredFile> {
   if (received.stored === null) throw createAppError('ERR_INTERNAL');
@@ -81,7 +79,7 @@ export async function sealAndStoreScan(deps: Pick<APIDeps, 'vault' | 'blobs'>, o
   const fileID = createPublicID('file');
   const key = await deps.vault.createDataKey({ ...owner, subjectID: fileID });
   const context: DocumentSealingContext = { ...owner, subjectID: fileID, ...key, document: { kind: 'result_scan', objectID: fileID } };
-  const sealed = await collectStream(await deps.vault.sealDocument(context, new Response(new Uint8Array(document.bytes)).body ?? new ReadableStream()));
+  const sealed = await sealBytes(deps.vault, context, document.bytes);
   const objectKey = `documents/${owner.mode}/${owner.accountID}/${fileID}`;
   await deps.blobs.put(objectKey, sealed, 'application/octet-stream');
   return { fileID, objectKey, ...key, inspected: document.inspected, purpose: 'scan' };
@@ -138,12 +136,12 @@ function attachedSealing(owner: { readonly accountID: string; readonly mode: Mod
 // passed inspectPDF, the inflate guard included, when it was uploaded,
 // and the vault refuses any object that was changed since.
 export async function loadStoredPDF(deps: APIDeps, owner: { readonly accountID: string; readonly mode: Mode }, file: AttachableFile): Promise<Uint8Array> {
-  return collectStream(await openFileObject(deps, attachedSealing(owner, file), { objectKey: file.objectKey, kind: 'original' }));
+  return readStreamBytes(await openFileObject(deps, attachedSealing(owner, file), { objectKey: file.objectKey, kind: 'original' }));
 }
 
 // The skeleton bundle of a file stamped incrementally.
 export async function loadSkeletonBundle(deps: APIDeps, owner: { readonly accountID: string; readonly mode: Mode }, file: AttachableFile & { readonly skeletonObjectKey: string }): Promise<Uint8Array> {
-  return collectStream(await openFileObject(deps, attachedSealing(owner, file), { objectKey: file.skeletonObjectKey, kind: 'skeleton' }));
+  return readStreamBytes(await openFileObject(deps, attachedSealing(owner, file), { objectKey: file.skeletonObjectKey, kind: 'skeleton' }));
 }
 
 // The caller's original as a stream, for an incremental download, which
@@ -159,7 +157,7 @@ export async function openOriginalPDF(deps: Pick<APIDeps, 'vault' | 'blobs'>, co
 export async function sealAndStoreStampedPDF(deps: APIDeps, sealing: SealingContext, bytes: Uint8Array): Promise<string> {
   const objectKey = `documents/${sealing.mode}/${sealing.accountID}/${sealing.subjectID}/stamped`;
   const context: DocumentSealingContext = { ...sealing, document: { kind: 'stamped', objectID: objectKey } };
-  const sealed = await collectStream(await deps.vault.sealDocument(context, new Response(new Uint8Array(bytes)).body ?? new ReadableStream()));
+  const sealed = await sealBytes(deps.vault, context, bytes);
   await deps.blobs.put(objectKey, sealed, 'application/octet-stream');
   return objectKey;
 }
@@ -272,15 +270,6 @@ function meterStream(source: ReadableStream<Uint8Array>, param: string): { reado
   return { meter, stream };
 }
 
-function joinChunks(chunks: readonly Uint8Array[], total: number): Uint8Array {
-  const joined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return joined;
-}
 
 function objectKeyFor(owner: Owner, fileID: string): string {
   return `documents/${owner.mode}/${owner.accountID}/${fileID}`;
@@ -334,7 +323,7 @@ async function readDocument(deps: APIDeps, stream: ReadableStream<Uint8Array>, a
   if (answer.status === 'rejected' || results[1].status === 'rejected' || meter.failure !== null) {
     return { failure: pickFailure(meter, results) } as const;
   }
-  const kept = meter.kept === null ? null : joinChunks(meter.kept, meter.total);
+  const kept = meter.kept === null ? null : concatBytes(meter.kept);
   return { answer: answer.value, sha256: meter.hash.digest('hex'), byteSize: meter.total, kept } as const;
 }
 
@@ -351,7 +340,7 @@ function decideDocument(read: Read, param: string): ReceivedDocument {
 async function storeSkeleton(deps: APIDeps, pending: Pending, bundle: Uint8Array): Promise<string> {
   const key = `${objectKeyFor(pending.owner, pending.fileID)}/skeleton`;
   const context: DocumentSealingContext = { ...fileSealing(pending.owner, { fileID: pending.fileID, ...pending.key }), document: { kind: 'skeleton', objectID: pending.fileID } };
-  await sealInto(deps, { key, context }, new Response(new Uint8Array(bundle)).body ?? new ReadableStream());
+  await sealInto(deps, { key, context }, streamBytes(bundle));
   return key;
 }
 
@@ -359,7 +348,7 @@ async function storeSkeleton(deps: APIDeps, pending: Pending, bundle: Uint8Array
 // sealed original (and an incremental file's skeleton) are stored under a
 // new file ID and data key, and removed again if anything fails. The
 // caller inserts the files row and removes the objects if that fails.
-export async function receivePDF(deps: APIDeps, stream: ReadableStream<Uint8Array>, at: { readonly owner: Owner | null; readonly param: string }): Promise<ReceivedPDF> {
+async function receivePDF(deps: APIDeps, stream: ReadableStream<Uint8Array>, at: { readonly owner: Owner | null; readonly param: string }): Promise<ReceivedPDF> {
   const fileID = createPublicID('file');
   const pending = at.owner === null ? null : { owner: at.owner, fileID, key: await deps.vault.createDataKey({ ...at.owner, subjectID: fileID }) };
   const written: string[] = pending === null ? [] : [objectKeyFor(pending.owner, fileID)];

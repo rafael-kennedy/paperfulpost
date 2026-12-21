@@ -8,21 +8,21 @@
 // (Deviations).
 import { Hono, type Context } from 'hono';
 import { AppError, createAppError, createParamError } from '@/errors/app-error';
-import { inspectPDF } from '@/pdf-worker/inspect-pdf';
+import { inspectPDF, loadScanPDF } from '@/pdf-worker/inspect-pdf';
 import {
   decodeSkeletonBundle, PDF_FIELDS_HEADER, PDF_PARAM, PDF_PUSHES_HEADER, PDF_SCAN_HEADER, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readPushesHeader, readRequestedFieldsHeader,
   readScanHeader, readStampHeader,
   SURVEY_ANSWER_TYPE, TAIL_TYPE,
 } from '@/pdf-worker/pdf-worker-contract';
-import { readPDFLayout } from '@/pdf-worker/read-pdf-layout';
+import { readCheckedLayout } from '@/pdf-worker/read-pdf-layout';
 import { resolveSignatureFields } from '@/pdf-worker/resolve-signature-fields';
 import { stampIncremental } from '@/pdf-worker/stamp-incremental';
 import { readRewritePushes, stampPDF } from '@/pdf-worker/stamp-pdf';
 import { surveyPDF } from '@/pdf-worker/survey-pdf';
 import { buildScanResult, type ScanSource } from '@/pdf-worker/build-scan-result';
-import { loadScanPDF } from '@/pdf-worker/inspect-pdf';
 import { respondToError } from '@/server/http-security';
 import { MAX_SCAN_BYTES } from '@/files/files-shared';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 async function readPDFBody(c: Context): Promise<Uint8Array> {
   if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
@@ -45,13 +45,7 @@ async function readScanBody(c: Context): Promise<Uint8Array> {
     }
     chunks.push(next.value);
   }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return bytes;
+  return concatBytes(chunks);
 }
 
 // A refusal keeps its param, which names the field it is about; anything
@@ -75,14 +69,6 @@ function respondBinary(bytes: Uint8Array, type: string): Response {
   return new Response(new Uint8Array(bytes), { status: 200, headers: { 'content-type': type } });
 }
 
-async function readCheckedLayout(bytes: Uint8Array) {
-  const checked = await inspectPDF(bytes, PDF_PARAM);
-  const layout = await readPDFLayout(checked.analysisCopy, PDF_PARAM);
-  // pdf-lib counted the pages that are priced; pdfjs must see the same.
-  if (layout.pages.length !== checked.inspected.pageCount) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
-  return { checked, layout };
-}
-
 export function createPDFApp() {
   const app = new Hono();
   app.onError((error, c) => respondToPDFError(error, c));
@@ -94,7 +80,7 @@ export function createPDFApp() {
   // at upload (verify-25, V25-2, V25-4), and again at /fields, whose
   // answer carries the pushes /stamp draws with (verify-26, V26-3).
   app.post(PDF_WORKER_PATHS.inspect, async (c) => {
-    const checked = await inspectPDF(await readPDFBody(c), PDF_PARAM);
+    const checked = await inspectPDF(await readPDFBody(c));
     await readRewritePushes(checked);
     return c.json({ inspected: checked.inspected });
   });
@@ -139,7 +125,7 @@ export function createPDFApp() {
   });
 
   // A returned scan (unit 5p): its page count, then its result file.
-  app.post(PDF_WORKER_PATHS.scanInspect, async (c) => c.json({ pageCount: (await loadScanPDF(await readPDFBody(c), PDF_PARAM)).getPageCount() }));
+  app.post(PDF_WORKER_PATHS.scanInspect, async (c) => c.json({ pageCount: (await loadScanPDF(await readPDFBody(c))).getPageCount() }));
 
   app.post(PDF_WORKER_PATHS.scanResult, async (c) => {
     const instructions = readScanHeader(c.req.header(PDF_SCAN_HEADER));
@@ -151,14 +137,7 @@ export function createPDFApp() {
       offset += source.length;
       return { kind: source.kind, bytes };
     });
-    let result: Uint8Array;
-    try {
-      result = await buildScanResult(sources, instructions.pages);
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
-    }
-    return new Response(new Uint8Array(result), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    return respondBinary(await drawOrRefuse(async () => buildScanResult(sources, instructions.pages)), 'application/pdf');
   });
 
   return app;

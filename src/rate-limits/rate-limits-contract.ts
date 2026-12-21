@@ -3,7 +3,7 @@ import { hasMethods, readBinding, type WorkerEnv } from '@/env/env-contract';
 
 // Shapes the Workers Rate Limiting binding supports: 10 or 60 second
 // periods only. The test-mode daily create cap is counted in Postgres.
-export type RateLimitPeriod = 10 | 60;
+type RateLimitPeriod = 10 | 60;
 
 // Plan 0002, unit 2 (R1-22): every /v1 call by connection before the key
 // is checked, then by API key, and the polling routes by account (api.md:

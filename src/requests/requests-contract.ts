@@ -3,7 +3,7 @@
 // (R1-9), and the one status transition (unit 4).
 import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { refundOpenCharges, settleChargesOnExpiry, settleChargesOnReceipt } from '@/billing/billing-contract';
+import { refundOpenCharges, settleCharges } from '@/billing/billing-contract';
 import type { AppTransaction } from '@/database/database-contract';
 import { computeHMAC } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
@@ -41,12 +41,16 @@ export async function readRequestSealings(tx: AppTransaction, requestIDs: readon
   return new Map(rows.map((row) => [row.id, toRequestSealing({ ...row, mode: modeSchema.parse(row.mode) })]));
 }
 
+export async function readRequestSealing(tx: AppTransaction, requestID: string): Promise<SealingContext | null> {
+  return (await readRequestSealings(tx, [requestID])).get(requestID) ?? null;
+}
+
 // The one transition of a request's public status (plan 0002, unit 4,
 // R4-5). The test helper advance calls it for each step it walks, cancel
 // for a cancel, and unit 5p's intake and plan B's staff and mail work
 // will call it for theirs, so a test request moves exactly as a live one:
 // the same row change, custody entry, charge change and event.
-export type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff' | 'mail';
+type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff' | 'mail';
 
 export type RequestStep = {
   readonly requestID: string;
@@ -88,7 +92,7 @@ function detailIndex(status: RequestStatus, detail: string | null): number {
   return readStatusDetails(status).indexOf(detail ?? '');
 }
 
-export function isAllowedStep(from: { readonly status: RequestStatus; readonly statusDetail: string | null }, to: Pick<RequestStep, 'status' | 'statusDetail' | 'outcome'>): boolean {
+function isAllowedStep(from: { readonly status: RequestStatus; readonly statusDetail: string | null }, to: Pick<RequestStep, 'status' | 'statusDetail' | 'outcome'>): boolean {
   if (!NEXT_STATUSES[from.status].includes(to.status)) return false;
   if ((to.status === 'completed') !== (to.outcome !== null)) return false;
   const details = readStatusDetails(to.status);
@@ -114,20 +118,31 @@ function rowChange(step: RequestStep, now: Date) {
   };
 }
 
+// An end the caller caused or accepted keeps the creation fee: expiry,
+// and a cancel by the caller or by an account close. A lob_failure or
+// by_staff cancel is ours, so the fee comes back. A staff cancel made
+// because the caller asked is recorded by_caller (plan 0004).
+function isCallerEnd(step: RequestStep): boolean {
+  if (step.status === 'expired') return true;
+  return step.status === 'canceled' && (step.statusDetail === 'by_caller' || step.statusDetail === 'account_closed');
+}
+
+// Plan 0004 supersedes plan 0001's expiry rule (Billing, decision 13):
+// - first return received, and completed (which need not pass received):
+//   settle the pages line and the creation fee;
+// - every canceled and every expired: settle the fee on a caller end,
+//   then refund every line still refundable, so nothing not done is kept.
+// Cancel is allowed only before a return or from requires_action, where
+// lines settled at receipt stay settled.
 async function applyCharges(tx: AppTransaction, step: RequestStep): Promise<void> {
   const { requestID } = step;
-  if (step.status === 'processing' && step.statusDetail === 'received') await settleChargesOnReceipt(tx, requestID);
-  // Cancel refunds every line not yet settled (Billing: "Canceled before
-  // any envelope arrives: refunded"; cancel is allowed only before a
-  // return or from requires_action, where settled lines stay settled).
-  if (step.status === 'canceled') await refundOpenCharges(tx, requestID);
-  // Expiry settles the base and refunds only what can no longer happen
-  // (attestation): plan 0001, Billing, decision 13; billing-contract.ts
-  // settleChargesOnExpiry lists each line against that table.
-  if (step.status === 'expired') {
-    await settleChargesOnExpiry(tx, requestID);
-    await refundOpenCharges(tx, requestID);
+  if ((step.status === 'processing' && step.statusDetail === 'received') || step.status === 'completed') {
+    await settleCharges(tx, requestID, 'first_return_received');
+    await settleCharges(tx, requestID, 'caller_end');
   }
+  if (step.status !== 'canceled' && step.status !== 'expired') return;
+  if (isCallerEnd(step)) await settleCharges(tx, requestID, 'caller_end');
+  await refundOpenCharges(tx, requestID);
 }
 
 // The request as the API shows it now, without links: every event's

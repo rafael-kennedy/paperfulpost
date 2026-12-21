@@ -7,8 +7,9 @@ import { runAccountTransaction } from '@/server/api-context';
 import { ERROR_RESPONSES, jsonResponse, listSchema, paginationQuerySchema, toISO } from '@/server/api-schemas';
 import { createRouteApp } from '@/server/create-route-app';
 import { fetchPage } from '@/server/fetch-page';
+import { DAY } from '@/clock/clock-contract';
 
-const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const RETENTION_MS = 7 * DAY;
 
 const requestLogSchema = z.object({
   id: z.string(),
@@ -40,9 +41,8 @@ export function createRequestLogsRoutes() {
       direction: 'desc',
       table: requestLogsTable,
       columns: { position: [requestLogsTable.createdAt], id: requestLogsTable.id },
-      findCursor: async (id) => (z.uuid().safeParse(id).success
-        ? (await tx.select({ id: requestLogsTable.id }).from(requestLogsTable).where(eq(requestLogsTable.id, id)))[0] ?? null
-        : null),
+      cursorExists: async (id) => z.uuid().safeParse(id).success
+        && (await tx.select({ id: requestLogsTable.id }).from(requestLogsTable).where(eq(requestLogsTable.id, id))).length > 0,
       select: async (cursor, orderBy, limit) => tx.select(logColumns).from(requestLogsTable).where(and(since, cursor)).orderBy(...orderBy).limit(limit),
     }));
     return c.json({

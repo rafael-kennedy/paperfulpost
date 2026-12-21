@@ -87,7 +87,7 @@ export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) =>
     c.header('Request-Id', c.var.requestRef);
     c.header('Paperful-Version', API_VERSION);
   });
-  app.use(securityHeaders({ extraScriptSources: [] }));
+  app.use(securityHeaders());
   app.use('/v1/*', authenticate());
   app.route('/', createRequestsRoutes());
   app.route('/', createFilesRoutes());

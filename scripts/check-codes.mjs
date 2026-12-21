@@ -1,17 +1,14 @@
 // Rule 9: every code constant (errors, events, audit actions, rate limits,
 // permissions) has a value equal to its name, defined once. Error codes the
 // SQL raises must exist in the TypeScript registry.
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const CODE_PATTERN = /export const ([A-Z][A-Z0-9_]+) = '([^']*)'/gu;
 const CODE_PREFIXES = ['ERR_', 'AUDIT_', 'EVENT_', 'RL_', 'AUTH_STATUS_', 'SUBMIT_STATUS_', 'PERMISSION_', 'FLAG_'];
 
 function listFiles(directory) {
-  return readdirSync(directory).flatMap((name) => {
-    const path = join(directory, name);
-    return statSync(path).isDirectory() ? listFiles(path) : [path];
-  });
+  return readdirSync(directory, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
 }
 
 const failures = [];

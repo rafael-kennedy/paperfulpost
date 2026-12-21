@@ -92,7 +92,7 @@ test('@critical @loop a request goes from create to completed through the signer
     writeFileSync('tmp/loop-stamped.pdf', readFileSync(await (await downloading).path()));
     // The script behind pnpm simulate:scan; it reads the request's fields
     // from the API.
-    const simulated = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', 'scripts/simulate-scan.ts', 'tmp/loop-stamped.pdf', 'tmp/loop-scan.pdf', id, '5'], { encoding: 'utf8' });
+    const simulated = spawnSync(process.execPath, ['scripts/simulate-scan.ts', 'tmp/loop-stamped.pdf', 'tmp/loop-scan.pdf', id, '5'], { encoding: 'utf8' });
     expect(simulated.status, simulated.stderr).toBe(0);
     const scan = readFileSync('tmp/loop-scan.pdf');
 

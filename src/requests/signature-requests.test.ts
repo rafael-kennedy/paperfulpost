@@ -18,12 +18,16 @@ async function arrange(seed: number): Promise<{ account: SeededAccount; other: S
   return { account, other, client: createTestClient(app, account.testKey.raw), pdf: makePlainPDF(2) };
 }
 
-async function create(client: TestClient, pdf: Uint8Array, metadata: Readonly<Record<string, string>>, fields: Readonly<Record<string, string>> = {}) {
+function pdfForm(pdf: Uint8Array, fields: Readonly<Record<string, string>>): FormData {
   const form = new FormData();
   form.set('file', pdfBlob(pdf));
-  form.set('signer[name]', 'Test Signer');
-  for (const [key, value] of Object.entries(metadata)) form.set(`metadata[${key}]`, value);
   for (const [key, value] of Object.entries(fields)) form.set(key, value);
+  return form;
+}
+
+async function create(client: TestClient, pdf: Uint8Array, metadata: Readonly<Record<string, string>>, fields: Readonly<Record<string, string>> = {}) {
+  const form = pdfForm(pdf, { 'signer[name]': 'Test Signer', ...fields });
+  for (const [key, value] of Object.entries(metadata)) form.set(`metadata[${key}]`, value);
   const response = await client.post('/v1/signature_requests', { form });
   expect(response.status, JSON.stringify(response.body)).toBe(201);
   return String(response.body['id']);
@@ -142,5 +146,56 @@ describe('test mode limits', () => {
     const response = await createTestClient(app, live.raw).get('/v1/signature_requests');
     expect([response.status, errorCode(response)]).toEqual([401, 'live_mode_unavailable']);
     expect(await app.sql('select id from request_logs')).toEqual([]);
+  });
+});
+
+describe('create, when a step after stamping fails', () => {
+  it('keeps the committed request and its objects when the mail send fails after commit', async () => {
+    const { client, pdf } = await arrange(68);
+    const store = app.blobs.put;
+    const put = vi.spyOn(app.blobs, 'put').mockImplementation(async (key, bytes, contentType) => {
+      if (key.endsWith('/letter')) throw new TypeError('object store unavailable');
+      return store(key, bytes, contentType);
+    });
+    const response = await client.post('/v1/signature_requests', { form: pdfForm(pdf, {
+      'signer[name]': 'Test Signer', delivery: 'mail', 'signer[address][line1]': '1 Synthetic Way', 'signer[address][city]': 'Testville',
+      'signer[address][state]': 'KY', 'signer[address][postal_code]': '40403',
+    }) });
+    put.mockRestore();
+    expect([response.status, response.body['status_detail']]).toEqual([201, 'printing']);
+    expect(await app.sql('select status_detail, letter_object_key from requests')).toEqual([{ status_detail: 'printing', letter_object_key: null }]);
+    // The original, its skeleton and the stamped tail.
+    expect(app.blobs.objects.size).toBe(3);
+  });
+
+  it('removes the stamped PDF it stored when its transaction fails, and keeps the attached file', async () => {
+    const { client, pdf } = await arrange(69);
+    const uploaded = await client.post('/v1/files', { form: pdfForm(pdf, {}) });
+    const fileID = String(uploaded.body['id']);
+    const fileObjects = [...app.blobs.objects.keys()];
+    const put = vi.spyOn(app.blobs, 'put');
+    let competed = false;
+    // During the first create's stamp, a second create takes the file and
+    // commits, so the first fails with file_already_used in its transaction.
+    app.setPDFInterceptor(async (pathname, forward) => {
+      if (!competed && pathname.endsWith('/stamp')) {
+        competed = true;
+        const competing = await client.post('/v1/signature_requests', { json: { file: fileID, signer: { name: 'Test Signer' } } });
+        expect(competing.status).toBe(201);
+      }
+      return forward();
+    });
+    const before = app.blobs.objects.size;
+    const refused = await client.post('/v1/signature_requests', { json: { file: fileID, signer: { name: 'Test Signer' } } });
+    app.setPDFInterceptor(null);
+    const stampedKeys = put.mock.calls.map(([key]) => key).filter((key) => key.endsWith('/stamped'));
+    put.mockRestore();
+    expect([refused.status, errorCode(refused)]).toEqual([409, 'file_already_used']);
+    // Both creates stored a stamped PDF; only the competing one's remains.
+    expect(stampedKeys).toHaveLength(2);
+    const committed = await app.sql<{ key: string }>('select stamped_object_key as key from requests');
+    expect(committed).toHaveLength(1);
+    expect(app.blobs.objects.size).toBe(before + 1);
+    expect([...app.blobs.objects.keys()].sort()).toEqual([...fileObjects, committed[0]?.key].sort());
   });
 });

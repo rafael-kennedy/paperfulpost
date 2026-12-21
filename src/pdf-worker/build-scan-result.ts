@@ -15,16 +15,16 @@ import { degrees, PDFDocument, type PDFPage } from 'pdf-lib';
 import { createParamError } from '@/errors/app-error';
 import { createPageCopier, embedOriginalPage } from '@/pdf-worker/embed-original-page';
 import { loadScanPDF } from '@/pdf-worker/inspect-pdf';
-import { formatNumber } from '@/pdf-worker/stamp-corner';
+import { formatNumber, LETTER } from '@/pdf-worker/stamp-corner';
 import { readPageFrame } from '@/pdf-worker/page-frame';
 import { PDF_PARAM, type ScanKind } from '@/pdf-worker/pdf-worker-contract';
+import { concatBytes } from '@/bytes/bytes-contract';
 
 export type ScanSource = { readonly kind: ScanKind; readonly bytes: Uint8Array };
 export type ScanPageRef = { readonly source: number; readonly page: number };
 
 // US Letter, the page a photo is fitted to (turned to landscape for a wide
 // photo).
-const LETTER = { width: 612, height: 792 } as const;
 
 const SOI = 0xd8;
 const SOS = 0xda;
@@ -174,13 +174,7 @@ function keepPNGChunks(bytes: Uint8Array): Uint8Array {
     }
     if (KEPT_PNG_CHUNKS.has(type)) kept.push(bytes.subarray(offset, end));
     if (type === 'IEND') {
-      const output = new Uint8Array(kept.reduce((sum, chunk) => sum + chunk.length, 0));
-      let at = 0;
-      for (const chunk of kept) {
-        output.set(chunk, at);
-        at += chunk.length;
-      }
-      return output;
+      return concatBytes(kept);
     }
     offset = end;
   }
@@ -213,7 +207,7 @@ function readEXIFTurn(bytes: Uint8Array, segment: JPEGSegment): number {
   return 0;
 }
 
-export function stripJPEGMetadata(bytes: Uint8Array): { readonly bytes: Uint8Array; readonly turn: number } {
+function stripJPEGMetadata(bytes: Uint8Array): { readonly bytes: Uint8Array; readonly turn: number } {
   const segments = listJPEGSegments(bytes);
   checkPhotoSize(readJPEGSize(bytes, segments), MAX_JPEG_PIXELS);
   const exif = segments.find((segment) => segment.marker === APP1);
@@ -273,7 +267,7 @@ export async function buildScanResult(sources: readonly ScanSource[], pages: rea
     }
     let scan = loaded.get(ref.source);
     if (scan === undefined) {
-      const pdf = await loadScanPDF(source.bytes, PDF_PARAM);
+      const pdf = await loadScanPDF(source.bytes);
       scan = { pdf, copier: createPageCopier(pdf, document) };
       loaded.set(ref.source, scan);
     }

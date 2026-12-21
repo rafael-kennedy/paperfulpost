@@ -64,6 +64,13 @@
       "when": 1797472426873,
       "tag": "0008_event_log_position",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797531635809,
+      "tag": "0009_signer_city_state",
+      "breakpoints": true
     }
   ]
 }

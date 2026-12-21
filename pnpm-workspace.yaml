@@ -5,7 +5,8 @@ onlyBuiltDependencies:
   - esbuild
   - workerd
   - sharp
-# vitepress 1.6 pins vite 5, which has a critical and a high advisory
-# (GHSA-587h-7wmj-h5pm and others; fixed in 6.4.6). The docs build only.
+# vitepress 1.x pins vite 5, which has open high and critical advisories
+# (GHSA-587h-7wmj-h5pm and others) that fail `pnpm audit` in CI. Vite 6.4.6
+# is the first patched line, and vitepress builds the docs site with it.
 overrides:
   vitepress>vite: ^6.4.6

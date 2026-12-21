@@ -13,7 +13,7 @@ import { buildFixtureScan } from '@/requests/build-fixture-scan';
 import { planAdvanceWalk, type WalkStep, type WalkTarget } from '@/requests/plan-advance-walk';
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import { requestsTable } from '@/requests/requests-schema';
-import { REQUEST_STATUSES } from '@/requests/requests-shared';
+import { isMailedDelivery, REQUEST_STATUSES } from '@/requests/requests-shared';
 import { toRequestSealing } from '@/requests/serialize-signature-request';
 import { transitionSignatureRequest } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
@@ -24,8 +24,8 @@ import { enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 import { openJSONField, type VaultClient } from '@/vault/vault-contract';
 
 // Magic test address (R1-19): created normally, undeliverable once mailed.
+// 00000 is refused at create (seal-signer-and-metadata.ts).
 const UNDELIVERABLE_WHEN_MAILED_POSTAL_CODE = '00001';
-const MAILED = ['mail', 'mail_with_return_envelope'];
 
 const lockedSchema = z.object({
   status: z.enum(REQUEST_STATUSES), statusDetail: z.string().nullable(), delivery: z.string(), mode: z.enum(['test', 'live']),
@@ -38,7 +38,7 @@ const addressSchema = z.tuple([z.string(), z.string(), z.string(), z.string(), z
 // The signer address is sealed; only a test request's is opened, and only
 // to read its postal code.
 async function isMagicUndeliverable(vault: VaultClient, row: z.infer<typeof lockedSchema>): Promise<boolean> {
-  if (row.signerAddressSealed === null || !MAILED.includes(row.delivery)) return false;
+  if (row.signerAddressSealed === null || !isMailedDelivery(row.delivery)) return false;
   const raw = await openJSONField(vault, toRequestSealing(row), { name: 'signer_address', sealed: row.signerAddressSealed });
   const parsed = addressSchema.safeParse(raw);
   return parsed.success && parsed.data[4] === UNDELIVERABLE_WHEN_MAILED_POSTAL_CODE;
@@ -56,7 +56,7 @@ async function planWalk(c: APIContext, tx: AppTransaction, advance: Advance): Pr
   if (found === undefined) throw createAppError('ERR_NOT_FOUND');
   const row = lockedSchema.parse(found);
   if (row.mode !== 'test') throw createAppError('ERR_NOT_FOUND');
-  const facts = { mailed: MAILED.includes(row.delivery), undeliverable: await isMagicUndeliverable(c.var.deps.vault, row) };
+  const facts = { mailed: isMailedDelivery(row.delivery), undeliverable: await isMagicUndeliverable(c.var.deps.vault, row) };
   const steps = planAdvanceWalk(row, target, facts);
   if (steps === null) throw createAppError('ERR_TRANSITION_INVALID');
   return steps;

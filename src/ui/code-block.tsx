@@ -7,7 +7,7 @@ import shellscript from 'shiki/langs/shellscript.mjs';
 import typescript from 'shiki/langs/typescript.mjs';
 import { joinClassNames } from '@/ui/class-names';
 
-export type CodeLanguage = 'bash' | 'ts' | 'python' | 'json' | 'markdown';
+type CodeLanguage = 'bash' | 'ts' | 'python' | 'json' | 'markdown';
 
 export type CodeSample = { readonly label: string; readonly language: CodeLanguage; readonly code: string };
 

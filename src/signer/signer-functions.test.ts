@@ -64,7 +64,7 @@ describe('signer and PDF link resolution', () => {
       testLinkAged: `created_at = $2::timestamptz - interval '24 hours 1 second', links_issued_at = $2::timestamptz`,
       dataDeleted: `status = 'canceled', status_detail = 'by_caller', data_deleted_at = now(), signer_name_sealed = null,
         signer_address_sealed = null, metadata_sealed = null, name_hmac = null, address_hmac = null, stamped_object_key = null,
-        signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null`,
+        signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null, signer_city = null, signer_state = null`,
       accountClosed: 'updated_at = now()',
     };
     const stillResolving: string[] = [];
@@ -101,6 +101,16 @@ describe('signer and PDF link resolution', () => {
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and has_function_privilege('pfp_public', p.oid, 'execute') order by 1`);
     expect(functions.map((row) => row.name)).toEqual(['files_resolve_download', 'pdf_resolve', 'signer_frame_origins', 'signer_resolve']);
+  });
+
+  // signer_resolve hands the signer page what it shows and nothing else:
+  // no wrapped key, no account ID, no status (plan 0005, B3).
+  it('returns only the signer page fields from signer_resolve', async () => {
+    const columns = await app.sql<{ name: string }>(`
+      select unnest(proargnames) as name from pg_proc where proname = 'signer_resolve' offset 2`);
+    expect(columns.map((row) => row.name)).toEqual([
+      'request_id', 'mode', 'page_count', 'support_contact', 'embed_origins', 'account_name', 'stamped_object_key', 'link_generation',
+    ]);
   });
 
   it('stores no raw signer or PDF token anywhere', async () => {

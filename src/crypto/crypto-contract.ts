@@ -3,26 +3,34 @@ import { createAppError } from '@/errors/app-error';
 
 const encoder = new TextEncoder();
 
-export function encodeBase64URL(bytes: Uint8Array): string {
+export function encodeBase64(bytes: Uint8Array): string {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+  return btoa(binary);
 }
 
-export function decodeBase64URL(text: string): Uint8Array {
-  const padded = text.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - (text.length % 4)) % 4);
-  const binary = atob(padded);
+export function decodeBase64(text: string): Uint8Array {
+  const binary = atob(text);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   return bytes;
+}
+
+// The URL-safe alphabet, unpadded (RFC 4648 section 5).
+export function encodeBase64URL(bytes: Uint8Array): string {
+  return encodeBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+}
+
+export function decodeBase64URL(text: string): Uint8Array {
+  return decodeBase64(text.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - (text.length % 4)) % 4));
 }
 
 export function generateRandomToken(byteLength = 32): string {
   return encodeBase64URL(crypto.getRandomValues(new Uint8Array(byteLength)));
 }
 
-async function importHMACKey(secret: string, hash: 'SHA-256' | 'SHA-1'): Promise<CryptoKey> {
-  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash }, false, ['sign', 'verify']);
+async function importHMACKey(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
 // True when signature is computeHMAC(secret, message), compared in
@@ -34,11 +42,11 @@ export async function verifyHMAC(secret: string, message: string, signature: str
   } catch {
     return false;
   }
-  return crypto.subtle.verify('HMAC', await importHMACKey(secret, 'SHA-256'), new Uint8Array(bytes), encoder.encode(message));
+  return crypto.subtle.verify('HMAC', await importHMACKey(secret), new Uint8Array(bytes), encoder.encode(message));
 }
 
 export async function computeHMAC(secret: string, message: string): Promise<string> {
-  const key = await importHMACKey(secret, 'SHA-256');
+  const key = await importHMACKey(secret);
   const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(message));
   return encodeBase64URL(new Uint8Array(signature));
 }
@@ -101,19 +109,6 @@ export function createPageCode(): string {
     value >>= 5n;
   }
   return characters.join('');
-}
-
-function decodeBase64(text: string): Uint8Array {
-  const binary = atob(text);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes;
-}
-
-function encodeBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
 }
 
 export type StandardWebhookMessage = { readonly id: string; readonly timestamp: number; readonly body: Uint8Array };

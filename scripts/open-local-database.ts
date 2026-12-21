@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import pg from 'pg';
 import { z } from 'zod';
-import type { SQLRunner } from '@/database/sql-runner';
+import type { SQLRunner } from '@/database/apply-database';
 
 export const LOCAL_DATABASE_NAME = 'paperfulpost';
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignoreExportsUsedInFile": true,
+  "ignoreExportsUsedInFile": false,
   "ignoreDependencies": [
     "tailwindcss",
     "@fontsource-variable/newsreader",
@@ -9,6 +9,9 @@
   ],
   "ignoreIssues": {
     "src/errors/errors-shared.ts": [
+      "exports"
+    ],
+    "src/rate-limits/rate-limits-contract.ts": [
       "exports"
     ]
   },
@@ -39,7 +42,6 @@
         "src/verify-webhook.ts",
         "src/embed-signer.ts",
         "src/upload-from-path.ts",
-        "src/cli-main.ts",
         "src/**/*.test.ts"
       ],
       "project": [
