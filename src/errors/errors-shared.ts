@@ -73,6 +73,13 @@ export const ERR_STEP_UP_REQUIRED = 'ERR_STEP_UP_REQUIRED';
 // Sign up stays shut until a terms, DPA and AUP version is in effect.
 export const ERR_TERMS_UNAVAILABLE = 'ERR_TERMS_UNAVAILABLE';
 export const ERR_MFA_STATE_INVALID = 'ERR_MFA_STATE_INVALID';
+// A new live request, key or webhook endpoint, or a live charge, for an
+// account that has not finished the go-live checklist (current terms, DPA
+// and AUP accepted, business profile, one paid live top-up).
+export const ERR_LIVE_NOT_READY = 'ERR_LIVE_NOT_READY';
+// New requests, charges, keys and top-ups for an account held by a
+// dispute or a staff suspension, in both modes.
+export const ERR_ACCOUNT_FROZEN = 'ERR_ACCOUNT_FROZEN';
 
 // The public error types (api.md, Errors), plus rate_limit_error
 // for test_mode_daily_limit and rate_limited.
@@ -120,6 +127,8 @@ export const PUBLIC_ERROR_CODES = {
   ERR_LIVE_MODE_UNAVAILABLE: { status: 401, type: 'authentication_error', code: 'live_mode_unavailable', message: 'Live mode is not available yet. Use a pfp_test_ key.' },
   ERR_FILE_LINK_INVALID: { status: 403, type: 'authentication_error', code: 'file_link_invalid', message: 'This download link is not valid or has expired. Download the document again from the signer page.' },
   ERR_CSRF_REJECTED: { status: 403, type: 'authentication_error', code: 'csrf_rejected', message: 'The request did not come from the signer page. Reload the page and try again.' },
+  ERR_LIVE_NOT_READY: { status: 403, type: 'authentication_error', code: 'live_not_ready', message: 'This account has not finished going live. Accept the current terms, DPA and AUP, complete the business profile and top up in live mode from the dashboard.' },
+  ERR_ACCOUNT_FROZEN: { status: 403, type: 'authentication_error', code: 'account_frozen', message: 'This account is on hold, so it cannot start new requests, charges, keys or top-ups. Reads, cancel, delete_data, export and close still work. Contact support.' },
   ERR_STAFF_ACCESS_REFUSED: { status: 403, type: 'authentication_error', code: 'staff_access_refused', message: 'The staff console needs a staff sign-in. Sign in again through the staff login page.' },
   ERR_STAFF_ROLE_REQUIRED: { status: 403, type: 'authentication_error', code: 'staff_role_required', message: 'Your staff account does not hold the role this action needs. Ask an admin for the role.' },
   ERR_LINK_INVALID: { status: 400, type: 'invalid_request_error', code: 'link_invalid', message: 'This email link is not valid, was already used or has expired. Ask for a new one.' },

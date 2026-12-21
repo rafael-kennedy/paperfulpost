@@ -280,6 +280,10 @@ pub enum ErrorErrorCode {
     FileLinkInvalid,
     #[serde(rename = "csrf_rejected")]
     CsrfRejected,
+    #[serde(rename = "live_not_ready")]
+    LiveNotReady,
+    #[serde(rename = "account_frozen")]
+    AccountFrozen,
     #[serde(rename = "staff_access_refused")]
     StaffAccessRefused,
     #[serde(rename = "staff_role_required")]
@@ -369,6 +373,8 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::LiveModeUnavailable => f.write_str("live_mode_unavailable"),
             Self::FileLinkInvalid => f.write_str("file_link_invalid"),
             Self::CsrfRejected => f.write_str("csrf_rejected"),
+            Self::LiveNotReady => f.write_str("live_not_ready"),
+            Self::AccountFrozen => f.write_str("account_frozen"),
             Self::StaffAccessRefused => f.write_str("staff_access_refused"),
             Self::StaffRoleRequired => f.write_str("staff_role_required"),
             Self::LinkInvalid => f.write_str("link_invalid"),
@@ -430,6 +436,8 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "live_mode_unavailable" => Ok(Self::LiveModeUnavailable),
             "file_link_invalid" => Ok(Self::FileLinkInvalid),
             "csrf_rejected" => Ok(Self::CsrfRejected),
+            "live_not_ready" => Ok(Self::LiveNotReady),
+            "account_frozen" => Ok(Self::AccountFrozen),
             "staff_access_refused" => Ok(Self::StaffAccessRefused),
             "staff_role_required" => Ok(Self::StaffRoleRequired),
             "link_invalid" => Ok(Self::LinkInvalid),

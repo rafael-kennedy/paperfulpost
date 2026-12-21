@@ -1,6 +1,7 @@
 from enum import StrEnum
 
 class ErrorErrorCode(StrEnum):
+    ACCOUNT_FROZEN = "account_frozen"
     ADDRESS_UNDELIVERABLE = "address_undeliverable"
     API_KEY_MISSING = "api_key_missing"
     API_VERSION_INVALID = "api_version_invalid"
@@ -24,6 +25,7 @@ class ErrorErrorCode(StrEnum):
     LINKS_UNAVAILABLE = "links_unavailable"
     LINK_INVALID = "link_invalid"
     LIVE_MODE_UNAVAILABLE = "live_mode_unavailable"
+    LIVE_NOT_READY = "live_not_ready"
     MFA_STATE_INVALID = "mfa_state_invalid"
     NOT_AVAILABLE_YET = "not_available_yet"
     NOT_SIGNED_IN = "not_signed_in"

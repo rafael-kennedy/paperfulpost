@@ -441,6 +441,8 @@
                   "live_mode_unavailable",
                   "file_link_invalid",
                   "csrf_rejected",
+                  "live_not_ready",
+                  "account_frozen",
                   "staff_access_refused",
                   "staff_role_required",
                   "link_invalid",

@@ -210,6 +210,18 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 
 403, `authentication_error`. The request did not come from the signer page. Reload the page and try again.
 
+<a id="live_not_ready"></a>
+
+## live_not_ready
+
+403, `authentication_error`. This account has not finished going live. Accept the current terms, DPA and AUP, complete the business profile and top up in live mode from the dashboard. Existing live requests, keys and endpoints keep working: reads, updates, cancel, `delete_data` and revocation are never refused for this reason.
+
+<a id="account_frozen"></a>
+
+## account_frozen
+
+403, `authentication_error`. This account is on hold, so it cannot start new requests, charges, keys or top-ups. Reads, cancel, delete_data, export and close still work. Contact support. A hold follows a card dispute or a staff suspension and applies in both modes.
+
 <a id="staff_access_refused"></a>
 
 ## staff_access_refused
