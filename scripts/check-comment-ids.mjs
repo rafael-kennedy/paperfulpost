@@ -1,6 +1,6 @@
-// Comments are for the person maintaining the code below them
+// A comment carries what the code cannot say for itself
 // (docs/architecture/conventions.md, rule 24). A plan, unit or review ID
-// tells that person nothing without the plan archive open, and git blame
+// tells a maintainer nothing without the plan archive open, and git blame
 // already leads from any line to its commit and that commit's plan. This
 // check fails on such an ID anywhere in source: comments, lint messages
 // and test names alike. Lines are joined first, so a reference wrapped
@@ -58,7 +58,7 @@ for (const file of files) {
   }
 }
 if (failures.length > 0) {
-  console.error(`Plan or review IDs found. Say the reason in words instead; git blame leads to the plan (conventions.md rule 24):\n${failures.sort().join('\n')}`);
+  console.error(`Plan or review IDs found. Say the reason in words instead; git blame leads to the plan (conventions.md, Enforcement, rule 24):\n${failures.sort().join('\n')}`);
   process.exit(1);
 }
 console.log('check-comment-ids: none found.');

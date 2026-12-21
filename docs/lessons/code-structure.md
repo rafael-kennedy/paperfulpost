@@ -331,8 +331,9 @@ Approved by Rafael on 2026-12-20:
 2. `docs/process/README.md`, Execute: when a feature lands, remove
    options, parameters and result columns that no production caller uses.
 
-The comments guidance (headers say what and why, no plan IDs) is handled
-by a separate change to rule 24.
+The comments guidance is rule 24, reworded by Rafael on 2026-12-21:
+comment only what the code cannot say for itself. The ban on plan IDs
+is a lint check, listed in the Enforcement table.
 
 Proposed from part 2, for Rafael. None of these are in effect.
 

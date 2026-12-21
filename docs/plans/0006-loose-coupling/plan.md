@@ -507,8 +507,8 @@ change. Development uses generated fixtures only.
 | # | Decision | Kind | Recommended default | Tradeoff | Gates units |
 |---|---|---|---|---|---|
 | D1 | Plan and review IDs in comments | answered 2026-12-20 12:49 UTC | Remove them; no index; update the comment guidance | Code reads alone; the trail to a finding goes through git blame | 4 |
-| D2 | `AGENTS.md` one-test-file example path changes from `src/server/http-security.test.ts` to `src/http/http-contract.test.ts` | blocking (policy file) | Approve | Without it the example names a file that moved | that one line only |
-| D4 | The drafted wording of rule 24 (unit 4) | blocking (policy file) | Approve as drafted | He asked for the change; this confirms the sentence | the `conventions.md` commit only; comment edits proceed on D1 |
+| D2 | `AGENTS.md` one-test-file example path changes from `src/server/http-security.test.ts` to `src/http/http-contract.test.ts` | answered 2026-12-21: approved | Approve | Without it the example names a file that moved | that one line only |
+| D4 | The drafted wording of rule 24 (unit 4) | answered 2026-12-21: his own wording, not the draft | Approve as drafted | He asked for the change; this confirms the sentence | the `conventions.md` commit only; comment edits proceed on D1 |
 | D3 | Policy changes proposed in lessons part 2, and plan 0005's two still open | blocking | Listed, not committed | Rafael decides each | none |
 
 ## ASR history
@@ -605,9 +605,11 @@ None raised.
   Left for Rafael.
 - `scripts/compare-code-tokens.mjs` is kept until verification passes,
   then deleted, as planned.
-- D2 and D4 (AGENTS.md path, conventions rule 24) wait for Rafael's
-  approval. Until then AGENTS.md names a test file that moved, and the
-  lint message cites a rule 24 that is not yet in conventions.md.
+- D2 and D4 were answered on 2026-12-21, after verification. D2 as
+  proposed. D4 not as drafted: Rafael reworded rule 24 to "comment only
+  when important information is not clear from the code itself". The ID
+  ban stays as a lint check with an Enforcement table row, not as rule
+  text.
 - e2e: 7 of 7 passed with the preinstalled Chromium
   (`PLAYWRIGHT_CHROMIUM_PATH`). `devtools.e2e.ts`, failing in plan
   0005's environment, passes here.
