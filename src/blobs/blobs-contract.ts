@@ -2,8 +2,7 @@ export type StoredBlob = { readonly bytes: Uint8Array; readonly contentType: str
 
 export type BlobStore = {
   readonly put: (key: string, bytes: Uint8Array, contentType: string) => Promise<void>;
-  // A stream of unknown length (plan 0002, Revision: streaming upload and
-  // incremental stamping): held at most one part at a time.
+  // A stream of unknown length: held at most one part at a time.
   readonly putStream: (key: string, stream: ReadableStream<Uint8Array>, contentType: string) => Promise<void>;
   readonly get: (key: string) => Promise<StoredBlob | null>;
   readonly getStream: (key: string) => Promise<ReadableStream<Uint8Array> | null>;

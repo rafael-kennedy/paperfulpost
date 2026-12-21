@@ -1,4 +1,4 @@
-// Webhook test fixtures (unit 4): an endpoint registered through the API
+// Webhook test fixtures: an endpoint registered through the API
 // with a stand-in receiver behind its URL, and a request created through
 // the API, so tests exercise the real event path end to end.
 import { expect } from 'vitest';

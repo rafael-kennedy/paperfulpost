@@ -1,7 +1,7 @@
 // Reads a stamped PDF the way the tests check it: each page's content
 // streams decoded, the form XObject that holds the caller's page, the
 // watermark, and the QR code rasterized from its drawing and decoded with
-// zxing-wasm (the decoder plan 5p's intake uses).
+// zxing-wasm (the decoder the dev intake uses).
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { inflate } from 'pako';
@@ -30,8 +30,7 @@ function decodeStream(stream: PDFRawStream): Uint8Array {
   return filter === PDFName.of('FlateDecode') ? inflate(contents) : contents;
 }
 
-// An incrementally stamped page (plan 0002, Revision: streaming upload
-// and incremental stamping) draws its stamp as one form XObject named
+// An incrementally stamped page draws its stamp as one form XObject named
 // PfpStamp and a number: its content, and its QR drawing on its own.
 function readStampForms(document: PDFDocument, page: PDFPage): string[] {
   const resources = page.node.Resources();

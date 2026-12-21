@@ -1,6 +1,4 @@
-// Which tiling pattern cells pdf.js 6.5.438 keeps once built (plan 0002,
-// Revision: streaming upload and incremental stamping, Security
-// analysis, item 4; verify-29, V29-1). The execution graph
+// Which tiling pattern cells pdf.js 6.5.438 keeps once built. The execution graph
 // (build-execution-graph.ts) charges a cell once per operator list that
 // selects it, which holds only for a cell pdf.js keeps.
 import { PDFArray, PDFName, PDFNumber, PDFRef, type PDFContext, type PDFObject, type PDFRawStream } from 'pdf-lib';
@@ -19,7 +17,7 @@ function readNumber(context: PDFContext, value: PDFObject | undefined): number |
 // numbers enclosing an area, /XStep and /YStep numbers, /PaintType and
 // /TilingType integers, and the map naming it by reference (the cache is
 // keyed by it). Otherwise pdf.js builds the whole cell again at every scn
-// that selects it and then draws nothing for it (verify-29, V29-1: a
+// that selects it and then draws nothing for it (a
 // 900 KiB cell without /XStep selected 1,000 times took 175 s), so the
 // graph is refused: no real file needs a cell pdf.js never draws.
 // A /BBox pdf.js reads as four numbers enclosing an area

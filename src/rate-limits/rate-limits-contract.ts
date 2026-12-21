@@ -5,13 +5,13 @@ import { hasMethods, readBinding, type WorkerEnv } from '@/env/env-contract';
 // periods only. The test-mode daily create cap is counted in Postgres.
 type RateLimitPeriod = 10 | 60;
 
-// Plan 0002, unit 2 (R1-22): every /v1 call by connection before the key
+// Every /v1 call by connection before the key
 // is checked, then by API key, and the polling routes by account (api.md:
 // 10 requests a second per account).
 export const RL_API_CONNECTION = 'RL_API_CONNECTION';
 export const RL_API_KEY = 'RL_API_KEY';
 export const RL_API_POLLING = 'RL_API_POLLING';
-// Unit 3 (R1-22): the unauthenticated signer and files routes, by
+// The unauthenticated signer and files routes, by
 // connection, so guessing or hammering costs the guesser. A signer page
 // visit is about six calls.
 export const RL_SIGNER_CONNECTION = 'RL_SIGNER_CONNECTION';

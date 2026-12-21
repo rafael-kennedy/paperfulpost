@@ -1,5 +1,4 @@
-// Plan 0002, Revision: streaming upload and incremental stamping. The
-// survey's verdict and the incremental stamp, through the pdf Worker's
+// The survey's verdict and the incremental stamp, through the pdf Worker's
 // contract client as the API calls them: the stamped file is the
 // caller's original, unchanged, with the tail appended.
 import { describe, expect, it } from 'vitest';
@@ -64,7 +63,7 @@ async function readCounters(bytes: Uint8Array, pages: readonly number[]): Promis
   return counters;
 }
 
-// The verifier's probes (verify-24): a page that draws a 100 pt square at
+// The verifier's probes: a page that draws a 100 pt square at
 // (100, 400), then content that leaves something open at its end.
 const HELVETICA = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
 const SQUARE = '0 g 100 400 100 100 re f\n';
@@ -100,14 +99,14 @@ const TYPE3_FONT = '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatr
   + '/Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] >>';
 const SOFT_MASK_STATES = '/ExtGState << /GS1 << /SMask << /S /Luminosity /G 5 0 R >> >> /GS0 << /SMask /None >> >>';
 const MASK_GROUP = { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceGray >>', data: encodeLatin1('Q 1 g 0 0 612 792 re f') };
-// verify-26: a form or Type 3 glyph that pops past itself and clips what
+// A form or Type 3 glyph that pops past itself and clips what
 // is left to 1 pt, which hid the stamp in pdf.js.
 const POPPING_FORM = { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1('Q Q Q Q 0 0 1 1 re W n') };
 const POPPING_GLYPH = { dictionary: '', data: encodeLatin1('0 0 d0 Q Q Q Q 0 0 1 1 re W n') };
 // Keys of a font's data, which the probe leaves out of fonts alone.
 const FONT_DATA_NAMES = ['ToUnicode', 'FontFile', 'FontFile2', 'FontFile3', 'CIDToGIDMap', 'Encoding'] as const;
 const TILING_CELL = (cell: string) => ({ dictionary: '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>', data: encodeLatin1(cell) });
-// verify-27, V27-2: two caller pages sharing a Type 3 font without
+// Two caller pages sharing a Type 3 font without
 // resources, whose glyph draws /X0; page 1's /X0 is harmless, page 2's
 // pops past it. pdf.js builds the glyph with the page it loads first.
 const TYPE3_WITHOUT_RESOURCES = TYPE3_FONT.replace('/Resources << >> ', '');
@@ -124,10 +123,10 @@ function sharedType3PDF(glyph: string, forms: readonly string[], cell?: string, 
   return makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>', page(7, 4), text, TYPE3_WITHOUT_RESOURCES,
     { dictionary: '', data: encodeLatin1(glyph) }, ...forms.map((form) => ({ dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792]', data: encodeLatin1(form) })), page(8, 10), text, ...cells]);
 }
-// verify-27, V27-1: a tiling cell selected through a named colour space,
+// A tiling cell selected through a named colour space,
 // which the skeleton does not keep: pdf.js's canvas throws on its bare ID.
 const NAMED_PATTERN_SPACE = '/ColorSpace << /CSP /Pattern >> /Pattern << /P1 5 0 R >>';
-// verify-28, V28-1: a Type 3 font without resources, shown on page 1
+// A Type 3 font without resources, shown on page 1
 // with a harmless /X0 and on page 2 only inside a soft mask group whose
 // own resources name a popping /X0. A viewer that opens page 2 first
 // builds the glyph with the group's.
@@ -138,7 +137,7 @@ const softMaskType3PDF = makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /T
   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /ExtGState << /GS0 << /SMask << /S /Luminosity /G 11 0 R >> >> >> >> /Contents 10 0 R >>',
   { dictionary: '', data: latin1Bytes(SQUARE, 'q /GS0 gs 0 0 1 1 re f Q') },
   { dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Font << /F1 5 0 R >> /XObject << /X0 8 0 R >> >>', data: encodeLatin1('BT /F1 12 Tf 10 10 Td (a) Tj ET') }]);
-// verify-28, V28-5: a tiling cell whose content pdf.js's canvas throws
+// A tiling cell whose content pdf.js's canvas throws
 // on, selected through a named colour space (which the probe does not
 // keep), and named only in the resources of a form, a soft mask group,
 // a Type 3 font, or (NESTED_CELL_PDF) a cell's resources merged over its
@@ -163,7 +162,7 @@ const DRAWN_PROBES: Readonly<Record<string, Uint8Array>> = {
   inlineImageEarlyEnd: probePDF(latin1Bytes(`BI /W 4 /H 1 /CS /G /BPC 8 ID xxxEI Q Q Q${SHRINK}\nEI`)),
   // pdf.js rejects the first EI and reads the pushes as image data.
   inlineImageLateEnd: probePDF(latin1Bytes('BI /W 1 /H 1 /CS /G /BPC 8 ID x EI ', BINARY, BINARY, ` q q q EI Q Q Q${SHRINK}`)),
-  // verify-25, V25-1 (a): the old count read a string or a comment where
+  // The old count read a string or a comment where
   // pdf.js reads the restores.
   inlineImageEarlyEndThenComment: probePDF(latin1Bytes(`BI /W 4 /H 1 /CS /G /BPC 8 ID xxxEI % EI (\nQ Q Q \\(x)\n${SHRINK}`)),
   inlineImageLateEndThenString: probePDF(latin1Bytes('BI /W 1 /H 1 /CS /G /BPC 8 ID x EI ', HIGH_BYTES, ` ( EI Q Q Q \\(x)${SHRINK}`)),
@@ -183,23 +182,23 @@ const ROUTED_PROBES: Readonly<Record<string, Uint8Array>> = {
   literalString: probePDF(latin1Bytes('(abc')),
   hexString: probePDF(latin1Bytes('<41')),
   inlineImageWithoutEnd: probePDF(latin1Bytes('BI /W 1 /H 1 /CS /G /BPC 8 ID x')),
-  // verify-25, V25-1 (b): a form, glyph or soft mask group popping past
+  // A form, glyph or soft mask group popping past
   // itself, run once or four times.
   restoresInForm: probePDF(latin1Bytes('q /Fm1 Do Q'), { form: `Q Q Q Q Q${SHRINK}` }),
   formRepeated: probePDF(latin1Bytes(`/Fm1 Do /Fm1 Do /Fm1 Do /Fm1 Do${SHRINK}`), { form: 'Q' }),
   type3GlyphRepeated: rawProbePDF(`BT /T3 12 Tf 10 10 Td (aaaa) Tj ET${SHRINK}`, '/Font << /T3 5 0 R >>', [TYPE3_FONT, { dictionary: '', data: encodeLatin1('0 0 d0 Q') }]),
   softMaskRepeated: rawProbePDF(`${'/GS1 gs 0 0 1 1 re f '.repeat(4)}/GS0 gs${SHRINK}`, SOFT_MASK_STATES, [MASK_GROUP]),
-  // verify-25, V25-4: pdf.js's canvas throws on an ID without BI.
+  // pdf.js's canvas throws on an ID without BI.
   bareImageData: probePDF(latin1Bytes(`ID % EI (\nQ Q Q \\(x)\n${SHRINK}`)),
   // One more than the tail may push.
   surplusPastLimit: probePDF(latin1Bytes(`${'Q '.repeat(25)}${SHRINK}`)),
-  // verify-26, V26-1: resources named like a font's data are what they
+  // Resources named like a font's data are what they
   // are, a form or a Type 3 font, in the probe as in the signer's file.
   ...Object.fromEntries(FONT_DATA_NAMES.map((name) => [`formNamed${name}`, rawProbePDF(`/${name} Do`, `/XObject << /${name} 5 0 R >>`, [POPPING_FORM])])),
   type3NamedFontFile: rawProbePDF('BT /FontFile 12 Tf 10 10 Td (a) Tj ET', '/Font << /FontFile 5 0 R >>', [TYPE3_FONT, POPPING_GLYPH]),
-  // verify-26, V26-2: a Type 3 font set by a graphics state's /Font.
+  // A Type 3 font set by a graphics state's /Font.
   type3ByGraphicsState: rawProbePDF('BT /G1 gs 10 10 Td (a) Tj ET', '/ExtGState << /G1 << /Font [5 0 R 12] >> >>', [TYPE3_FONT, POPPING_GLYPH]),
-  // verify-26, V26-4: a glyph pdf.js does not read to its end (an open
+  // A glyph pdf.js does not read to its end (an open
   // string takes the rest in), and a tiling pattern cell popping past
   // itself.
   type3GlyphUnended: rawProbePDF(`BT /T3 12 Tf 10 10 Td (a) Tj ET${SHRINK}`, '/Font << /T3 5 0 R >>', [TYPE3_FONT, { dictionary: '', data: encodeLatin1('0 0 d0 (a') }]),
@@ -231,7 +230,7 @@ const ROUTED_PROBES: Readonly<Record<string, Uint8Array>> = {
     TYPE3_FONT.replace('/Resources << >> /CharProcs << /a 6 0 R >>', '/Resources << /ColorSpace << /CSP /Pattern >> /Pattern << /P1 7 0 R >> >> /CharProcs << /a 6 0 R >>'),
     { dictionary: '', data: encodeLatin1('1000 0 d0 /CSP cs /P1 scn 0 0 1 1 re f') }, BARE_ID_CELL]),
   cellInMergedCellResources: NESTED_CELL_PDF,
-  // verify-29, V29-4 (a): the font of V27-2 set by a graphics state's
+  // The shared Type 3 font above, set by a graphics state's
   // /Font on both pages, not by Tf: a viewer that opens page 2 first
   // builds its glyph with the popping /X0.
   type3SharedByStateFont: sharedType3PDF('1000 0 d0 /X0 Do', ['0 0 1 1 re f', 'Q Q Q Q 0 0 1 1 re W n'], undefined, 'state'),
@@ -287,8 +286,7 @@ describe('the incremental stamp', () => {
       { texts: text('balanced') },
       { texts: text('unclosed'), rawOperators: `q q ${skew}` },
       { texts: text('surplus'), rawOperators: `Q Q Q ${skew}` },
-      // A transform between two pushes: one Q alone leaves it in force
-      // (verify-21, V21-6, M4).
+      // A transform between two pushes: one Q alone leaves it in force.
       { texts: text('reopened'), rawOperators: `q ${skew}q ` },
     ]);
     const counters = await readCounters(await stampAppended(bytes, { codes: codes(5) }), [2, 3, 4, 5]);
@@ -296,11 +294,11 @@ describe('the incremental stamp', () => {
     expect(counters).toEqual([counters[0], counters[0], counters[0], counters[0]]);
   });
 
-  // verify-24, V24-1 and V24-2: the caller's content runs in a form, so a
+  // The caller's content runs in a form, so a
   // string, inline image or optional content it leaves open ends with
   // the form, and the stamp after it is painted (pdf.js canvas), at its
   // place and outside any marked content (PDFium hid it in an open /OC).
-  // verify-25: pdf.js's own operator list decides (check-stamp-order.ts).
+  // pdf.js's own operator list decides (check-stamp-order.ts).
   it('paints the stamp after content that ends inside an inline image, optional content or after surplus restores pdf.js reads', async () => {
     const results = Object.fromEntries(await Promise.all(Object.entries(DRAWN_PROBES).map(async ([name, bytes]) => {
       const whole = await stampAppended(bytes, { codes: codes(2) });
@@ -320,7 +318,7 @@ describe('the incremental stamp', () => {
     expect(verdicts).toEqual(Object.fromEntries(Object.keys(ROUTED_PROBES).map((name) => [name, 'content_unbalanced'])));
   });
 
-  // verify-27, V27-2: what the font rule leaves incremental, as
+  // What the font rule leaves incremental, as
   // matplotlib writes it: a Type 3 font without resources whose glyphs
   // name nothing, on two pages, beside a hatch cell.
   it('keeps incremental a Type 3 font without resources whose glyphs name nothing, shared by pages that draw a tiling cell', async () => {
@@ -328,11 +326,11 @@ describe('the incremental stamp', () => {
     expect(answers.map((answer) => answer.verdict)).toEqual(['incremental', 'incremental']);
   });
 
-  // verify-28, V28-4: a cell that names no resource runs the same under
+  // A cell that names no resource runs the same under
   // every page's resources, so it is selected once, not once a page: a
   // 30-page file whose pages each fill with one 40 KiB pattern was
   // refused when every use went on one probe page.
-  // verify-29, V29-4 (b): thirty distinct 40 KiB cells, 1.2 MiB in all,
+  // Thirty distinct 40 KiB cells, 1.2 MiB in all,
   // are more than one cell page holds, so the probe packs them on pages
   // under its 1 MiB page cap.
   it('keeps incremental 30 pages that each fill with one 40 KiB tiling pattern, shared or each its own', async () => {
@@ -350,7 +348,7 @@ describe('the incremental stamp', () => {
     expect(answers.map((answer) => answer.verdict)).toEqual(['incremental', 'incremental']);
   });
 
-  // verify-29, V29-3: LibreOffice writes one resources dict for every
+  // LibreOffice writes one resources dict for every
   // page and form, and wraps each semi-transparent image in a
   // transparency group form whose content draws the image by name. Each
   // Do names an image, so no form runs another: two such forms are no
@@ -381,7 +379,7 @@ describe('the incremental stamp', () => {
     expect(results).toEqual([{ drawn: [true, true], pushes: [0, 0] }, { drawn: [true, true], pushes: [0, 0] }]);
   });
 
-  // verify-30, V30-2: Chrome's "Save as PDF" and LibreOffice write a
+  // Chrome's "Save as PDF" and LibreOffice write a
   // colour emoji as a Type 3 glyph that draws an image (RGB with a soft
   // mask) from the font's own resources. pdf.js builds glyphs with errors
   // not ignored, so the probe's image size limit emptied the glyph and the
@@ -431,7 +429,7 @@ describe('the incremental stamp', () => {
     expect({ tail, rewrite: answer.verdict === 'rewrite' ? answer.reason : answer.verdict, pushes, rewritten }).toEqual({ tail: [true, true, true], rewrite: 'active_content', pushes: [0], rewritten: true });
   });
 
-  // verify-25, V25-7: the tail restores every state it pushed, so the
+  // The tail restores every state it pushed, so the
   // stamp on a shrunk page whose content pops past its pushes is drawn
   // outside the shrink, as on a shrunk page that pops nothing.
   it('draws the stamp in the same place on shrunk pages whatever their content pops', async () => {
@@ -443,7 +441,7 @@ describe('the incremental stamp', () => {
     expect(counters[1]).toBe(counters[0]);
   });
 
-  // verify-24, V24-4: content pdf.js cannot read to its end is refused at
+  // Content pdf.js cannot read to its end is refused at
   // upload, not at create.
   it('refuses at upload a page whose content ends inside an array or a dictionary', async () => {
     const refusals = await Promise.all(['[ 1 2', '<< /A 1'].map(async (content) => survey(probePDF(latin1Bytes(content))).then(
@@ -485,7 +483,7 @@ describe('the incremental stamp', () => {
     expect(first !== undefined && 'transform' in first ? first.transform.map((value: number) => Math.round(value * 100) / 100) : null).toEqual([11.52, 0, 0, 11.52, 451.2, 70.08]);
   });
 
-  // verify-21, V21-6 (M5): a viewer that rebuilds the file, or pdf-lib,
+  // A viewer that rebuilds the file, or pdf-lib,
   // which reads every object in order, finds our catalog under each root.
   it('writes the catalog under every root a trailer names', async () => {
     const original = makePlainPDF(1);
@@ -506,7 +504,7 @@ describe('the incremental stamp', () => {
     expect(loaded.getPageCount()).toBe(3);
   });
 
-  // verify-21, V21-7: PDFium turns /Rotate 135 by a quarter, pdf.js and
+  // PDFium turns /Rotate 135 by a quarter, pdf.js and
   // poppler do not; multiples of 90 are written back as viewers read them.
   it('sends a page rotated by other than a multiple of 90 to the rewrite and writes others as 0 to 270', async () => {
     const rotated = (rotate: string) => makeRawPDF(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',

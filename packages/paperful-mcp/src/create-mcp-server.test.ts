@@ -2,10 +2,10 @@
 // boundary) and a real MCP client. A model picks the path and text it has
 // read can steer it, so the server must read only a regular PDF of at most
 // 100 MB inside its files directory. Breaks when a path, a symlink or a
-// special file outside that rule reaches the API (verify-33, V33-2), when
+// special file outside that rule reaches the API, when
 // file_path reads anything with PAPERFUL_MCP_FILES_DIR unset or set to a
-// filesystem root or the home directory (verify-34, V34-1), or the
-// binary's read of the variable gains a default (verify-35, V35-4), or when a
+// filesystem root or the home directory, or the
+// binary's read of the variable gains a default, or when a
 // missing file is retried as a connection failure.
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, symlink, truncate, writeFile } from 'node:fs/promises';
@@ -100,7 +100,7 @@ describe('MCP file_path', () => {
   it('refuses every file_path with no files directory, or one that is a filesystem root, the home directory or holds it, and still sends file', async () => {
     const home = homedir();
     const directories: [string, PickDirectory][] = [
-      // As the binary reads the environment (verify-35, V35-4).
+      // As the binary reads the environment.
       ['unset', () => readFilesDirectory({})],
       ['empty', () => readFilesDirectory({ PAPERFUL_MCP_FILES_DIR: '' })],
       ['filesystem root', () => '/'],
@@ -122,7 +122,7 @@ describe('MCP file_path', () => {
   });
 });
 
-// Plan 0003: signer coordinates reach the API as given, and the tool's own
+// Signer coordinates reach the API as given, and the tool's own
 // schema holds the same bounds. Breaks when the MCP schema lags the API's.
 describe('MCP signer coordinates', () => {
   it('passes coordinates through on create_quote, and refuses an out-of-range latitude before any request', async () => {

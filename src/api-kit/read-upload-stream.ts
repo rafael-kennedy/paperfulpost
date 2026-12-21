@@ -1,5 +1,4 @@
-// A multipart/form-data body read as it arrives (plan 0002, Revision:
-// streaming upload and incremental stamping). The file part is handed on
+// A multipart/form-data body read as it arrives. The file part is handed on
 // as a stream, so a 100 MB upload is never held whole; every other part is
 // a text field, held up to the field cap. Parts are found by their
 // boundary only: headers past 8 KB, fields past 256 KB in all, a second
@@ -15,8 +14,7 @@ const latin1 = new TextDecoder('latin1');
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 // buffer is the unread bytes, a view of store, which has room after it
-// for more: appending copies each byte once, whatever the chunk sizes
-// (verify-21, V21-4).
+// for more: appending copies each byte once, whatever the chunk sizes.
 type BodyCursor = { readonly reader: ReadableStreamDefaultReader<Uint8Array>; buffer: Uint8Array; store: Uint8Array; ended: boolean };
 
 function indexOfBytes(haystack: Uint8Array, needle: Uint8Array, from = 0): number {
@@ -182,7 +180,7 @@ export async function readMultipartStream<Received>(body: ReadableStream<Uint8Ar
       await readPart(cursor, { delimiter, handlers, collected });
     }
   } catch (error) {
-    // Any refusal after the file was stored removes it (verify-21, V21-5).
+    // Any refusal after the file was stored removes it.
     if (collected.received !== null) await handlers.discardFile(collected.received.value);
     throw error;
   } finally {

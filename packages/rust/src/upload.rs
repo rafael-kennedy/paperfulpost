@@ -1,5 +1,4 @@
-//! The PDF itself, sent as streamed multipart (plan 0002, Revision:
-//! streaming upload): a path on disk, bytes in memory, or any `AsyncRead`.
+//! The PDF itself, sent as streamed multipart: a path on disk, bytes in memory, or any `AsyncRead`.
 //! A path is opened afresh for each attempt and bytes are shared, so both
 //! are retried; a reader can be read once, so a call with one is sent once.
 use std::path::{Path, PathBuf};

@@ -1,7 +1,7 @@
-// Plan 0002 Tests, Data handling (R1-16): key create and revoke, endpoint
+// Key create and revoke, endpoint
 // create, update and delete, secret issue, link rotation, data deletion and
 // setting changes each write their audit row, with IDs only and the actor
-// derived by the database. The rows come from triggers, so unit 2's routes
+// derived by the database. The rows come from triggers, so the routes
 // cannot skip them.
 import { describe, expect, it } from 'vitest';
 import {

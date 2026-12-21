@@ -1,4 +1,4 @@
-// Plan 0003 alarms. Signer coordinates are checked, then discarded: no
+// Signer coordinates are checked, then discarded: no
 // stored row, event, webhook or saved response holds them, and errors
 // never echo them. City and state are kept in plain columns on live
 // requests only, never from coordinates, and erased by delete_data.
@@ -41,7 +41,7 @@ function expectNoneOf(texts: readonly string[], value: unknown): void {
   for (const needle of texts) expect(text).not.toContain(needle);
 }
 
-// The sealed signer columns, opened with the test vault (V1-3): a
+// The sealed signer columns, opened with the test vault: a
 // regression that sealed the whole signer object would show here only.
 async function openSignerColumns(requestID: string): Promise<Record<string, string>> {
   const [row] = await app.sql<{ account_id: string; data_key_wrapped: string; key_version: number; name: string; address: string | null }>(
@@ -124,7 +124,7 @@ describe('signer coordinates', () => {
 });
 
 describe('signer city and state', () => {
-  // Live keys are refused at authentication until plan C, so no live
+  // Live keys are refused at authentication while live mode is off, so no live
   // create can run here; the mapping the create writes is checked alone.
   it('come from the address on live requests only, never from coordinates', () => {
     const signer = { name: 'Test Signer', address: { ...ADDRESS, city: `  ${CITY} ` }, coordinates: OCEAN };
@@ -140,7 +140,7 @@ describe('signer city and state', () => {
     expect(await app.sql('select signer_city, signer_state from requests')).toEqual([{ signer_city: null, signer_state: null }]);
   });
 
-  // V1-1: the columns are set directly, since live creates cannot run
+  // The columns are set directly, since live creates cannot run
   // yet, so the alarm rings if a serializer ever selects them.
   it('never reach a response, list, event or webhook when stored', async () => {
     const { client, uploadFile } = await arrange(309);

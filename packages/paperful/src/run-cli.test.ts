@@ -2,7 +2,7 @@
 // network boundary). Breaks when no answer from the API exits with the
 // usage code, when a key typed as an argument is echoed, when the key is
 // sent over plain http to another machine, or when `logs tail --follow`
-// polls forever (verify-33, V33-10).
+// polls forever.
 import { describe, expect, it } from 'vitest';
 import type { CLIEnvironment } from './cli-environment.ts';
 import { runCLI } from './run-cli.ts';

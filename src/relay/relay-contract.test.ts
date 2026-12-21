@@ -1,4 +1,4 @@
-// The Worker's relay call (unit 4, verify-17 V17-3): a relay that never
+// The Worker's relay call: a relay that never
 // answers ends the attempt at the client's timeout, well inside the
 // 2-minute claim window, instead of holding it open.
 import { describe, expect, it } from 'vitest';

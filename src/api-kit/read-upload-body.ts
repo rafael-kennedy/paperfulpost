@@ -6,16 +6,16 @@
 // and numeric strings where JSON would send booleans and numbers.
 import type { z } from 'zod';
 import { createAppError, createParamError } from '@/errors/app-error';
-import { throwValidationError } from '@/server/respond-to-api-error';
-import type { APIContext } from '@/server/api-context';
-import { MAX_FIELD_BYTES, readMultipartStream, type MultipartField } from '@/server/read-upload-stream';
-import { isReservedMetadataKey } from '@/server/api-schemas';
+import { throwValidationError } from '@/api-kit/respond-to-api-error';
+import type { APIContext } from '@/api-kit/api-context';
+import { MAX_FIELD_BYTES, readMultipartStream, type MultipartField } from '@/api-kit/read-upload-stream';
+import { isReservedMetadataKey } from '@/api-kit/api-schemas';
 
 // The upload cap plus room for the other fields and part headers.
 const MULTIPART_OVERHEAD_BYTES = MAX_FIELD_BYTES + 64 * 1024;
 
 // The field tree is built from Maps, so no field name can reach
-// Object.prototype while it is built (V3-1).
+// Object.prototype while it is built.
 type FieldNode = string | FieldTree;
 type FieldTree = Map<string, FieldNode>;
 
@@ -86,8 +86,7 @@ function buildFieldTree(fields: readonly MultipartField[]): FieldTree {
 export type UploadOptions<Schema extends z.ZodType, Received> = {
   readonly schema: Schema;
   readonly maxUploadBytes: number;
-  // Reads the PDF, named file, to its end as it arrives (plan 0002,
-  // Revision: streaming upload and incremental stamping).
+  // Reads the PDF, named file, to its end as it arrives.
   readonly receiveFile: (stream: ReadableStream<Uint8Array>) => Promise<Received>;
   // Undoes receiveFile when the rest of the body is refused.
   readonly discardFile: (received: Received) => Promise<void>;

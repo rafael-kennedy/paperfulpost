@@ -1,6 +1,6 @@
-// What the webhooks Worker's queue consumer and sweeper reach (plan 0002,
-// unit 4). The database is opened only when a step needs it, so a sweep
-// that finds the KV gate closed opens no connection at all (R2-1).
+// What the webhooks Worker's queue consumer and sweeper reach. The database
+// is opened only when a step needs it, so a sweep that finds the KV gate
+// closed opens no connection at all.
 import type { Clock } from '@/clock/clock-contract';
 import { runInTransaction, type AppDatabase, type AppTransaction } from '@/database/database-contract';
 import type { MarkerStore } from '@/events/events-contract';
@@ -18,8 +18,7 @@ export type WebhookDeps = {
   readonly fetcher: (request: Request) => Promise<Response>;
   // The fetch guard refuses these hosts besides paperfulpost.com.
   readonly ownHosts: readonly string[];
-  // The static IP relay (R1-25); null until the add-on has a relay host
-  // (plan C).
+  // The static IP relay; null until the add-on has a relay host.
   readonly relay: RelayClient | null;
 };
 

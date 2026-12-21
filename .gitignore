@@ -156,7 +156,7 @@ vite.config.ts.timestamp-*
 .nx/workspace-data
 .nx/migrate-runs
 
-# OnlyHuman skeleton additions (plan 0002, unit 0)
+# OnlyHuman skeleton additions
 .wrangler/
 .dev.vars
 *.dev.vars
@@ -165,13 +165,13 @@ test-results/
 tmp/
 dist-intake/
 
-# Python SDK (plan 0002, unit 16)
+# Python SDK
 .venv/
 __pycache__/
 *.pyc
 .pytest_cache/
 
-# Rust SDK (plan 0002, Unit 16 addendum)
+# Rust SDK
 packages/rust/target/
 
 # Docs site: generated pages (pnpm docs:build)

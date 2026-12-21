@@ -1,0 +1,10 @@
+# Commits that only moved files or only rewrote comments. Use with:
+#   git blame -C -C --ignore-revs-file .git-blame-ignore-revs <file>
+# Move src/server files to logging, http, api-kit and api
+646692d5749788a5c5604fda446fbb09001b723bd8fdfea5fdd12fc99d2a262f
+# Copy files-contract.ts to uploads-contract.ts; move the stream helpers
+90cb7706c35c9aafe8091fa912244b7edae57dad78cdb220fdf3e9b3e652ede8
+# Comments say why, without plan or review IDs
+ffa433377833bed78ee69ddcb3d1f6e4e75db44e24b29bd4869965a883a75fb1
+# Rewrap and repair comments the ID removal left ragged
+64f763ebf1fea9d5d352f38feee44faf653c999637cf5d3a6efcabb68c6fe69a

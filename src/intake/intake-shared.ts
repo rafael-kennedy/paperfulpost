@@ -1,6 +1,6 @@
-// What the dev intake page and the intake-dev Worker share (plan 0002,
-// unit 5p): the routes, the request and answer shapes, the QR text and
-// typed hint forms, and the upload caps. Browser-safe: no server import.
+// What the dev intake page and the intake-dev Worker share: the routes, the
+// request and answer shapes, the QR text and typed hint forms, and the upload
+// caps. Browser-safe: no server import.
 import { z } from 'zod';
 import { MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
 
@@ -22,7 +22,7 @@ export function sniffScanKind(bytes: Uint8Array): UploadKind | null {
 }
 
 // The page is served at INTAKE_PAGE_PATH; its JSON routes sit under
-// INTAKE_API_PATH. The sandboxed renderer (R4-4) is its own document.
+// INTAKE_API_PATH. The sandboxed renderer is its own document.
 export const INTAKE_PAGE_PATH = '/dev/intake';
 export const INTAKE_RENDERER_PATH = '/dev/intake/renderer';
 export const INTAKE_API_PATH = '/dev/intake/api';
@@ -50,7 +50,7 @@ export function normalizeHint(typed: string): string | null {
 // decoded, the crop as a PNG in base64, and where on the page it was, in
 // rendered pixels. The server numbers scan pages from its own page count
 // of each file, so a file the renderer could not read or counted
-// differently never shifts another file's pages (verify-20, V20-4).
+// differently never shifts another file's pages.
 const cropSchema = z.object({
   source: z.number().int().min(0).max(MAX_SCAN_PAGES - 1),
   page: z.number().int().min(1).max(MAX_SCAN_PAGES),
@@ -90,7 +90,7 @@ export type IntakeAnswer = z.infer<typeof intakeAnswerSchema>;
 export const refusedAnswerSchema = z.object({ error: z.literal('ERR_TRANSITION_INVALID'), requests: z.array(z.string()) });
 export const errorAnswerSchema = z.object({ error: z.string() });
 
-// The renderer's messages (R4-4): the page sends it one file at a time
+// The renderer's messages: the page sends it one file at a time
 // and it answers with the file's page count and every QR crop it found.
 export const RENDERER_MESSAGES = { render: 'pfp-intake:render', rendered: 'pfp-intake:rendered', ready: 'pfp-intake:ready' } as const;
 export const renderedMessageSchema = z.object({

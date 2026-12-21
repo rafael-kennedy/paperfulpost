@@ -5,7 +5,7 @@ import { daysAfterSeed } from '@/seed/seed-instant';
 
 export type AccountRow = typeof accountsTable.$inferInsert & { readonly id: string };
 
-// Plainly invented names that resemble no real company (verify-13, V13-5),
+// Plainly invented names that resemble no real company,
 // still with an ampersand, a hyphen, diacritics and an apostrophe.
 const BUSINESS_WORDS = ['Example Holdings', 'Sample & Specimen', 'Placeholder-Okonkwo', 'Ëxample Ünterwäld', "Testcase O'Mara", 'Mockingdale Example', 'Demo Quillonby', 'Fictional Brightmere'];
 const BUSINESS_KINDS = ['Test Co', 'Staffing Test Co', 'Lettings Test Co', 'Legal Test Co', 'Lending Test Co', 'Clinic Test Co'];

@@ -1,4 +1,4 @@
-// Plan 0004: the creation fee is carved out of the pages line, settles on
+// The creation fee is carved out of the pages line, settles on
 // an end the caller caused or accepted, and comes back when we end the
 // request; every other line not done is refunded on cancel and expiry.
 import { describe, expect, it } from 'vitest';
@@ -95,7 +95,7 @@ describe('charges at the end of a request', () => {
     const client = await arrange(4006);
     const id = await createRequestThroughAPI(client);
     await client.post(advancePath(id), { json: { status: 'requires_action', status_detail: 'missing_page' } });
-    // The first return alone settles the fee (verify-01 V1-1).
+    // The first return alone settles the fee.
     expect(await states(id)).toEqual([{ line: 'creation_fee', state: 'settled' }, { line: 'pages', state: 'settled' }]);
     expect((await client.post(advancePath(id), { json: { status: 'expired' } })).body).toMatchObject({ status: 'expired' });
     expect(await states(id)).toEqual([{ line: 'creation_fee', state: 'settled' }, { line: 'pages', state: 'settled' }]);

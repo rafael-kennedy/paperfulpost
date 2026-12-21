@@ -5,12 +5,12 @@ import { requestsTable } from '@/requests/requests-schema';
 
 const timestamps = { withTimezone: true } as const;
 
-// One uploaded return: a scanned PDF or a set of photos (plan 0002, unit
-// 5p, Intake sequence). It arrives before anything is matched, so it has
+// One uploaded return: a scanned PDF or a set of photos.
+// It arrives before anything is matched, so it has
 // no account: its files are sealed under a key of its own (data_key_wrapped)
-// and stored in R2 under the keys in sources. Unit 5p's dev intake takes
-// test-mode codes only (mode is always test); plan B's staff intake adds
-// live mode and the Split step. Closing the intake drops its key, so the
+// and stored in R2 under the keys in sources. The dev intake takes
+// test-mode codes only (mode is always test); a staff intake would add
+// live mode and a step that splits one scan between requests. Closing the intake drops its key, so the
 // stored scan is unreadable from then on, and the Worker removes the
 // objects.
 export const intakesTable = pgTable('intakes', {

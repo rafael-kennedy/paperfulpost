@@ -1,5 +1,5 @@
 // The deployable Worker entries for dependency-cruiser's
-// dev-intake-never-deployed rule (plan 0002, unit 5p; verify-20, V20-7):
+// dev-intake-never-deployed rule:
 // the main of every workers/*/wrangler.jsonc except the dev intake's, read
 // from the configs, so a new Worker is covered once it has a config.
 // CommonJS, as .dependency-cruiser.cjs requires it.

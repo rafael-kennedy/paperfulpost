@@ -1,5 +1,4 @@
-// One stream read by several consumers in lockstep (plan 0002, Revision:
-// streaming upload and incremental stamping): the next chunk is read only
+// One stream read by several consumers in lockstep: the next chunk is read only
 // once every branch still reading has taken the last one, so a slow branch
 // holds the others back instead of making them buffer. Each branch holds
 // at most one chunk. A branch that is cancelled stops counting; an error

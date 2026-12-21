@@ -1,4 +1,4 @@
-// The public API (plan 0002, unit 2): every /v1 route, and since unit 3
+// The public API: every /v1 route, and
 // the signer page and its calls (signer-routes.ts), with the order of
 // checks that every route shares. Request-Id on every response; security
 // headers; a rate limit by connection before the key is looked at, then
@@ -11,17 +11,18 @@ import { createBillingRoutes } from '@/billing/billing-routes';
 import { createPublicID } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
 import { createEventsRoutes } from '@/events/events-routes';
+import { API_VERSION } from '@/events/events-shared';
 import { createFilesRoutes } from '@/files/files-routes';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { recordRequestLog } from '@/request-logs/request-logs-contract';
 import { createRequestLogsRoutes } from '@/request-logs/request-logs-routes';
 import { createRequestsRoutes } from '@/requests/requests-routes';
 import { createSignerRoutes } from '@/signer/signer-routes';
-import { API_VERSION, runAccountTransaction, type APIContext, type APIDeps, type APIHonoEnv } from '@/server/api-context';
-import { authenticateAPIKey, readRawAPIKey } from '@/server/authenticate-api-key';
-import { securityHeaders } from '@/server/http-security';
-import { logDebugCause, logEvent } from '@/server/log-event';
-import { respondToAPIError } from '@/server/respond-to-api-error';
+import { runAccountTransaction, type APIContext, type APIDeps, type APIHonoEnv, readAccountScope } from '@/api-kit/api-context';
+import { authenticateAPIKey, readRawAPIKey } from '@/api-kit/authenticate-api-key';
+import { securityHeaders } from '@/http/http-contract';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
+import { respondToAPIError } from '@/api-kit/respond-to-api-error';
 import { createWebhookEndpointsRoutes } from '@/webhooks/webhook-endpoints-routes';
 
 function buildOpenAPIInfo() {
@@ -39,7 +40,7 @@ async function logCall(c: APIContext): Promise<void> {
   const key = c.var.apiKey;
   if (key === undefined) return;
   try {
-    await runAccountTransaction(c, async (tx) => recordRequestLog(tx, {
+    await runAccountTransaction(readAccountScope(c), async (tx) => recordRequestLog(tx, {
       accountID: key.accountID, mode: key.mode, apiKeyID: key.keyID, method: c.req.method, url: c.req.url,
       status: c.res.status, requestRef: c.var.requestRef, at: c.var.deps.clock.now(),
     }));
@@ -119,7 +120,7 @@ export function renderOpenAPISpec(): string {
 
 // zod-to-openapi writes a regex with flags as its source plus "/u"; a JSON
 // Schema pattern is the source alone, and with the "/u" left on it can
-// match nothing (verify-33, V33-4). The zod schemas keep the u flag.
+// match nothing. The zod schemas keep the u flag.
 function stripRegexFlags(key: string, value: unknown): unknown {
   if (key !== 'pattern' || typeof value !== 'string') return value;
   return value.replace(/(?<!\\)\/[dgimsuvy]+$/u, '');

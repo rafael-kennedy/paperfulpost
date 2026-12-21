@@ -1,8 +1,7 @@
 // The limits that bound how long a transaction can hold the event list's
-// horizon, and so every account's GET /v1/events (plan 0002, Deviations,
-// "Event log position"). Breaks when runInTransaction stops setting its
-// 30 s statement and idle timeouts (verify-34, V34-3). The same limits on
-// the logins' own sessions (V34-4) are held in apply-database.test.ts.
+// horizon, and so every account's GET /v1/events. Breaks when runInTransaction stops setting its
+// 30 s statement and idle timeouts. The same limits on
+// the logins' own sessions are held in apply-database.test.ts.
 import { sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { DB_ROLES, queryRows } from '@/database/database-contract';

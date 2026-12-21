@@ -1,4 +1,4 @@
-// The relay's connector (unit 4, R2-14): it connects to the address the
+// The relay's connector: it connects to the address the
 // guard checked, never resolving the name again, sends the endpoint's
 // host name as SNI and Host, checks the certificate against that name, and
 // reads at most 256 KB of the answer. A local TLS server with a throwaway

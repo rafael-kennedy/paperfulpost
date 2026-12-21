@@ -1,5 +1,4 @@
-// The /survey route's work (plan 0002, Revision: streaming upload and
-// incremental stamping): one streaming pass, the cross-reference view,
+// The /survey route's work: one streaming pass, the cross-reference view,
 // the skeleton, today's inspection of the skeleton and the same text read
 // the stamp makes of it, then the size of the content the tail will carry
 // in its wrapper forms and, from pdf.js's own operator list, the states
@@ -33,8 +32,7 @@ function rewrite(reasons: ReadonlySet<RewriteReason>): Uint8Array {
 // The tail carries each page's content in its wrapper form: still
 // encoded for one stream, a decoded join (compressed again, never larger
 // than this but for a few bytes of framing) for several.
-// Each wrapper form also carries its page's effective resources inline
-// (verify-25, V25-5), charged here with the content.
+// Each wrapper form also carries its page's effective resources inline, charged here with the content.
 function fitsTail(checked: CheckedPDF, pageMap: SkeletonPageMap): boolean {
   const { context } = checked.document;
   let total = 0;
@@ -75,7 +73,7 @@ export async function surveyPDF(body: ReadableStream<Uint8Array>): Promise<Uint8
 async function answerSkeleton(skeleton: Skeleton): Promise<Uint8Array> {
   // The stamp reads the skeleton's text as /skeleton/fields and
   // /skeleton/stamp will: a file it cannot read is refused here, at
-  // upload, not at create (verify-24, V24-4).
+  // upload, not at create.
   const { checked } = await readCheckedLayout(skeleton.bytes);
   if (checked.inspected.pageCount !== skeleton.pageMap.pages.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   if (!fitsTail(checked, skeleton.pageMap)) return rewrite(new Set(['too_complex']));

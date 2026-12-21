@@ -1,4 +1,4 @@
-// One attempt of one delivery (plan 0002, unit 4). The attempt is claimed
+// One attempt of one delivery. The attempt is claimed
 // in the database first, so a duplicate or late queue message sends
 // nothing; the body is built from the event's sealed snapshot, signed in
 // the vault with the endpoint's secret (Standard Webhooks), and sent
@@ -15,7 +15,7 @@ import { queryRows } from '@/database/database-contract';
 import { AppError, createAppError } from '@/errors/app-error';
 import { openEventSnapshot } from '@/events/events-contract';
 import { safeFetch } from '@/fetch/fetch-contract';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { buildWebhookBody, PAYLOAD_STYLES, type ClaimedEvent } from '@/webhooks/build-webhook-body';
 import { MAX_DELIVERY_ATTEMPTS, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
 import { runAsQueue, type WebhookDeps } from '@/webhooks/webhook-deps';

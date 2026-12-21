@@ -1,5 +1,5 @@
 // @critical @loop: the prototype loop end to end against the full local
-// stack (pnpm dev; plan 0002, unit 5p, Tests, Prototype loop). A test
+// stack (pnpm dev). A test
 // request with metadata and its own webhook endpoint is created through
 // the API; its stamped PDF is downloaded from the signer page, embedded
 // in the stand-in embedder as an account's site frames it; the scan
@@ -102,7 +102,7 @@ test('@critical @loop a request goes from create to completed through the signer
     await page.getByRole('button', { name: ACCEPT }).click();
     await expect(page.getByRole('link', { name: RESULT })).toBeVisible();
 
-    // updated (received), then completed, as advance fires them (R4-5).
+    // updated (received), then completed, as advance fires them.
     await expect.poll(async () => (await readDeliveries(id)).map((delivery) => delivery.event.type), { timeout: 90_000 })
       .toEqual(['signature_request.created', 'signature_request.updated', 'signature_request.completed']);
     const deliveries = await readDeliveries(id);

@@ -1,4 +1,4 @@
-// pnpm admin: the dev admin command (plan 0002, Security). Runs only
+// pnpm admin: the dev admin command. Runs only
 // against the local database, connected as pfp_admin_dev_login, so every
 // write goes through the admin_ functions and their audit triggers.
 //

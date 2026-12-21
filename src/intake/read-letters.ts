@@ -1,4 +1,4 @@
-// The mail stand-in's letters (plan 0002, unit 5p, R4-6), viewable only
+// The mail stand-in's letters, viewable only
 // from the intake-dev Worker: the list of stored letters and one letter's
 // PDF, opened through the vault under its request's key.
 import { sql } from 'drizzle-orm';

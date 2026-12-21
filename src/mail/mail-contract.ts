@@ -1,7 +1,7 @@
-// Outbound mail (plan 0002, unit 5p, R4-6). One door for sending a
-// request's letter: the stamped PDF with its cover sheet. Plan A has only
-// the fake provider, used by every test-mode mailed request; plan C adds
-// Lob behind this same contract for live mode. The fake provider sends
+// Outbound mail. One door for sending a
+// request's letter: the stamped PDF with its cover sheet. There is only
+// the fake provider, used by every test-mode mailed request; a real
+// provider for live mode goes behind this same contract. The fake provider sends
 // nothing: it keeps the letter it would have sent, sealed under the
 // request key as kind letter and bound to its object key, and answers with
 // a fake tracking ID. Stored letters are read only by the dev intake

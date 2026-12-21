@@ -1,4 +1,4 @@
-// The dev intake's sandboxed renderer (plan 0002, unit 5p, R4-4), the
+// The dev intake's sandboxed renderer, the
 // only browser code that parses a scan. It runs in an iframe with
 // sandbox="allow-scripts" and a sandbox CSP of its own, so it has an
 // opaque origin: no access to the page, its storage or its cookies. The

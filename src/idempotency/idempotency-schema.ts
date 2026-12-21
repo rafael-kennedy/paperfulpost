@@ -7,14 +7,14 @@ const timestamps = { withTimezone: true } as const;
 
 // Unique per account and mode, so two accounts using one key never meet.
 // Kept 24 hours. The saved response never holds signer_url or pdf_url, and
-// is sealed under request_id's key because it holds metadata (R1-9).
+// is sealed under request_id's key because it holds metadata.
 export const idempotencyKeysTable = pgTable('idempotency_keys', {
   id: uuid('id').primaryKey().defaultRandom(),
   accountID: text('account_id').notNull().references(() => accountsTable.id),
   mode: text('mode').notNull(),
   key: text('key').notNull(),
   // SHA-256 of the method, path and body; after delete_data, 'deleted:'
-  // and the route (plan 0003, V1-2).
+  // and the route.
   requestSHA256: text('request_sha256').notNull(),
   // The method and path the key was claimed on, for example
   // 'POST /v1/signature_requests'. Paths hold IDs only, no personal data.
@@ -26,7 +26,7 @@ export const idempotencyKeysTable = pgTable('idempotency_keys', {
   expiresAt: timestamp('expires_at', timestamps).notNull(),
 }, (t) => [
   uniqueIndex('idempotency_keys_unique').on(t.accountID, t.mode, t.key),
-  // Serves the cleanup of expired rows on claim (plan 0003).
+  // Serves the cleanup of expired rows on claim.
   index('idempotency_keys_expiry_idx').on(t.accountID, t.mode, t.expiresAt),
   check('idempotency_keys_mode', sql`${t.mode} in ('test', 'live')`),
   check('idempotency_keys_key_length', sql`length(${t.key}) between 1 and 255`),

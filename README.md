@@ -8,6 +8,25 @@ Agents: read `AGENTS.md` first.
 codebase found (bugs, dead code, copies, over-built shapes), why each
 grew, and what was changed. It is a good first walk through the code.
 
+`docs/lessons/request-walkthrough.md` follows one create request from
+the Worker entry to the queued webhook event, one file per stop, and
+says where to make common changes.
+
+Comments say why, not where a line came from. For a line's history:
+
+```sh
+git blame -C -C --ignore-revs-file .git-blame-ignore-revs <file>
+```
+
+The commit it lands on ends with a `Plan:` trailer naming the plan.
+
+If that commit changed the line and did not introduce it, run blame
+again from its parent:
+
+```sh
+git blame -C -C --ignore-revs-file .git-blame-ignore-revs <commit>^ -- <file>
+```
+
 ## Local development
 
 ```sh

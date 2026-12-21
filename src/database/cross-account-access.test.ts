@@ -1,4 +1,4 @@
-// Plan 0002 Tests, account isolation and identity (R1-2, R2-2): identity
+// Account isolation and identity: identity
 // comes only from the pfp.api_key HMAC, and every row pfp_app can read or
 // write is held to that key's account and mode. Adapted from OnlyHuman's
 // cross-account function tests.

@@ -1,6 +1,4 @@
-// The resources pdf.js builds a tiling pattern cell with (plan 0002,
-// Revision: streaming upload and incremental stamping, Security analysis,
-// item 4; verify-27, V27-1 and V27-3). pdf.js 6.5.438 builds a cell in
+// The resources pdf.js builds a tiling pattern cell with. pdf.js 6.5.438 builds a cell in
 // handleTilingType with Dict.merge of the cell's own /Resources over the
 // resources of the content that selects it: per top-level key the cell's
 // entry wins, and sub-dictionaries are not merged. So a cell's forms,
@@ -14,7 +12,7 @@
 import type { PDFContext, PDFDict, PDFName, PDFObject } from 'pdf-lib';
 
 // Tiling cells nested in cells, counted from the page's content: past
-// this a file is refused before pdf.js runs (verify-27, V27-3: ten levels
+// this a file is refused before pdf.js runs (ten levels
 // of ten took our walk 233 s). Real files found draw cells one level deep.
 export const MAX_PATTERN_DEPTH = 4;
 

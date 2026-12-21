@@ -3,7 +3,7 @@
 export const ERR_INVALID_REQUEST = 'ERR_INVALID_REQUEST';
 export const ERR_PARAMETER_MISSING = 'ERR_PARAMETER_MISSING';
 export const ERR_CSRF_REJECTED = 'ERR_CSRF_REJECTED';
-// A signer page download link with a bad signature or past its expiry (unit 3).
+// A signer page download link with a bad signature or past its expiry.
 export const ERR_FILE_LINK_INVALID = 'ERR_FILE_LINK_INVALID';
 export const ERR_RATE_LIMITED = 'ERR_RATE_LIMITED';
 export const ERR_CONFIG_INVALID = 'ERR_CONFIG_INVALID';
@@ -11,14 +11,14 @@ export const ERR_INTERNAL = 'ERR_INTERNAL';
 export const ERR_NOT_FOUND = 'ERR_NOT_FOUND';
 export const ERR_ROUTE_NOT_FOUND = 'ERR_ROUTE_NOT_FOUND';
 export const ERR_UNSUPPORTED_MEDIA_TYPE = 'ERR_UNSUPPORTED_MEDIA_TYPE';
-// Live keys and live requests are refused until plan C.
+// Live keys and live requests are refused: live mode does not exist yet.
 export const ERR_LIVE_MODE_UNAVAILABLE = 'ERR_LIVE_MODE_UNAVAILABLE';
 export const ERR_API_KEY_MISSING = 'ERR_API_KEY_MISSING';
 export const ERR_API_KEY_INVALID = 'ERR_API_KEY_INVALID';
 export const ERR_API_VERSION_INVALID = 'ERR_API_VERSION_INVALID';
 export const ERR_IDEMPOTENCY_KEY_REUSED = 'ERR_IDEMPOTENCY_KEY_REUSED';
 export const ERR_IDEMPOTENCY_KEY_IN_USE = 'ERR_IDEMPOTENCY_KEY_IN_USE';
-// Plan B (extend_original, release_original).
+// Routes that exist but are not built yet (extend_original, release_original).
 export const ERR_NOT_AVAILABLE_YET = 'ERR_NOT_AVAILABLE_YET';
 export const ERR_FEATURE_UNAVAILABLE = 'ERR_FEATURE_UNAVAILABLE';
 export const ERR_TEST_MODE_DAILY_LIMIT = 'ERR_TEST_MODE_DAILY_LIMIT';
@@ -29,7 +29,7 @@ export const ERR_ADDRESS_UNDELIVERABLE = 'ERR_ADDRESS_UNDELIVERABLE';
 export const ERR_REQUEST_OPEN = 'ERR_REQUEST_OPEN';
 export const ERR_REQUEST_NOT_CANCELABLE = 'ERR_REQUEST_NOT_CANCELABLE';
 // A test helper advance to a status the request cannot reach from its
-// current one (unit 4).
+// current one.
 export const ERR_TRANSITION_INVALID = 'ERR_TRANSITION_INVALID';
 export const ERR_REQUEST_DATA_DELETED = 'ERR_REQUEST_DATA_DELETED';
 export const ERR_LINKS_UNAVAILABLE = 'ERR_LINKS_UNAVAILABLE';
@@ -39,32 +39,30 @@ export const ERR_FILE_ALREADY_USED = 'ERR_FILE_ALREADY_USED';
 export const ERR_PDF_ENCRYPTED = 'ERR_PDF_ENCRYPTED';
 export const ERR_PDF_TOO_MANY_PAGES = 'ERR_PDF_TOO_MANY_PAGES';
 export const ERR_PDF_UNPROCESSABLE = 'ERR_PDF_UNPROCESSABLE';
-// A PDF over 15 MB that only the full rewrite can stamp (plan 0002,
-// Revision: streaming upload and incremental stamping).
+// A PDF over 15 MB that only the full rewrite can stamp.
 export const ERR_PDF_REWRITE_TOO_LARGE = 'ERR_PDF_REWRITE_TOO_LARGE';
-// A text tag or an anchor that cannot be placed on a page (unit 2b).
+// A text tag or an anchor that cannot be placed on a page.
 export const ERR_SIGNATURE_FIELD_NOT_FOUND = 'ERR_SIGNATURE_FIELD_NOT_FOUND';
 export const ERR_URL_REFUSED = 'ERR_URL_REFUSED';
 export const ERR_URL_FETCH_FAILED = 'ERR_URL_FETCH_FAILED';
 export const ERR_CUSTODY_BODY_INVALID = 'ERR_CUSTODY_BODY_INVALID';
 // A webhook delivery paired an event with another account's or mode's
-// endpoint (R2-6): a bug, never a caller error.
+// endpoint: a bug, never a caller error.
 export const ERR_DELIVERY_ACCOUNT_MISMATCH = 'ERR_DELIVERY_ACCOUNT_MISMATCH';
 // A sealed value failed authentication: tampered, truncated, reordered, or
 // opened under another account, mode or request.
 export const ERR_VAULT_OPEN_FAILED = 'ERR_VAULT_OPEN_FAILED';
 
-// The public error types (api.md, Errors; plan 0002 adds rate_limit_error
-// for test_mode_daily_limit and rate_limited).
+// The public error types (api.md, Errors), plus rate_limit_error
+// for test_mode_daily_limit and rate_limited.
 export const PUBLIC_ERROR_TYPES = ['invalid_request_error', 'authentication_error', 'balance_error', 'rate_limit_error', 'api_error'] as const;
 
-// The public contract's one recorded exception to rule 9 (plan 0002, unit 2,
-// R1-10): each internal ERR_ code maps to its public snake_case code, its
-// type, its HTTP status and a message that says what to change. One entry
-// per line, so scripts/check-codes.mjs can check that every ERR_ is mapped,
-// every public code is unique and has a docs anchor in docs/api/errors.md,
-// and every public code is in the emitted spec. Messages hold no request
-// values.
+// The public contract's one recorded exception to rule 9: each internal ERR_
+// code maps to its public snake_case code, its type, its HTTP status and a
+// message that says what to change. One entry per line, so
+// scripts/check-codes.mjs can check that every ERR_ is mapped, every public
+// code is unique and has a docs anchor in docs/api/errors.md, and every
+// public code is in the emitted spec. Messages hold no request values.
 export const PUBLIC_ERROR_CODES = {
   ERR_INVALID_REQUEST: { status: 400, type: 'invalid_request_error', code: 'parameter_invalid', message: 'A parameter is invalid. Check the value named in param against the API reference.' },
   ERR_PARAMETER_MISSING: { status: 400, type: 'invalid_request_error', code: 'parameter_missing', message: 'A required parameter is missing. Add the parameter named in param.' },
@@ -117,5 +115,5 @@ export function isErrorCode(value: string): value is ErrorCode {
 }
 
 // Where each public code is documented (api.md: every code has a docs
-// anchor). The domain waits on decision 10.
+// anchor). The domain is not final.
 export const ERROR_DOCS_URL = 'https://paperfulpost.com/docs/errors';

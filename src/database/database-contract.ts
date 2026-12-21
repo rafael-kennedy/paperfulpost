@@ -16,8 +16,8 @@ export function openPostgresDatabase(connectionString: string): OpenDatabase {
   return { database: drizzle({ client: pool }), close: async () => pool.end() };
 }
 
-// The request roles (plan 0002, role table). pfp_admin_dev and
-// pfp_intake_dev (the dev intake Worker, unit 5p) are local only and kept
+// The request roles. pfp_admin_dev and
+// pfp_intake_dev (the dev intake Worker) are local only and kept
 // out of this list; only src/intake/ names the intake role (a test checks).
 export const DB_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_purge'] as const;
 export type DBRole = (typeof DB_ROLES)[number] | 'pfp_admin_dev' | 'pfp_intake_dev';
@@ -25,7 +25,7 @@ export type DBRole = (typeof DB_ROLES)[number] | 'pfp_admin_dev' | 'pfp_intake_d
 export type TransactionOptions = {
   readonly role: DBRole;
   // HMAC(API_KEY_PEPPER, key) for pfp_app; null for every other role. The
-  // database derives account and mode from it (R1-2); nothing else about
+  // database derives account and mode from it; nothing else about
   // identity is ever set.
   readonly apiKeyHMAC: string | null;
   // Set only by the test and local clock; production databases ignore it
@@ -35,7 +35,7 @@ export type TransactionOptions = {
 
 // Transactions here are short: slow work (PDFs, mail, webhook sends) runs
 // between them. These bound how long an open transaction can hold back the
-// event list's horizon (plan 0002, Deviations, "Event log position"): a
+// event list's horizon: a
 // statement ends within STATEMENT_TIMEOUT, and a transaction left waiting
 // between statements is ended within IDLE_TIMEOUT.
 const STATEMENT_TIMEOUT = '30s';

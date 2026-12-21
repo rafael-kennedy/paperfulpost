@@ -9,8 +9,8 @@ const timestamps = { withTimezone: true } as const;
 
 // A signature request. Personal data (signer name and address, metadata) is
 // stored sealed under the request's data key, which the vault alone can
-// unwrap (R1-4, R1-9). The address's city and state are also kept in plain
-// columns for franchise planning (plan 0003), erased with the rest by
+// unwrap. The address's city and state are also kept in plain
+// columns for franchise planning, erased with the rest by
 // delete_data. Links are stored only as token HMACs.
 export const requestsTable = pgTable('requests', {
   id: text('id').primaryKey(),
@@ -33,34 +33,33 @@ export const requestsTable = pgTable('requests', {
   stampedObjectKey: text('stamped_object_key'),
   // whole: the stamped object is the whole stamped PDF. incremental: it is
   // the tail appended to the file's original, which the files Worker
-  // serves first (plan 0002, Revision: streaming upload and incremental
-  // stamping).
+  // serves first.
   stampedLayout: text('stamped_layout').notNull().default('whole'),
   dataKeyWrapped: text('data_key_wrapped').notNull(),
   keyVersion: integer('key_version').notNull().default(1),
   signerTokenHMAC: text('signer_token_hmac'),
   // The HMAC of the signer URL's random path ID, issued and rotated with
-  // the tokens (verify-13, V13-3): the page's frame origins are found by
+  // the tokens: the page's frame origins are found by
   // it, so a request ID alone reveals nothing.
   signerLinkHMAC: text('signer_link_hmac'),
   pdfTokenHMAC: text('pdf_token_hmac'),
   // When the current signer and PDF links were issued. A test-mode link
   // lives 24 hours from created_at, not from here, so rotation cannot
-  // extend it (decision A4, verify-13 V13-4).
+  // extend it.
   linksIssuedAt: timestamp('links_issued_at', timestamps),
   signerNameSealed: text('signer_name_sealed'),
   signerAddressSealed: text('signer_address_sealed'),
   nameHMAC: text('name_hmac'),
   addressHMAC: text('address_hmac'),
   // The signer address's city (trimmed, as given) and state, plain so the
-  // owner can count requests by place (plan 0003). Live requests with an
+  // owner can count requests by place. Live requests with an
   // address only; never filled from coordinates, never in a response.
   signerCity: text('signer_city'),
   signerState: char('signer_state', { length: 2 }),
   metadataSealed: text('metadata_sealed'),
   resultScanFileID: text('result_scan_file_id').references(() => filesTable.id),
-  // The mailed letter (unit 5p's fake mail in test mode, plan C's Lob
-  // later): the stamped PDF with its cover sheet, sealed under the request
+  // The mailed letter (the fake provider's in test mode, a real
+  // provider's later): the stamped PDF with its cover sheet, sealed under the request
   // key as kind letter, and the tracking ID the provider gave. delete_data
   // removes the object like the stamped PDF.
   letterObjectKey: text('letter_object_key'),
@@ -102,8 +101,8 @@ export const requestsTable = pgTable('requests', {
   check('requests_page_count', sql`${t.pageCount} between 1 and 30`),
   // Only a mailed request has a letter or a tracking ID.
   check('requests_letter', sql`(${t.letterObjectKey} is null and ${t.mailTrackingID} is null) or ${t.delivery} in ('mail', 'mail_with_return_envelope')`),
-  // Deleted data leaves no personal data, no links and no index HMACs (R3-2).
-  // stamped_object_key may outlive it until the object is removed (V3-4);
+  // Deleted data leaves no personal data, no links and no index HMACs.
+  // stamped_object_key may outlive it until the object is removed;
   // with pdf_token_hmac gone nothing serves it meanwhile.
   check('requests_deleted_data', sql`${t.dataDeletedAt} is null or (
     ${t.signerNameSealed} is null and ${t.signerAddressSealed} is null and ${t.metadataSealed} is null
@@ -158,9 +157,9 @@ export const requestsClassified = classifyTable(requestsTable, {
   updatedAt: { classification: 'internal' },
 });
 
-// Where the signer signs (replaces plan 0006's signature_blocks). source
+// Where the signer signs. source
 // says how the caller placed it; x, y, width and height are the resolved
-// rectangle in PDF points from the page's lower left corner (unit 2b).
+// rectangle in PDF points from the page's lower left corner.
 export const signatureFieldsTable = pgTable('signature_fields', {
   id: uuid('id').primaryKey().defaultRandom(),
   requestID: text('request_id').notNull().references(() => requestsTable.id),
@@ -176,9 +175,9 @@ export const signatureFieldsTable = pgTable('signature_fields', {
   y: real('y').notNull(),
   width: real('width').notNull(),
   height: real('height').notNull(),
-  // Filled at intake (plan B): signed, blank or unclear.
+  // Filled at intake: signed, blank or unclear.
   result: text('result'),
-  // Set by delete_data (verify-06, V6-3), which clears label and anchor_text.
+  // Set by delete_data, which clears label and anchor_text.
   dataDeletedAt: timestamp('data_deleted_at', timestamps),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
 }, (t) => [
@@ -240,7 +239,7 @@ export const pageCodesClassified = classifyTable(pageCodesTable, {
 });
 
 // Top-level string metadata, as HMAC(account index key,
-// JSON.stringify(["metadata", key, value])) computed by the vault (R2-10).
+// JSON.stringify(["metadata", key, value])) computed by the vault.
 // List filters match here, never on ciphertext.
 export const metadataIndexTable = pgTable('metadata_index', {
   id: uuid('id').primaryKey().defaultRandom(),

@@ -120,8 +120,9 @@ at verification.
 
 ## Comments and docs
 
-24. Comments say **why**, not what. If code needs a "what" comment, rename or
-    split it.
+24. Write a comment only when important information is not clear from the
+    code itself. Make code self-documenting where possible; comment where
+    that is not possible.
 25. A feature folder gets a short `README.md` or nested `AGENTS.md` (with a
     `CLAUDE.md` holding `@AGENTS.md`) only for invariants the code cannot
     show (a legal requirement, a retention window). Link the plan. No folder
@@ -212,6 +213,7 @@ the stack decision; these are the intended checks.
 | Tests | `vitest/no-focused-tests`, `vitest/no-disabled-tests` |
 | Secrets | gitleaks pre-commit and in CI |
 | Prose | script fails on em-dashes (U+2014) in Markdown |
+| 24 | `scripts/check-comment-ids.mjs` fails on plan, unit and review IDs in source; `git blame` and the commit's `Plan:` trailer carry that trail |
 | Trailers | commit-msg hook and CI check: every commit carries `Plan:`. A commit touching a policy path (`AGENTS.md` rule 10) must also carry `Approved-by:` |
 | Supply chain | lockfile committed and installs use it; dependency vulnerability scan in CI fails on high or critical; package install scripts disabled unless allowlisted |
 | Test utils | lint flags direct `setupApp` calls in test files (use `useTestApp`) |

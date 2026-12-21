@@ -1,5 +1,4 @@
-// The paperfulpost wordmark for the stamped document (plan 0001, The
-// stamped document and Brand): PNG, 384 by 93 pixels, cropped from
+// The paperfulpost wordmark for the stamped document: PNG, 384 by 93 pixels, cropped from
 // docs/plans/0001-paperfulpost/logo.jpg without the domain line, grey
 // levels scaled to 50% grey (beside each page's QR code) and to black (the
 // cover sheet, which prints in black only). Drawn 0.64 inch wide, so

@@ -1,7 +1,7 @@
-// The webhooks Worker (workers/webhooks/wrangler.jsonc, plan 0002, unit 4):
+// The webhooks Worker (workers/webhooks/wrangler.jsonc):
 // the queue consumer and the every-minute sweeper. No route. It reaches the
 // database through Hyperdrive as pfp_queue_webhooks, which has no table
-// grants, only the outbox and delivery functions (R2-6); the vault through
+// grants, only the outbox and delivery functions; the vault through
 // a service binding (snapshots and signatures); KV for the idle gate; and
 // endpoints through the fetch guard. The connection is opened only when a
 // step needs the database, so a sweep with the gate closed opens none.
@@ -14,7 +14,7 @@ import { createAppError } from '@/errors/app-error';
 import { createKVMarkerStore } from '@/events/events-contract';
 import { createBindingQueue } from '@/queues/queues-contract';
 import { createRelayClient } from '@/relay/relay-contract';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { createVaultClient } from '@/vault/vault-contract';
 import { handleDeadLetter } from '@/webhooks/handle-dead-letter';
 import { handleWebhookMessage } from '@/webhooks/handle-webhook-message';

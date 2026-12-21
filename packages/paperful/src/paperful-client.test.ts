@@ -104,7 +104,7 @@ describe('paperful client', () => {
 
   // The quickstart passes { secret: process.env.PAPERFUL_LOCAL_SECRET }; an
   // unset variable must not replace the client's secret with nothing and
-  // turn a verification into a TypeError (verify-33, V33-9).
+  // turn a verification into a TypeError.
   it('ignores an undefined secret override', async () => {
     const secret = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
     const body = '{"id":"evt_1"}';

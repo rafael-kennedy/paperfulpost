@@ -1,7 +1,6 @@
 // Breakage alarms for the database's access rules: every privilege a
 // request role holds is listed here or in function-grants.json, so a new
-// table, grant or function fails until someone looks at it (plan 0002,
-// Tests, account isolation and identity).
+// table, grant or function fails until someone looks at it.
 import { readFile, writeFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { useTestApp } from '@/test-utils/setup-app';
@@ -17,7 +16,7 @@ const ISOLATION = '((account_id = app_current_account_id()) AND (mode = app_curr
 // Table writes a request role may make without a definer function. pfp_app
 // writes caller data directly, held to its own account and mode by RLS.
 // Every events column but transaction_id, which is always its default (the
-// writing transaction's ID, plan 0002, Deviations, "Event log position").
+// writing transaction's ID, which orders the event log).
 const EVENT_INSERT_COLUMNS = ['api_version', 'account_id', 'created_at', 'id', 'mode', 'object_id', 'request_id', 'snapshot_sealed', 'type'];
 
 const DIRECT_WRITE_ALLOWLIST = [
@@ -28,7 +27,7 @@ const DIRECT_WRITE_ALLOWLIST = [
   'pfp_app UPDATE files', 'pfp_app UPDATE idempotency_keys', 'pfp_app UPDATE request_charges', 'pfp_app UPDATE requests',
   'pfp_app UPDATE webhook_endpoints',
   'pfp_purge DELETE audit_events', 'pfp_purge DELETE custody_events',
-  // The dev intake (unit 5p), held by its policies to the one test request
+  // The dev intake, held by its policies to the one test request
   // its current intake matched: the shared transition's writes and the
   // result file.
   'pfp_intake_dev INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_intake_dev INSERT events.${column}`), 'pfp_intake_dev INSERT files', 'pfp_intake_dev UPDATE request_charges',

@@ -1,4 +1,4 @@
-// The cron sweeper (plan 0002, unit 4, R2-1, R3-8), every minute. It reads
+// The cron sweeper, every minute. It reads
 // one KV key and nothing else unless a state change happened in the last
 // 15 minutes: Neon suspends after 5 idle minutes, and a sweeper that
 // queried on every tick would keep it awake and billing forever. Inside

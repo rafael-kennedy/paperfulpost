@@ -1,4 +1,4 @@
--- Endpoint audit rows (R1-16), from a trigger so no writer skips them.
+-- Endpoint audit rows, from a trigger so no writer skips them.
 create or replace function app_audit_webhook_endpoint_change() returns trigger
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
@@ -25,9 +25,9 @@ $$;
 create trigger webhook_endpoints_audit after insert or update on webhook_endpoints
   for each row execute function app_audit_webhook_endpoint_change();
 
--- static_ip is not settable through the API until the add-on exists
--- (R1-25, unit 4): the API role can neither create an endpoint with it nor
--- change it. Invoker rights, so current_user is the role that wrote.
+-- static_ip is not settable through the API until the add-on exists: the API
+-- role can neither create an endpoint with it nor change it. Invoker rights,
+-- so current_user is the role that wrote.
 create or replace function app_guard_webhook_static_ip() returns trigger
 language plpgsql volatile set search_path = public, pg_temp as $$
 begin
@@ -42,14 +42,13 @@ $$;
 create trigger webhook_endpoints_static_ip before insert or update on webhook_endpoints
   for each row execute function app_guard_webhook_static_ip();
 
--- pfp_queue_webhooks has no table grants: the consumer and the sweeper
--- (unit 4) work only through these functions (R2-6), which never return
--- request content beyond sealed snapshots, and the keys only the vault
--- can unwrap.
+-- pfp_queue_webhooks has no table grants: the consumer and the sweeper work
+-- only through these functions, which never return request content beyond
+-- sealed snapshots, and the keys only the vault can unwrap.
 
 -- Undispatched rows enqueued more than 5 minutes ago, oldest first, at most
 -- 500 a run; each returned row's enqueued_at is moved to now, so a row that
--- is only slow is re-sent at most every 5 minutes (R3-7).
+-- is only slow is re-sent at most every 5 minutes.
 create or replace function outbox_pending(p_limit integer) returns setof uuid
 language sql volatile security definer set search_path = public, pg_temp as $$
   with due as (
@@ -78,7 +77,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
     and ('*' = any(w.enabled_events) or e.type = any(w.enabled_events))
     and (r.webhook_endpoint_id is null or w.id = r.webhook_endpoint_id)
   order by w.id
-  -- The 16-endpoint cap per account and mode (R2-5) bounds the fan-out of
+  -- The 16-endpoint cap per account and mode bounds the fan-out of
   -- one event even if a row slipped past it.
   limit 16
 $$;
@@ -194,13 +193,12 @@ begin
 end
 $$;
 
--- A delivery message that crashed the consumer on every try (Queues gave
--- up after max_retries and moved it to the dead-letter queue, verify-17
--- V17-4): the delivery is failed and its claim released, so it is neither
--- left pending forever nor taken again. Only the attempt the message
--- named (claimed or not yet claimed) is touched; a delivery that finished
--- or moved on to a later attempt is left alone. Returns whether it failed
--- the delivery.
+-- A delivery message that crashed the consumer on every try (Queues gave up
+-- after max_retries and moved it to the dead-letter queue): the delivery is
+-- failed and its claim released, so it is neither left pending forever nor
+-- taken again. Only the attempt the message named (claimed or not yet
+-- claimed) is touched; a delivery that finished or moved on to a later
+-- attempt is left alone. Returns whether it failed the delivery.
 create or replace function delivery_dead_letter(p_delivery_id uuid, p_attempt integer) returns boolean
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
@@ -215,7 +213,7 @@ grant execute on function outbox_pending(integer), outbox_targets(uuid), deliver
   delivery_dead_letter(uuid, integer)
   to pfp_queue_webhooks;
 
--- POST /v1/events/{id}/resend (api.md; plan 0002, unit 4), as the
+-- POST /v1/events/{id}/resend (api.md), as the
 -- caller's key. Sends the event again to its endpoints as they are now:
 -- a delivery that finished (succeeded or failed) starts over at attempt 1,
 -- an endpoint with no delivery yet gets one, one never attempted is sent
@@ -224,7 +222,7 @@ grant execute on function outbox_pending(integer), outbox_targets(uuid), deliver
 -- anything to send, the outbox row goes back to undispatched with
 -- enqueued_at now, so if the caller's send after commit fails, the
 -- sweeper re-enqueues the row about 5 minutes later and the consumer's
--- next pass sends the deliveries never attempted (verify-17 V17-4); when
+-- next pass sends the deliveries never attempted; when
 -- the send works, that pass finds nothing left and marks it dispatched.
 create or replace function event_resend(p_event_id text) returns setof uuid
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
