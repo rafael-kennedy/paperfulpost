@@ -164,6 +164,7 @@ playwright-report/
 test-results/
 tmp/
 dist-intake/
+dist-staff/
 
 # Python SDK
 .venv/

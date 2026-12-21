@@ -11,3 +11,8 @@ export const AUDIT_REQUEST_DATA_DELETED = 'AUDIT_REQUEST_DATA_DELETED';
 export const AUDIT_SIGNER_LINK_ROTATED = 'AUDIT_SIGNER_LINK_ROTATED';
 export const AUDIT_ACCOUNT_SETTING_CHANGED = 'AUDIT_ACCOUNT_SETTING_CHANGED';
 
+// Staff identity: an Access subject bound to its granted staff row, one
+// event per Access login, and a verified login with no usable staff row.
+export const AUDIT_STAFF_SUBJECT_BOUND = 'AUDIT_STAFF_SUBJECT_BOUND';
+export const AUDIT_STAFF_SIGNED_IN = 'AUDIT_STAFF_SIGNED_IN';
+export const AUDIT_STAFF_ACCESS_REFUSED = 'AUDIT_STAFF_ACCESS_REFUSED';

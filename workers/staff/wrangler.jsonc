@@ -1,12 +1,56 @@
-// The staff console Worker, behind Cloudflare Access on its own host.
-// Invocation logs are off: they record request URLs. Its entry module and
-// local bindings are added with the Worker; until it has a main, the
-// deploy skips it.
+// The staff console Worker, behind Cloudflare Access on its own host. It
+// checks the Access JWT itself (src/staff/verify-access-jwt.ts); locally
+// .dev.vars sets APP_ENV local and DEV_STAFF_EMAIL in its place, which a
+// deployed Worker refuses. Invocation logs are off: they record request
+// URLs. Its page is Vite's dist-staff/ (vite.staff.config.ts). Top-level
+// values are local only; env.production lists every binding again.
+// nodejs_compat is for pg.
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "pfp-staff",
+  "main": "../../src/staff/staff-worker.ts",
+  "dev": {
+    "port": 8792
+  },
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "workers_dev": false,
   "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "invocation_logs": false
+    }
+  },
+  "assets": {
+    "directory": "../../dist-staff",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "run_worker_first": true
+  },
+  "vars": {
+    "STAFF_ORIGIN": "http://localhost:8792"
+  },
+  "hyperdrive": [
+    {
+      "binding": "DB_STAFF",
+      "id": "00000000000000000000000000000014",
+      "localConnectionString": "postgres://pfp_staff_login:local@localhost:5432/paperfulpost"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "RL_STAFF_CONNECTION",
+      "namespace_id": "2014",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
   "env": {
     "production": {
       "name": "pfp-staff",
@@ -89,7 +133,8 @@
       "vars": {
         "APP_ENV": "production",
         "ACCESS_AUD": "pending:pfp-staff-access-aud",
-        "ACCESS_TEAM_ORIGIN": "pending:pfp-staff-access-team-origin"
+        "ACCESS_TEAM_ORIGIN": "pending:pfp-staff-access-team-origin",
+        "STAFF_ORIGIN": "https://staff.paperfulpost.com"
       }
     }
   }

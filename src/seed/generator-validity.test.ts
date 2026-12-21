@@ -58,6 +58,9 @@ import { generateWebhookEndpoint, generateWebhookEndpointMidRotation, generateWe
 import { generateCustodyEntry } from '@/custody/generate-custody-entry';
 import { platformSettingsTable } from '@/platform-settings/platform-settings-schema';
 import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';
+import { staffRolesTable, staffTable } from '@/staff/staff-schema';
+import { generateDisabledStaff, generateSignedInStaff, generateStaff } from '@/staff/generate-staff';
+import { generateRevokedStaffRole, generateStaffRole } from '@/staff/generate-staff-role';
 
 const app = useTestApp();
 const SEEDS = 300;
@@ -72,6 +75,7 @@ type Parents = {
   // A second account with no user yet (one user per account).
   readonly userlessAccountID: string;
   readonly userID: string; readonly documentID: string; readonly topUpID: string;
+  readonly staffID: string;
 };
 // singleton: the table holds one row, already seeded, which is removed
 // inside the rolled-back transaction first.
@@ -139,6 +143,12 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateOutboundEvent', table: outboundEventsTable, build: (p, rng) => generateOutboundEvent({ accountID: p.accountID, requestID: p.requestID }, rng) },
   { name: 'generateTaskRow', table: taskOutboxTable, build: (p, rng) => generateTaskRow({ accountID: p.accountID }, rng) },
   { name: 'generateTaskRow send_letter', table: taskOutboxTable, build: (p, rng) => generateTaskRow({ accountID: p.accountID, requestID: p.requestID }, rng) },
+  { name: 'generateStaff', table: staffTable, build: (_p, rng) => generateStaff({}, rng) },
+  { name: 'generateSignedInStaff', table: staffTable, build: (_p, rng) => generateSignedInStaff({}, rng) },
+  { name: 'generateDisabledStaff', table: staffTable, build: (_p, rng) => generateDisabledStaff({}, rng) },
+  { name: 'generateStaffRole', table: staffRolesTable, build: (p, rng) => generateStaffRole({ staffID: p.staffID }, rng) },
+  { name: 'generateStaffRole granted by staff', table: staffRolesTable, build: (p, rng) => generateStaffRole({ staffID: p.staffID, grantedBy: p.staffID }, rng) },
+  { name: 'generateRevokedStaffRole', table: staffRolesTable, build: (p, rng) => generateRevokedStaffRole({ staffID: p.staffID }, rng) },
   { name: 'generateWebhookEndpointMidRotation', table: webhookEndpointsTable, build: (p, rng) => generateWebhookEndpointMidRotation({ accountID: p.accountID }, rng) },
 ];
 
@@ -165,7 +175,10 @@ async function arrangeParents(): Promise<Parents> {
   await insertGeneratedRow(context.sql, legalDocumentsTable, document);
   const topUp = generateTopUp({ accountID: account.accountID }, context.rng);
   await insertGeneratedRow(context.sql, topUpsTable, topUp);
+  const staff = generateSignedInStaff({}, context.rng);
+  await insertGeneratedRow(context.sql, staffTable, staff);
   return {
+    staffID: staff.id,
     userlessAccountID: userless.accountID, userID: user.id, documentID: document.id, topUpID: topUp.id,
     accountID: account.accountID, apiKeyID: account.testKey.id, apiKeyHMAC: account.testKey.hmac, requestID: request.requestID,
     endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id, intakeID: intake.id, fileID: file.id,

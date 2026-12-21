@@ -1273,6 +1273,44 @@ _Filled during execution._ Recorded at plan time:
   `RL_RESET_IP` 2, `RL_SIGN_IN_IP`, `RL_SIGN_IN_EMAIL` and
   `RL_EMAIL_LINK` 5 per minute.
 - B10a: `scripts/list-deployed-workers.cjs` skips a config with no `main`.
+- B1: `app_current_staff_id()` honors `pfp.staff_subject` only in a
+  transaction of the `pfp_staff` role (`app_caller_has_role`), since the
+  setting is an asserted ID. `verify-access-jwt.ts` stays its single
+  writer through `setStaffSubject`, which `runStaffTransaction` in
+  `src/staff/staff-context.ts` calls; only that file makes a
+  `VerifiedStaffLogin` (lint refuses a cast to it elsewhere).
+- B1: `app_require_staff_role` takes one or more roles
+  (`variadic`), so a function open to several roles (`staff_page_view`)
+  makes one call. It returns the staff ID.
+- B1: `staff_bind_subject` returns an outcome (`already_bound`, `bound`,
+  `bound_admin`, `refused`) instead of raising, and
+  `staff_record_sign_in` returns the member's ID, email and roles (no row
+  when unusable), so sign-in, refusal audit and the console's
+  `GET /staff-api/me` need no fourth exempt function. `bound_admin` logs
+  `METRIC_STAFF_ADMIN_BOUND`; the email alert waits for plan C's sender
+  (B11 wires it at that point in `src/staff/sign-in-staff.ts`).
+- B1: until plan C's C3 adds the `staff` actor kind to `app_audit`, the
+  three staff audit events are written with actor kind `system` and the
+  staff ID (or, for a refusal, the Access subject) as the subject.
+- B1: two public error codes, `staff_access_refused` (no valid Access
+  login, or no usable staff row) and `staff_role_required`, both 403;
+  `docs/api/errors.md`, `openapi.json` and the SDK types regenerated.
+- B1: `staff.email` is nullable (cleared 7 years after `disabled_at`) and
+  unique among enabled rows; `staff_roles` keys on (staff, role,
+  granted_at) and a revoke keeps the row.
+- B1: the staff production block gains `STAFF_ORIGIN` (the host and CSRF
+  origin). Local bindings are only what B1 uses (`DB_STAFF`, local
+  Hyperdrive ID `...14`, `RL_STAFF_CONNECTION`, assets from
+  `dist-staff/`); later units add theirs.
+- B1: the Access JWT must carry an `email` (service tokens are refused);
+  `nbf` has 60 seconds of leeway, `exp` none. `ACCESS_TEAM_ORIGIN` must be
+  an https `*.cloudflareaccess.com` origin.
+- B1: the local dev identity signs in as subject `local-dev:<email>`, one
+  login a day. The developer scenario seeds `staff.dev@example.com` with
+  every role and `pnpm setup:local` writes it as `DEV_STAFF_EMAIL`; the
+  staff Worker joins `pnpm dev` with B2, which moves the loop to it.
+- B1: `src/staff/staff-api-client.ts` is a third recorded rule 29 fetch
+  boundary, as the signer and dev intake pages have.
 
 ## Token actuals
 

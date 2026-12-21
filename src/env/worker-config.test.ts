@@ -213,8 +213,8 @@ describe('worker configs', () => {
     }
   });
 
-  it('binds each rate limit, in the api or files Worker, with the numbers in RATE_LIMIT_RULES', () => {
-    const bound = ['api', 'files'].flatMap((name) => configs.find(({ folder }) => folder === name)?.config.ratelimits ?? [])
+  it('binds each rate limit, in the api, files or staff Worker, with the numbers in RATE_LIMIT_RULES', () => {
+    const bound = ['api', 'files', 'staff'].flatMap((name) => configs.find(({ folder }) => folder === name)?.config.ratelimits ?? [])
       .map((binding) => ({ name: binding.name, limit: binding.simple.limit, period: binding.simple.period }));
     expect(bound).toEqual(Object.values(RATE_LIMIT_RULES).map((rule) => ({ name: rule.name, limit: rule.limit, period: rule.period })));
   });

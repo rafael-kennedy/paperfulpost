@@ -237,15 +237,18 @@ async function setupApp() {
     transact: async <T,>(options: { role: DBRole; apiKeyHMAC: string | null }, work: (tx: AppTransaction) => Promise<T>): Promise<T> =>
       runInTransaction(db, { ...options, clockOverride: clock.now() }, work),
     // Raw SQL as a role with pfp.api_key set to any value (a real HMAC, a
-    // forged one or a signer token's), and pfp.intake_id to any intake ID,
-    // rolled back unless told to commit.
+    // forged one or a signer token's), pfp.intake_id to any intake ID and
+    // pfp.staff_subject to any Access subject, rolled back unless told to
+    // commit.
     // Returns the ERR code the database raised, or the rows. The admin
     // login role is accepted too, as the local admin command connects.
-    callAs: async (call: { role: DBRole | 'pfp_admin_dev_login'; apiKeyHMAC?: string | null; intakeID?: string; commit?: boolean; text: string; params?: unknown[] }): Promise<CallOutcome> => {
+    callAs: async (call: {
+      role: DBRole | 'pfp_admin_dev_login'; apiKeyHMAC?: string | null; intakeID?: string; staffSubject?: string; commit?: boolean; text: string; params?: unknown[];
+    }): Promise<CallOutcome> => {
       await pg.exec('begin');
       try {
-        await pg.query(`select set_config('pfp.api_key', $1, true), set_config('pfp.now', $2, true), set_config('pfp.intake_id', $3, true)`,
-          [call.apiKeyHMAC ?? '', clock.now().toISOString(), call.intakeID ?? '']);
+        await pg.query(`select set_config('pfp.api_key', $1, true), set_config('pfp.now', $2, true), set_config('pfp.intake_id', $3, true),
+          set_config('pfp.staff_subject', $4, true)`, [call.apiKeyHMAC ?? '', clock.now().toISOString(), call.intakeID ?? '', call.staffSubject ?? '']);
         await pg.exec(`set local role ${call.role}`);
         const rows = (await pg.query<Record<string, unknown>>(call.text, call.params ?? [])).rows;
         await pg.exec(call.commit === true ? 'commit' : 'rollback');

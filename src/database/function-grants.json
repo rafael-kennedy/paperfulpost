@@ -32,6 +32,9 @@
   "signer_frame_origins": "pfp_public",
   "signer_resolve": "pfp_public",
   "spend_counter_take": "pfp_app",
+  "staff_bind_subject": "pfp_staff",
+  "staff_record_access_refused": "pfp_staff",
+  "staff_record_sign_in": "pfp_staff",
   "task_mark_dispatched": "pfp_provider",
   "task_outbox_pending": "pfp_provider"
 }

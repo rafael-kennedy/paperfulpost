@@ -5,6 +5,7 @@
 import { mkdir } from 'node:fs/promises';
 import { applyDatabase } from '@/database/apply-database';
 import { encodeBase64URL, generateRandomToken } from '@/crypto/crypto-contract';
+import { LOCAL_STAFF_EMAIL } from '@/seed/scenarios/seed-local-staff';
 import {
   createClientRunner, openSuperuserClient, readLocalDatabaseName, readDevVars, WORKER_NAMES, writeDevVars, type WorkerName,
 } from './open-local-database.ts';
@@ -43,11 +44,15 @@ const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
   files: ['SIGNER_LINK_PEPPER', 'FILES_LINK_SIGNING_KEY'],
   webhooks: [],
   'intake-dev': ['PAGE_CODE_PEPPER'],
+  staff: [],
 };
 // Local webhooks go to pnpm webhooks:receive (scripts/webhook-receiver.ts),
-// whatever URL an endpoint names, so nothing leaves the machine.
+// whatever URL an endpoint names, so nothing leaves the machine. The
+// staff Worker signs every local request in as the seeded staff member
+// instead of checking an Access JWT.
 const extra: Record<WorkerName, Record<string, string>> = {
   api: {}, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' }, 'intake-dev': {},
+  staff: { DEV_STAFF_EMAIL: LOCAL_STAFF_EMAIL },
 };
 for (const worker of WORKER_NAMES) {
   await mkdir(new URL(`../workers/${worker}/`, import.meta.url), { recursive: true });

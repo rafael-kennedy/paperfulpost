@@ -45,6 +45,17 @@
     "COPY_SIGNER_SUPPORT": "[Placeholder: questions go to the sender's support contact]",
     "COPY_SIGNER_TEST_MODE": "[Placeholder: test mode banner: this document is a test and must not be mailed]",
     "COPY_SIGNER_TITLE": "[Placeholder: signer page heading]",
-    "COPY_SIGNER_UNAVAILABLE": "[Placeholder: this link is not available]"
+    "COPY_SIGNER_UNAVAILABLE": "[Placeholder: this link is not available]",
+    "COPY_STAFF_ERROR": "[Placeholder: the staff console could not load ({code})]",
+    "COPY_STAFF_LOADING": "[Placeholder: loading]",
+    "COPY_STAFF_NO_ROLES": "[Placeholder: you hold no staff role yet; ask an admin]",
+    "COPY_STAFF_ROLES": "[Placeholder: your roles: {roles}]",
+    "COPY_STAFF_ROLE_ADMIN": "[Placeholder: admin]",
+    "COPY_STAFF_ROLE_ATTESTER": "[Placeholder: attester]",
+    "COPY_STAFF_ROLE_CUSTODIAN": "[Placeholder: custodian]",
+    "COPY_STAFF_ROLE_RECEIVER": "[Placeholder: receiver]",
+    "COPY_STAFF_ROLE_VERIFIER": "[Placeholder: verifier]",
+    "COPY_STAFF_SIGNED_IN_AS": "[Placeholder: signed in as {email}]",
+    "COPY_STAFF_TITLE": "[Placeholder: staff console]"
   }
 }

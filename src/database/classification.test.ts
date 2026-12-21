@@ -19,6 +19,7 @@ import * as payments from '@/payments/payments-schema';
 import * as platformSettings from '@/platform-settings/platform-settings-schema';
 import * as requestLogs from '@/request-logs/request-logs-schema';
 import * as requests from '@/requests/requests-schema';
+import * as staff from '@/staff/staff-schema';
 import * as tasks from '@/tasks/tasks-schema';
 import * as webhooks from '@/webhooks/webhooks-schema';
 import { useTestApp } from '@/test-utils/setup-app';
@@ -26,7 +27,7 @@ import { useTestApp } from '@/test-utils/setup-app';
 const app = useTestApp();
 
 const SCHEMA_MODULES: readonly Record<string, unknown>[] = [
-  accounts, audit, auth, billing, custody, events, files, idempotency, intake, legal, mail, payments, platformSettings, requestLogs, requests, tasks, webhooks,
+  accounts, audit, auth, billing, custody, events, files, idempotency, intake, legal, mail, payments, platformSettings, requestLogs, requests, staff, tasks, webhooks,
 ];
 
 function isClassified(value: unknown): value is ClassifiedTable {
@@ -37,7 +38,7 @@ describe('column classification', () => {
   it('classifies every table in the database', async () => {
     const classified = new Set(SCHEMA_MODULES.flatMap((module) => Object.values(module).filter(isClassified).map((entry) => getTableName(entry.table))));
     const tables = await app.sql<{ name: string }>(`select tablename as name from pg_tables where schemaname = 'public' and tablename <> '__migrations'`);
-    expect(tables.length).toBe(34);
+    expect(tables.length).toBe(36);
     expect(tables.map((row) => row.name).filter((name) => !classified.has(name))).toEqual([]);
   });
 });

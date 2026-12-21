@@ -5,6 +5,7 @@ import {
   type ScenarioContext, type SeededAccount, type SeededRequest,
 } from '@/seed/scenarios/scenario-builders';
 import { seedDashboardAccount, type SeededDashboard } from '@/seed/scenarios/seed-dashboard-account';
+import { seedLocalStaff } from '@/seed/scenarios/seed-local-staff';
 
 export const LOCAL_EMBED_ORIGIN = 'http://localhost:5173';
 
@@ -12,13 +13,15 @@ export type DeveloperAccount = SeededAccount & {
   readonly endpoint: { readonly endpointID: string; readonly secret: string };
   readonly requests: readonly SeededRequest[];
   readonly dashboard: SeededDashboard;
+  readonly staff: { readonly staffID: string };
 };
 
 // The test price list, an account with a support contact and a test key,
 // one webhook endpoint, the Vite dev server as its embed origin, three
 // requests (waiting on the signer, received, and completed), and the
 // dashboard's side: a signed-in user who accepted the placeholder legal
-// documents, a paid test top-up and the ledger of those requests.
+// documents, a paid test top-up and the ledger of those requests; and the
+// local staff member with every role, for the staff console.
 export async function scenarioDeveloperAccount(context: ScenarioContext): Promise<DeveloperAccount> {
   await seedPriceList(context);
   const account = await seedAccount(context, { supportContact: 'mailto:support@example.com' });
@@ -30,5 +33,6 @@ export async function scenarioDeveloperAccount(context: ScenarioContext): Promis
     await seedRequest(context, account, { status: 'completed', overrides: { outcome: 'signed' } }),
   ];
   const dashboard = await seedDashboardAccount(context, account, requests);
-  return { ...account, endpoint, requests, dashboard };
+  const staff = await seedLocalStaff(context);
+  return { ...account, endpoint, requests, dashboard, staff };
 }

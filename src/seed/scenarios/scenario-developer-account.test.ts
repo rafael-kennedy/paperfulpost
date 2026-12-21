@@ -5,6 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { LOCAL_EMBED_ORIGIN, scenarioDeveloperAccount } from '@/seed/scenarios/scenario-developer-account';
 import { SEEDED_TOP_UP_CENTS } from '@/seed/scenarios/seed-dashboard-account';
+import { LOCAL_STAFF_EMAIL } from '@/seed/scenarios/seed-local-staff';
+import { signInStaff } from '@/staff/sign-in-staff';
+import { readDevStaffLogin } from '@/staff/verify-access-jwt';
 import { useTestApp } from '@/test-utils/setup-app';
 import { startScenario } from '@/test-utils/scenario';
 
@@ -54,5 +57,10 @@ describe('developer account scenario', () => {
     expect(await asKey('select email from account_users')).toEqual([{ email: world.dashboard.email }]);
     expect(await asKey(`select d.kind from legal_acceptances a join legal_documents d on d.id = a.document_id order by d.kind`))
       .toEqual([{ kind: 'aup' }, { kind: 'dpa' }, { kind: 'terms' }]);
+
+    // The local staff Worker's stand-in login signs in as the seeded
+    // staff member, with every role.
+    const staff = await signInStaff({ database: app.db, clock: app.clock }, readDevStaffLogin(LOCAL_STAFF_EMAIL, app.clock.now()));
+    expect(staff).toEqual({ staff_id: world.staff.staffID, email: LOCAL_STAFF_EMAIL, roles: ['admin', 'attester', 'custodian', 'receiver', 'verifier'] });
   });
 });

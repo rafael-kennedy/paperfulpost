@@ -10,11 +10,20 @@ const DEBUG_FLAG = z.object({ PFP_DEBUG: z.literal(true) });
 // Seconds the oldest committed event of a polled account has waited above
 // the event list's horizon, logged past a minute.
 export const METRIC_EVENTS_HORIZON_HELD = 'METRIC_EVENTS_HORIZON_HELD';
+// A staff host request refused before any database call because its
+// Access JWT was missing or failed a check, by the check it failed.
+export const METRIC_STAFF_JWT_REFUSED = 'METRIC_STAFF_JWT_REFUSED';
+// A staff row holding admin was bound to an Access subject.
+export const METRIC_STAFF_ADMIN_BOUND = 'METRIC_STAFF_ADMIN_BOUND';
+
+export type StaffJWTRefusal = 'missing' | 'malformed' | 'algorithm' | 'unknown_key' | 'signature' | 'audience' | 'issuer' | 'expired' | 'not_yet_valid' | 'claims';
 
 export type LogEvent =
   | { readonly level: 'error'; readonly code: ErrorCode; readonly path: string }
   | { readonly level: 'error'; readonly code: ErrorCode; readonly queue: string }
-  | { readonly level: 'info'; readonly metric: typeof METRIC_EVENTS_HORIZON_HELD; readonly seconds: number };
+  | { readonly level: 'info'; readonly metric: typeof METRIC_EVENTS_HORIZON_HELD; readonly seconds: number }
+  | { readonly level: 'info'; readonly metric: typeof METRIC_STAFF_JWT_REFUSED; readonly reason: StaffJWTRefusal }
+  | { readonly level: 'info'; readonly metric: typeof METRIC_STAFF_ADMIN_BOUND };
 
 export function logEvent(event: LogEvent): void {
   const line = JSON.stringify(event);

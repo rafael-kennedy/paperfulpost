@@ -8,7 +8,7 @@ import { DEFINITION_FILES } from '@/database/apply-database';
 
 const app = useTestApp();
 
-const REQUEST_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_intake_dev', 'pfp_purge', 'pfp_auth', 'pfp_provider'];
+const REQUEST_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_intake_dev', 'pfp_purge', 'pfp_auth', 'pfp_provider', 'pfp_staff'];
 const ROLES_PARAM = `{${REQUEST_ROLES.join(',')}}`;
 
 const ISOLATION = '((account_id = app_current_account_id()) AND (mode = app_current_mode()))';
@@ -46,6 +46,16 @@ const HELPER_GRANTS: Record<string, string> = {
   app_current_mode: 'pfp_app',
   app_now: 'pfp_app,pfp_intake_dev',
 };
+
+// The staff_* definer functions that may skip app_require_staff_role, each
+// with its own narrower rule: binding only an unbound, enabled row whose
+// email matches; recording a sign-in only for a bound, enabled row; and
+// writing only the refusal audit event.
+const STAFF_ROLE_CHECK_EXEMPT = ['staff_bind_subject', 'staff_record_access_refused', 'staff_record_sign_in'];
+
+const STAFF_FUNCTIONS_WITHOUT_ROLE_CHECK = `
+  select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like 'staff\\_%' and p.prosrc not like '%app_require_staff_role(%' order by 1`;
 
 describe('database catalog', () => {
   it('forces row level security on every table', async () => {
@@ -111,6 +121,30 @@ describe('database catalog', () => {
       await writeFile(file, `${JSON.stringify(actual, null, 2)}\n`);
     }
     expect(actual).toEqual(JSON.parse(await readFile(file, 'utf8')));
+  });
+
+  it('makes every staff_ function check a role, except the three sign-in functions', async () => {
+    expect((await app.sql<{ name: string }>(STAFF_FUNCTIONS_WITHOUT_ROLE_CHECK)).map((row) => row.name)).toEqual(STAFF_ROLE_CHECK_EXEMPT);
+    // A fourth without the call is caught.
+    await app.sql('begin');
+    try {
+      await app.sql(`create function staff_unchecked_probe() returns int language sql as 'select 1'`);
+      expect((await app.sql<{ name: string }>(STAFF_FUNCTIONS_WITHOUT_ROLE_CHECK)).map((row) => row.name)).toContain('staff_unchecked_probe');
+    } finally {
+      await app.sql('rollback');
+    }
+  });
+
+  it('lets pfp_staff execute only staff_ functions and read or write no table', async () => {
+    const functions = await app.sql<{ name: string }>(`
+      select distinct p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and has_function_privilege('pfp_staff', p.oid, 'execute') and p.proname not like 'staff\\_%'`);
+    expect(functions).toEqual([]);
+    const tables = await app.sql<{ name: string }>(`
+      select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind = 'r'
+        and has_any_column_privilege('pfp_staff', c.oid, 'select, insert, update, references')`);
+    expect(tables).toEqual([]);
   });
 
   it('runs every security definer function as definer_owner with a pinned search_path', async () => {

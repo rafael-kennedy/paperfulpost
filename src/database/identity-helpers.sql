@@ -45,14 +45,6 @@ language sql stable security definer set search_path = public, pg_temp as $$
   select k.mode from api_keys k where k.id = app_current_api_key_id()
 $$;
 
--- The staff member acting in this transaction. A stub that answers no
--- one until the staff console derives it from the verified staff subject;
--- that change replaces this body here, so there is one definition.
-create or replace function app_current_staff_id() returns text
-language sql stable security definer set search_path = public, pg_temp as $$
-  select null::text
-$$;
-
 -- Whether the role outside the current definer call (the SET ROLE
 -- target, else the login) holds p_role. Superusers are members of every
 -- role, so they never count: the owner arranging state in tests and the
@@ -65,6 +57,19 @@ language sql stable security definer set search_path = public, pg_temp as $$
     where r.rolname = coalesce(nullif(current_setting('role', true), 'none'), session_user)
       and not r.rolsuper and pg_has_role(r.oid, p_role, 'member')
   )
+$$;
+
+-- The staff member acting in this transaction: the enabled staff row
+-- bound to pfp.staff_subject, the Access subject the staff Worker sets
+-- after verifying the Access JWT (src/staff/verify-access-jwt.ts). The
+-- setting is an asserted ID, not a credential, so it counts only in a
+-- transaction of the staff role.
+create or replace function app_current_staff_id() returns text
+language sql stable security definer set search_path = public, pg_temp as $$
+  select s.id from staff s
+  where s.access_subject = nullif(current_setting('pfp.staff_subject', true), '')
+    and s.disabled_at is null
+    and app_caller_has_role('pfp_staff')
 $$;
 
 -- One audit call. The actor is derived, never passed: the current

@@ -24,6 +24,12 @@ const forgedKeySyntax = [
   { selector: ":matches(TSAsExpression, TSTypeAssertion) > TSTypeReference[typeName.name='AuthenticatedKey']", message: 'Only authenticateAPIKey (src/api-kit/authenticate-api-key.ts) makes an AuthenticatedKey. Get one through the app.' },
 ];
 
+// A verified staff login is made only by src/staff/verify-access-jwt.ts,
+// from a checked Access JWT or the local stand-in.
+const forgedStaffLoginSyntax = [
+  { selector: ":matches(TSAsExpression, TSTypeAssertion) > TSTypeReference[typeName.name='VerifiedStaffLogin']", message: 'Only src/staff/verify-access-jwt.ts makes a VerifiedStaffLogin. Get one from verifyAccessJWT or readDevStaffLogin.' },
+];
+
 const restrictedSyntax = [
   { selector: 'ImportExpression', message: `No dynamic import(); import statically so grep finds the caller. See ${RULES}#greppability rule 6.` },
   { selector: 'MemberExpression[computed=true] > TemplateLiteral.property', message: `No string-built keys; use a literal registry keyed by a closed union. See ${RULES}#greppability rule 6.` },
@@ -37,6 +43,7 @@ const restrictedSyntax = [
   { selector: "TSAsExpression:not([typeAnnotation.type='TSTypeReference'][typeAnnotation.typeName.name='const'])", message: `\`as\` only inside boundary validators (files named *-shared.ts, *-contract.ts, env, database). Narrow with a schema instead. See ${RULES}#code rule 20.` },
   ...wholeBagSyntax,
   ...forgedKeySyntax,
+  ...forgedStaffLoginSyntax,
 ];
 
 // Boundary code (validators, tests, tooling): `as` and JSON.parse allowed.
@@ -47,7 +54,7 @@ const boundarySyntax = restrictedSyntax.filter((rule) => !rule.selector.startsWi
 const packageSyntax = boundarySyntax.filter((rule) => !rule.selector.startsWith('ThrowStatement'));
 
 export default tseslint.config(
-  { ignores: ['.dependency-cruiser.cjs', '.dependency-cruiser.runtime.cjs', 'scripts/*.cjs', 'dist/**', 'dist-intake/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'dist-docs/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
+  { ignores: ['.dependency-cruiser.cjs', '.dependency-cruiser.runtime.cjs', 'scripts/*.cjs', 'dist/**', 'dist-intake/**', 'dist-staff/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'dist-docs/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
@@ -214,5 +221,10 @@ export default tseslint.config(
     // one maker of an AuthenticatedKey.
     files: ['src/api-kit/authenticate-api-key.ts'],
     rules: { 'no-restricted-syntax': ['error', ...boundarySyntax.filter((rule) => !forgedKeySyntax.includes(rule))] },
+  },
+  {
+    // The Access JWT parser, and the one maker of a VerifiedStaffLogin.
+    files: ['src/staff/verify-access-jwt.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...boundarySyntax.filter((rule) => !forgedStaffLoginSyntax.includes(rule))] },
   },
 );

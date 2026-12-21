@@ -20,6 +20,7 @@ export const DEFINITION_FILES = [
   'src/database/identity-helpers.sql',
   'src/database/base-policies.sql',
   'src/database/account-policies.sql',
+  'src/staff/staff-functions.sql',
   'src/accounts/accounts-functions.sql',
   'src/billing/billing-functions.sql',
   'src/tasks/tasks-functions.sql',

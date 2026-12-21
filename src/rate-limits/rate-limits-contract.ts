@@ -16,20 +16,24 @@ export const RL_API_POLLING = 'RL_API_POLLING';
 // visit is about six calls.
 export const RL_SIGNER_CONNECTION = 'RL_SIGNER_CONNECTION';
 export const RL_FILES_CONNECTION = 'RL_FILES_CONNECTION';
+// Every staff host request by connection, before the Access JWT is checked.
+export const RL_STAFF_CONNECTION = 'RL_STAFF_CONNECTION';
 
-export type RateLimitName = typeof RL_API_CONNECTION | typeof RL_API_KEY | typeof RL_API_POLLING | typeof RL_SIGNER_CONNECTION | typeof RL_FILES_CONNECTION;
+export type RateLimitName = typeof RL_API_CONNECTION | typeof RL_API_KEY | typeof RL_API_POLLING | typeof RL_SIGNER_CONNECTION | typeof RL_FILES_CONNECTION
+  | typeof RL_STAFF_CONNECTION;
 
 export type RateLimitRule = { readonly name: RateLimitName; readonly limit: number; readonly period: RateLimitPeriod };
 
-// workers/api/wrangler.jsonc (and workers/files/ for RL_FILES_CONNECTION)
-// configures one binding per rule with the same
-// limit and period; worker-config.test.ts checks they agree.
+// workers/api/wrangler.jsonc (workers/files/ for RL_FILES_CONNECTION,
+// workers/staff/ for RL_STAFF_CONNECTION) configures one binding per rule
+// with the same limit and period; worker-config.test.ts checks they agree.
 export const RATE_LIMIT_RULES: Readonly<Record<RateLimitName, RateLimitRule>> = {
   RL_API_CONNECTION: { name: RL_API_CONNECTION, limit: 600, period: 60 },
   RL_API_KEY: { name: RL_API_KEY, limit: 250, period: 10 },
   RL_API_POLLING: { name: RL_API_POLLING, limit: 100, period: 10 },
   RL_SIGNER_CONNECTION: { name: RL_SIGNER_CONNECTION, limit: 120, period: 60 },
   RL_FILES_CONNECTION: { name: RL_FILES_CONNECTION, limit: 60, period: 60 },
+  RL_STAFF_CONNECTION: { name: RL_STAFF_CONNECTION, limit: 120, period: 60 },
 };
 
 export type RateLimiter = {
