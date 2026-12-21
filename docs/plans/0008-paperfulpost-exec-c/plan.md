@@ -300,13 +300,19 @@ refuse.
 refuses live identity while `live_mode_enabled` is false.
 
 **Freeze** is the one mechanism for disputes and staff suspension.
-`account_freezes (account_id, reason, set_at, set_by, cleared_at)`, with
-`reason` in `dispute`, `staff_suspension` and at most one open row per
-account and reason, so the two holds are independent: the account is
-frozen while any row is open. A lost dispute sets `lost_at` on the open
-`dispute` row, which stays open. `account_freeze(account_id, reason)` and
-`account_unfreeze(account_id, reason)` are SECURITY DEFINER and audited.
-C6 calls them for `dispute`. They are not granted to `pfp_staff`: plan
+`account_freezes (account_id, reason, dispute_id, set_at, set_by,
+lost_at, cleared_at)`, with `reason` in `dispute`, `staff_suspension`:
+**one row per dispute** (`dispute_id` the Stripe dispute ID, unique) and
+at most one open `staff_suspension` row per account, so every hold is
+independent: the account is frozen while any row is open. A lost
+dispute sets `lost_at` on its own row, which stays open.
+`account_freeze(account_id, reason, dispute_id)` and
+`account_unfreeze(account_id, reason, dispute_id)` are SECURITY DEFINER
+and audited; for `dispute`, `account_unfreeze` clears only that
+dispute's row and refuses a row with `lost_at` set, so a lost dispute's
+freeze is never cleared by another dispute (nothing in either plan
+clears it; plan B's destroy path runs 30 days after the loss). C6 calls them for live-mode disputes
+only. They are not granted to `pfp_staff`: plan
 B's admin-only definer wrapper `staff_suspend_account` (and its
 pair `staff_unsuspend_account`) calls them with the literal reason `staff_suspension`,
 so no staff path can clear a dispute freeze. `app_account_frozen(account_id)` is the one check,
@@ -410,10 +416,16 @@ Events:
   `top_up` entry, `top_ups.paid_at` (on a closed account,
   `ledger_append` enqueues `close_account`, as above).
 - `checkout.session.expired`: `top_ups.status = expired`.
+- **Test mode touches only the test-mode ledger.** On
+  `/webhooks/stripe/test` the dispute and refund events below record
+  `top_ups.dispute_status` and the test-mode ledger entries, so
+  developers see the flow, and do nothing else: no `account_freeze`, no
+  `lost_at`, no deadline marker, no admin task and no operator alert.
+  Each bullet's freeze, marker, task and alert apply to live mode only.
 - `charge.dispute.created` (a chargeback or an inquiry, `warning_*`
-  status): `top_ups.dispute_status = open` and
-  `account_freeze(..., 'dispute')`. No ledger entry: an inquiry withdraws
-  no money.
+  status): `top_ups.dispute_status = open` and, in live mode,
+  `account_freeze(..., 'dispute', <dispute ID>)`. No ledger entry: an
+  inquiry withdraws no money.
 - `charge.dispute.funds_withdrawn` and `charge.dispute.funds_reinstated`:
   for each of the dispute's `balance_transactions` not yet in the ledger,
   a withdrawal writes `dispute` (its amount) and `dispute_fee` (its fee),
@@ -421,17 +433,21 @@ Events:
   transaction ID, so the ledger matches what Stripe actually moved
   whatever the event order.
 - `charge.dispute.closed` with `status: won` or `warning_closed`:
-  `top_ups.dispute_status` set to it; `account_unfreeze(..., 'dispute')`
-  if no other dispute is open. An inquiry therefore freezes only while
-  open and leaves the balance unchanged.
+  `top_ups.dispute_status` set to it; `account_unfreeze(..., 'dispute',
+  <dispute ID>)` clears that dispute's row only. The account stays
+  frozen while any other row is open, a lost dispute's included. An
+  inquiry therefore freezes only while open and leaves the balance
+  unchanged.
 - `charge.dispute.closed` with `status: lost`: the `dispute` entry stays;
-  `top_ups.dispute_status = lost`; `lost_at` set on the open `dispute`
-  freeze row, so the account stays frozen; and, in the same transaction,
-  `putDeadlineMarker` 30 days out for plan B's destroy path.
+  `top_ups.dispute_status = lost`; in live mode, `lost_at` set on that
+  dispute's freeze row, so the account stays frozen, and, in the same
+  transaction, `putDeadlineMarker` 30 days out for plan B's destroy
+  path.
 - `charge.refund.updated` with `status: failed` for one of our refunds:
   `refund_to_card_failed` and `refund_owed` entries in one transaction
-  (so `available` stays zero and close is not reopened), an admin task
-  for plan B's admin to repay by hand, and an operator alert. A refund we did not make
+  (so `available` stays zero and close is not reopened) and, in live
+  mode only, an admin task for plan B's admin to repay by hand and an
+  operator alert. A refund we did not make
   (from the Stripe dashboard) also alerts; the runbook says refunds are
   made only through close.
 - Anything else: 200 and ignored.
@@ -471,7 +487,10 @@ signer address (`verifyAddress` in `mail-contract.ts`, which plan B's
 release also uses) and refuses an undeliverable result with the existing
 `address_undeliverable`. The verification takes its `spend_counters`
 slot, from the global monthly cap and from a per-account monthly share of
-50 (so twenty accounts cannot exhaust the global 1,000), in its own
+120 (the 100 letters a month per account plus room for plan B's
+releases, so the share never caps letters below 100; no single account
+can take more than 12% of the global 1,000, and at least nine accounts
+at their share are needed to exhaust it), in its own
 transaction before the call. Test mode makes no verification call. The letter slot is taken in
 the create transaction, so a create that does not commit gives it back,
 and a definitive Lob rejection returns it.
@@ -546,7 +565,7 @@ letter envelopes, using webhooks):
    Enterprise only; we print our own IMb on the cover sheet (plan B), so
    nothing changes.
 6. Address verification is $0.05 each on Developer. The global monthly
-   verification counter defaults to 1,000 ($50), 50 per account.
+   verification counter defaults to 1,000 ($50), 120 per account.
 7. `use_type` is a required letter field (not in plan 0001).
 8. Retention (help.lob.com, Data retention, checked 2026-12-21): Lob
    deletes mailpiece data, including inline addresses, after 90 days by
@@ -624,10 +643,19 @@ it would have gone to; the signer address never receives anything.
 ### Close and export (C12)
 
 Plan C owns close; plan B's work starts only once the account reaches
-`closed`. The dashboard's close flow requires a fresh export and step-up
-first. The export is a zip (requests as JSON without plain-text personal
-data, as GET returns them; the ledger CSV; events) built on the files
-Worker and served by a 5-minute signed link, as other files are.
+`closed`. The dashboard's close flow offers a fresh export, lists any
+pending release of an original (a tracked return must be requested and
+confirmed before close; plan B offers none after it), and requires
+step-up. The export (requests as JSON without plain-text personal data,
+as GET returns them; the ledger CSV; events) is built on the files
+Worker and streamed to R2 in parts through an R2 multipart upload, each
+part at most 5 MB from one bounded page of rows, so no Worker holds the
+whole file; it is capped at 1 GB and refuses with `export_too_large`
+above it. The object is served by a 5-minute signed link, as other files
+are, and deleted 1 day after creation by plan B's deadlines Worker on
+the daily marker its creation puts. A failed export is retried once;
+if the retry fails too, close records `AUDIT_ACCOUNT_EXPORT_FAILED`
+(`export_failed`) and proceeds, so an export can never block erasure.
 
 Close is a resumable state machine on `accounts.close_state` (`closing`,
 `closed`):
@@ -638,9 +666,14 @@ Close is a resumable state machine on `accounts.close_state` (`closing`,
    nothing for the account, so a create racing close either committed
    before this transaction or is refused.
 2. The task, idempotent and safe to rerun: cancel every cancelable open
-   request with `account_closed` (plan 0004 keeps the creation fee);
-   requests mid-transition (a letter at `printing`) finish first and the
-   task retries later. Then for each mode with positive `available`,
+   request with `account_closed` (plan 0004 keeps the creation fee).
+   Close does **not** wait for requests in flight (a letter at
+   `printing`, paper at `received`, `checking` or `attesting`): their
+   refundable lines settle or refund normally later, and any later
+   credit to the closed account enqueues the refund through
+   `ledger_append` (C5). A frozen account's in-flight paper is resolved
+   by plan B's frozen-account rules (lost-dispute and suspension destroy
+   paths), not by close. Then for each mode with positive `available`,
    refund to card against paid top-ups newest first, skipping any with
    an open or lost dispute. Each refund calls Stripe first, with
    idempotency key `close:<top_up_id>`; on success it writes
@@ -649,25 +682,28 @@ Close is a resumable state machine on `accounts.close_state` (`closing`,
    back and writes nothing twice. A 408, 409, 429, 5xx or timeout
    retries the task. A refund Stripe refuses at once (any other 4xx, such
    as a top-up past the refund window) writes no `refund_to_card`; the
-   amount is written as `refund_owed`, an admin task for plan B's admin
-   and an operator alert. Money that no refundable top-up covers is
-   written the same way.
-3. When no open request and no positive `available` remain, one
-   transaction sets `closed` and `closed_at`, puts `putDeadlineMarker`
-   for now (plan B's data deletion) and for 30 days later (plan B deletes
-   the user and profile, below), and emails the user. Because every
-   remainder becomes `refund_owed`, close never stays in `closing` for
-   money.
+   amount is written as `refund_owed` and, in live mode only, an admin
+   task for plan B's admin and an operator alert (a test-mode remainder
+   is written as `refund_owed` alone). Money that no refundable top-up
+   covers is written the same way.
+3. When no positive `available` remains, one transaction sets `closed`
+   and `closed_at` and puts `putDeadlineMarker` for now (plan B's data
+   deletion), for 30 days later (plan B deletes the user and profile,
+   below) and for `closed_at` plus 7 years (the ledger, top-ups,
+   acceptances, `account_freezes` and the account row, consistent with
+   plan B's self-renewing markers), and emails the user. Requests still
+   in flight do not hold it. Because every remainder becomes
+   `refund_owed`, close never stays in `closing` for money or work.
 
 Money that lands later, from any source, enqueues the task again through
 `ledger_append` (C5), and the task refunds it; on an account already
 `closed` the task runs only the refund step (no second markers or
 email). A refund that fails
 later comes back through `charge.refund.updated` (C6) as `refund_owed`.
-A `close_account` task that dead-letters (for example behind a letter
-dead-lettered at `printing`) alerts Rafael; once the letter is resolved
-by hand he re-drives it from `pfp-tasks-dlq`, and any late money enqueue
-re-drives it too.
+A routine close does not dead-letter: it waits on nothing but Stripe.
+A `close_account` task that dead-letters anyway (Stripe unreachable
+through every retry) alerts Rafael, who re-drives it from
+`pfp-tasks-dlq`; any late money enqueue re-drives it too.
 
 After close, plan B's deadlines Worker owns every delete (see Shared
 touch points): request data on the `now` marker; 30 days after close,
@@ -714,19 +750,19 @@ Rafael can approve it in one pass with plan B's copy approval record.
 |---|---|---|---|---|
 | C0 | Schema and money core: every table below with RLS, grants and generators; `ledger_append` with row lock and append-only trigger; `account_balances`; `account_freezes`; close state; `spend_counter_take`; `platform_settings` limit columns; `pfp-tasks` task rows in the outbox; glossary entry; scenario update; concurrency test for overspend | Opus | Append-only grants, RLS per account and mode, and the balance lock are easy to get subtly wrong and every other unit builds on them | 240k |
 | C1 | Email: `src/email/` from OnlyHuman, Cloudflare `send_email` provider, capturing provider and local mailbox, separate auth and signer budgets with per-account monthly shares, escaping; `src/ops-alerts/` operator alert sender | Sonnet | A copy of a working module behind an existing contract shape | 90k |
-| C2 | Auth Worker: `src/auth/`, `workers/auth/`, auth pages, `pfp_auth` role, signup by sealed email link with the password set at completion and no enumeration, sessions with idle expiry and rotation, sign in, reset, change email and password, step-up (`step_up_at`, `require_step_up`), TOTP MFA with replay and failure caps, recovery codes, Turnstile, CSRF, rate limits, crypto additions, `ACCOUNT_SECRET_KEK` in the vault | Opus | Authentication and credential storage (model-tiers.md) | 420k |
+| C2 | Auth Worker: `src/auth/`, `main` and the local block in the `workers/auth/wrangler.jsonc` plan B's B10a created (no `env.production` edit), auth pages, `pfp_auth` role, signup by sealed email link with the password set at completion and no enumeration, sessions with idle expiry and rotation, sign in, reset, change email and password, step-up (`step_up_at`, `require_step_up`), TOTP MFA with replay and failure caps, recovery codes, Turnstile, CSRF, rate limits, crypto additions, `ACCOUNT_SECRET_KEK` in the vault | Opus | Authentication and credential storage (model-tiers.md) | 420k |
 | C3 | Session identity: `AuthenticatedPrincipal`, `authenticate-session.ts`, identity helper changes with the MFA condition, `account_user` and `staff` actors in `app_audit` and `custody_append`, `runAccountTransaction` for both kinds, `src/dashboard-api/` shell with CSRF and rate limit, routes over existing operations, webhook secret rotation with overlap, deliveries list | Opus | Changes how every RLS policy derives identity; a slip leaks across accounts | 280k |
-| C4 | Go-live gate and freeze: `src/legal/`, acceptances, business profile, `app_live_ready` enforced on live inserts, `authenticateAPIKey` live path, `account_freeze`, `account_unfreeze`, `app_account_frozen` and its enforcement points | Opus | Permission logic deciding who may spend real money | 170k |
+| C4 | Go-live gate and freeze: `src/legal/`, acceptances, business profile, `app_live_ready` enforced on live inserts, `authenticateAPIKey` live path, `account_freeze`, `account_unfreeze` (one row per dispute, a lost row never cleared), `app_account_frozen` and its enforcement points | Opus | Permission logic deciding who may spend real money | 170k |
 | C5 | Charging: price lines (attestation, hold, release, outbound), charge at create through `ledger_append`, ledger writes beside settle and refund, live balance check, `GET /v1/balance` from the cache, `balance.low`, ledger CSV, invariant property test | Opus | Money and concurrency | 200k |
-| C6 | Stripe: payments contract, `top_ups`, Checkout, `/webhooks/stripe/{mode}` under `pfp_provider`, expiry, disputes (freeze on open, entries from funds withdrawn and reinstated, inquiries, lost with marker), failed refunds as `refund_owed`, refund to card function, fake checkout for local and CI | Opus | Payment webhooks: forged or replayed events credit money | 220k |
+| C6 | Stripe: payments contract, `top_ups`, Checkout, `/webhooks/stripe/{mode}` under `pfp_provider`, expiry, disputes (live: freeze per dispute on open, lost with marker; test: ledger only), entries from funds withdrawn and reinstated, inquiries, failed refunds as `refund_owed` (admin task and alert in live only), refund to card function, fake checkout for local and CI | Opus | Payment webhooks: forged or replayed events credit money | 220k |
 | C7 | Lob client: provider, letter build and page limit, `verifyAddress` with the balance pre-check, counters, Lob event mapping table, `outbound_events` | Sonnet | One vendor API behind an existing contract and test mode; charges and counters are C0's and C5's functions | 150k |
 | C7b | Letter task and Lob webhook: `pfp-tasks` consumer for `send_letter`, outcome handling and `lob_failure` refund, `/webhooks/lob/{mode}` signature check | Opus | A new signature scheme and the rules that refund money (model-tiers.md: first instance, money) | 150k |
 | C8 | Signer email with test-only routing; retire the test signer login gate (Deviations) | Opus | Test mode must not become an email relay to strangers | 90k |
 | C9 | SPA shell, brand tokens, typed client | Sonnet | Follows OnlyHuman's shell | 140k |
 | C10 | Dashboard: keys, webhook endpoints, requests, events | Sonnet | Pages over C3's routes | 180k |
 | C11 | Dashboard: balance and top-up, ledger CSV, settings, go-live checklist, MFA, close flow, release confirm screen | Sonnet | Pages over C4, C5, C6 and C12 functions | 180k |
-| C12 | Close and export: export zip, close state machine and `close_account` task, refunds to card and `refund_owed`, revocation, deadline markers | Opus | Irreversible account action moving money back to cards | 220k |
-| C13 | `@critical` Playwright path and local wiring: `setup-local.ts` secrets, local wrangler bindings and queue, seed, `worker-config.test.ts` | Sonnet | Test and config following existing patterns | 130k |
+| C12 | Close and export: export streamed to R2 in parts with a size cap and `export_failed` fallback, close state machine and `close_account` task that does not wait for in-flight requests, refunds to card and `refund_owed` (admin task and alert in live only), revocation, pending-release check, deadline markers (now, 30 days, 7 years) | Opus | Irreversible account action moving money back to cards | 220k |
+| C13 | `@critical` Playwright path and local wiring: `setup-local.ts` secrets, local wrangler bindings and queue (local blocks only; plan B's B10a owns every `env.production` block and deploy-order row), seed, local-block checks in `worker-config.test.ts` | Sonnet | Test and config following existing patterns | 130k |
 | R | ASR rounds (4, as plan A took, about 100k each) | Opus | Auth, payments, personal data and external data flows | 400k |
 | V | Author revisions across ASR rounds | Opus | Same | 160k |
 | W | Verification, 30 rounds of about 50k (plan A took 36 for fewer money paths; C's units are smaller and each has its own round) | Opus | Same triggers | 1,500k |
@@ -760,7 +796,7 @@ a user, a session, accepted documents, a paid top-up and ledger entries.
 | `legal_documents` | `id`, `kind`, `version`, `content_sha256`, `url`, `effective_at` | `src/legal/generate-legal-document.ts` | C0 |
 | `legal_acceptances` | `account_id`, `user_id`, `document_id`, `accepted_at` | `src/legal/generate-legal-acceptance.ts` | C0 |
 | `accounts` new columns | `website`, `use_case`, `close_state` (`closing`, `closed`; null while open), `closing_at` | `generate-account.ts` updated | C0 |
-| `account_freezes` | `account_id`, `reason` (`dispute`, `staff_suspension`), `set_at`, `set_by`, `lost_at` (dispute lost; plan B reads it), `cleared_at`; unique open row per account and reason | `src/accounts/generate-account-freeze.ts` | C0 |
+| `account_freezes` | `account_id`, `reason` (`dispute`, `staff_suspension`), `dispute_id` (Stripe dispute ID, unique; null for `staff_suspension`), `set_at`, `set_by`, `lost_at` (dispute lost; plan B reads it), `cleared_at`; one row per dispute, at most one open `staff_suspension` row per account; live mode only | `src/accounts/generate-account-freeze.ts` | C0 |
 | `ledger_entries` | `id` (`le_`), `account_id`, `mode`, `kind`, `cents` (signed), `request_id`, `top_up_id`, `provider_object_id` (per kind, see Ledger), `reason`, `created_at`; unique (`kind`, `provider_object_id`) | `src/billing/generate-ledger-entry.ts` | C0 |
 | `account_balances` | `account_id`, `mode`, `available_cents`, `updated_at` | with accounts | C0 |
 | `top_ups` | `id` (`tu_`), `account_id`, `mode`, `amount_cents`, `checkout_session_id` (unique), `payment_intent_id`, `status` (`pending`, `paid`, `expired`), `dispute_status` (null, `open`, `won`, `warning_closed`, `lost`), `refunded_cents`, `created_at`, `paid_at`; refunds keyed by Stripe refund ID in `ledger_entries` | `src/payments/generate-top-up.ts` | C0 |
@@ -782,10 +818,14 @@ tracking is in `outbound_events`). Recorded under Deviations.
 
 Plan B's deadlines Worker deletes the short-window rows; plan C has no
 delete job. Each writer puts the daily marker for its row's deletion
-day through plan B's `putDeadlineMarker`, in the writing transaction
+day (named, as plan B's markers are, for the end of that day: the
+midnight after it) through plan B's `putDeadlineMarker`, in the writing transaction
 (read first and memoized per isolate, so usually no KV write): session
 create (`expires_at` plus 7 days), email token create (`expires_at`
-plus 1 day), `provider_events` insert (90 days). C0 adds an **account user** entry to `docs/glossary.md`
+plus 1 day), `provider_events` insert (90 days), export object (1
+day). Close completion puts `closed_at` plus 7 years (C12); 7-year rows
+otherwise need no call-site marker, since plan B's pass renews each
+retention class's next marker itself. C0 adds an **account user** entry to `docs/glossary.md`
 (the one person who signs in to an account's dashboard; identifiers use
 `account_user`; not `member` or `owner`).
 
@@ -868,6 +908,17 @@ unless marked; Stripe, Lob, Turnstile and Email Service are faked at the
   unchanged and the account unfrozen; a lost dispute keeps the entry and the freeze, sets
   `lost_at` and puts a marker 30 days out. Alarms on chargebacks without
   a freeze and on lost disputes never reaching the destroy path.
+- Dispute A is lost, then dispute B on another top-up is created and
+  closes `won` (and, separately, `warning_closed`): the account stays
+  frozen, A's row keeps `lost_at`, and `account_unfreeze` for A refuses.
+  Two open disputes: the first won leaves the account frozen until the
+  second closes. Alarms on a later dispute lifting a lost one's freeze.
+- A test-mode dispute created and lost writes test-mode entries and
+  `dispute_status` only: no freeze row, no `lost_at`, no marker, no
+  admin task, no alert, and live creates keep working; a failed
+  test-mode refund writes `refund_owed` with no admin task or alert.
+  Alarms on Stripe test cards freezing live mode or reaching plan B's
+  destroy path.
 - `pfp_staff` cannot execute `account_freeze` or `account_unfreeze`
   (catalog). Alarms on any staff role clearing a dispute freeze.
 - Lob webhook with a bad signature or stale timestamp is rejected; each
@@ -888,7 +939,8 @@ unless marked; Stripe, Lob, Turnstile and Email Service are faked at the
 - The 451st live letter of a month and the 101st of one account refuse
   with `outbound_capacity` before any charge; email and verification
   counters likewise. An underfunded live create makes no verification
-  call, and an account past its 50 verifications a month makes none; an
+  call, and an account past its 120 verifications a month makes none,
+  while its 100th live letter of a month still verifies; an
   exhausted auth email budget leaves signer email and operator alerts
   working; the sixth auth email a minute from one connection is refused;
   an account
@@ -903,14 +955,24 @@ unless marked; Stripe, Lob, Turnstile and Email Service are faked at the
   `refund_to_card`; rerunning the task after a crash makes no second
   refund; a top-up paid after close is refunded; a refund Stripe refuses
   with a 400 writes no `refund_to_card`, writes `refund_owed`, and the
-  account still reaches `closed`; reaching `closed` puts the now and
-  30-day markers; a dispute open at close and won afterwards is refunded
+  account still reaches `closed`; reaching `closed` puts the now,
+  30-day and 7-year markers; an account with one request at `checking`
+  (and, separately, a frozen account with one) reaches `closed` without
+  waiting, and a later `lob_failure` refund on a closed account's letter
+  is refunded to card by a new `close_account` task; a dispute open at
+  close and won afterwards is refunded
   to card or becomes `refund_owed`; a close function called for an open
   account refuses. Concurrency: a create racing close either commits
   before it or is refused. Alarms on money kept, paid twice or misstated
-  after close, and on closed accounts never deleted.
-- Creating a session, an email token or a `provider_events` row calls
-  `putDeadlineMarker` with the row's deletion day. Alarms on short-window
+  after close, and on closed accounts never deleted or stuck in
+  `closing`.
+- An export larger than one part is written to R2 in parts and no part
+  exceeds 5 MB; an export past 1 GB refuses with `export_too_large`; an
+  export that fails twice records `export_failed` and close still
+  reaches `closed`. Alarms on export blocking erasure.
+- Creating a session, an email token, a `provider_events` row or an
+  export object calls `putDeadlineMarker` with the marker for the end of
+  the row's deletion day. Alarms on short-window
   rows kept forever.
 - Two operator alerts with one code in an hour send one email whose body
   holds only codes, counts and IDs. Alarms on alert floods and on
@@ -1010,7 +1072,7 @@ covers test mode too.
   retries reuse one idempotency key, so Lob prints at most one), 1 signer
   email, 1 `balance.low` event. Queues bill per operation, nothing idle.
 - **Caps (defaults in `platform_settings`):** letters 450 a month global,
-  alert at 400, 100 per account; verifications 1,000 a month global, 50
+  alert at 400, 100 per account; verifications 1,000 a month global, 120
   a month per account; signer email 1,000 a day global, 500 a month per
   account live and 20 test; auth email 1,000 a day global, separate, and
 `RL_AUTH_EMAIL_IP` per connection; operator alerts outside every budget.
@@ -1018,15 +1080,20 @@ covers test mode too.
 
 ## Bindings and secrets for plan B
 
-Plan B's first deploy adds these to the `env.production` blocks and the
-deploy order, and deploys the new `pfp-auth` Worker (before `pfp-api`,
-which binds it). C13 adds the local blocks for every row, including the
-alert bindings of `pfp-webhooks`, `pfp-deadlines` and `pfp-staff` once
-those Workers exist. Production deploys run from Rafael's machine
+Plan B owns every `env.production` block and every deploy-order row,
+these included: its B10a writes them on day 1 with `pending:` IDs that
+provisioning (R7) fills, and its deploy puts the new `pfp-auth` Worker
+before `pfp-api`, which binds it. Plan C edits only local blocks: C2
+adds `main` and the local block to the `workers/auth/wrangler.jsonc`
+B10a created, and C13 adds the local blocks for every other row,
+including the alert bindings of `pfp-webhooks`, `pfp-deadlines` and
+`pfp-staff` once those Workers exist. A local binding plan C adds that
+is not in this table fails plan B's config test until plan B adds its
+production half, so plan C updates this table in the same commit. Production deploys run from Rafael's machine
 (`pnpm deploy:production`), not CI, because GitHub environment reviewers
 need Enterprise on a private repository. The secrets below feed that
 script; nothing in CI holds a Stripe or Lob live key. C13 adds their
-local equivalents and `worker-config.test.ts` checks.
+local equivalents and local-block checks to `worker-config.test.ts`.
 
 | Worker | Kind | Name | Value or note |
 |---|---|---|---|
@@ -1064,13 +1131,13 @@ Rafael approves them; `live_mode_enabled` flipped last.
 
 | Touch point | Plan C provides | Plan B uses or provides |
 |---|---|---|
-| `workers/*/wrangler.jsonc`, `scripts/setup-local.ts` | Local bindings and secrets (C13) | `env.production` blocks, runbook |
+| `workers/*/wrangler.jsonc`, `scripts/setup-local.ts`, `scripts/deploy-order.json` | Local blocks only: C2 adds `main` and the local block to the `workers/auth/wrangler.jsonc` that B10a created, C13 the other local bindings and secrets. Plan C never edits an `env.production` block or a deploy-order row | Plan B owns every `env.production` block and deploy-order row, `pfp-auth` and plan C's bindings included, written in B10a with `pending:` IDs that provisioning (R7) fills; its config test accepts the `pending:` form until then and fails a local binding missing from production; runbook |
 | `src/database/create-roles.sql`, `function-grants.json`, `bound-login-sessions.sql` | `pfp_auth`, `pfp_provider` | Staff roles. Both append; merge conflicts are expected and mechanical |
 | `src/database/identity-helpers.sql`, `src/custody/custody-functions.sql` | Session identity; `app_audit` and `custody_append` gain actor kinds `account_user` and `staff` in one edit; `app_current_staff_id()` defined once, as a stub returning null (C3) | B1 replaces the stub's body in place (no second definition) and adds its staff helpers in its own SQL; does not edit `app_audit` or `custody_append`; C3 lands first |
-| Freeze (one mechanism, plan C owns) | `account_freezes` with `lost_at`, SECURITY DEFINER `account_freeze` and `account_unfreeze` (not granted to `pfp_staff`), `app_account_frozen`, enforcement on key and session paths, code `account_frozen` (C4) | Admin-only definer wrappers `staff_suspend_account` and `staff_unsuspend_account` call them with `staff_suspension`; no `suspended_at` columns or `account_suspended` code; the staff-work rule for frozen accounts |
-| `putDeadlineMarker` (plan B's B8) | Calls it: close completion (now, and 30 days for user and profile), lost dispute (30 days), and on write for sessions, email tokens and `provider_events` (their deletion day) | Deadlines Worker owns every retention delete: closed-account request data, user and profile 30 days after close, the lost-dispute destroy path, plan C's short-window rows |
+| Freeze (one mechanism, plan C owns) | `account_freezes` with one row per live dispute (`dispute_id`) and `lost_at`, a lost row never cleared by another dispute, no freeze from test mode, SECURITY DEFINER `account_freeze` and `account_unfreeze` (not granted to `pfp_staff`), `app_account_frozen`, enforcement on key and session paths, code `account_frozen` (C4) | Admin-only definer wrappers `staff_suspend_account` and `staff_unsuspend_account` call them with `staff_suspension`; no `suspended_at` columns or `account_suspended` code; the staff-work rule for frozen accounts |
+| `putDeadlineMarker` (plan B's B8) | Calls it: close completion (now, 30 days for user and profile, and `closed_at` plus 7 years), live lost dispute (30 days), and on write for sessions, email tokens, `provider_events` and export objects (the end of their deletion day) | Deadlines Worker owns every retention delete: closed-account request data (each in-flight request after its outcome), user and profile 30 days after close, 7-year rows on its self-renewing markers, the lost-dispute destroy path, plan C's short-window rows and export objects |
 | Charges | `chargeAccount`, prices and lines (`attestation`, `hold`, `release`) in `billing-contract.ts` (C5) | Settle events `attestation_done`, `hold_filed`, `release_accepted`; ledger `adjustment` from B5's `pnpm admin --production` |
-| Close (plan C owns) | Revoke keys and sessions first, cancel open requests, refund to card, `refund_owed` with an admin task for refused or failed refunds, resumable state to `closed`, markers, export (C12) | B9: only data deletion, originals and purge once `close_state = closed`; no `closeAccount` cancel or refund, no `refundBalanceToCard` call; admin list of `refund_owed` tasks |
+| Close (plan C owns) | Revoke keys and sessions first, cancel cancelable requests without waiting for in-flight ones, refund to card, `refund_owed` with an admin task (live) for refused or failed refunds, resumable state to `closed`, markers (now, 30 days, 7 years), streamed export that cannot block close, pending releases listed before close (C12) | B9: only data deletion, originals and purge once `close_state = closed`; no `closeAccount` cancel or refund, no `refundBalanceToCard` call; admin list of `refund_owed` tasks |
 | `src/ui/`, `src/ui/tokens.css` | Brand tokens (C9) | Staff console primitives; both append |
 | `src/copy/copy-drafts.json` | Dashboard, auth and email keys | Copy approval record at first deploy |
 | `src/errors/errors-shared.ts`, `src/audit/audit-shared.ts`, `src/events/events-shared.ts` | New codes, actions, `balance.low` | Their own; append only |
@@ -1105,6 +1172,7 @@ box), 9 (counsel packet), 10 (domain), 14 (processor rows, now C2), 19
 | 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED (2 blockers, 12 majors, 9 minors) |
 | 2 | [asr-02.md](asr-02.md) | CHANGES REQUIRED (1 blocker, 6 majors, 3 minors) |
 | 3 | [asr-03.md](asr-03.md) | CHANGES REQUIRED (1 blocker, 5 majors, 5 minors) |
+| 4 | [asr-04.md](asr-04.md) | CHANGES REQUIRED (3 majors, 3 minors) |
 
 Round 1, all findings fixed in the plan:
 
@@ -1173,6 +1241,25 @@ Also from plan B's round 3: `app_current_staff_id()` is defined once, by
 C3 as a stub, and B1 replaces its body in place (plan B's R3-11); the
 ledger `adjustment` and the `email_delivery` and `traceability` features
 are set through B5's `pnpm admin --production` (plan B's R3-7).
+
+Round 4, all findings fixed in the plan, with plan B applying the mirror
+side of R4-3 (its B10a owns every production block), R4-5 (self-renewing
+markers) and R4-6 (no return after close, export objects deleted):
+
+| ID | Where fixed |
+|---|---|
+| R4-1 | Freeze (C4), Stripe (C6), data model: one `account_freezes` row per dispute (`dispute_id`); `account_unfreeze` for a dispute clears only that dispute's row and refuses a row with `lost_at`; test with a lost dispute followed by a won one and by `warning_closed` |
+| R4-2 | Stripe (C6), Close (C12): test-mode Stripe events touch only the test-mode ledger and `dispute_status`; no freeze, `lost_at`, marker, admin task or operator alert; test-mode `refund_owed` without task or alert; test |
+| R4-3 | Close (C12): close does not wait for in-flight requests; it revokes, cancels what is cancelable and refunds `available`; later refunds return through `ledger_append`'s closed-account rule; frozen accounts' paper left to plan B's frozen rules; no dead letter on a routine close; tests with a request at `checking`, frozen and not |
+| R4-4 (minor) | Lob (C7), Cost: verification share 120 a month per account, above the 100-letter share; arithmetic corrected; test |
+| R4-5 (minor) | Close (C12), Data model, touch points: close puts `closed_at` plus 7 years through `putDeadlineMarker`; other 7-year rows ride plan B's self-renewing markers; short-window markers named for the end of their day |
+| R4-6 (minor) | Close (C12): export streamed to R2 in parts of at most 5 MB, capped at 1 GB (`export_too_large`), deleted after 1 day; a failed retry records `export_failed` and close proceeds; pending releases listed before close; test |
+
+Also from plan B's round 4: plan B owns every `env.production` block and
+deploy-order row, plan C's included, written in B10a with `pending:` IDs
+(plan B's R4-3); plan C's touch-point table, C2 and C13 now edit local
+blocks only. The R line's four rounds are now all spent; a fifth round
+goes to Rafael under asr.md and would exceed the estimate.
 
 ### Rebuttals
 
