@@ -1331,6 +1331,20 @@ C0 (schema and money core):
 - `ERR_INSUFFICIENT_BALANCE` (`402 balance_error / insufficient_balance`)
   is added in C0, since `ledger_append` raises it.
 
+C1 (email and operator alerts):
+
+- The local mailbox is `GET /mail` on `pnpm webhooks:receive`, which the
+  local provider posts to (`DEV_MAILBOX_ORIGIN`, localhost only), not a
+  `dev_mailbox` table as in OnlyHuman, so no table or grant exists for it.
+  There is no `email_outbox` or `email_functions.sql`: every email is sent
+  after its work commits.
+- `sendBudgetedEmail` takes the slot, the connection check and the alert
+  sender as functions, so each Worker supplies its own role and limiter;
+  C2 passes `RL_AUTH_EMAIL_IP` as `allowConnection` and grants
+  `spend_counter_take` to `pfp_auth`.
+- The staff Worker's local block gains the `OPS_ALERTS` namespace (C13
+  adds the others' local bindings).
+
 ## Token actuals
 
 _Appended after completion._

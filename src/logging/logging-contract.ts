@@ -4,6 +4,7 @@
 // the logger accepts only internal and public values, by type).
 import { z } from 'zod';
 import type { ErrorCode } from '@/errors/errors-shared';
+import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
 
 const DEBUG_FLAG = z.object({ PFP_DEBUG: z.literal(true) });
 
@@ -16,6 +17,13 @@ export const METRIC_STAFF_JWT_REFUSED = 'METRIC_STAFF_JWT_REFUSED';
 // A staff row holding admin was bound to an Access subject.
 export const METRIC_STAFF_ADMIN_BOUND = 'METRIC_STAFF_ADMIN_BOUND';
 
+// A caller's email not sent: its connection, account or global budget is
+// spent.
+export const METRIC_EMAIL_REFUSED = 'METRIC_EMAIL_REFUSED';
+// An operator alert, and whether it was sent, was a repeat within the
+// hour, or failed.
+export const METRIC_OPERATOR_ALERT = 'METRIC_OPERATOR_ALERT';
+
 export type StaffJWTRefusal = 'missing' | 'malformed' | 'algorithm' | 'unknown_key' | 'signature' | 'audience' | 'issuer' | 'expired' | 'not_yet_valid' | 'claims';
 
 export type LogEvent =
@@ -23,7 +31,9 @@ export type LogEvent =
   | { readonly level: 'error'; readonly code: ErrorCode; readonly queue: string }
   | { readonly level: 'info'; readonly metric: typeof METRIC_EVENTS_HORIZON_HELD; readonly seconds: number }
   | { readonly level: 'info'; readonly metric: typeof METRIC_STAFF_JWT_REFUSED; readonly reason: StaffJWTRefusal }
-  | { readonly level: 'info'; readonly metric: typeof METRIC_STAFF_ADMIN_BOUND };
+  | { readonly level: 'info'; readonly metric: typeof METRIC_STAFF_ADMIN_BOUND }
+  | { readonly level: 'info'; readonly metric: typeof METRIC_EMAIL_REFUSED; readonly budget: 'auth' | 'signer'; readonly reason: 'connection_limited' | 'account_limited' | 'budget_exhausted' }
+  | { readonly level: 'info'; readonly metric: typeof METRIC_OPERATOR_ALERT; readonly code: AlertCode; readonly outcome: 'sent' | 'repeat' | 'failed' };
 
 export function logEvent(event: LogEvent): void {
   const line = JSON.stringify(event);
