@@ -41,7 +41,7 @@ expire on time, personal data and documents are deleted on schedule,
 held originals can be extended and released, and enterprise accounts get
 signed receipts. Plan B also does the first production deploy of every
 Worker, with scripts and a smoke test. The USPS
-barcode comes last and can slip to v1.1. Estimate 3.78M tokens. Idle
+barcode comes last and can slip to v1.1. Estimate 3.90M tokens. Idle
 cost stays $0: nothing touches the database without traffic. Before the
 deploy Rafael approves processor rows, generates keys offline, and sets
 up Cloudflare, Neon and DNS; after it, he runs each production deploy
@@ -155,12 +155,21 @@ in SQL; `src/staff/verify-access-jwt.ts` is the single place that sets
 it (Deviations). Definer functions
 `app_current_staff_id()` (looks up `staff` by subject, not disabled) and
 `app_require_staff_role(role)` (raises `ERR_STAFF_ROLE_REQUIRED`) derive
-identity, after OnlyHuman's `src/staff/staff-functions.sql` pattern. A
+identity, after OnlyHuman's `src/staff/staff-functions.sql` pattern.
+`app_current_staff_id()` has one definition: plan C's C3 creates it as a
+stub returning null in `src/database/identity-helpers.sql` so
+`app_audit` and `custody_append` compile, and B1 replaces that stub's
+body in the same file (no second `create or replace` elsewhere). A
 new role `pfp_staff` has no table grants: only `staff_*` definer
 functions listed in `src/database/function-grants.json`. A catalog test
 fails if a `staff_*` function lacks the role call or if `pfp_staff` may
 execute any function not named `staff_*`, and every document-reading
-function also takes an intake ID and checks the task.
+function also takes an intake ID and checks the task. The test holds an
+exact list of three exempt functions, each with its own rule:
+`staff_bind_subject` (only binds a null-subject, non-disabled row whose
+email equals the JWT's), `staff_record_sign_in` (requires a bound,
+non-disabled row, any role) and `staff_record_access_refused` (writes
+only the refusal audit event).
 
 **Staff actor.** Plan C's C3 extends `app_audit` and `custody_append`
 (`src/database/identity-helpers.sql`, `src/custody/custody-functions.sql`)
@@ -188,19 +197,28 @@ and is counted in Workers Logs (`METRIC_STAFF_JWT_REFUSED`). Failed
 Access logins stay in Access's own log; runbook R6 records its retention
 on the free plan.
 
-**Task scope.** A staff member sees a request's stamped pages, scans or
+**Task scope.** The task is the intake, assigned to one staff member at
+a time, as OnlyHuman's `staff_queue_items.assigned_to` does.
+`intakes.assigned_to` (staff ID) and `assigned_at` are set by
+`staff_claim_intake(intake_id)`, which a `receiver`, `verifier` or
+`attester` calls from the work list and which refuses while another
+member holds it; submitting a step's form clears the assignment so the
+next role can claim it, and an `admin` can clear a stale one (audited).
+The work list shows intake ID, step and age only, no document or signer
+data. A staff member sees a request's stamped pages, scans or
 envelope image only through `staff_page_view(intake_id, page_id, kind)`
 (`kind` one of `upload`, `envelope`, `scan`, `stamped`), callable by a
-`receiver`, `verifier` or `attester` for a page in an open intake of
-their current task, and by an `admin` only through the unmatched flow
+`receiver`, `verifier` or `attester` for a page in an open intake
+assigned to them, and by an `admin` only through the unmatched flow
 (B5). It writes `AUDIT_STAFF_DOCUMENT_VIEWED` and returns a 5-minute link
 to the files Worker's staff door `/s/{link}`, signed with
 `STAFF_FILES_LINK_KEY` (held only by staff and files; signer links keep
 `FILES_LINK_SIGNING_KEY` on `/d/`). The signed link binds intake ID,
 page ID and object key. At fetch time
 `files_resolve_staff_link(intake_id, page_id, staff_id, object_key)`
-re-checks that the intake is open, the page is in it and the staff
-member still holds a permitted role, re-derives the object key from the
+re-checks that the intake is open, the page is in it, the intake is
+still assigned to that staff member and they still hold a permitted
+role, re-derives the object key from the
 intake or page row (the intake upload, its envelope image, the derived
 scan holding the page, or the stamped PDF of the page's request), and
 returns nothing on a mismatch. The door answers CORS only for
@@ -237,7 +255,13 @@ plan 0001's Intake table:
    `embedPage` and re-encoded images), sealed under the request key by
    the vault. The envelope image stays a separate object on its own
    retention clock and never enters a derived scan. Plan A's refusal of
-   multi-request intakes is removed.
+   multi-request intakes is removed. Once every matched page has its
+   derived scan and every unmatched or test page is resolved, the
+   intake upload is deleted through plan A's two-step object delete; a
+   `delete_data` or account close that reaches an intake before then
+   marks it, and the split deletes it at once. The envelope image is
+   deleted 90 days after the latest outcome among its requests, or at
+   the first `delete_data` or close pass that reaches any of them.
 6. **Duplicates and corrected pages** per plan 0001 (accepted, duplicate,
    correction rules; 3-duplicate cutoff).
 
@@ -277,7 +301,8 @@ dependency-cruiser's `dev-intake-never-deployed` rule is removed with it.
 - **Corrections** (any role that could have made the entry): a
   `correction` custody event naming `seq`, field, new value and reason
   (`miskeyed`, `wrong_page_match`, `wrong_field_result`,
-  `wrong_postmark`, `other` with text). A correction that changes
+  `wrong_postmark`, `other`; codes only, no free text, so audit and
+  custody hold no personal data). A correction that changes
   status, outcome or a field result fires `signature_request.corrected`,
   added as the tenth event type per plan 0001's Custody record.
 
@@ -294,7 +319,8 @@ dependency-cruiser's `dev-intake-never-deployed` rule is removed with it.
   database when the screen opens. No timer.
 - **`extend_original`**: replaces plan A's `not_available_yet`; extends
   `hold_until` before expiry, charges the hold line through plan C's
-  billing contract, appends custody.
+  billing contract, appends custody, and puts the deadline marker for
+  the new `hold_until`.
 - **`release_original`**: creates a pending release with a US address
   checked by `verifyAddress` in `src/mail/mail-contract.ts` (plan C
   implements it with Lob; the fake provider answers until then). It goes
@@ -306,13 +332,15 @@ dependency-cruiser's `dev-intake-never-deployed` rule is removed with it.
   minutes (caller MFA stays optional, decision 11; no enrollment needed),
   so the check lives in the function that releases, not its caller. A custodian mails it by USPS Priority
   Mail, records the tracking number; custody ends with
-  `original.released`. Under legal hold it needs `admin`.
+  `original.released`, and that transaction puts the marker for the
+  release address's deletion 90 days later. Under legal hold it needs `admin`.
 
 ### Admin
 
 `admin` grants and revokes staff roles (audit events), suspends and
 unsuspends accounts through `staff_suspend_account(account_id,
-reason_text)` and `staff_unsuspend_account(account_id)`, SECURITY
+reason_code)` (codes `abuse`, `aup_violation`, `fraud`, `other`; no
+free text) and `staff_unsuspend_account(account_id)`, SECURITY
 DEFINER wrappers that call `app_require_staff_role('admin')` and then
 plan C's `account_freeze` or `account_unfreeze` with the literal reason
 `staff_suspension` (one freeze mechanism, enforced in the database by
@@ -323,11 +351,32 @@ plan 0004), sets and clears legal hold, runs the unmatched-mail
 search, and lists plan C's `refund_owed` admin tasks (money owed back
 by hand after close).
 
+**Production admin CLI (B5).** `pnpm admin --production` runs
+`scripts/admin.ts` against production, connected with `PFP_ADMIN_URL`
+from Rafael's shell (the `pfp_admin_login` of a new `pfp_admin` role
+holding the same `admin_*` grants as the local `pfp_admin_dev`; B10b's
+provisioning creates it and shows its URL once for his password
+manager). Every write goes through the same `admin_*` functions and
+their audit. Commands: `account:create` and `key:create` (test keys
+only, as today; the account index key is wrapped and the key hashed in
+memory with `ACCOUNT_KEY_KEK` and `API_KEY_PEPPER` read from a hidden
+prompt, pasted from his escrow copy, never from a file),
+`feature:set <account_id> traceability|email_delivery on|off` (new
+`admin_set_account_feature`, the only production writer of
+`accounts.features`) and `ledger:adjust <account_id> <mode> <cents>
+<reason_code>` (new `admin_ledger_adjustment`, through plan C's
+`ledger_append` with kind `adjustment`). Without `--production` the
+script stays local-only as now.
+
 **Unmatched search** (`admin` only): from inside an unmatched intake,
 an exact full signer name and the page count. SQL first bounds the
 candidates to requests awaiting return with that page count, at most
-200 accounts; one vault call computes the per-account `name_hmac`
-values for that batch; at most 10 results; audited with the intake ID.
+200 accounts, and answers "too many candidates" rather than a partial
+search when the bound is hit, so the admin narrows it; one vault call
+computes the per-account `name_hmac` values for that batch; at most 10
+results; audited with the intake ID. The name travels only in a POST
+body, and the staff Worker sets `invocation_logs: false` as the files
+Worker does.
 A search therefore costs one query and one vault call. The first admin is granted by
 `pnpm staff:grant <email> admin`, run by Rafael against production with
 the owner connection (runbook step R9).
@@ -363,15 +412,20 @@ cron. The gate is the webhooks sweeper's idea applied to dates:
 - **Markers.** KV namespace `DEADLINES`, keys `due:YYYY-MM-DDTHH` (UTC
   hour). Any transaction that creates a deadline puts the marker for
   that hour **before** its commit, through `putDeadlineMarker` in
-  `src/deadlines/deadlines-contract.ts`: create (`expires_at`), outcome
-  (90-day and `scan_retention_days` clocks), filing (`hold_until`),
+  `src/deadlines/deadlines-contract.ts`. It writes the later of the
+  deadline's hour and the next hour, so a deadline due now is picked up
+  by a pass that starts after the commit. Writers: create
+  (`expires_at`), outcome (90-day and `scan_retention_days` clocks),
+  filing and `extend_original` (`hold_until`), release (address at 90
+  days),
   unmatched intake (90 days), test data (30 days), plan C's lost
   dispute (30 days) and plan C's close (now and 30 days). Rows with fixed windows
   put a daily marker (`due:YYYY-MM-DDT00`) for their clock: request logs
   (7 days), events (30 days), idempotency keys (at expiry), and plan
   C's short-window tables, whose deletes plan B owns (sessions 7 days
-  after expiry, email tokens 1 day, provider events 90 days); audit and custody writers put a yearly one (7
-  years). `putDeadlineMarker` reads first and puts only when absent,
+  after expiry, email tokens 1 day, provider events 90 days); audit and
+  custody writers, `ledger_append`, request close, account close and
+  staff disable put a yearly one (7 years). `putDeadlineMarker` reads first and puts only when absent,
   remembers written keys per isolate, and treats a KV 429 as success
   (KV returns it only because the same key was just written). Any other
   failure aborts the transaction, so a deadline never exists without
@@ -389,8 +443,16 @@ cron. The gate is the webhooks sweeper's idea applied to dates:
   at `scan_retention_days`; delete test-mode data at 30 days, events at
   30 days, request logs at 7 days, expired idempotency keys, plan C's
   short-window rows; the lost-dispute destroy path; data deletion
-  after close (below); purge audit and custody rows past 7 years
-  (`pfp_purge`). Anything under legal hold
+  after close (below); the release address 90 days after release; the
+  intake upload after its split; purge audit and custody rows past 7
+  years (`pfp_purge`); and on the yearly marker the other 7-year rows:
+  closed requests and their child rows (attestations, originals,
+  receipts and addenda, postal events) 7 years after `closed_at`,
+  ledger entries and top-ups 7 years after entry, legal acceptances and
+  `account_freezes` 7 years after the account's close, the closed
+  account row (business name) 7 years after `closed_at`, and a disabled
+  staff row's email 7 years after `disabled_at` (its ID stays for
+  audit). Anything under legal hold
   is skipped. Object deletes follow plan A's `request_delete_data` /
   `request_object_removed` two-step, so a failed R2 delete is retried.
 - **Database roles**: `pfp_deadlines` (definer functions only:
@@ -415,7 +477,8 @@ database query (breaks principle 1, the idle rule plan A handed over).
   30 days after close deletes the `account_users` row (email, password
   hash, MFA secret, recovery codes) and the profile columns (website,
   use case, support contact). The business name, ledger, legal
-  acceptances, audit, custody and receipts stay 7 years. Audit
+  acceptances, audit, custody and receipts stay 7 years, then the
+  yearly pass deletes them (above). Audit
   event `AUDIT_ACCOUNT_DATA_DELETED`. Plan B cancels and refunds
   nothing.
 
@@ -446,7 +509,7 @@ IDs, KV IDs, queues, R2 bucket, rate limits, vars, and routes:
 | `pfp-api` | `app.paperfulpost.com` (custom domain) | `DEADLINES` KV; docs site assets; plan C's `AUTH`, `DB_PROVIDER`, `EMAIL`, `TASKS` (`pfp-tasks`, dead letter `pfp-tasks-dlq`), `OPS_ALERTS` KV, vars (`OPERATOR_ALERT_EMAIL` among them) and rate limits |
 | `pfp-auth` | none, service binding only | plan C's `DB_AUTH`, `VAULT`, `EMAIL`, `DEADLINES` KV (for `putDeadlineMarker`), `OPS_ALERTS` KV, vars (`OPERATOR_ALERT_EMAIL` among them), rate limits |
 | `pfp-files` | `files.paperfulpost.com` (custom domain) | `STAFF_ORIGIN` var for CORS |
-| `pfp-staff` | `staff.paperfulpost.com` (custom domain, behind Access) | `DB_STAFF`, `VAULT`, `PDF`, `DOCUMENTS`, `OUTBOX_STATE`, `DEADLINES`, `WEBHOOK_QUEUE`, `ACCESS_AUD`, `ACCESS_TEAM_ORIGIN` |
+| `pfp-staff` | `staff.paperfulpost.com` (custom domain, behind Access) | `DB_STAFF`, `VAULT`, `PDF`, `DOCUMENTS`, `OUTBOX_STATE`, `DEADLINES`, `WEBHOOK_QUEUE`, `ACCESS_AUD`, `ACCESS_TEAM_ORIGIN`, `EMAIL` and `OPS_ALERTS` KV and the `OPERATOR_ALERT_EMAIL` var (admin-bind alert), `RL_STAFF_CONNECTION` rate limit (120 a minute); `invocation_logs: false` |
 | `pfp-deadlines` | none, hourly cron | `DB_DEADLINES`, `DB_PURGE`, `DOCUMENTS`, `DEADLINES`, `OUTBOX_STATE`, `WEBHOOK_QUEUE`, `VAULT`, `EMAIL` and `OPS_ALERTS` KV (alerts) |
 | `pfp-webhooks` | none | as local, real IDs; `EMAIL` and `OPS_ALERTS` KV (alerts) |
 | `pfp-vault` | none, `workers_dev: false` | secrets only |
@@ -459,8 +522,14 @@ three named hosts have routes, `pfp-vault`, `pfp-pdf`, `pfp-webhooks`,
 `pfp-deadlines` and `pfp-auth` have none, every Worker (the three new
 ones included) has `workers_dev: false` and `preview_urls: false`, no
 production block sets a `DEV_` variable, and the deploy order table in
-`scripts/deploy-production.ts` names every folder under `workers/`
-exactly once, and each production block's binding names equal its local
+`scripts/deploy-order.json` names exactly the deployed folders under
+`workers/` that exist (those `scripts/list-deployed-workers.cjs`
+returns, so never `intake-dev`, which has no production block), each
+once, in the fixed relative order vault, pdf, auth, webhooks,
+deadlines, files, staff, api. The unit that creates a Worker folder
+(plan C's C2 for auth, B1 for staff, B8 for deadlines) adds its row and
+production block in the same commit; the deploy script deploys only the
+table's Workers. Each production block's binding names equal its local
 block's (so a binding plan C adds locally but B misses fails CI). It also
 checks that no file under `.github/workflows/` references a production
 secret name (`CLOUDFLARE_API_TOKEN`, `NEON_OWNER_URL`, `NEON_API_KEY`,
@@ -481,7 +550,9 @@ Rafael with `wrangler login` and `NEON_OWNER_URL` in his shell:
    `pfp_queue_webhooks_login`, `pfp_staff_login`,
    `pfp_deadlines_login`, `pfp_purge_login` and plan C's
    `pfp_auth_login`, `pfp_provider_login` with random passwords
-   generated in memory and never printed; then
+   generated in memory and never printed, and `pfp_admin_login` (role
+   `pfp_admin`, the production admin CLI), whose URL is shown once for
+   Rafael's password manager as `PFP_ADMIN_URL`; then
    `bound-login-sessions.sql` (plan A carry-forward). `pfp_admin_dev`
    gets no login in production.
 5. One Hyperdrive config per login (caching disabled, since RLS settings
@@ -500,10 +571,19 @@ are expand-then-contract, so the Workers still running survive the gap
 between migrate and deploy; a contract step ships in a later deploy.
 
 **Secrets (B10b).** `scripts/put-production-secrets.ts`, run only by
-Rafael on his machine, never in an agent session. It generates each
-value with WebCrypto, shows it once for his password manager (the
-escrow copy, decision 19), and pipes it to `wrangler secret put --env
-production`:
+Rafael on his machine, never in an agent session. It is idempotent: it
+first reads each Worker's existing names with `wrangler secret list
+--env production` and writes only the names that are missing, so it
+never regenerates or overwrites an existing value, KEKs included, and
+is safe to rerun as plan C's vendor secrets arrive. For a missing
+generated secret it creates the value with WebCrypto, shows it once for
+his password manager (the escrow copy, decision 19), and pipes it to
+`wrangler secret put --env production`. For a missing vendor-issued
+secret (Stripe, Lob, Turnstile, USPS IV-MTR) it prompts him to paste
+the value from the vendor's dashboard, reads it without echo, and pipes
+it the same way; a blank answer skips that name until the next run.
+A test with a fake `wrangler` checks that a second run with every name
+present calls `secret put` zero times.
 
 | Secret | Worker | Escrow needed |
 |---|---|---|
@@ -514,22 +594,27 @@ production`:
 | `API_KEY_PEPPER`, `SIGNER_LINK_PEPPER`, `SIGNER_SESSION_KEY` | api, files | Recommended; loss forces key and link reissue |
 | `FILES_LINK_SIGNING_KEY` | api, files | No: rotate freely |
 | `STAFF_FILES_LINK_KEY` | staff, files | No: rotate freely |
-| `IV_MTR_CREDENTIALS` | deadlines | No: reissued by USPS (only once decision B4 holds) |
-| Plan C's list ("Bindings and secrets for plan B": auth and session peppers, `SIGNUP_LINK_KEY`, Stripe, Lob, Turnstile) | api, auth | As plan C states |
-| `OPERATOR_ALERT_EMAIL` (a var, as plan C lists it, not a secret; set here so one run covers it) | api, auth, webhooks, deadlines (plan C's C1 sender) | No |
-| `NEON_OWNER_URL`, `NEON_API_KEY`, `PFP_SMOKE_TEST_KEY` (and his `wrangler login`) | Rafael's machine only; never in GitHub or an agent session | Rafael's own records |
+| `IV_MTR_CREDENTIALS` | deadlines | No: pasted from USPS (only once decision B4 holds) |
+| Plan C's list ("Bindings and secrets for plan B": auth and session peppers, `SIGNUP_LINK_KEY` generated; Stripe, Lob, Turnstile pasted) | api, auth | As plan C states |
+| `OPERATOR_ALERT_EMAIL` (a var, as plan C lists it, not a secret; set here so one run covers it) | api, auth, webhooks, deadlines, staff (plan C's C1 sender) | No |
+| `NEON_OWNER_URL`, `NEON_API_KEY`, `PFP_ADMIN_URL`, `PFP_SMOKE_TEST_KEY` (and his `wrangler login`) | Rafael's machine only; never in GitHub or an agent session | Rafael's own records |
 
-The script carries plan C's secrets so one run sets everything.
+The script carries plan C's secret names, so each run sets whatever is
+still missing.
 `STATIC_IP_RELAY_*` stays unset (the relay host is plan C's).
 
-**Deploy (script B10a, run B10b).** `pnpm deploy:production`
+**Deploy (script B10b).** `pnpm deploy:production`
 (`scripts/deploy-production.ts`), run only by Rafael on his own machine
 with his `wrangler login` and the Neon owner URL in his shell: refuse
 unless on a clean `main` whose commit passed the `ci` workflow, build
 SPAs and docs, `check-logpush.ts` and `check-access.ts`,
 `apply-production-database.ts` (Neon snapshot, then migrate), then
-`wrangler deploy --env production` in its order table's order (vault,
-pdf, auth, webhooks, deadlines, files, staff, api), then the smoke test.
+`wrangler deploy --env production` for the Workers in
+`scripts/deploy-order.json`, in its order, then the smoke test once B11
+has landed it. The first deploy (B12) runs after B2 retires intake-dev
+and deploys vault, pdf, webhooks, files and api, plus auth, staff and
+deadlines if their units have merged; it runs before B11, so it has no
+smoke step, which the runbook states.
 GitHub environment required reviewers need GitHub Enterprise for a
 private repository (docs.github.com, "Managing environments for
 deployment"), so CI holds no production secret and has no deploy
@@ -539,7 +624,9 @@ B6.
 
 **Smoke (B11).** `e2e/production-smoke.e2e.ts`, run by the deploy script
 with `PFP_SMOKE_TEST_KEY` from Rafael's shell (a test-mode key of a dedicated smoke account,
-created by `pnpm admin` at runbook step R10): create a test request,
+created by `pnpm admin --production account:create` and `key:create`,
+with `feature:set <id> traceability on`, at runbook step R10): create a
+test request,
 open the signer page and PDF link, advance to `completed`, find the
 `completed` event through `GET /v1/events` (webhook delivery stays
 covered by the local e2e; no smoke endpoint and no fetch-guard
@@ -582,12 +669,14 @@ Plan C runs concurrently. Files both plans edit, and the rule for each:
 | `app_audit` (`src/database/identity-helpers.sql`) and `custody_append` (`src/custody/custody-functions.sql`) | uses the `staff` actor kind | Plan C's C3 adds the `account_user` and `staff` kinds in one edit; B lands after it |
 | `src/audit/audit-shared.ts`, `src/errors/errors-shared.ts`, `src/events/events-shared.ts`, `src/copy/copy-drafts.json`, `docs/glossary.md` | new constants and keys | Append only |
 | `workers/*/wrangler.jsonc` | `env.production` blocks (B10a) | B10a lands first (day 1); plan C adds its bindings to the same blocks |
-| `scripts/put-production-secrets.ts`, `scripts/provision-production.ts`, deploy order, `docs/runbooks/first-deploy.md` | the secret, login, queue and Worker lists; external setup steps | B carries every binding, secret, login and outside step in plan C's "Bindings and secrets for plan B", `pfp-auth` and `pfp-tasks` included |
+| `scripts/put-production-secrets.ts`, `scripts/provision-production.ts`, `scripts/deploy-order.json`, `docs/runbooks/first-deploy.md` | the secret, login, queue and Worker lists; external setup steps | B carries every binding, secret, login and outside step in plan C's "Bindings and secrets for plan B", `pfp-auth` and `pfp-tasks` included |
 | Freeze (plan C's `account_freeze`, `account_unfreeze`) | B5's `staff_suspend_account` and `staff_unsuspend_account` wrappers (admin only) call them with `staff_suspension`; B3 and B4 functions refuse staff checks on a frozen account | Plan C owns the state and its database enforcement and grants `pfp_staff` nothing on them |
 | Close (plan C's close sequence, `closed_at`) | B9 deletes request data, and 30 days after close the user row (email, password hash, MFA secret, recovery codes) and website, use case, support contact; business name, ledger, acceptances, audit and custody kept 7 years | Plan C cancels, refunds and calls `putDeadlineMarker` (now and 30 days) when close completes; B does neither |
 | `src/deadlines/deadlines-contract.ts` `putDeadlineMarker` | B8 defines it; B9 owns every retention delete, plan C's short-window tables included | Plan C calls it when close completes and when a dispute is lost (`charge.dispute.closed` lost, 30 days) |
 | Step-up for release | `confirmOriginalRelease` calls `require_step_up('10 minutes')` (B4); MFA enrollment not required | Plan C's C2 `step_up_at` and `require_step_up(interval)`: password, or TOTP when MFA is on |
-| Operator alerts (`src/ops-alerts/`) | B11 calls the sender | Plan C builds it (C1) |
+| Operator alerts (`src/ops-alerts/`) | B11 calls the sender; the staff Worker gets `EMAIL`, `OPS_ALERTS`, `OPERATOR_ALERT_EMAIL` for the admin-bind alert | Plan C builds it (C1) |
+| `accounts.features` (`traceability`, `email_delivery`) | B5's `admin_set_account_feature`, run by `pnpm admin --production feature:set` | Plan C reads `email_delivery`; only B5 writes features |
+| Ledger `adjustment` | B5's `admin_ledger_adjustment`, run by `pnpm admin --production ledger:adjust`, through `ledger_append` | Plan C owns `ledger_append` and the kind |
 | `src/crypto/crypto-contract.ts` TOTP helpers | Not used: staff MFA is GitHub's through Access | Plan C drops "staff MFA reuses them" |
 | `src/billing/billing-contract.ts` | settle names `attestation_done`, `hold_filed`, `release_accepted` | Plan C owns prices and lines (`attestation`, `hold`, `release`); B adds only settle-event names |
 | `src/mail/mail-contract.ts` | calls `verifyAddress` | Plan C defines and implements it; B uses the fake |
@@ -607,8 +696,8 @@ them.
 | Day | Agents | Rafael (runbook) |
 |---|---|---|
 | 12-21 | ASR round 1 and revision | R1 to R6 |
-| 12-22 | B1, B8, B10a, B10b, B7 in parallel; then B2, B3 | R7 to R9; runs the first deploy (B12) of plan A's API in test mode |
-| 12-23 | B4, B5, B9, B6a, B6b, B11 | R10, R11; runs `pnpm deploy:production` after merges; walks a test envelope through the console |
+| 12-22 | B1, B8, B10a, B10b, B7 and B5's production admin CLI in parallel; then B2, B3 | R7 to R9; once B2 has retired intake-dev, runs the first deploy (B12) of plan A's API in test mode |
+| 12-23 | B4, the rest of B5, B9, B6a, B6b, B11 | R10, R11; runs `pnpm deploy:production` after merges; walks a test envelope through the console |
 | 12-24 | Verification rounds; B13a and B13b if decision B4 holds | Live mode opens when plan C's gates and decisions 9, 14 and 20 hold |
 
 ## Work units
@@ -616,17 +705,17 @@ them.
 | # | Unit | Model tier | Why this tier | Token estimate |
 |---|---|---|---|---|
 | B1 | Staff identity: `staff`, `staff_roles`, `pfp_staff`, `app_require_staff_role`, subject binding, sign-in audit, Access JWT check, local dev identity, staff Worker shell and SPA entry (`workers/staff/`, `src/staff/`, `staff.html`, `vite.staff.config.ts`), catalog test | Opus | Auth and permission logic; a missed role check exposes every account's documents | 220k |
-| B2 | Real intake: pickup, envelope upload, mode-neutral sealing, match promoted from `src/intake/`, split into derived scans, test-code logging, duplicates, files staff door, intake-dev retired, e2e loop and `pnpm manual` moved | Opus | Cross-account split and task-scoped document access are the insider controls | 340k |
+| B2 | Real intake: pickup, envelope upload, mode-neutral sealing, match promoted from `src/intake/`, intake claim (`assigned_to`), split into derived scans and intake upload deletion, test-code logging, duplicates, files staff door, intake-dev retired, e2e loop and `pnpm manual` moved | Opus | Cross-account split and task-scoped document access are the insider controls | 360k |
 | B3 | Content check, field check through `stamp_matrix` (pdf Worker records it), attestation, outcome, corrections, `signature_request.corrected`, frozen-account refusals | Opus | A wrong field mapping or transition gives a caller a false outcome | 280k |
 | B4 | Originals: file, shred list, witness, `original.disposed`, `closed`, `extend_original`, `release_original` with step-up check, legal-hold release by admin | Opus | Physical custody and money for holds and releases | 220k |
-| B5 | Admin: role grants, admin-only suspension wrappers over plan C's freeze, staff cancel, legal hold, bounded unmatched search, list of plan C's `refund_owed` admin tasks, `pnpm staff:grant` | Opus | Privilege changes and a cross-account search | 170k |
+| B5 | Admin: role grants, admin-only suspension wrappers over plan C's freeze, staff cancel, legal hold, bounded unmatched search, list of plan C's `refund_owed` admin tasks, `pnpm staff:grant`; `pnpm admin --production` with `pfp_admin`, `admin_set_account_feature`, `admin_ledger_adjustment` | Opus | Privilege changes, a cross-account search and a production write path for money and features | 230k |
 | B6a | Console screens: pickup, new envelope, match, split review (pdf.js sandbox reused) | Sonnet | Forms over B1 and B2 functions, following plan A's intake page | 180k |
 | B6b | Console screens: content and field check, attestation, custodian, shred list, unmatched, corrections, admin | Sonnet | Forms over B3 to B5 functions | 220k |
 | B7 | Custody timeline route, receipts and addenda signed in the vault, key sets at `/.well-known/`, test-key receipts in `advance`, verification guide | Opus | Signing keys; a test receipt must never verify as live | 200k |
 | B8 | Deadlines Worker, `DEADLINES` KV gate, `putDeadlineMarker` (read first, 429-safe), daily and yearly markers, expiry transitions | Opus | The idle-cost rule and a race-free gate; first scheduled writer of request state | 190k |
-| B9 | Retention deletion and purge, `delete_data` shred link, lost-dispute destroy path, data deletion after close | Opus | Retention, deletion and legal hold are named Opus triggers | 230k |
-| B10a | `env.production` blocks and routes for eight Workers, deploy order table, worker-config test, deploy script | Sonnet | Mechanical config pinned by the extended config test | 140k |
-| B10b | Provisioning script (plan C's queues included), production database apply with Neon snapshot, login roles and Hyperdrive, secrets script, `check-access.ts`, `docs/runbooks/first-deploy.md` | Opus | The credential boundary between agents and production data; a wrong grant or printed password is silent and lasting | 220k |
+| B9 | Retention deletion and purge, 7-year deletes, `delete_data` shred link, lost-dispute destroy path, data deletion after close | Opus | Retention, deletion and legal hold are named Opus triggers | 260k |
+| B10a | `env.production` blocks and routes for the existing Workers, `scripts/deploy-order.json`, worker-config test | Sonnet | Mechanical config pinned by the extended config test | 110k |
+| B10b | Provisioning script (plan C's queues included), production database apply with Neon snapshot, login roles and Hyperdrive, idempotent secrets script, deploy script, `check-access.ts`, `docs/runbooks/first-deploy.md` | Opus | The credential boundary between agents and production data; a wrong grant or printed password is silent and lasting; the deploy script is the production gate | 260k |
 | B11 | Production smoke, Logpush check, ops alert calls to plan C's sender, docs site under `/docs` | Sonnet | Test and script work against fixed shapes | 120k |
 | B12 | First deploy support: the agent steps of the runbook, A4 precondition check, reading Rafael's deploy output | Sonnet | Reads results; no secrets | 60k |
 | B13a | IMb encoder from USPS-B-3200 and its cover sheet print | Opus | Codeword and CRC math where a bug prints barcodes that silently never scan | 90k |
@@ -634,21 +723,22 @@ them.
 | R | ASR rounds (3 expected, about 110k each) | Opus | Auth, personal data, retention, external data flows | 330k |
 | A | Author revisions across ASR rounds | Opus | Same | 120k |
 | V | Verification, 8 rounds of about 45k (B1; B2 with B6a; B3; B4, B5 with B6b; B7; B8 with B9; B10 to B12; B13) | Opus | Same triggers | 360k |
-| | **Total** | | | **3.78M** |
+| | **Total** | | | **3.90M** |
 
 Plan 0001 gave these units 630k plus review lines, and plan A moved 420k
 of it forward. This plan is larger because it adds the first deploy
-(B10 to B12, 540k, not in any parent unit), the deadlines Worker, the
+(B10 to B12, 550k, not in any parent unit), the deadlines Worker, the
 timeline route, corrections and ops alerts, which plan 0001 specified but
 assigned to no unit. Recorded so the retrospective can see it.
 
 **Dependencies and concurrency.**
 
 - Start as soon as this plan is approved, in parallel with each other
-  and with all of plan C: **B1, B8, B10a, B10b, B7, B13a**.
-- After B1: B2, B5. After B2: B3, B6a. After B3: B4, B6b (B6b also
-  needs B4 and B5). After B8: B9, B13b. After B10a and B10b: B12 (first
-  deploy of what exists), then B11.
+  and with all of plan C: **B1, B8, B10a, B10b, B7, B13a**, and B5's
+  production admin CLI (it touches no staff code).
+- After B1: B2, the rest of B5. After B2: B3, B6a. After B3: B4, B6b
+  (B6b also needs B4 and B5). After B8: B9, B13b. After B10a, B10b and
+  B2 (intake-dev retired): B12 (first deploy of what exists), then B11.
 - Plan C overlap: B1 (staff actor kind from C3), B4 (billing settle
   names, `verifyAddress`, step-up check), B5 (`account_freeze`), B9 (close and dispute markers), B10a
   and B10b (wrangler blocks, plan C's bindings, secrets and logins), B11
@@ -660,20 +750,28 @@ assigned to no unit. Recorded so the retrospective can see it.
 One migration per unit that changes tables, each with a down file, as
 plan A's `drizzle/down/`. Generators in the same commit (rule 5).
 
+Every new table a caller can reach (`attestations`, `originals`,
+`receipts`, `receipt_addenda`, `postal_events`) carries `account_id` and
+`mode`, not null, with a composite foreign key to `requests (id,
+account_id, mode)` (a unique constraint on those three is added to
+`requests` if absent), and is added to the `account_mode_isolation`
+list in `src/database/account-policies.sql`, so the existing catalog
+test covers it.
+
 | Table or field | Unit | Generator | Rollback |
 |---|---|---|---|
 | `staff` (id, email, access_subject unique and nullable until bound, last_sign_in_iat, created_at, disabled_at) | B1 | `src/staff/generate-staff.ts` | drop table |
 | `staff_roles` (staff_id, role in the five, granted_by, granted_at, revoked_at) | B1 | `src/staff/generate-staff-role.ts` | drop table |
 | `pickups` (id, box, picked_up_at, envelope_count, staff_id) | B2 | `src/intake/generate-pickup.ts` | drop table |
-| `intakes`: drop `mode`; add pickup_id, envelope_object_key, postmark_date, postmark_text, postage_kind, return_address_sealed, received_by, state adds `unmatched`, `split` | B2 | `generate-intake.ts` extended, every state | restore `mode` as `'test'` (down refuses if any live page exists) |
+| `intakes`: drop `mode`; add pickup_id, envelope_object_key, postmark_date, postmark_text, postage_kind, return_address_sealed, received_by, assigned_to (staff ID, nullable), assigned_at, upload_delete_due, state adds `unmatched`, `split` | B2 | `generate-intake.ts` extended, every state | restore `mode` as `'test'` (down refuses if any live page exists) |
 | `intake_pages`: add content_result, derived_scan_file_id, duplicate, test_page, shred_due | B2, B3 | with intakes | drop columns |
 | `page_codes.stamp_matrix` (real[6], default identity) | B3 | `generate-page-code.ts` | drop column |
 | `signature_fields.result` values gain `alternative_method`; `checked_by` | B3 | `generate-signature-field.ts` | drop column, narrow check |
-| `attestations` (request_id, staff_id, checklist jsonb, outcome, attested_at) | B3 | `src/intake/generate-attestation.ts` | drop table |
-| `originals` (request_id, status held, destroyed, released, sleeve, hold_until, destroyed_at, witness_id, release_address_sealed, release_status, release_confirmed_at, tracking_number) | B4 | `src/originals/generate-original.ts`, every status | drop table |
+| `attestations` (request_id, account_id, mode, staff_id, checklist jsonb, outcome, attested_at) | B3 | `src/intake/generate-attestation.ts` | drop table |
+| `originals` (request_id, account_id, mode, status held, destroyed, released, sleeve, hold_until, destroyed_at, witness_id, release_address_sealed, release_status, release_confirmed_at, tracking_number) | B4 | `src/originals/generate-original.ts`, every status | drop table |
 | `requests.closed_at` | B4 | `generate-request.ts` | drop column |
-| `receipts` (request_id, mode, jws, final_hash, created_at), `receipt_addenda` (request_id, seq, jws) | B7 | `src/receipts/generate-receipt.ts` | drop tables |
-| `postal_events` (request_id, occurred_at, facility_zip, operation, kind) and `requests.imb_serial` | B13b, B13a | `src/postal/generate-postal-event.ts` | drop |
+| `receipts` (request_id, account_id, mode, jws, final_hash, created_at), `receipt_addenda` (request_id, account_id, mode, seq, jws) | B7 | `src/receipts/generate-receipt.ts` | drop tables |
+| `postal_events` (request_id, account_id, mode, occurred_at, facility_zip, operation, kind) and `requests.imb_serial` | B13b, B13a | `src/postal/generate-postal-event.ts` | drop |
 
 Removed in B2: intake-dev functions and the `pfp_intake_dev` grants
 (the role itself stays in `create-roles.sql` until a later cleanup, since
@@ -693,7 +791,19 @@ All integration tests in vitest with PGlite or Postgres 16 unless named.
   Alarms on role bypass.
 - `staff_page_view` for a page not matched in the given open intake, or
   in a closed intake, or by a `custodian`, returns nothing and writes no
-  link. Alarms on browse-all access.
+  link. A verifier with the role but no claim on the intake gets
+  nothing, a second verifier cannot claim or view while the first holds
+  it, and a link stops resolving once the claim is cleared. Alarms on
+  browse-all access.
+- Cross-account: a key of account A (and a test key of account B
+  against B's live request) calling `GET /v1/signature_requests/{id}/custody_events`,
+  `extend_original` and `release_original` on account B's request, and
+  a session of A calling `confirmOriginalRelease` on B's release, get
+  `resource_missing` and write nothing.
+  `src/database/cross-account-access.test.ts`'s `fillMode` fills the new
+  tables. Alarms on cross-tenant reads and writes.
+- The catalog test holds exactly the three exempt `staff_*` functions;
+  a fourth without a role call fails it.
 - A validly signed staff link for an open intake whose object key
   belongs to another intake or account returns 404. Alarms on a forged
   or buggy link reading any object.
@@ -766,6 +876,21 @@ All integration tests in vitest with PGlite or Postgres 16 unless named.
 - Retention deletes signer fields, envelope image and PDFs at 90 days,
   scans at `scan_retention_days`, test data at 30 days, keeps custody
   and receipts, and skips anything under legal hold.
+- After a split the intake upload object is gone; an envelope image
+  shared by two requests stays until 90 days after the later outcome.
+  Alarms on whole-envelope copies outliving their pages.
+- With no other deadline, a completed release's address is deleted on
+  the pass 90 days later, an extended hold wakes at its new
+  `hold_until`, and on the yearly marker a request closed over 7 years
+  ago is deleted with its child rows, ledger rows and the closed account
+  row. Alarms on retention clocks that never wake.
+- A marker put for a deadline due now names the next hour, and a pass
+  started before the commit does not delete it. Alarms on lost
+  boundary markers.
+- `pnpm admin --production`: `feature:set` and `ledger:adjust` write one
+  row and one audit event each through the `admin_*` functions; `pfp_staff`
+  and `pfp_app` cannot execute them (catalog). Without `--production` the
+  script still refuses a non-local host.
 - After plan C sets `closed_at` and puts the markers, the pass deletes
   the account's request data, queues originals, keeps ledger, custody
   and audit, and makes no cancel or refund call; the pass 30 days later
@@ -794,14 +919,14 @@ the dev intake (test-mode only, single request), replaced above.
 
 | Data | Classification | Read by | Written by | Logged? | Retention |
 |---|---|---|---|---|---|
-| Staff email, Access subject | `confidential` (staff personal data) | Staff Worker (own row), admin | Admin, `staff:grant`; subject bound at first sign-in | ID only | Until removed, then 7 years in audit as ID |
+| Staff email, Access subject | `confidential` (staff personal data) | Staff Worker (own row), admin | Admin, `staff:grant`; subject bound at first sign-in | ID only | Email cleared 7 years after the row is disabled; ID kept for audit |
 | Staff roles | `internal` | Staff Worker, admin | Admin | Audit event | 7 years in audit |
-| Envelope image | `confidential` signer data, encrypted per intake then request | Owning account, staff in task, audited | Receiver | Key and hash | 90 days after outcome, or with scans |
+| Envelope image | `confidential` signer data, encrypted per intake then request | Owning account, staff in task, audited | Receiver | Key and hash | 90 days after the latest outcome among its requests, or at the first `delete_data` or close pass reaching one |
 | Return address, postmark, postage kind | Return address `confidential` sealed; others `internal` | Owning account, staff in task | Receiver | Return address no | 90 days after outcome; postmark with request |
-| Intake uploads and derived scans | `restricted`, encrypted | Staff in task, owning account (5-minute link) | Receiver, system | Key and hash | Unmatched 90 days; derived per `scan_retention_days` |
+| Intake uploads and derived scans | `restricted`, encrypted | Staff in task, owning account (5-minute link) | Receiver, system | Key and hash | Upload deleted after its split, unmatched after 90 days; derived per `scan_retention_days` |
 | Content and field results, attestations, corrections | `internal` | Owning account, staff | Verifier, attester | Yes | With request; custody 7 years |
-| Originals: sleeve, witness, release address, tracking | Release address `confidential` sealed; rest `internal` | Custodian, owning account | Custodian, caller | Release address no | Release address 90 days after release |
-| Receipts and addenda | `internal` (IDs, hashes) | Owning account | Vault (signing) | Yes | 7 years |
+| Originals: sleeve, witness, release address, tracking | Release address `confidential` sealed; rest `internal` | Custodian, owning account | Custodian, caller | Release address no | Release address 90 days after release (own marker) |
+| Receipts and addenda | `internal` (IDs, hashes) | Owning account | Vault (signing) | Yes | 7 years after the request's close |
 | Suspension (plan C's freeze reason `staff_suspension`) | `confidential` | Admin | Admin, through `staff_suspend_account` | Audit event | 7 years |
 | Postal events | `internal` | Owning account, staff | Deadlines Worker | Yes | With request |
 
@@ -815,7 +940,8 @@ the dev intake (test-mode only, single request), replaced above.
   have no table grants beyond plan A's purge grants; every function is
   listed in `function-grants.json` and checked by the catalog test.
   Staff cross accounts by design (they work every account's mail), so
-  the boundary is the task, tested above. Every definer path that
+  the boundary is the task (the intake assigned to them), tested above.
+  Callers reach the new tables only under `account_mode_isolation`. Every definer path that
   follows a foreign key joins on `account_id` and `mode` (plan A
   verify-02 rule).
 - **Inputs.** Uploads: PDF, JPEG, PNG by magic bytes, 20 MB, 50 pages
@@ -833,7 +959,9 @@ the dev intake (test-mode only, single request), replaced above.
   values: Rafael runs the provisioning, secrets and deploy scripts; the
   deploy credentials live only on his machine, never in GitHub
   (decision B6). No secret is printed by any script except
-  `put-production-secrets.ts` on Rafael's terminal, once, for escrow.
+  `put-production-secrets.ts` (generated values) and the provisioning
+  script (`PFP_ADMIN_URL`), on Rafael's terminal, once, for his
+  password manager.
 - **Agent access.** No agent reads production data. The smoke test uses
   a test key of a synthetic account and asserts on shapes, not content.
   Production debugging uses IDs and Workers Logs, which hold no
@@ -910,6 +1038,7 @@ the dev intake (test-mode only, single request), replaced above.
 |---|---|---|
 | 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED; revised: R1-1 to R1-24 fixed, parts of R1-1, R1-6 and R1-7 rebutted below |
 | 2 | [asr-02.md](asr-02.md) | CHANGES REQUIRED; revised: R2-1 deploys moved to Rafael's machine, CI holds no production secret; R2-2 link binds intake, page and object key, roles named; R2-3 admin-only suspend wrappers, no direct freeze grant; R2-4 plan C puts close and lost-dispute markers, B owns all retention deletes with periods; R2-5 `staff` actor kind via C3; R2-6 `pfp-tasks` queue, Email Service, Turnstile, Stripe and Lob setup added; R2-7 plan C builds the alert sender; R2-8 step-up per plan C's contract; R2-9 to R2-11 fixed |
+| 3 | [asr-03.md](asr-03.md) | CHANGES REQUIRED; revised: R3-1 new caller tables carry `account_id` and `mode` under `account_mode_isolation`, cross-account tests per new caller operation; R3-2 `intakes.assigned_to` set by `staff_claim_intake`, document views need the claim; R3-3 intake upload deleted after split, envelope image on the latest outcome; R3-4 7-year deletes on the yearly marker, release and extension markers; R3-5 secrets script writes only missing names, prompts for vendor secrets; R3-6 and R3-7 `pnpm admin --production` in B5 (smoke account, test key, `traceability` and `email_delivery`, ledger `adjustment`); R3-8 `deploy-order.json` lists existing deployed folders, first deploy after B2; R3-9 staff alert and rate-limit bindings; R3-10 exempt list named; R3-11 one `app_current_staff_id()` definition; R3-12 marker hour rule; R3-13 bound reported, POST body, no invocation logs; R3-14 deploy script to B10b; R3-15 reason codes only |
 
 ### Rebuttals
 
@@ -951,9 +1080,9 @@ Written out in full by B10b in `docs/runbooks/first-deploy.md`; summary:
 | R6 | Zero Trust: pick a team name, add GitHub as login method, create a self-hosted Access application for `staff.paperfulpost.com` allowing only that organization, one-time PIN off, session at most 24 hours; note the Access log retention shown for his plan; send the team name and application AUD tag to the thread (both are public identifiers, set as vars) | Day 1 |
 | R6b | Plan C's outside setup: onboard `paperfulpost.com` to Email Service (DNS records; check they do not clash with the apex website thread's SPF and MX), create the Turnstile widget, register the Stripe and Lob webhook endpoints, and load production `legal_documents` and `price_list` rows, each as plan C's list states | Day 1 to 2 |
 | R7 | `pnpm production:provision`, then commit `workers/production-ids.json` through an agent (IDs are not secrets) | Day 2 |
-| R8 | `pnpm production:secrets` (KEKs and other secrets, escrow in his password manager); public receipt keys land in `src/receipts/receipt-public-keys.json` for an agent to commit | Day 2 |
+| R8 | `pnpm production:secrets` (KEKs and other secrets, escrow in his password manager); public receipt keys land in `src/receipts/receipt-public-keys.json` for an agent to commit. Rerun whenever a vendor secret arrives; it writes only missing names | Day 2, then as needed |
 | R9 | `pnpm staff:grant <his email> admin` against production; sign in once and confirm the bind alert arrived | After B1 deploys |
-| R10 | `pnpm admin` against production to create the smoke account and test key; keep it as `PFP_SMOKE_TEST_KEY` in his password manager | Before B11's smoke runs |
+| R10 | `pnpm admin --production account:create`, `key:create` and `feature:set <id> traceability on` to create the smoke account and test key (pasting `ACCOUNT_KEY_KEK` and `API_KEY_PEPPER` from escrow at the hidden prompt); keep the key as `PFP_SMOKE_TEST_KEY` in his password manager. The first deploy (B12) has no smoke step | Before B11's smoke runs |
 | R10b | `pnpm deploy:production` after each merge he wants live | Each deploy |
 | R11 | Restore rehearsal: restore the newest `pre-migrate-` branch into a new branch, confirm its schema version and row counts match, delete it, and record date and result in the runbook as A1 evidence | Once, before live mode |
 | R12 | Approve copy keys he wants shown in production (conventions rule 32); placeholder copy keeps test mode usable meanwhile | Before live mode |
