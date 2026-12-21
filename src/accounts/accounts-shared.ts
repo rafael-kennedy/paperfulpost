@@ -3,7 +3,7 @@
 export const MODES = ['test', 'live'] as const;
 export type Mode = (typeof MODES)[number];
 
-// API key prefixes. Live keys cannot be created yet.
+// API key prefixes. Live keys come from the dashboard, past the go-live gate.
 export const API_KEY_PREFIXES = { test: 'pfp_test_', live: 'pfp_live_' } as const;
 
 // Embedding origins: an origin goes into a frame-ancestors header,

@@ -43,17 +43,23 @@ export function readRawAPIKey(header: string | undefined): string {
 }
 
 const identitySchema = z.object({ key_id: z.string(), account_id: z.string(), mode: z.enum(MODES) });
+const liveModeSchema = z.object({ live_mode_enabled: z.boolean() });
 
+// A live key resolves only while live mode is on; until then it gets that
+// answer rather than invalid_api_key. Whether a live key may start new
+// live work is the database's go-live gate, at insert.
 export async function authenticateAPIKey(deps: Pick<APIDeps, 'database' | 'clock' | 'secrets'>, rawKey: string): Promise<AuthenticatedKey> {
   const match = KEY_PATTERN.exec(rawKey);
   if (match === null) throw createAppError('ERR_API_KEY_INVALID');
-  // Live keys cannot exist yet; the database refuses them too.
-  if (match[1] === 'live') throw createAppError('ERR_LIVE_MODE_UNAVAILABLE');
   const keyHMAC = await computeHMAC(deps.secrets.apiKeyPepper, rawKey);
   const rows = await runInTransaction(deps.database, { role: 'pfp_app', apiKeyHMAC: keyHMAC, clockOverride: deps.clock.override() }, async (tx) =>
-    queryRows(tx, sql`select app_current_api_key_id() as key_id, app_current_account_id() as account_id, app_current_mode() as mode`));
+    queryRows(tx, sql`select app_current_api_key_id() as key_id, app_current_account_id() as account_id, app_current_mode() as mode,
+      app_live_mode_enabled() as live_mode_enabled`));
   const parsed = identitySchema.safeParse(rows[0]);
-  if (!parsed.success) throw createAppError('ERR_API_KEY_INVALID');
+  if (!parsed.success) {
+    const liveModeOff = match[1] === 'live' && liveModeSchema.safeParse(rows[0]).data?.live_mode_enabled === false;
+    throw createAppError(liveModeOff ? 'ERR_LIVE_MODE_UNAVAILABLE' : 'ERR_API_KEY_INVALID');
+  }
   const key: Omit<AuthenticatedKey, typeof authenticated> = { kind: 'key', keyID: parsed.data.key_id, keyHMAC, accountID: parsed.data.account_id, mode: parsed.data.mode };
   return key as AuthenticatedKey;
 }

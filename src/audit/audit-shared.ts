@@ -34,3 +34,10 @@ export const AUDIT_EMAIL_CHANGED = 'AUDIT_EMAIL_CHANGED';
 export const AUDIT_MFA_ENABLED = 'AUDIT_MFA_ENABLED';
 export const AUDIT_MFA_REMOVED = 'AUDIT_MFA_REMOVED';
 export const AUDIT_RECOVERY_CODES_REGENERATED = 'AUDIT_RECOVERY_CODES_REGENERATED';
+
+// The go-live gate and account holds (src/legal/legal-functions.sql,
+// src/accounts/accounts-functions.sql).
+export const AUDIT_LEGAL_ACCEPTED = 'AUDIT_LEGAL_ACCEPTED';
+export const AUDIT_ACCOUNT_FROZEN = 'AUDIT_ACCOUNT_FROZEN';
+export const AUDIT_ACCOUNT_FREEZE_LOST = 'AUDIT_ACCOUNT_FREEZE_LOST';
+export const AUDIT_ACCOUNT_UNFROZEN = 'AUDIT_ACCOUNT_UNFROZEN';

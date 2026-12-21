@@ -24,6 +24,7 @@ export const DEFINITION_FILES = [
   'src/accounts/accounts-functions.sql',
   'src/billing/billing-functions.sql',
   'src/auth/auth-functions.sql',
+  'src/legal/legal-functions.sql',
   'src/tasks/tasks-functions.sql',
   'src/requests/requests-functions.sql',
   'src/signer/signer-functions.sql',

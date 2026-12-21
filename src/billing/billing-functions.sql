@@ -22,6 +22,11 @@ create trigger ledger_entries_append_only before update or delete on ledger_entr
 -- to a closed account also writes a close_account task row, whose ID is
 -- returned for the caller to send after commit, so late money goes back
 -- to the card.
+-- A charge for a frozen account raises ERR_ACCOUNT_FROZEN in either mode,
+-- and a live charge for an account not past the go-live gate ERR_LIVE_NOT_READY
+-- (src/legal/legal-functions.sql); the owner arranging state in tests and
+-- the seed passes, as it passes RLS. Other kinds are never refused for
+-- either, so refunds, settles and credits always land.
 -- pfp_app appends only charge, refund and settle entries of a request in
 -- its own account and mode. Other callers are definer functions of the
 -- provider, close and admin paths, which resolve the account themselves.
@@ -43,6 +48,14 @@ begin
     end if;
     if p_kind not in ('charge', 'refund', 'settle') or p_top_up_id is not null or p_provider_object_id is not null then
       perform app_raise('ERR_INTERNAL');
+    end if;
+  end if;
+  if p_kind = 'charge' and not app_caller_is_superuser() then
+    if app_account_frozen(p_account_id) then
+      perform app_raise('ERR_ACCOUNT_FROZEN');
+    end if;
+    if p_mode = 'live' and not app_live_ready(p_account_id) then
+      perform app_raise('ERR_LIVE_NOT_READY');
     end if;
   end if;
   if p_request_id is not null and not exists (

@@ -7,6 +7,7 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedAccount, seedAPIKey, seedRequest } from '@/seed/scenarios/scenario-builders';
+import { seedLiveReadiness } from '@/seed/scenarios/seed-live-readiness';
 import { openRaceDatabase, type RaceDatabase, waitForLockWait } from '@/test-utils/concurrency-database';
 
 let race: RaceDatabase;
@@ -26,7 +27,7 @@ describe('two live charges racing for one balance', () => {
     const liveKey = await seedAPIKey(race.context, account, 'live');
     const first = await seedRequest(race.context, account, { status: 'awaiting_signer', mode: 'live' });
     const second = await seedRequest(race.context, account, { status: 'awaiting_signer', mode: 'live' });
-    await race.owner(`select ledger_append($1, 'live', 'top_up', 300, null, null, 'cs_live_race', null)`, [account.accountID]);
+    await seedLiveReadiness(race.context, account, { topUpCents: 300 });
     const charge = `select * from ledger_append($1, 'live', 'charge', -200, $2, null, null, null)`;
 
     let secondSettled = false;

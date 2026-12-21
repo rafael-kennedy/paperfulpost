@@ -107,6 +107,18 @@ language sql stable security definer set search_path = public, pg_temp as $$
   )
 $$;
 
+-- Whether the role outside the current definer call is a superuser: the
+-- database owner arranging state in tests and the seed, which bypasses
+-- RLS and, through this, the go-live and freeze triggers. Request roles
+-- never are.
+create or replace function app_caller_is_superuser() returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (
+    select 1 from pg_roles r
+    where r.rolname = coalesce(nullif(current_setting('role', true), 'none'), session_user) and r.rolsuper
+  )
+$$;
+
 -- The staff member acting in this transaction: the enabled staff row
 -- bound to pfp.staff_subject, the Access subject the staff Worker sets
 -- after verifying the Access JWT (src/staff/verify-access-jwt.ts). The
@@ -168,3 +180,5 @@ $$;
 
 grant execute on function app_now(), app_current_api_key_id(), app_current_account_id(), app_current_mode() to pfp_app;
 grant execute on function app_current_session_id(), app_current_account_user_id(), session_touch() to pfp_app;
+-- So key auth can tell a live key while live mode is off from a bad key.
+grant execute on function app_live_mode_enabled() to pfp_app;

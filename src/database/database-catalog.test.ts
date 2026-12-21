@@ -46,6 +46,7 @@ const HELPER_GRANTS: Record<string, string> = {
   app_current_open_intake_request_id: 'pfp_intake_dev',
   app_current_mode: 'pfp_app',
   app_current_session_id: 'pfp_app',
+  app_live_mode_enabled: 'pfp_app',
   app_now: 'pfp_app,pfp_intake_dev',
 };
 

@@ -11,7 +11,8 @@ export const ERR_INTERNAL = 'ERR_INTERNAL';
 export const ERR_NOT_FOUND = 'ERR_NOT_FOUND';
 export const ERR_ROUTE_NOT_FOUND = 'ERR_ROUTE_NOT_FOUND';
 export const ERR_UNSUPPORTED_MEDIA_TYPE = 'ERR_UNSUPPORTED_MEDIA_TYPE';
-// Live keys and live requests are refused: live mode does not exist yet.
+// Live keys and live dashboard sessions while live mode is switched off
+// for the platform (platform_settings.live_mode_enabled).
 export const ERR_LIVE_MODE_UNAVAILABLE = 'ERR_LIVE_MODE_UNAVAILABLE';
 export const ERR_API_KEY_MISSING = 'ERR_API_KEY_MISSING';
 export const ERR_API_KEY_INVALID = 'ERR_API_KEY_INVALID';

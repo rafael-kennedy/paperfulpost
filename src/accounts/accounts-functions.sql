@@ -1,7 +1,9 @@
 -- Accounts are created by sign up (src/auth/auth-functions.sql), the seed
 -- and the local dev admin command (pfp_admin_dev, never in a deployed
 -- config); keys by those and by the dashboard (api_key_create, below).
--- Live keys cannot be created: live mode does not exist yet.
+-- Live keys come only from the dashboard, for an account past the go-live
+-- gate (src/legal/legal-functions.sql); the dev admin command makes test
+-- keys only.
 
 create or replace function admin_create_account(p_id text, p_name text, p_index_key_wrapped text) returns text
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -120,8 +122,8 @@ create trigger embed_origins_audit after insert or update or delete on embed_ori
 create or replace function app_audit_account_change() returns trigger
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
-  if (old.support_contact, old.features, old.low_balance_cents, old.api_version)
-     is distinct from (new.support_contact, new.features, new.low_balance_cents, new.api_version) then
+  if (old.name, old.website, old.use_case, old.support_contact, old.features, old.low_balance_cents, old.api_version)
+     is distinct from (new.name, new.website, new.use_case, new.support_contact, new.features, new.low_balance_cents, new.api_version) then
     perform app_audit('AUDIT_ACCOUNT_SETTING_CHANGED', 'account', new.id, new.id, null, '{}'::jsonb);
   end if;
   return new;
@@ -136,8 +138,10 @@ grant execute on function admin_create_account(text, text, text), admin_create_a
   admin_set_support_contact(text, text) to pfp_admin_dev;
 
 -- Keys from the dashboard, for the signed-in account user only: an API
--- key cannot make or revoke keys. The mode is the dashboard's. Live keys
--- are refused until the go-live gate exists.
+-- key cannot make or revoke keys. The mode is the dashboard's. No key for
+-- a frozen account; a live key also needs the go-live gate passed and the
+-- password (or TOTP code) entered on this session within 10 minutes. The
+-- session resolves in live mode only while live mode is on.
 create or replace function api_key_create(p_name text, p_key_hmac text, p_key_hint text) returns text
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -146,8 +150,14 @@ begin
   if app_current_session_id() is null then
     perform app_raise('ERR_NOT_SIGNED_IN');
   end if;
-  if app_current_mode() <> 'test' then
-    perform app_raise('ERR_LIVE_MODE_UNAVAILABLE');
+  if app_account_frozen(app_current_account_id()) then
+    perform app_raise('ERR_ACCOUNT_FROZEN');
+  end if;
+  if app_current_mode() = 'live' then
+    if not app_live_ready(app_current_account_id()) then
+      perform app_raise('ERR_LIVE_NOT_READY');
+    end if;
+    perform require_step_up(interval '10 minutes');
   end if;
   insert into api_keys (id, account_id, mode, name, key_hmac, key_hint, created_at)
   values (v_id, app_current_account_id(), app_current_mode(), p_name, p_key_hmac, p_key_hint, app_now());
@@ -170,3 +180,144 @@ end
 $$;
 
 grant execute on function api_key_create(text, text, text), api_key_revoke(text) to pfp_app;
+
+-- The business profile the go-live checklist asks for, set by the
+-- signed-in account user: the legal name, an https website, a support
+-- contact (mailto: or https:, as admin_set_support_contact) and one line
+-- on what the account sends. The dashboard parses each value first; this
+-- holds the same rules for any other writer. Audited by accounts_audit.
+create or replace function account_set_profile(p_name text, p_website text, p_support_contact text, p_use_case text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  if app_current_session_id() is null then
+    perform app_raise('ERR_NOT_SIGNED_IN');
+  end if;
+  if length(trim(coalesce(p_name, ''))) not between 1 and 200
+    or coalesce(p_website, '') !~ '^https://[^[:space:][:cntrl:]<>"]+$' or length(p_website) > 2048
+    or coalesce(p_support_contact, '') !~ '^(mailto:|https://)[^[:space:][:cntrl:]<>"]+$' or length(p_support_contact) > 320
+    or length(trim(coalesce(p_use_case, ''))) not between 1 and 500 then
+    perform app_raise('ERR_SETTING_INVALID');
+  end if;
+  update accounts set name = trim(p_name), website = p_website, support_contact = p_support_contact, use_case = trim(p_use_case)
+  where id = app_current_account_id();
+end
+$$;
+
+grant execute on function account_set_profile(text, text, text, text) to pfp_app;
+
+-- Freezes: the one hold for live disputes and staff suspension. The
+-- account is frozen while any account_freezes row is uncleared, so each
+-- hold is independent. A frozen account cannot start a request, a charge,
+-- a key or a top-up, in either mode; everything else, reads,
+-- cancel, delete_data, endpoints, export and close, stays open so signer
+-- erasure is still honored.
+create or replace function app_account_frozen(p_account_id text) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from account_freezes f where f.account_id = p_account_id and f.cleared_at is null)
+$$;
+
+-- Sets a hold. 'dispute' takes the Stripe dispute ID, one row per
+-- dispute, and is called for live-mode disputes only; a repeat for the
+-- same dispute changes nothing. 'staff_suspension' takes no dispute ID
+-- and opens at most one row. Granted to no role: the Stripe webhook's
+-- definer functions and the admin-only staff_suspend_account call it,
+-- the latter with the literal 'staff_suspension', so no staff path can
+-- set or clear a dispute hold. Returns whether a row was opened.
+create or replace function account_freeze(p_account_id text, p_reason text, p_dispute_id text) returns boolean
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare
+  v_id uuid;
+begin
+  if not exists (select 1 from accounts where id = p_account_id) then
+    perform app_raise('ERR_NOT_FOUND');
+  end if;
+  if p_reason = 'dispute' and p_dispute_id is not null then
+    insert into account_freezes (account_id, reason, dispute_id, set_at, set_by)
+    values (p_account_id, 'dispute', p_dispute_id, app_now(), 'system')
+    on conflict (dispute_id) do nothing
+    returning id into v_id;
+    if v_id is null and exists (select 1 from account_freezes where dispute_id = p_dispute_id and account_id <> p_account_id) then
+      perform app_raise('ERR_INTERNAL');
+    end if;
+  elsif p_reason = 'staff_suspension' and p_dispute_id is null then
+    insert into account_freezes (account_id, reason, dispute_id, set_at, set_by)
+    values (p_account_id, 'staff_suspension', null, app_now(), coalesce('staff:' || app_current_staff_id(), 'system'))
+    on conflict (account_id) where reason = 'staff_suspension' and cleared_at is null do nothing
+    returning id into v_id;
+  else
+    perform app_raise('ERR_INTERNAL');
+  end if;
+  if v_id is not null then
+    perform app_audit('AUDIT_ACCOUNT_FROZEN', 'account', p_account_id, p_account_id, null,
+      jsonb_build_object('reason', p_reason, 'dispute_id', p_dispute_id));
+  end if;
+  return v_id is not null;
+end
+$$;
+
+-- A lost dispute: its row gets lost_at and stays open for good; no
+-- unfreeze clears it (the lost-dispute destroy path runs 30 days later). Opens
+-- the row too if the dispute's created event never arrived. Granted to no
+-- role, as account_freeze.
+create or replace function account_freeze_mark_lost(p_account_id text, p_dispute_id text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  perform account_freeze(p_account_id, 'dispute', p_dispute_id);
+  update account_freezes set lost_at = app_now()
+  where dispute_id = p_dispute_id and account_id = p_account_id and lost_at is null and cleared_at is null;
+  if found then
+    perform app_audit('AUDIT_ACCOUNT_FREEZE_LOST', 'account', p_account_id, p_account_id, null,
+      jsonb_build_object('dispute_id', p_dispute_id));
+  end if;
+end
+$$;
+
+-- Clears one hold: for 'dispute' only that dispute's row, and never a row
+-- with lost_at (ERR_ACCOUNT_FROZEN: the hold stands); for
+-- 'staff_suspension' the open suspension row. The account stays frozen
+-- while any other row is open. Nothing to clear changes nothing. Granted
+-- to no role, as account_freeze. Returns whether a row was cleared.
+create or replace function account_unfreeze(p_account_id text, p_reason text, p_dispute_id text) returns boolean
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare
+  v_row account_freezes;
+begin
+  if p_reason = 'dispute' and p_dispute_id is not null then
+    select * into v_row from account_freezes
+    where dispute_id = p_dispute_id and account_id = p_account_id and cleared_at is null for update;
+  elsif p_reason = 'staff_suspension' and p_dispute_id is null then
+    select * into v_row from account_freezes
+    where account_id = p_account_id and reason = 'staff_suspension' and cleared_at is null for update;
+  else
+    perform app_raise('ERR_INTERNAL');
+  end if;
+  if v_row.id is null then
+    return false;
+  end if;
+  if v_row.lost_at is not null then
+    perform app_raise('ERR_ACCOUNT_FROZEN');
+  end if;
+  update account_freezes set cleared_at = app_now() where id = v_row.id;
+  perform app_audit('AUDIT_ACCOUNT_UNFROZEN', 'account', p_account_id, p_account_id, null,
+    jsonb_build_object('reason', p_reason, 'dispute_id', p_dispute_id));
+  return true;
+end
+$$;
+
+-- Enforced at insert, for every request role and both modes, so the key
+-- and session paths refuse alike. Updates are never blocked. The database
+-- owner arranging state in tests and the seed passes, as it passes RLS.
+create or replace function app_refuse_frozen_insert() returns trigger
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  if app_account_frozen(new.account_id) and not app_caller_is_superuser() then
+    perform app_raise('ERR_ACCOUNT_FROZEN');
+  end if;
+  return new;
+end
+$$;
+
+create trigger requests_account_frozen before insert on requests
+  for each row execute function app_refuse_frozen_insert();
+create trigger top_ups_account_frozen before insert on top_ups
+  for each row execute function app_refuse_frozen_insert();

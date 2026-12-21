@@ -1,4 +1,6 @@
 {
+  "account_go_live_status": "pfp_app",
+  "account_set_profile": "pfp_app",
   "admin_add_embed_origin": "pfp_admin_dev",
   "admin_create_account": "pfp_admin_dev",
   "admin_create_api_key": "pfp_admin_dev",
@@ -46,6 +48,8 @@
   "intake_read": "pfp_intake_dev",
   "intake_result": "pfp_intake_dev",
   "ledger_append": "pfp_app",
+  "legal_accept": "pfp_app",
+  "legal_current_documents": "pfp_app",
   "outbox_mark_dispatched": "pfp_queue_webhooks",
   "outbox_pending": "pfp_queue_webhooks",
   "outbox_targets": "pfp_queue_webhooks",

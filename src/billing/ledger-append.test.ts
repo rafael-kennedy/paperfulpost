@@ -9,6 +9,7 @@ import { toAppError } from '@/errors/app-error';
 import { useTestApp } from '@/test-utils/setup-app';
 import { startScenario } from '@/test-utils/scenario';
 import { seedAccount, seedAPIKey, seedRequest } from '@/seed/scenarios/scenario-builders';
+import { seedLiveReadiness } from '@/seed/scenarios/seed-live-readiness';
 
 const app = useTestApp();
 
@@ -39,7 +40,7 @@ describe('ledger_append', () => {
   it('refuses a live charge past available and lets test mode go negative', async () => {
     const { account, liveKey, live, test } = await arrangeLiveAccount();
     const accountID = account.accountID;
-    await appendAsOwner({ accountID, mode: 'live', kind: 'top_up', cents: 300, providerObjectID: 'cs_live_a' });
+    await seedLiveReadiness(startScenario(app, 809), account, { topUpCents: 300 });
 
     const charge = async (cents: number) => app.transact({ role: 'pfp_app', apiKeyHMAC: liveKey.hmac }, async (tx) =>
       appendLedgerEntry(tx, { accountID, mode: 'live', kind: 'charge', cents: -cents, requestID: live.requestID }));
