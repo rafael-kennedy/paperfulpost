@@ -9,6 +9,7 @@ Rafael may change any of them. The public API's names already match.
 | Term | Meaning | Not |
 |---|---|---|
 | **account** | The paying party that owns API keys, requests and endpoints. | customer, caller, tenant (in identifiers; "caller" stays in prose about API clients) |
+| **account user** | The one person who signs in to an account's dashboard. Identifiers use `account_user` (`accountUser`, `usr_` IDs). | member, owner (for this person; not linted, since both words keep their database meanings, such as role membership and `definer_owner`) |
 | **signer** | The person who signs a document. | recipient |
 | **signature request** | A document sent to be signed. Short form: **request**. | job, order |
 | **signature field** | A place on a page where the signer signs. | signature block |
