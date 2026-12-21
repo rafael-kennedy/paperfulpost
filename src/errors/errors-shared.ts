@@ -54,6 +54,12 @@ export const ERR_DELIVERY_ACCOUNT_MISMATCH = 'ERR_DELIVERY_ACCOUNT_MISMATCH';
 // A sealed value failed authentication: tampered, truncated, reordered, or
 // opened under another account, mode or request.
 export const ERR_VAULT_OPEN_FAILED = 'ERR_VAULT_OPEN_FAILED';
+// The staff host: no valid Cloudflare Access login, or a verified login
+// with no usable staff row.
+export const ERR_STAFF_ACCESS_REFUSED = 'ERR_STAFF_ACCESS_REFUSED';
+// A staff action by someone without an unrevoked grant of the role it
+// needs, or by a disabled staff member.
+export const ERR_STAFF_ROLE_REQUIRED = 'ERR_STAFF_ROLE_REQUIRED';
 
 // The public error types (api.md, Errors), plus rate_limit_error
 // for test_mode_daily_limit and rate_limited.
@@ -101,6 +107,8 @@ export const PUBLIC_ERROR_CODES = {
   ERR_LIVE_MODE_UNAVAILABLE: { status: 401, type: 'authentication_error', code: 'live_mode_unavailable', message: 'Live mode is not available yet. Use a pfp_test_ key.' },
   ERR_FILE_LINK_INVALID: { status: 403, type: 'authentication_error', code: 'file_link_invalid', message: 'This download link is not valid or has expired. Download the document again from the signer page.' },
   ERR_CSRF_REJECTED: { status: 403, type: 'authentication_error', code: 'csrf_rejected', message: 'The request did not come from the signer page. Reload the page and try again.' },
+  ERR_STAFF_ACCESS_REFUSED: { status: 403, type: 'authentication_error', code: 'staff_access_refused', message: 'The staff console needs a staff sign-in. Sign in again through the staff login page.' },
+  ERR_STAFF_ROLE_REQUIRED: { status: 403, type: 'authentication_error', code: 'staff_role_required', message: 'Your staff account does not hold the role this action needs. Ask an admin for the role.' },
   ERR_INSUFFICIENT_BALANCE: { status: 402, type: 'balance_error', code: 'insufficient_balance', message: 'The live balance does not cover this request. Top up the balance in the dashboard and retry.' },
   ERR_TEST_MODE_DAILY_LIMIT: { status: 429, type: 'rate_limit_error', code: 'test_mode_daily_limit', message: 'This account created 50 test signature requests today (UTC). Try again tomorrow.' },
   ERR_RATE_LIMITED: { status: 429, type: 'rate_limit_error', code: 'rate_limited', message: 'Too many requests. Slow down and retry with backoff.' },

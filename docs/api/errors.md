@@ -210,6 +210,18 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 
 403, `authentication_error`. The request did not come from the signer page. Reload the page and try again.
 
+<a id="staff_access_refused"></a>
+
+## staff_access_refused
+
+403, `authentication_error`. The staff console needs a staff sign-in. Sign in again through the staff login page. Staff console only; API keys never see it.
+
+<a id="staff_role_required"></a>
+
+## staff_role_required
+
+403, `authentication_error`. Your staff account does not hold the role this action needs. Ask an admin for the role. Staff console only; API keys never see it.
+
 <a id="file_link_invalid"></a>
 
 ## file_link_invalid

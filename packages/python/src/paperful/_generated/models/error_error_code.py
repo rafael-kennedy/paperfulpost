@@ -38,6 +38,8 @@ class ErrorErrorCode(StrEnum):
     SERVICE_MISCONFIGURED = "service_misconfigured"
     SETTING_INVALID = "setting_invalid"
     SIGNATURE_FIELD_NOT_FOUND = "signature_field_not_found"
+    STAFF_ACCESS_REFUSED = "staff_access_refused"
+    STAFF_ROLE_REQUIRED = "staff_role_required"
     TEST_MODE_DAILY_LIMIT = "test_mode_daily_limit"
     TRANSITION_INVALID = "transition_invalid"
     UNSUPPORTED_MEDIA_TYPE = "unsupported_media_type"
