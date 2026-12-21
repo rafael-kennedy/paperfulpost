@@ -4,8 +4,8 @@
 -- at sign-in, before a role can be known, and each has its own narrower
 -- rule (database-catalog.test.ts holds the list):
 -- staff_bind_subject, staff_record_sign_in and staff_record_access_refused.
--- Staff rows are written in audit as the subject, with actor kind system,
--- until app_audit gains the staff actor kind.
+-- app_audit writes the acting staff member as actor kind staff; a refused
+-- login has no staff row, so it is written as the system.
 
 -- The acting staff member's ID, if they hold an unrevoked grant of any of
 -- p_roles; otherwise ERR_STAFF_ROLE_REQUIRED, so a disabled or unbound

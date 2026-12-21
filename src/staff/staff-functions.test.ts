@@ -63,8 +63,9 @@ describe('staff_record_sign_in', () => {
     await asStaff(SUBJECT_A, 'select * from staff_record_sign_in($1)', [1_767_000_000]);
     await asStaff(SUBJECT_A, 'select * from staff_record_sign_in($1)', [1_766_000_000]);
     await asStaff(SUBJECT_A, 'select * from staff_record_sign_in($1)', [1_767_000_900]);
-    const events = await app.sql<{ iat: number }>(`select (related_ids->>'iat')::int as iat from audit_events where action = $1 order by at, 1`, [AUDIT_STAFF_SIGNED_IN]);
-    expect(events.map((row) => row.iat)).toEqual([1_767_000_000, 1_767_000_900]);
+    const events = await app.sql<{ iat: number; actor: string }>(
+      `select (related_ids->>'iat')::int as iat, actor_kind || ':' || actor_id as actor from audit_events where action = $1 order by at, 1`, [AUDIT_STAFF_SIGNED_IN]);
+    expect(events).toEqual([{ iat: 1_767_000_000, actor: `staff:${staffID}` }, { iat: 1_767_000_900, actor: `staff:${staffID}` }]);
   });
 
   it('answers nothing for an unbound subject or a disabled member, and the refusal names only the subject', async () => {

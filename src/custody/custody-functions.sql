@@ -42,9 +42,12 @@ language sql immutable set search_path = public, pg_temp as $$
   )), 'UTF8')), 'hex')
 $$;
 
--- Appends to the request's chain as the current API key, or as the dev
--- intake for the one test request its current intake matched,
--- while that intake is open (src/intake/intake-functions.sql). Two appends racing on one chain
+-- Appends to the request's chain as the current API key or dashboard
+-- account user, for a request of its own account and mode; as the acting
+-- staff member, for any request (only staff_* definer functions, each
+-- behind its role check, reach this for staff); or as the dev intake for
+-- the one test request its current intake matched, while that intake is
+-- open (src/intake/intake-functions.sql). Two appends racing on one chain
 -- serialize on an advisory lock; (chain, seq) is unique as the backstop.
 -- Returns the new seq.
 create or replace function custody_append(p_request_id text, p_type text, p_body jsonb) returns integer
@@ -58,6 +61,7 @@ begin
   select * into v_request from requests
   where id = p_request_id and (
     (account_id = app_current_account_id() and mode = app_current_mode())
+    or app_current_staff_id() is not null
     or (id = app_current_open_intake_request_id() and mode = 'test'));
   if v_request.id is null then
     perform app_raise('ERR_NOT_FOUND');
@@ -74,7 +78,8 @@ begin
   v_row.account_id := v_request.account_id;
   v_row.mode := v_request.mode;
   v_row.type := p_type;
-  v_row.actor := coalesce('api_key:' || app_current_api_key_id(), 'intake_dev:' || app_current_intake_id());
+  v_row.actor := coalesce('api_key:' || app_current_api_key_id(), 'account_user:' || app_current_account_user_id(),
+    'staff:' || app_current_staff_id(), 'intake_dev:' || app_current_intake_id());
   v_row.body := p_body;
   v_row.prev_hash := coalesce(v_last.hash, repeat('0', 64));
   v_row.created_at := app_now();

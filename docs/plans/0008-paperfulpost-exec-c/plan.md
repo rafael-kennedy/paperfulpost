@@ -1383,6 +1383,40 @@ C2 (auth Worker):
   `src/auth/turnstile-browser.ts`; `src/auth/auth-api-client.ts` is the
   fourth recorded rule 29 fetch exception.
 
+C3 (session identity and dashboard API):
+
+- Paths: the public API's own route groups (requests, files, webhook
+  endpoints, events, balance, request logs) are served to a session at
+  `/dashboard/api/{test|live}/v1/...`, unchanged; the dashboard-only
+  routes sit beside them at `/dashboard/api/{mode}/api_keys`,
+  `.../webhook_endpoints/{id}/rotate_secret` and
+  `.../webhook_endpoints/{id}/deliveries`. The dashboard app is a plain
+  Hono app mounted by `createAPIApp`, so none of it enters `openapi.json`.
+  Secret rotation is not in the public API.
+- Dashboard keys: `api_key_create` and `api_key_revoke` act only for a
+  session (an API key gets `ERR_NOT_SIGNED_IN`) and create test keys
+  only; live creation refuses with `ERR_LIVE_MODE_UNAVAILABLE` until C4
+  replaces that with `require_step_up` and the go-live check.
+- The auth Worker's functions receive the session token HMAC as an
+  argument, not as `pfp.session`, so they audit through an ungranted
+  helper, `app_audit_account_user(user, ...)`, as actor `account_user`.
+  The anonymous existing-email sign up and the test key made inside sign
+  up stay `system`.
+- `custody_append` accepts the acting staff member for any request; only
+  `staff_*` definer functions (each behind its role check) can reach it,
+  since `pfp_staff` holds no grant on it.
+- `app_current_session_id()` and `app_current_account_user_id()` are
+  granted to `pfp_app` for the dashboard's session check, and
+  `session_touch()` pushes idle expiry (12 hours, capped at the absolute
+  expiry) on each dashboard request.
+- The API Worker reads `SESSION_PEPPER` (local `.dev.vars` from
+  `pnpm setup:local`; production needs `wrangler secret put` on
+  `pfp-api`) and binds `RL_DASHBOARD_SESSION` locally. The dashboard also
+  applies `RL_API_CONNECTION` by connection before the session lookup.
+- Every dashboard POST needs `Content-Type: application/json`, empty
+  bodies included, because `checkCSRF` requires it.
+- No custody timeline route yet; C10 adds it if its screen needs one.
+
 ## Token actuals
 
 _Appended after completion._

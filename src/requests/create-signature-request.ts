@@ -228,7 +228,7 @@ async function resolveReceived(deps: Pick<APIDeps, 'pdf'>, received: ReceivedPDF
 // appended signature page.
 async function stampDocument(scope: Scope, request: { readonly requestID: string; readonly input: CreateRequestInput; readonly document: ResolvedDocument }) {
   const deps = scope.deps;
-  const key = scope.key;
+  const key = scope.principal;
   const { input, document } = request;
   const returnedPages = document.pageCount + (document.fields[0]?.source === 'appended' ? 1 : 0);
   const pageCodes = await issuePageCodes(deps, { requestID: request.requestID, accountID: key.accountID, mode: key.mode, branding: input.branding, returnedPages });
@@ -247,7 +247,7 @@ type CreateBody = { readonly input: CreateRequestInput; readonly upload: Receive
 // createSignatureRequest to remove if the request is never committed.
 async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) {
   const deps = scope.deps;
-  const key = scope.key;
+  const key = scope.principal;
   const { input } = body;
   const source = readPDFSource(input.file, body.upload, 'file');
   const preflight = await runAccountTransaction(scope, async (tx) => readPreflight(tx, key, { source, webhookEndpoint: input.webhook_endpoint }));

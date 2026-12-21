@@ -17,7 +17,7 @@ import type { APIDeps } from '@/api-kit/api-context';
 // no operation can be handed an account that was typed in by mistake.
 declare const authenticated: unique symbol;
 export type AuthenticatedKey = {
-  readonly keyID: string; readonly keyHMAC: string; readonly accountID: string; readonly mode: Mode;
+  readonly kind: 'key'; readonly keyID: string; readonly keyHMAC: string; readonly accountID: string; readonly mode: Mode;
   readonly [authenticated]: true;
 };
 
@@ -54,6 +54,6 @@ export async function authenticateAPIKey(deps: Pick<APIDeps, 'database' | 'clock
     queryRows(tx, sql`select app_current_api_key_id() as key_id, app_current_account_id() as account_id, app_current_mode() as mode`));
   const parsed = identitySchema.safeParse(rows[0]);
   if (!parsed.success) throw createAppError('ERR_API_KEY_INVALID');
-  const key: Omit<AuthenticatedKey, typeof authenticated> = { keyID: parsed.data.key_id, keyHMAC, accountID: parsed.data.account_id, mode: parsed.data.mode };
+  const key: Omit<AuthenticatedKey, typeof authenticated> = { kind: 'key', keyID: parsed.data.key_id, keyHMAC, accountID: parsed.data.account_id, mode: parsed.data.mode };
   return key as AuthenticatedKey;
 }

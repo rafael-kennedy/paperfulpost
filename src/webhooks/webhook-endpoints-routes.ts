@@ -14,7 +14,7 @@ import { MODES } from '@/accounts/accounts-shared';
 import { createAppError, createParamError } from '@/errors/app-error';
 import { EVENT_TYPES } from '@/events/events-shared';
 import { checkCallerURL } from '@/fetch/fetch-contract';
-import { readAPIKey, readOwnHosts, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
+import { readPrincipal, readOwnHosts, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, mergeMetadata, metadataSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
 import { createRouteApp } from '@/api-kit/create-route-app';
 import { fetchPage } from '@/api-kit/fetch-page';
@@ -172,7 +172,7 @@ async function renderEndpoint(c: APIContext, endpointID: string): Promise<Idempo
 // transaction.
 async function createEndpoint(c: APIContext, input: z.infer<typeof endpointBodySchema>, bind: BindClaim): Promise<{ endpoint: EndpointObject; sealing: SealingContext | null }> {
   const deps = c.var.deps;
-  const key = readAPIKey(c);
+  const key = readPrincipal(c);
   const url = checkEndpointURL(c, input.url);
   const endpointID = createPublicID('we');
   const subject = { accountID: key.accountID, mode: key.mode, subjectID: endpointID };

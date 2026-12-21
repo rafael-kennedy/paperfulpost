@@ -8,14 +8,20 @@ import { daysAfterSeed } from '@/seed/seed-instant';
 
 export type AuditEventRow = typeof auditEventsTable.$inferInsert;
 
+// Weighted toward API keys, as most audited changes come from callers.
+const ACTORS = [
+  { kind: 'api_key', idPrefix: 'key' }, { kind: 'api_key', idPrefix: 'key' }, { kind: 'api_key', idPrefix: 'key' },
+  { kind: 'account_user', idPrefix: 'usr' }, { kind: 'staff', idPrefix: 'stf' }, { kind: 'admin_dev', idPrefix: null },
+] as const;
+
 // IDs only, as app_audit writes them.
 export function generateAuditEvent(overrides: Partial<AuditEventRow>, rng: Rng): AuditEventRow {
   const action = rng.pick([AUDIT_API_KEY_CREATED, AUDIT_WEBHOOK_ENDPOINT_CREATED, AUDIT_SIGNER_LINK_ROTATED, AUDIT_REQUEST_DATA_DELETED]);
-  const fromKey = rng.chance(0.7);
+  const actor = rng.pick(ACTORS);
   return {
     id: rng.uuid(),
-    actorKind: fromKey ? 'api_key' : 'admin_dev',
-    actorID: fromKey ? generateTypedID(rng, 'key') : null,
+    actorKind: actor.kind,
+    actorID: actor.idPrefix === null ? null : generateTypedID(rng, actor.idPrefix),
     accountID: generateTypedID(rng, 'acct'),
     mode: 'test',
     action,

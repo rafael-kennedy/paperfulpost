@@ -35,6 +35,7 @@ const claimSchema = z.object({
   request_id: z.string().nullable(), api_version: z.string(), event_created_at: z.coerce.date(), snapshot_sealed: z.string().nullable(),
   request_data_key_wrapped: z.string().nullable(), request_key_version: z.number().int().nullable(), endpoint_id: z.string(), url: z.string(),
   payload_style: z.enum(PAYLOAD_STYLES), static_ip: z.boolean(), secret_wrapped: z.string(), secret_key_version: z.number().int(),
+  previous_secret_wrapped: z.string().nullable(), previous_key_version: z.number().int().nullable(),
 });
 type Claim = z.infer<typeof claimSchema>;
 
@@ -60,10 +61,16 @@ function toClaimedEvent(claim: Claim): ClaimedEvent {
 async function buildSignedRequest(deps: WebhookDeps, claim: Claim): Promise<{ readonly headers: Record<string, string>; readonly body: string }> {
   const body = buildWebhookBody(claim.payload_style, toClaimedEvent(claim), await openSnapshot(deps, claim));
   const timestamp = Math.floor(deps.clock.now().getTime() / 1000);
-  const signature = await deps.vault.signWebhook({
-    endpoint: { accountID: claim.account_id, mode: claim.mode, subjectID: claim.endpoint_id }, secretWrapped: claim.secret_wrapped,
-    keyVersion: claim.secret_key_version, message: { id: claim.event_id, timestamp, body },
-  });
+  const endpoint = { accountID: claim.account_id, mode: claim.mode, subjectID: claim.endpoint_id };
+  const message = { id: claim.event_id, timestamp, body };
+  // During a rotation's overlap both secrets sign, as Standard Webhooks
+  // allows: space-separated signatures, any one of which verifies.
+  const secrets = [{ secretWrapped: claim.secret_wrapped, keyVersion: claim.secret_key_version }];
+  if (claim.previous_secret_wrapped !== null && claim.previous_key_version !== null) {
+    secrets.push({ secretWrapped: claim.previous_secret_wrapped, keyVersion: claim.previous_key_version });
+  }
+  const signatures = await Promise.all(secrets.map(async (secret) => deps.vault.signWebhook({ endpoint, ...secret, message })));
+  const signature = signatures.join(' ');
   return {
     body,
     headers: {

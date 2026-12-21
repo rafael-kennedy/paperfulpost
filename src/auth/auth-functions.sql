@@ -78,7 +78,7 @@ begin
   insert into account_sessions (id, user_id, account_id, token_hmac, created_at, expires_at, idle_expires_at, step_up_at)
   values (v_id, p_user_id, v_account, p_token_hmac, app_now(), app_now() + interval '7 days', app_now() + interval '12 hours',
           case when p_step_up then app_now() end);
-  perform app_audit('AUDIT_SIGNED_IN', 'account_session', v_id, v_account, null, jsonb_build_object('account_user', p_user_id));
+  perform app_audit_account_user(p_user_id, 'AUDIT_SIGNED_IN', 'account_session', v_id, v_account, '{}'::jsonb);
   return v_id;
 end
 $$;
@@ -144,7 +144,7 @@ begin
   select p_account_id, v_user, document_id, app_now() from unnest(v_documents) as document_id;
   insert into api_keys (id, account_id, mode, name, key_hmac, key_hint, created_at)
   values ('key_' || replace(gen_random_uuid()::text, '-', ''), p_account_id, 'test', 'Default test key', p_key_hmac, p_key_hint, app_now());
-  perform app_audit('AUDIT_SIGN_UP_COMPLETED', 'account_user', v_user, p_account_id, null, jsonb_build_object('legal_documents', to_jsonb(v_documents)));
+  perform app_audit_account_user(v_user, 'AUDIT_SIGN_UP_COMPLETED', 'account_user', v_user, p_account_id, jsonb_build_object('legal_documents', to_jsonb(v_documents)));
   perform auth_insert_session(v_user, p_token_hmac, true);
   return v_user;
 end
@@ -229,8 +229,8 @@ begin
   set token_hmac = p_new_token_hmac, mfa_verified_at = coalesce(mfa_verified_at, app_now()), step_up_at = app_now(), second_factor_failures = 0
   where id = v_session.id;
   -- A code on a session that already passed its second factor is a step-up.
-  perform app_audit(case when v_session.mfa_verified_at is null then 'AUDIT_SECOND_FACTOR_PASSED' else 'AUDIT_STEP_UP' end,
-    'account_session', v_session.id, v_session.account_id, null, '{}'::jsonb);
+  perform app_audit_account_user(v_session.user_id, case when v_session.mfa_verified_at is null then 'AUDIT_SECOND_FACTOR_PASSED' else 'AUDIT_STEP_UP' end,
+    'account_session', v_session.id, v_session.account_id, '{}'::jsonb);
 end
 $$;
 
@@ -248,7 +248,7 @@ begin
   if not found then
     return false;
   end if;
-  perform app_audit('AUDIT_RECOVERY_CODE_USED', 'account_user', v_session.user_id, v_session.account_id, null, '{}'::jsonb);
+  perform app_audit_account_user(v_session.user_id, 'AUDIT_RECOVERY_CODE_USED', 'account_user', v_session.user_id, v_session.account_id, '{}'::jsonb);
   perform auth_complete_second_factor(p_token_hmac, p_new_token_hmac, null);
   return true;
 end
@@ -267,7 +267,7 @@ begin
   update account_sessions set second_factor_failures = second_factor_failures + 1,
     revoked_at = case when second_factor_failures + 1 >= 5 then app_now() end
   where id = v_session.id;
-  perform app_audit('AUDIT_SECOND_FACTOR_FAILED', 'account_session', v_session.id, v_session.account_id, null, '{}'::jsonb);
+  perform app_audit_account_user(v_session.user_id, 'AUDIT_SECOND_FACTOR_FAILED', 'account_session', v_session.id, v_session.account_id, '{}'::jsonb);
   return auth_bump_counter('second_factor_failure', v_session.account_id);
 end
 $$;
@@ -283,7 +283,7 @@ begin
     perform app_raise('ERR_STEP_UP_REQUIRED');
   end if;
   update account_sessions set step_up_at = app_now() where id = v_session.id;
-  perform app_audit('AUDIT_STEP_UP', 'account_session', v_session.id, v_session.account_id, null, '{}'::jsonb);
+  perform app_audit_account_user(v_session.user_id, 'AUDIT_STEP_UP', 'account_session', v_session.id, v_session.account_id, '{}'::jsonb);
 end
 $$;
 
@@ -297,7 +297,7 @@ begin
     return;
   end if;
   perform auth_revoke_user_sessions(v_session.user_id);
-  perform app_audit('AUDIT_SIGNED_OUT', 'account_session', v_session.id, v_session.account_id, null, '{}'::jsonb);
+  perform app_audit_account_user(v_session.user_id, 'AUDIT_SIGNED_OUT', 'account_session', v_session.id, v_session.account_id, '{}'::jsonb);
 end
 $$;
 
@@ -344,7 +344,7 @@ declare
 begin
   update account_users set password_hash = p_password_hash where id = v_token.user_id returning account_id into v_account;
   perform auth_revoke_user_sessions(v_token.user_id);
-  perform app_audit('AUDIT_PASSWORD_RESET', 'account_user', v_token.user_id, v_account, null, '{}'::jsonb);
+  perform app_audit_account_user(v_token.user_id, 'AUDIT_PASSWORD_RESET', 'account_user', v_token.user_id, v_account, '{}'::jsonb);
 end
 $$;
 
@@ -359,7 +359,7 @@ begin
   perform auth_require_step_up_of(v_session, interval '10 minutes');
   update account_users set password_hash = p_password_hash where id = v_session.user_id returning email into v_email;
   perform auth_revoke_user_sessions(v_session.user_id);
-  perform app_audit('AUDIT_PASSWORD_CHANGED', 'account_user', v_session.user_id, v_session.account_id, null, '{}'::jsonb);
+  perform app_audit_account_user(v_session.user_id, 'AUDIT_PASSWORD_CHANGED', 'account_user', v_session.user_id, v_session.account_id, '{}'::jsonb);
   return v_email;
 end
 $$;
@@ -374,7 +374,7 @@ begin
   perform auth_require_step_up_of(v_session, interval '10 minutes');
   insert into auth_email_tokens (purpose, token_hmac, user_id, pending_email_sealed, created_at, expires_at)
   values ('change_email', p_link_hmac, v_session.user_id, p_pending_email_sealed, app_now(), app_now() + interval '1 hour');
-  perform app_audit('AUDIT_EMAIL_CHANGE_STARTED', 'account_user', v_session.user_id, v_session.account_id, null, '{}'::jsonb);
+  perform app_audit_account_user(v_session.user_id, 'AUDIT_EMAIL_CHANGE_STARTED', 'account_user', v_session.user_id, v_session.account_id, '{}'::jsonb);
   return (select email from account_users where id = v_session.user_id);
 end
 $$;
@@ -406,7 +406,7 @@ begin
     perform app_raise('ERR_LINK_INVALID');
   end;
   perform auth_revoke_user_sessions(v_token.user_id);
-  perform app_audit('AUDIT_EMAIL_CHANGED', 'account_user', v_token.user_id, v_account, null, '{}'::jsonb);
+  perform app_audit_account_user(v_token.user_id, 'AUDIT_EMAIL_CHANGED', 'account_user', v_token.user_id, v_account, '{}'::jsonb);
 end
 $$;
 
@@ -436,7 +436,7 @@ begin
     perform app_raise('ERR_MFA_STATE_INVALID');
   end if;
   update account_sessions set token_hmac = p_new_token_hmac, mfa_verified_at = app_now(), step_up_at = app_now() where id = v_session.id;
-  perform app_audit('AUDIT_MFA_ENABLED', 'account_user', v_session.user_id, v_session.account_id, null, '{}'::jsonb);
+  perform app_audit_account_user(v_session.user_id, 'AUDIT_MFA_ENABLED', 'account_user', v_session.user_id, v_session.account_id, '{}'::jsonb);
 end
 $$;
 
@@ -451,7 +451,7 @@ begin
   if not found then
     perform app_raise('ERR_MFA_STATE_INVALID');
   end if;
-  perform app_audit('AUDIT_MFA_REMOVED', 'account_user', v_session.user_id, v_session.account_id, null, '{}'::jsonb);
+  perform app_audit_account_user(v_session.user_id, 'AUDIT_MFA_REMOVED', 'account_user', v_session.user_id, v_session.account_id, '{}'::jsonb);
 end
 $$;
 
@@ -465,7 +465,7 @@ begin
   if not found then
     perform app_raise('ERR_MFA_STATE_INVALID');
   end if;
-  perform app_audit('AUDIT_RECOVERY_CODES_REGENERATED', 'account_user', v_session.user_id, v_session.account_id, null, '{}'::jsonb);
+  perform app_audit_account_user(v_session.user_id, 'AUDIT_RECOVERY_CODES_REGENERATED', 'account_user', v_session.user_id, v_session.account_id, '{}'::jsonb);
 end
 $$;
 

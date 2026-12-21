@@ -3,7 +3,7 @@
 import type { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
 import { fingerprintRequest, readIdempotencyKey, runIdempotent, type BindClaim, type IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { readAPIKey, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
+import { readPrincipal, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import type { SealingContext } from '@/vault/vault-contract';
 
 export type IdempotentRoute<Body> = {
@@ -22,7 +22,7 @@ export type IdempotentRoute<Body> = {
 
 export async function runIdempotentRoute<Body>(c: APIContext, route: IdempotentRoute<Body>, work: (bind: BindClaim) => Promise<IdempotentOutcome<Body>>): Promise<Body> {
   const deps = c.var.deps;
-  const key = readAPIKey(c);
+  const key = readPrincipal(c);
   const result = await runIdempotent({
     key: readIdempotencyKey(c.req.header('idempotency-key')),
     fingerprint: await fingerprintRequest({ method: c.req.method, path: c.req.path, body: route.body, uploadSHA256: route.uploadSHA256 ?? null }),

@@ -1,5 +1,6 @@
-// The public API: every /v1 route, and
-// the signer page and its calls (signer-routes.ts), with the order of
+// The public API: every /v1 route, the dashboard API
+// (src/dashboard-api/), the signer page and its calls (signer-routes.ts),
+// and /auth/* passed to the auth Worker, with the order of
 // checks that every route shares. Request-Id on every response; security
 // headers; a rate limit by connection before the key is looked at, then
 // the dated version, key auth by HMAC, a rate limit by key, and a request
@@ -24,6 +25,7 @@ import { securityHeaders } from '@/http/http-contract';
 import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { respondToAPIError } from '@/api-kit/respond-to-api-error';
 import { createWebhookEndpointsRoutes } from '@/webhooks/webhook-endpoints-routes';
+import { createDashboardAPIApp } from '@/dashboard-api/create-dashboard-api-app';
 
 function buildOpenAPIInfo() {
   return {
@@ -37,8 +39,8 @@ function buildOpenAPIInfo() {
 // One row per authenticated call. A failure to log never fails the call
 // the account already got an answer to.
 async function logCall(c: APIContext): Promise<void> {
-  const key = c.var.apiKey;
-  if (key === undefined) return;
+  const key = c.var.principal;
+  if (key?.kind !== 'key') return;
   try {
     await runAccountTransaction(readAccountScope(c), async (tx) => recordRequestLog(tx, {
       accountID: key.accountID, mode: key.mode, apiKeyID: key.keyID, method: c.req.method, url: c.req.url,
@@ -68,7 +70,7 @@ function authenticate(): MiddlewareHandler<APIHonoEnv> {
     // key gets the 404 any missing route gets, before the live-mode refusal.
     if (c.req.path.startsWith(TEST_HELPERS_PREFIX) && rawKey.startsWith(API_KEY_PREFIXES.live)) throw createAppError('ERR_ROUTE_NOT_FOUND');
     const key = await authenticateAPIKey(deps, rawKey);
-    c.set('apiKey', key);
+    c.set('principal', key);
     await enforceRateLimit(deps.rateLimiter, RATE_LIMIT_RULES.RL_API_KEY, key.keyID);
     try {
       await next();
@@ -83,7 +85,7 @@ export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) =>
   app.use(async (c, next) => {
     c.set('deps', options.resolveDeps(c));
     c.set('requestRef', createPublicID('req'));
-    c.set('apiKey', undefined);
+    c.set('principal', undefined);
     await next();
     c.header('Request-Id', c.var.requestRef);
     c.header('Paperful-Version', API_VERSION);
@@ -97,6 +99,8 @@ export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) =>
   });
   app.use(securityHeaders());
   app.use('/v1/*', authenticate());
+  // The dashboard's calls, as its signed-in session (its own shell).
+  app.route('/dashboard/api', createDashboardAPIApp());
   app.route('/', createRequestsRoutes());
   app.route('/', createFilesRoutes());
   app.route('/', createWebhookEndpointsRoutes());

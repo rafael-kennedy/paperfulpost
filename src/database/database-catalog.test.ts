@@ -36,14 +36,16 @@ const DIRECT_WRITE_ALLOWLIST = [
 ];
 
 // app_ helpers a request role may call directly: the identity reads its
-// policies use.
+// policies and the dashboard's session check use.
 const HELPER_GRANTS: Record<string, string> = {
   app_current_account_id: 'pfp_app',
+  app_current_account_user_id: 'pfp_app',
   app_current_api_key_id: 'pfp_app',
   app_current_intake_account_id: 'pfp_intake_dev',
   app_current_intake_id: 'pfp_intake_dev',
   app_current_open_intake_request_id: 'pfp_intake_dev',
   app_current_mode: 'pfp_app',
+  app_current_session_id: 'pfp_app',
   app_now: 'pfp_app,pfp_intake_dev',
 };
 

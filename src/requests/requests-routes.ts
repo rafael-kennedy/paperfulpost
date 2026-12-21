@@ -17,7 +17,7 @@ import {
   createRequestBodySchema, listRequestsQuerySchema, metadataBodySchema, quoteBodySchema, quoteSchema, signatureRequestSchema,
 } from '@/requests/signature-request-schemas';
 import { updateRequestMetadata } from '@/requests/update-request-metadata';
-import { readAPIKey, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
+import { readPrincipal, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
 import { createRouteApp } from '@/api-kit/create-route-app';
 import { runIdempotentRoute } from '@/api-kit/run-idempotent-route';
@@ -166,7 +166,7 @@ export function createRequestsRoutes() {
     return c.json(created, 201);
   });
   app.openapi(listRequestsRoute, async (c) => {
-    await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readAPIKey(c).accountID);
+    await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readPrincipal(c).accountID);
     const query = c.req.valid('query');
     const listed = await listSignatureRequests(readAccountScope(c), { page: query, filters: query, metadata: readMetadataFilters(c.req.queries()) });
     return c.json({ object: 'list' as const, ...listed }, 200);

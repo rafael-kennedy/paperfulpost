@@ -5,9 +5,9 @@ const { listDeployedWorkerPattern } = require('./scripts/list-deployed-workers.c
 
 const FEATURE = '^src/([^/]+)/';
 // Not features (no contract): the browser shell, the API Worker's shell
-// that mounts every feature's routes, the kit route files build from,
-// seed and test utilities.
-const NOT_FEATURES = '^src/(ui|web|api|api-kit|seed|test-utils)/';
+// that mounts every feature's routes, the dashboard API's shell it mounts,
+// the kit route files build from, seed and test utilities.
+const NOT_FEATURES = '^src/(ui|web|api|dashboard-api|api-kit|seed|test-utils)/';
 // Named exceptions: the one error constructor (rule 22 names it), and Drizzle schemas, which must reference
 // each other's tables for foreign keys.
 const SHARED_INFRASTRUCTURE = ['^src/errors/app-error\\.ts$', '^src/database/classification\\.ts$'];
@@ -61,10 +61,17 @@ module.exports = {
       to: { path: '^src/api/' },
     },
     {
+      name: 'dashboard-api-shell-is-mounted-only-by-the-api',
+      comment: 'src/dashboard-api/ is the dashboard API shell: only the API Worker\'s shell mounts it, and nothing else builds on it. Type-only imports count.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: ['^src/(api|dashboard-api)/', '^src/test-utils/', '\\.test\\.tsx?$'] },
+      to: { path: '^src/dashboard-api/' },
+    },
+    {
       name: 'api-kit-is-for-the-api',
       comment: 'src/api-kit/ is what route files and the operations behind them build from. Allowed importers are listed, so a new folder is refused until it is added here on purpose. Type-only imports count. .dependency-cruiser.runtime.cjs checks the same boundary on what each Worker bundles.',
       severity: 'error',
-      from: { path: '^src/', pathNot: ['^src/(api|api-kit|requests|uploads|test-utils)/', '-routes\\.ts$', '\\.test\\.tsx?$'] },
+      from: { path: '^src/', pathNot: ['^src/(api|dashboard-api|api-kit|requests|uploads|test-utils)/', '-routes\\.ts$', '\\.test\\.tsx?$'] },
       to: { path: '^src/api-kit/' },
     },
     {

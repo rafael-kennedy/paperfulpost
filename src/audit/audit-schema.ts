@@ -10,7 +10,8 @@ const timestamps = { withTimezone: true } as const;
 export const auditEventsTable = pgTable('audit_events', {
   id: uuid('id').primaryKey().defaultRandom(),
   actorKind: text('actor_kind').notNull(),
-  // The API key's ID for api_key actors; null otherwise.
+  // The API key's, account user's or staff member's ID for those actor
+  // kinds; null for admin_dev and system.
   actorID: text('actor_id'),
   accountID: text('account_id'),
   mode: text('mode'),
@@ -22,7 +23,7 @@ export const auditEventsTable = pgTable('audit_events', {
 }, (t) => [
   index('audit_events_at_idx').on(t.at),
   index('audit_events_action_idx').on(t.action, t.at),
-  check('audit_events_actor_kind', sql`${t.actorKind} in ('api_key', 'admin_dev', 'system')`),
+  check('audit_events_actor_kind', sql`${t.actorKind} in ('api_key', 'account_user', 'staff', 'admin_dev', 'system')`),
   check('audit_events_action_code', sql`${t.action} ~ '^AUDIT_[A-Z0-9_]+$'`),
   check('audit_events_mode', sql`${t.mode} is null or ${t.mode} in ('test', 'live')`),
 ]);

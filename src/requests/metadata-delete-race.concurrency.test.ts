@@ -61,7 +61,7 @@ describe('metadata update racing delete_data', () => {
       resolveDeps: () => ({
         database: race.openDatabase('pfp_app_login'), publicDatabase: race.openDatabase('pfp_public_login'), assets: fetchTestAssets, vault: gated.vault, pdf: createPDFWorkerClient(async (pdfRequest) => pdfApp.fetch(pdfRequest)), blobs: createMemoryBlobStore(), clock: systemClock,
         rateLimiter: createMemoryRateLimiter(() => new Date()), fetcher: async () => Promise.reject(new TypeError('no network')), origins: TEST_ORIGINS,
-        queue: { sendBatch: async () => undefined }, outboxMarker: createMemoryMarkerStore(), secrets: TEST_API_SECRETS,
+        appEnv: 'test', queue: { sendBatch: async () => undefined }, outboxMarker: createMemoryMarkerStore(), secrets: TEST_API_SECRETS,
         mail: createFakeMailProvider({ vault: gated.vault, blobs: createMemoryBlobStore() }), auth: async () => new Response(null, { status: 500 }),
       }),
     });

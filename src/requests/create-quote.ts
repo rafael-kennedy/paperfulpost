@@ -33,7 +33,7 @@ async function countQuotedPages(scope: Scope, body: { readonly input: QuoteInput
 }
 
 export async function createQuote(scope: Scope, body: { readonly input: QuoteInput; readonly upload: ReceivedPDF | null }): Promise<z.infer<typeof quoteSchema>> {
-  const key = scope.key;
+  const key = scope.principal;
   const counted = await countQuotedPages(scope, body);
   const priced = await runAccountTransaction(scope, async (tx) => {
     const profile = await readAccountProfile(tx, key.accountID);

@@ -1,6 +1,7 @@
 // Account isolation and identity: identity
-// comes only from the pfp.api_key HMAC, and every row pfp_app can read or
-// write is held to that key's account and mode. Adapted from OnlyHuman's
+// comes only from the pfp.api_key HMAC or the dashboard's pfp.session HMAC
+// (with the mode it asks for), and every row pfp_app can read or write is
+// held to that identity's account and mode. Adapted from OnlyHuman's
 // cross-account function tests.
 import { sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
@@ -22,8 +23,10 @@ import { requestLogsTable } from '@/request-logs/request-logs-schema';
 import { generateRequestLog } from '@/request-logs/generate-request-log';
 import { webhookDeliveriesTable } from '@/webhooks/webhooks-schema';
 import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
-import { accountUsersTable } from '@/auth/auth-schema';
-import { generateAccountUser } from '@/auth/generate-account-user';
+import { accountSessionsTable, accountUsersTable } from '@/auth/auth-schema';
+import { generateAccountSession } from '@/auth/generate-account-session';
+import { generateAccountUser, generateAccountUserWithMFA } from '@/auth/generate-account-user';
+import { HOUR } from '@/clock/clock-contract';
 import { accountBalancesTable, ledgerEntriesTable } from '@/billing/billing-schema';
 import { generateAccountBalance } from '@/billing/generate-account-balance';
 import { generateLedgerEntry } from '@/billing/generate-ledger-entry';
@@ -64,12 +67,24 @@ async function fillMode(context: ScenarioContext, account: SeededAccount, mode: 
 
 // The account_id tables without a mode: the account's user and its legal
 // acceptances.
-async function fillAccount(context: ScenarioContext, account: SeededAccount): Promise<void> {
+async function fillAccount(context: ScenarioContext, account: SeededAccount): Promise<string> {
   const user = generateAccountUser({ accountID: account.accountID }, context.rng);
   await insertGeneratedRow(context.sql, accountUsersTable, user);
   const document = generateLegalDocument({}, context.rng);
   await insertGeneratedRow(context.sql, legalDocumentsTable, document);
   await insertGeneratedRow(context.sql, legalAcceptancesTable, generateLegalAcceptance({ accountID: account.accountID, userID: user.id, documentID: document.id }, context.rng));
+  return user.id;
+}
+
+// A signed-in session of the user, fresh at the test clock; returns its
+// token HMAC, which is what a dashboard transaction sets.
+async function seedSession(context: ScenarioContext, owner: { readonly accountID: string; readonly userID: string }, overrides: Partial<typeof accountSessionsTable.$inferInsert> = {}): Promise<string> {
+  const now = app.clock.now();
+  const session = generateAccountSession({
+    ...owner, createdAt: now, expiresAt: new Date(now.getTime() + 24 * 7 * HOUR), idleExpiresAt: new Date(now.getTime() + 12 * HOUR), ...overrides,
+  }, context.rng);
+  await insertGeneratedRow(context.sql, accountSessionsTable, session);
+  return session.tokenHMAC;
 }
 
 async function arrangeTwoAccounts() {
@@ -77,15 +92,17 @@ async function arrangeTwoAccounts() {
   const a = await seedAccount(context);
   const b = await seedAccount(context);
   const liveKeyA = await seedAPIKey(context, a, 'live');
-  await fillAccount(context, a);
-  await fillAccount(context, b);
+  const userA = await fillAccount(context, a);
+  const userB = await fillAccount(context, b);
+  const sessionA = await seedSession(context, { accountID: a.accountID, userID: userA });
+  const sessionB = await seedSession(context, { accountID: b.accountID, userID: userB });
   const requestA = await fillMode(context, a, 'test');
   await fillMode(context, a, 'live');
   const requestB = await fillMode(context, b, 'test');
   // A custody chain for A's request, appended as A's own key.
   const appended = await app.callAs({ role: 'pfp_app', apiKeyHMAC: a.testKey.hmac, commit: true, text: `select custody_append($1, 'request.created', '{}'::jsonb)`, params: [requestA] });
   expect(appended.code).toBeNull();
-  return { context, a, b, liveKeyA, requestA, requestB };
+  return { context, a, b, userA, sessionA, sessionB, liveKeyA, requestA, requestB };
 }
 
 // Tables with an account_id that pfp_app can see no column of. Any other
@@ -105,32 +122,90 @@ async function listScopedTables(): Promise<string[]> {
   return rows.filter((row) => row.readable).map((row) => row.name);
 }
 
+// A identity as the Workers set one: a key's HMAC, or a dashboard session's
+// token HMAC with the mode it asks for.
+type Identity = string | { readonly apiKeyHMAC?: string; readonly session?: { readonly tokenHMAC: string; readonly mode: string } };
+
+function asSettings(identity: Identity) {
+  return typeof identity === 'string' ? { apiKeyHMAC: identity } : identity;
+}
+
 // count(*) needs select on any one column, so column-granted tables count
-// too. A permission error is -1, which every caller treats as a failure.
-async function countVisible(apiKeyHMAC: string, table: string, where = 'true'): Promise<number> {
-  const outcome = await app.callAs({ role: 'pfp_app', apiKeyHMAC, text: `select count(*)::int as n from ${table} where ${where}` });
+// too. A permission error is -1, which every identity treats as a failure.
+async function countVisible(identity: Identity, table: string, where = 'true'): Promise<number> {
+  const outcome = await app.callAs({ role: 'pfp_app', ...asSettings(identity), text: `select count(*)::int as n from ${table} where ${where}` });
   if (outcome.code !== null) return -1;
   return Number(outcome.rows[0]?.['n']);
 }
 
 describe('identity and account isolation', () => {
-  it('shows a test key only its own account and test mode in every table pfp_app can read', async () => {
+  it('shows a test key or a test-mode session only its own account and test mode in every table pfp_app can read', async () => {
     const world = await arrangeTwoAccounts();
     const tables = await listScopedTables();
     expect(tables).toEqual(expect.arrayContaining(['api_keys', 'webhook_endpoints', 'requests']));
+    const identities: Record<string, { readonly a: Identity; readonly b: Identity }> = {
+      key: { a: world.a.testKey.hmac, b: world.b.testKey.hmac },
+      session: { a: { session: { tokenHMAC: world.sessionA, mode: 'test' } }, b: { session: { tokenHMAC: world.sessionB, mode: 'test' } } },
+    };
     const leaks: string[] = [];
-    for (const table of tables) {
-      const ownKey = table === 'accounts' ? 'id' : 'account_id';
-      const own = await countVisible(world.a.testKey.hmac, table);
-      if (own <= 0) leaks.push(`${table}: account A sees none of its own rows (${String(own)})`);
-      const foreign = await countVisible(world.a.testKey.hmac, table, `${ownKey} <> '${world.a.accountID}'`);
-      if (foreign !== 0) leaks.push(`${table}: account A sees ${String(foreign)} rows of another account`);
-      const otherMode = MODELESS.includes(table) ? 0 : await countVisible(world.a.testKey.hmac, table, `mode <> 'test'`);
-      if (otherMode !== 0) leaks.push(`${table}: A's test key sees ${String(otherMode)} live rows`);
-      const fromB = await countVisible(world.b.testKey.hmac, table, `${ownKey} = '${world.a.accountID}'`);
-      if (fromB !== 0) leaks.push(`${table}: account B sees ${String(fromB)} of A's rows`);
+    for (const [kind, identity] of Object.entries(identities)) {
+      for (const table of tables) {
+        const ownKey = table === 'accounts' ? 'id' : 'account_id';
+        const own = await countVisible(identity.a, table);
+        if (own <= 0) leaks.push(`${kind} ${table}: account A sees none of its own rows (${String(own)})`);
+        const foreign = await countVisible(identity.a, table, `${ownKey} <> '${world.a.accountID}'`);
+        if (foreign !== 0) leaks.push(`${kind} ${table}: account A sees ${String(foreign)} rows of another account`);
+        const otherMode = MODELESS.includes(table) ? 0 : await countVisible(identity.a, table, `mode <> 'test'`);
+        if (otherMode !== 0) leaks.push(`${kind} ${table}: A's test identity sees ${String(otherMode)} live rows`);
+        const fromB = await countVisible(identity.b, table, `${ownKey} = '${world.a.accountID}'`);
+        if (fromB !== 0) leaks.push(`${kind} ${table}: account B sees ${String(fromB)} of A's rows`);
+      }
     }
     expect(leaks).toEqual([]);
+  });
+
+  it('gives no identity to a session that is revoked, expired, idle, short of its second factor, closed, mixed with a key, or asking for live while live is off', async () => {
+    const world = await arrangeTwoAccounts();
+    const now = app.clock.now().getTime();
+    const owner = { accountID: world.a.accountID, userID: world.userA };
+    const mfaUser = generateAccountUserWithMFA({ accountID: world.b.accountID }, world.context.rng);
+    await app.sql('delete from account_sessions where user_id in (select id from account_users where account_id = $1)', [world.b.accountID]);
+    await app.sql('delete from legal_acceptances where account_id = $1', [world.b.accountID]);
+    await app.sql('delete from account_users where account_id = $1', [world.b.accountID]);
+    await insertGeneratedRow(app.sql, accountUsersTable, mfaUser);
+    const closed = await seedAccount(world.context);
+    const closedUser = await fillAccount(world.context, closed);
+    await app.sql(`update accounts set close_state = 'closed', closing_at = now(), closed_at = now() where id = $1`, [closed.accountID]);
+    const test = (tokenHMAC: string): Identity => ({ session: { tokenHMAC, mode: 'test' } });
+    const identities: Record<string, Identity> = {
+      revoked: test(await seedSession(world.context, owner, { revokedAt: new Date(now - HOUR) })),
+      expired: test(await seedSession(world.context, owner, { createdAt: new Date(now - 200 * HOUR), expiresAt: new Date(now - 1000), idleExpiresAt: new Date(now - 2000) })),
+      idle: test(await seedSession(world.context, owner, { idleExpiresAt: new Date(now - 1000) })),
+      passwordOnlyWithMFA: test(await seedSession(world.context, { accountID: world.b.accountID, userID: mfaUser.id })),
+      closedAccount: test(await seedSession(world.context, { accountID: closed.accountID, userID: closedUser })),
+      withKey: { apiKeyHMAC: world.a.testKey.hmac, session: { tokenHMAC: world.sessionA, mode: 'test' } },
+      liveWhileOff: { session: { tokenHMAC: world.sessionA, mode: 'live' } },
+      noMode: { session: { tokenHMAC: world.sessionA, mode: '' } },
+      unknownMode: { session: { tokenHMAC: world.sessionA, mode: 'prod' } },
+      // The raw HMAC of a key set as a session, and a session's as a key.
+      keyAsSession: test(world.a.testKey.hmac),
+      sessionAsKey: world.sessionA,
+    };
+    const tables = await listScopedTables();
+    const visible: string[] = [];
+    for (const [name, identity] of Object.entries(identities)) {
+      for (const table of tables) {
+        const rows = await countVisible(identity, table);
+        if (rows !== 0) visible.push(`${name} ${table}: ${String(rows)}`);
+      }
+    }
+    expect(visible).toEqual([]);
+    // The same user's session past its second factor does resolve.
+    const verified = test(await seedSession(world.context, { accountID: world.b.accountID, userID: mfaUser.id }, { mfaVerifiedAt: new Date(now - HOUR) }));
+    expect(await countVisible(verified, 'requests')).toBeGreaterThan(0);
+    // Live through a session resolves once live mode is on.
+    await app.sql('update platform_settings set live_mode_enabled = true where id = 1');
+    expect(await countVisible({ session: { tokenHMAC: world.sessionA, mode: 'live' } }, 'requests', `mode = 'live'`)).toBeGreaterThan(0);
   });
 
   it('derives identity through runInTransaction exactly as the Workers set it', async () => {
@@ -193,7 +268,24 @@ describe('identity and account isolation', () => {
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname not like 'app\\_%' and has_function_privilege('pfp_app', p.oid, 'execute')
         and pg_get_function_identity_arguments(p.oid) ~ 'p_[a-z_]*id ' order by 1`);
-    expect(functions.map((row) => row.name)).toEqual(['custody_append', 'event_resend', 'ledger_append', 'request_delete_data', 'request_object_removed', 'spend_counter_take']);
+    expect(functions.map((row) => row.name)).toEqual([
+      'api_key_revoke', 'custody_append', 'event_resend', 'ledger_append', 'request_delete_data', 'request_object_removed', 'spend_counter_take',
+      'webhook_endpoint_rotate_secret',
+    ]);
+    // Keys and endpoint secrets: only the identity's own account and mode.
+    const sessionA = { session: { tokenHMAC: world.sessionA, mode: 'test' } };
+    const sessionB = { session: { tokenHMAC: world.sessionB, mode: 'test' } };
+    const revoke = async (identity: Identity, keyID: string) => app.callAs({ role: 'pfp_app', ...asSettings(identity), text: 'select api_key_revoke($1)', params: [keyID] });
+    expect((await revoke(sessionB, world.a.testKey.id)).code).toBe('ERR_NOT_FOUND');
+    expect((await revoke(sessionA, world.liveKeyA.id)).code).toBe('ERR_NOT_FOUND');
+    expect((await revoke(sessionA, world.a.testKey.id)).code).toBeNull();
+    const endpointOf = async (accountID: string) => String((await app.sql<{ id: string }>(`select id from webhook_endpoints where account_id = $1 and mode = 'test'`, [accountID]))[0]?.id);
+    const rotate = async (identity: Identity, endpointID: string) => app.callAs({
+      role: 'pfp_app', ...asSettings(identity), text: `select webhook_endpoint_rotate_secret($1, 'wrapped', 1)`, params: [endpointID],
+    });
+    expect((await rotate(sessionB, await endpointOf(world.a.accountID))).code).toBe('ERR_NOT_FOUND');
+    expect((await rotate(world.b.testKey.hmac, await endpointOf(world.a.accountID))).code).toBe('ERR_NOT_FOUND');
+    expect((await rotate(sessionA, await endpointOf(world.a.accountID))).code).toBeNull();
     // Ledger and spend counters: only the key's own account and mode.
     const charge = async (hmac: string, accountID: string, mode: string, requestID: string) => app.callAs({
       role: 'pfp_app', apiKeyHMAC: hmac, text: `select * from ledger_append($1, $2, 'charge', -200, $3, null, null, null)`, params: [accountID, mode, requestID],
@@ -226,7 +318,7 @@ describe('identity and account isolation', () => {
     expect((await deleteData(world.a.testKey.hmac, world.requestB)).code).toBe('ERR_NOT_FOUND');
     // A's own key reaches its request, which is still open.
     expect((await deleteData(world.a.testKey.hmac, world.requestA)).code).toBe('ERR_REQUEST_OPEN');
-    // Forgetting a removed object: only for the caller's own request whose
+    // Forgetting a removed object: only for the identity's own request whose
     // data was deleted.
     const deleted = await seedRequest(world.context, world.a, { status: 'canceled', overrides: { stampedObjectKey: 'stamped/forget-me' } });
     expect((await app.callAs({ role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, commit: true, text: 'select * from request_delete_data($1)', params: [deleted.requestID] })).code).toBeNull();

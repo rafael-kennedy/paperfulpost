@@ -18,7 +18,7 @@ import { logDebugCause, logEvent, METRIC_EVENTS_HORIZON_HELD } from '@/logging/l
 import { enqueueFirstAttempts, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { readRequestSealings } from '@/requests/requests-contract';
-import { readAPIKey, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
+import { readPrincipal, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
 import { createRouteApp } from '@/api-kit/create-route-app';
 import { fetchPage } from '@/api-kit/fetch-page';
@@ -140,7 +140,7 @@ async function retrieveEvent(c: APIContext, eventID: string): Promise<EventObjec
 export function createEventsRoutes() {
   const app = createRouteApp();
   app.openapi(routes.list, async (c) => {
-    await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readAPIKey(c).accountID);
+    await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readPrincipal(c).accountID);
     const since = gte(eventsTable.createdAt, retentionStart(c));
     // The horizon: every transaction below it has ended, so no event can
     // still appear before the last one listed. Read in the same statement

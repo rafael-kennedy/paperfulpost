@@ -1,7 +1,8 @@
-// What every /v1 handler gets: its dependencies, the request's reference,
-// and the API key the request was authenticated with. Identity is never
-// passed to the database: only the key's HMAC is, and the database derives
-// the account and mode from it.
+// What every /v1 and dashboard handler gets: its dependencies, the
+// request's reference, and the principal the request was authenticated
+// as: an API key, or a dashboard session. Identity is never passed to the
+// database: only the key's or session token's HMAC is, and the database
+// derives the account and mode from it.
 import type { Context } from 'hono';
 import type { BlobStore } from '@/blobs/blobs-contract';
 import type { Clock } from '@/clock/clock-contract';
@@ -13,9 +14,13 @@ import type { VaultClient } from '@/vault/vault-contract';
 import type { MarkerStore } from '@/events/events-contract';
 import type { MailProvider } from '@/mail/mail-contract';
 import type { WebhookQueue } from '@/webhooks/webhooks-contract';
+import type { AppEnvName } from '@/env/env-contract';
 import type { AuthenticatedKey } from '@/api-kit/authenticate-api-key';
+import type { AuthenticatedSession } from '@/api-kit/authenticate-session';
 
 export type APIDeps = {
+  // Names the session cookie: without the __Host- prefix only locally.
+  readonly appEnv: AppEnvName;
   readonly database: AppDatabase;
   // The signer routes' connection, as pfp_public: it reaches only
   // the signer resolvers, never a caller table.
@@ -47,37 +52,51 @@ export type APIDeps = {
     // Page codes and hints: their own key, shared only with the
     // intake, which never holds the signer link pepper.
     readonly pageCodePepper: string;
+    // The dashboard session cookie's token is matched as its HMAC under
+    // this, shared with the auth Worker.
+    readonly sessionPepper: string;
   };
 };
 
-export type APIHonoEnv = { Variables: { deps: APIDeps; requestRef: string; apiKey: AuthenticatedKey | undefined } };
+// Who is calling: an API key (/v1) or a dashboard session
+// (/dashboard/api). Each is made only by its own authenticate function.
+export type AuthenticatedPrincipal = AuthenticatedKey | AuthenticatedSession;
+
+export type APIHonoEnv = { Variables: { deps: APIDeps; requestRef: string; principal: AuthenticatedPrincipal | undefined } };
 
 export type APIContext = Context<APIHonoEnv>;
 
-export function readAPIKey(c: APIContext): AuthenticatedKey {
-  const key = c.var.apiKey;
-  if (key === undefined) throw createAppError('ERR_API_KEY_MISSING');
-  return key;
+export function readPrincipal(c: APIContext): AuthenticatedPrincipal {
+  const principal = c.var.principal;
+  if (principal === undefined) throw createAppError('ERR_API_KEY_MISSING');
+  return principal;
 }
 
-// What an operation acting for an authenticated key may use. K names the
-// dependencies it touches, so its signature lists them; the database and
-// the clock are always there, because every account transaction needs
-// them. A route's full scope fits any narrower one.
+// What an operation acting for an authenticated principal may use. K
+// names the dependencies it touches, so its signature lists them; the
+// database and the clock are always there, because every account
+// transaction needs them. A route's full scope fits any narrower one.
 export type AccountScope<K extends keyof APIDeps = never> = {
-  readonly key: AuthenticatedKey;
+  readonly principal: AuthenticatedPrincipal;
   readonly deps: Pick<APIDeps, K | 'database' | 'clock'>;
 };
 
 export function readAccountScope(c: APIContext): AccountScope<keyof APIDeps> {
-  return { key: readAPIKey(c), deps: c.var.deps };
+  return { principal: readPrincipal(c), deps: c.var.deps };
 }
 
-// One transaction as pfp_app under the scope's key: every row it reads
-// or writes is held to that key's account and mode by RLS.
+// One transaction as pfp_app under the scope's principal: every row it
+// reads or writes is held to that key's or session's account and mode by
+// RLS, and definer functions see the session for step-up and attribution.
 export async function runAccountTransaction<T>(scope: AccountScope, work: (tx: AppTransaction) => Promise<T>): Promise<T> {
-  const { deps } = scope;
-  return runInTransaction(deps.database, { role: 'pfp_app', apiKeyHMAC: scope.key.keyHMAC, clockOverride: deps.clock.override() }, work);
+  const { deps, principal } = scope;
+  const clockOverride = deps.clock.override();
+  switch (principal.kind) {
+    case 'key':
+      return runInTransaction(deps.database, { role: 'pfp_app', apiKeyHMAC: principal.keyHMAC, clockOverride }, work);
+    case 'session':
+      return runInTransaction(deps.database, { role: 'pfp_app', apiKeyHMAC: null, session: { tokenHMAC: principal.sessionHMAC, mode: principal.mode }, clockOverride }, work);
+  }
 }
 
 // The hosts the fetch guard refuses besides paperfulpost.com: our own

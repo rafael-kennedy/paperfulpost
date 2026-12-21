@@ -23,6 +23,11 @@ const wholeBagSyntax = [
 const forgedKeySyntax = [
   { selector: ":matches(TSAsExpression, TSTypeAssertion) > TSTypeReference[typeName.name='AuthenticatedKey']", message: 'Only authenticateAPIKey (src/api-kit/authenticate-api-key.ts) makes an AuthenticatedKey. Get one through the app.' },
 ];
+// An authenticated dashboard session is made only by authenticateSession,
+// from the database's answer.
+const forgedSessionSyntax = [
+  { selector: ":matches(TSAsExpression, TSTypeAssertion) > TSTypeReference[typeName.name='AuthenticatedSession']", message: 'Only authenticateSession (src/api-kit/authenticate-session.ts) makes an AuthenticatedSession. Get one through the dashboard API.' },
+];
 
 // A verified staff login is made only by src/staff/verify-access-jwt.ts,
 // from a checked Access JWT or the local stand-in.
@@ -43,6 +48,7 @@ const restrictedSyntax = [
   { selector: "TSAsExpression:not([typeAnnotation.type='TSTypeReference'][typeAnnotation.typeName.name='const'])", message: `\`as\` only inside boundary validators (files named *-shared.ts, *-contract.ts, env, database). Narrow with a schema instead. See ${RULES}#code rule 20.` },
   ...wholeBagSyntax,
   ...forgedKeySyntax,
+  ...forgedSessionSyntax,
   ...forgedStaffLoginSyntax,
 ];
 
@@ -221,6 +227,11 @@ export default tseslint.config(
     // one maker of an AuthenticatedKey.
     files: ['src/api-kit/authenticate-api-key.ts'],
     rules: { 'no-restricted-syntax': ['error', ...boundarySyntax.filter((rule) => !forgedKeySyntax.includes(rule))] },
+  },
+  {
+    // The same for a dashboard session.
+    files: ['src/api-kit/authenticate-session.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...boundarySyntax.filter((rule) => !forgedSessionSyntax.includes(rule))] },
   },
   {
     // The Access JWT parser, and the one maker of a VerifiedStaffLogin.

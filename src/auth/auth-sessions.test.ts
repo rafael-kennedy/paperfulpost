@@ -177,5 +177,12 @@ describe('audit trail', () => {
       AUDIT_EMAIL_CHANGED, AUDIT_PASSWORD_CHANGED, AUDIT_PASSWORD_RESET, AUDIT_API_KEY_CREATED,
     ]));
     expect(rows.filter((row) => row.row.includes('example.com'))).toEqual([]);
+    // Every action a proved user took is theirs; the anonymous sign up
+    // attempt and the key made inside sign up are the system's.
+    const actors = await app.sql<{ action: string; actor_kind: string; actor_id: string | null }>(
+      'select distinct action, actor_kind, actor_id from audit_events order by action');
+    const userIDs = new Set((await app.sql<{ id: string }>('select id from account_users')).map((row) => row.id));
+    expect(actors.filter((row) => row.actor_kind !== 'account_user' || row.actor_id === null || !userIDs.has(row.actor_id)).map((row) => `${row.action} ${row.actor_kind}`))
+      .toEqual([`${AUDIT_API_KEY_CREATED} system`, `${AUDIT_SIGN_UP_EXISTING_EMAIL} system`]);
   });
 });

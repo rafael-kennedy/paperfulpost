@@ -70,7 +70,7 @@ type Walked = { readonly recorded: readonly RecordedEvent[]; readonly usedScan: 
 async function runWalk(scope: Scope, advance: Advance, scan: StoredFile | null): Promise<Walked> {
   const { requestID } = advance;
   const deps = scope.deps;
-  const key = scope.key;
+  const key = scope.principal;
   return runAccountTransaction(scope, async (tx) => {
     const steps = await planWalk(scope, tx, advance);
     const usedScan = scan !== null && steps.some((step) => step.status === 'completed');
@@ -86,7 +86,7 @@ async function runWalk(scope: Scope, advance: Advance, scan: StoredFile | null):
 
 export async function advanceSignatureRequest(scope: Scope, requestID: string, target: WalkTarget): Promise<SignatureRequestObject> {
   const deps = scope.deps;
-  const key = scope.key;
+  const key = scope.principal;
   if (key.mode !== 'test') throw createAppError('ERR_ROUTE_NOT_FOUND');
   // The scan is sealed and stored before the transaction, as an upload is,
   // and removed if the walk does not commit or does not use it.

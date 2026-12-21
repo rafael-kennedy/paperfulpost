@@ -19,7 +19,7 @@ import { regroupStream } from '@/uploads/regroup-stream';
 import { MAX_PDF_BYTES, MAX_REWRITE_PDF_BYTES } from '@/files/files-shared';
 import { z } from 'zod';
 import type { StoredFile } from '@/files/files-contract';
-import { readAPIKey, readOwnHosts, type APIContext, type APIDeps } from '@/api-kit/api-context';
+import { readPrincipal, readOwnHosts, type APIContext, type APIDeps } from '@/api-kit/api-context';
 import { readUploadBody, type UploadBody } from '@/api-kit/read-upload-body';
 import { type DocumentSealingContext, type SealingContext } from '@/vault/vault-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
@@ -249,7 +249,7 @@ async function removeUpload(deps: Pick<UploadDeps, 'blobs'>, received: ReceivedP
 // new file ID unless store is false (a quote).
 export async function readPDFUploadBody<Schema extends z.ZodType>(c: APIContext, at: { readonly schema: Schema; readonly store: boolean }): Promise<UploadBody<z.infer<Schema>, ReceivedPDF>> {
   const deps = c.var.deps;
-  const owner = at.store ? readAPIKey(c) : null;
+  const owner = at.store ? readPrincipal(c) : null;
   return readUploadBody(c, {
     schema: at.schema, maxUploadBytes: MAX_PDF_BYTES,
     receiveFile: async (stream) => receivePDF(deps, stream, { owner: owner === null ? null : { accountID: owner.accountID, mode: owner.mode }, param: 'file' }),

@@ -27,10 +27,12 @@ export const RL_SIGN_IN_EMAIL = 'RL_SIGN_IN_EMAIL';
 export const RL_RESET_IP = 'RL_RESET_IP';
 export const RL_EMAIL_LINK = 'RL_EMAIL_LINK';
 export const RL_AUTH_EMAIL_IP = 'RL_AUTH_EMAIL_IP';
+// Every dashboard API call by session, after the connection limit.
+export const RL_DASHBOARD_SESSION = 'RL_DASHBOARD_SESSION';
 
 export type RateLimitName = typeof RL_API_CONNECTION | typeof RL_API_KEY | typeof RL_API_POLLING | typeof RL_SIGNER_CONNECTION | typeof RL_FILES_CONNECTION
   | typeof RL_STAFF_CONNECTION | typeof RL_SIGN_UP_IP | typeof RL_SIGN_IN_IP | typeof RL_SIGN_IN_EMAIL | typeof RL_RESET_IP | typeof RL_EMAIL_LINK
-  | typeof RL_AUTH_EMAIL_IP;
+  | typeof RL_AUTH_EMAIL_IP | typeof RL_DASHBOARD_SESSION;
 
 export type RateLimitRule = { readonly name: RateLimitName; readonly limit: number; readonly period: RateLimitPeriod };
 
@@ -43,6 +45,7 @@ export const RATE_LIMIT_RULES: Readonly<Record<RateLimitName, RateLimitRule>> = 
   RL_API_KEY: { name: RL_API_KEY, limit: 250, period: 10 },
   RL_API_POLLING: { name: RL_API_POLLING, limit: 100, period: 10 },
   RL_SIGNER_CONNECTION: { name: RL_SIGNER_CONNECTION, limit: 120, period: 60 },
+  RL_DASHBOARD_SESSION: { name: RL_DASHBOARD_SESSION, limit: 250, period: 10 },
   RL_FILES_CONNECTION: { name: RL_FILES_CONNECTION, limit: 60, period: 60 },
   RL_STAFF_CONNECTION: { name: RL_STAFF_CONNECTION, limit: 120, period: 60 },
   RL_SIGN_UP_IP: { name: RL_SIGN_UP_IP, limit: 2, period: 60 },

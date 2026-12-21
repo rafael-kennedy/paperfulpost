@@ -71,6 +71,7 @@ export const TEST_API_SECRETS = {
   signerSessionKey: TEST_SECRETS.signerSessionKey,
   filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey,
   pageCodePepper: TEST_SECRETS.pageCodePepper,
+  sessionPepper: TEST_AUTH_SECRETS.sessionPepper,
 } as const;
 
 // The signer page's built HTML stands in for Vite's output in tests; the
@@ -164,7 +165,7 @@ async function setupApp() {
   });
   const api = createAPIApp({
     resolveDeps: () => ({
-      auth: async (request) => auth.fetch(request),
+      auth: async (request) => auth.fetch(request), appEnv: 'test',
       database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
       queue, outboxMarker, secrets: TEST_API_SECRETS, mail: createFakeMailProvider({ vault, blobs }),
     }),
@@ -269,18 +270,20 @@ async function setupApp() {
     transact: async <T,>(options: { role: DBRole; apiKeyHMAC: string | null }, work: (tx: AppTransaction) => Promise<T>): Promise<T> =>
       runInTransaction(db, { ...options, clockOverride: clock.now() }, work),
     // Raw SQL as a role with pfp.api_key set to any value (a real HMAC, a
-    // forged one or a signer token's), pfp.intake_id to any intake ID and
+    // forged one or a signer token's), pfp.session and pfp.session_mode to
+    // any session token HMAC and mode, pfp.intake_id to any intake ID and
     // pfp.staff_subject to any Access subject, rolled back unless told to
     // commit.
     // Returns the ERR code the database raised, or the rows. The admin
     // login role is accepted too, as the local admin command connects.
     callAs: async (call: {
-      role: DBRole | 'pfp_admin_dev_login'; apiKeyHMAC?: string | null; intakeID?: string; staffSubject?: string; commit?: boolean; text: string; params?: unknown[];
+      role: DBRole | 'pfp_admin_dev_login'; apiKeyHMAC?: string | null; session?: { tokenHMAC: string; mode: string }; intakeID?: string; staffSubject?: string;
+      commit?: boolean; text: string; params?: unknown[];
     }): Promise<CallOutcome> => {
       await pg.exec('begin');
       try {
         await pg.query(`select set_config('pfp.api_key', $1, true), set_config('pfp.now', $2, true), set_config('pfp.intake_id', $3, true),
-          set_config('pfp.staff_subject', $4, true)`, [call.apiKeyHMAC ?? '', clock.now().toISOString(), call.intakeID ?? '', call.staffSubject ?? '']);
+          set_config('pfp.staff_subject', $4, true), set_config('pfp.session', $5, true), set_config('pfp.session_mode', $6, true)`, listCallSettings(call, clock.now()));
         await pg.exec(`set local role ${call.role}`);
         const rows = (await pg.query<Record<string, unknown>>(call.text, call.params ?? [])).rows;
         await pg.exec(call.commit === true ? 'commit' : 'rollback');
@@ -315,6 +318,12 @@ async function setupApp() {
       await pg.close();
     },
   };
+}
+
+type CallSettings = { apiKeyHMAC?: string | null; session?: { tokenHMAC: string; mode: string }; intakeID?: string; staffSubject?: string };
+
+function listCallSettings(call: CallSettings, now: Date): string[] {
+  return [call.apiKeyHMAC ?? '', now.toISOString(), call.intakeID ?? '', call.staffSubject ?? '', call.session?.tokenHMAC ?? '', call.session?.mode ?? ''];
 }
 
 async function listTables(pg: PGlite): Promise<string[]> {

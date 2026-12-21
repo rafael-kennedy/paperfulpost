@@ -27,7 +27,7 @@ type Scope = AccountScope<'vault'>;
 
 export async function updateRequestMetadata(scope: Scope, requestID: string, changes: Readonly<Record<string, unknown>>): Promise<IdempotentOutcome<SignatureRequestObject>> {
   const deps = scope.deps;
-  const key = scope.key;
+  const key = scope.principal;
   const sealing = await runAccountTransaction(scope, async (tx) => {
     await tx.select({ id: requestsTable.id }).from(requestsTable).where(eq(requestsTable.id, requestID)).for('update');
     const record = (await selectRequestRecords(tx, { where: eq(requestsTable.id, requestID) }))[0];

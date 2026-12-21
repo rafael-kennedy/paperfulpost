@@ -134,13 +134,15 @@ $$;
 -- failed). An attempt claimed more than 2 minutes ago and never finished
 -- was a crashed Worker and may be taken again. Returns what the consumer
 -- needs to build, sign and send the body: the event, its sealed snapshot
--- with the request key it is sealed under, and the endpoint, all of the
+-- with the request key it is sealed under, and the endpoint with its
+-- secret (and the one it replaced, while that still signs), all of the
 -- delivery's own account and mode.
 create or replace function delivery_claim(p_delivery_id uuid, p_attempt integer)
 returns table (
   event_id text, event_type text, mode text, account_id text, object_id text, request_id text, api_version text,
   event_created_at timestamptz, snapshot_sealed text, request_data_key_wrapped text, request_key_version integer,
-  endpoint_id text, url text, payload_style text, static_ip boolean, secret_wrapped text, secret_key_version integer
+  endpoint_id text, url text, payload_style text, static_ip boolean, secret_wrapped text, secret_key_version integer,
+  previous_secret_wrapped text, previous_key_version integer
 )
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -167,7 +169,9 @@ begin
   where id = v_delivery.id;
   return query
     select e.id, e.type, e.mode, e.account_id, e.object_id, e.request_id, e.api_version, e.created_at, e.snapshot_sealed,
-      r.data_key_wrapped, r.key_version, w.id, w.url, w.payload_style, w.static_ip, w.secret_wrapped, w.secret_key_version
+      r.data_key_wrapped, r.key_version, w.id, w.url, w.payload_style, w.static_ip, w.secret_wrapped, w.secret_key_version,
+      case when w.previous_secret_expires_at > app_now() then w.previous_secret_wrapped end,
+      case when w.previous_secret_expires_at > app_now() then w.previous_key_version end
     from events e
     join webhook_endpoints w on w.id = v_delivery.endpoint_id and w.account_id = e.account_id and w.mode = e.mode
     left join requests r on r.id = e.request_id and r.account_id = e.account_id and r.mode = e.mode
@@ -265,3 +269,29 @@ end
 $$;
 
 grant execute on function event_resend(text) to pfp_app;
+
+-- A new signing secret for an endpoint of the caller's own account and
+-- mode, from the vault. The secret it replaces keeps signing alongside it
+-- for 24 hours, so a receiver can switch without missing a delivery; a
+-- rotation inside those 24 hours drops the oldest. pfp_app cannot read
+-- either wrapped secret, so the swap happens here. Returns when the old
+-- secret stops signing.
+create or replace function webhook_endpoint_rotate_secret(p_endpoint_id text, p_secret_wrapped text, p_key_version integer) returns timestamptz
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare
+  v_expires timestamptz;
+begin
+  update webhook_endpoints set
+    previous_secret_wrapped = secret_wrapped, previous_key_version = secret_key_version,
+    previous_secret_expires_at = app_now() + interval '24 hours',
+    secret_wrapped = p_secret_wrapped, secret_key_version = p_key_version, updated_at = app_now()
+  where id = p_endpoint_id and account_id = app_current_account_id() and mode = app_current_mode() and deleted_at is null
+  returning previous_secret_expires_at into v_expires;
+  if v_expires is null then
+    perform app_raise('ERR_NOT_FOUND');
+  end if;
+  return v_expires;
+end
+$$;
+
+grant execute on function webhook_endpoint_rotate_secret(text, text, integer) to pfp_app;

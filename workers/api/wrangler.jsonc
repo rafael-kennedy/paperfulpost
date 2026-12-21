@@ -117,6 +117,14 @@
         "limit": 120,
         "period": 60
       }
+    },
+    {
+      "name": "RL_DASHBOARD_SESSION",
+      "namespace_id": "2006",
+      "simple": {
+        "limit": 250,
+        "period": 10
+      }
     }
   ],
   "env": {

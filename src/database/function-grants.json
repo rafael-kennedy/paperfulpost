@@ -5,6 +5,8 @@
   "admin_remove_embed_origin": "pfp_admin_dev",
   "admin_revoke_api_key": "pfp_admin_dev",
   "admin_set_support_contact": "pfp_admin_dev",
+  "api_key_create": "pfp_app",
+  "api_key_revoke": "pfp_app",
   "auth_begin_mfa": "pfp_auth",
   "auth_change_password": "pfp_auth",
   "auth_complete_password_reset": "pfp_auth",
@@ -51,6 +53,7 @@
   "pdf_resolve": "pfp_public",
   "request_delete_data": "pfp_app",
   "request_object_removed": "pfp_app",
+  "session_touch": "pfp_app",
   "signer_frame_origins": "pfp_public",
   "signer_resolve": "pfp_public",
   "spend_counter_take": "pfp_app,pfp_auth",
@@ -58,5 +61,6 @@
   "staff_record_access_refused": "pfp_staff",
   "staff_record_sign_in": "pfp_staff",
   "task_mark_dispatched": "pfp_provider",
-  "task_outbox_pending": "pfp_provider"
+  "task_outbox_pending": "pfp_provider",
+  "webhook_endpoint_rotate_secret": "pfp_app"
 }

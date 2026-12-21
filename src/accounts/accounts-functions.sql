@@ -1,6 +1,7 @@
--- Accounts and keys are created only by the seed and the local dev admin
--- command (pfp_admin_dev, never in a deployed config). Live keys cannot
--- be created: live mode does not exist yet.
+-- Accounts are created by sign up (src/auth/auth-functions.sql), the seed
+-- and the local dev admin command (pfp_admin_dev, never in a deployed
+-- config); keys by those and by the dashboard (api_key_create, below).
+-- Live keys cannot be created: live mode does not exist yet.
 
 create or replace function admin_create_account(p_id text, p_name text, p_index_key_wrapped text) returns text
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -133,3 +134,39 @@ create trigger accounts_audit after update on accounts
 grant execute on function admin_create_account(text, text, text), admin_create_api_key(text, text, text, text, text),
   admin_revoke_api_key(text), admin_add_embed_origin(text, text, text), admin_remove_embed_origin(text, text, text),
   admin_set_support_contact(text, text) to pfp_admin_dev;
+
+-- Keys from the dashboard, for the signed-in account user only: an API
+-- key cannot make or revoke keys. The mode is the dashboard's. Live keys
+-- are refused until the go-live gate exists.
+create or replace function api_key_create(p_name text, p_key_hmac text, p_key_hint text) returns text
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare
+  v_id text := 'key_' || replace(gen_random_uuid()::text, '-', '');
+begin
+  if app_current_session_id() is null then
+    perform app_raise('ERR_NOT_SIGNED_IN');
+  end if;
+  if app_current_mode() <> 'test' then
+    perform app_raise('ERR_LIVE_MODE_UNAVAILABLE');
+  end if;
+  insert into api_keys (id, account_id, mode, name, key_hmac, key_hint, created_at)
+  values (v_id, app_current_account_id(), app_current_mode(), p_name, p_key_hmac, p_key_hint, app_now());
+  return v_id;
+end
+$$;
+
+create or replace function api_key_revoke(p_key_id text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  if app_current_session_id() is null then
+    perform app_raise('ERR_NOT_SIGNED_IN');
+  end if;
+  update api_keys set revoked_at = app_now()
+  where id = p_key_id and account_id = app_current_account_id() and mode = app_current_mode() and revoked_at is null;
+  if not found then
+    perform app_raise('ERR_NOT_FOUND');
+  end if;
+end
+$$;
+
+grant execute on function api_key_create(text, text, text), api_key_revoke(text) to pfp_app;
