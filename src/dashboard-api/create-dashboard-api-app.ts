@@ -4,7 +4,8 @@
 // it. Under /v1 it serves the public API's own routes and operations
 // unchanged, so the dashboard reaches exactly what a key reaches; beside
 // them sit the dashboard-only routes (keys, secret rotation, deliveries,
-// the business profile, legal acceptance and the go-live checklist).
+// the business profile, legal acceptance, the go-live checklist and the
+// ledger download).
 //
 // The order of checks, shared by every route: the mode, the CSRF Origin
 // check (the session is a cookie), a rate limit by connection, the
@@ -14,6 +15,7 @@ import { MODES, type Mode } from '@/accounts/accounts-shared';
 import { createAccountProfileRoutes } from '@/accounts/account-profile-routes';
 import { createAPIKeysRoutes } from '@/accounts/api-keys-routes';
 import { createBillingRoutes } from '@/billing/billing-routes';
+import { createLedgerRoutes } from '@/billing/ledger-routes';
 import { createAppError } from '@/errors/app-error';
 import { createEventsRoutes } from '@/events/events-routes';
 import { createFilesRoutes } from '@/files/files-routes';
@@ -62,5 +64,6 @@ export function createDashboardAPIApp() {
   app.route('/:mode', createWebhookDashboardRoutes());
   app.route('/:mode', createAccountProfileRoutes());
   app.route('/:mode', createLegalRoutes());
+  app.route('/:mode', createLedgerRoutes());
   return app;
 }

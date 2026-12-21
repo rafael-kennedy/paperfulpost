@@ -3,15 +3,18 @@
 // settle or refund of a line stops writing its entry (from any path), when
 // a live create the balance cannot cover gets through or leaves a row,
 // when a live letter is priced with no outbound price, when GET
-// /v1/balance stops reading the cached balance, and when balance.low fires
-// on every charge below the threshold.
+// /v1/balance stops reading the cached balance, when balance.low fires on
+// every charge below the threshold, and when the ledger download loses
+// entries or lets a spreadsheet run a cell.
 import { describe, expect, it } from 'vitest';
 import { seedAccount, seedAPIKey, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { seedLiveReadiness } from '@/seed/scenarios/seed-live-readiness';
 import { useTestApp } from '@/test-utils/setup-app';
 import { startScenario } from '@/test-utils/scenario';
 import { createTestClient, type TestClient } from '@/test-utils/test-client';
+import { seedSignedInAccount } from '@/test-utils/dashboard-client';
 import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
+import { TEST_ORIGINS } from '@/test-utils/setup-app';
 import { createRequestThroughAPI } from '@/test-utils/webhook-fixtures';
 
 const app = useTestApp();
@@ -107,3 +110,24 @@ function plainForm(): FormData {
   form.set('signer[name]', 'Test Signer');
   return form;
 }
+
+describe('the ledger download', () => {
+  it('lists every entry of the mode oldest first with available after each, and neutralizes a formula in a note', async () => {
+    const signedIn = await seedSignedInAccount(app, startScenario(app, 5105));
+    const accountID = signedIn.account.accountID;
+    await app.sql(`select ledger_append($1, 'test', 'top_up', 2500, null, null, 'cs_test_download', null)`, [accountID]);
+    await app.sql(`select ledger_append($1, 'test', 'adjustment', -500, null, null, null, '=HYPERLINK("x")')`, [accountID]);
+    await app.sql(`select ledger_append($1, 'live', 'adjustment', 900, null, null, null, 'other_mode')`, [accountID]);
+
+    const response = await app.api.request(`${TEST_ORIGINS.app}/dashboard/api/test/ledger.csv`, {
+      headers: { cookie: `__Host-pfp_session=${signedIn.token}`, 'cf-connecting-ip': '198.51.100.20' },
+    });
+    expect(response.headers.get('content-type')).toBe('text/csv; charset=utf-8');
+    const rows = (await response.text()).trimEnd().split('\r\n').map((line) => line.split(',').slice(2));
+    expect(rows).toEqual([
+      ['kind', 'amount_cents', 'available_after_cents', 'signature_request', 'top_up', 'note'],
+      ['top_up', '2500', '2500', '', '', ''],
+      ['adjustment', '-500', '2000', '', '', `"'=HYPERLINK(""x"")"`],
+    ]);
+  });
+});
