@@ -1,0 +1,798 @@
+# Plan 0007: paperfulpost staff console, retention and first deploy (execution plan B)
+
+| Field | Value |
+|---|---|
+| Status | Draft |
+| Requested by | Rafael |
+| Author | Claude (Opus 5.5) |
+| Date | 2026-12-21 |
+| ASR rounds | See ASR history |
+
+## Request
+
+Rafael, project chat, 2026-12-21:
+
+> Ok, I want to use the next couple days (before Christmas) to get
+> everything I can ready. That means paperwork ready, website live, app
+> working
+
+His choice on the decision card "Which launch scope should paperfulpost
+hit before Christmas?", 2026-12-21 17:06 UTC:
+
+> Full self-serve v1: Build plans B and C first: signup, Stripe, full
+> staff console with roles.
+
+Target: live by 2026-12-24. The parent spec is
+[plan 0001](../0001-paperfulpost/plan.md) (approved revision 8) with its
+[api.md](../0001-paperfulpost/api.md). Plan 0001's Work units split
+execution into A, B and C. Plan A is
+[0002](../0002-paperfulpost-exec-a/plan.md) (done). This is B: parent
+units 5a, 5b, 6 and 7, everything plan A handed to B, and the first
+production deploy. Plan C (accounts, dashboard, Stripe, Lob) is written
+in parallel as `docs/plans/0008-paperfulpost-exec-c/plan.md`.
+
+## Executive summary
+
+Plan B makes paperfulpost run for real. Staff get a console at
+staff.paperfulpost.com, behind Cloudflare Access, with five roles: they
+log pickups, upload envelopes, match pages, check content and signatures,
+attest, file or shred paper, and suspend abusive accounts. Requests
+expire on time, personal data and documents are deleted on schedule,
+held originals can be extended and released, and enterprise accounts get
+signed receipts. Plan B also does the first production deploy of every
+Worker, with scripts, a deploy workflow and a smoke test. The USPS
+barcode comes last and can slip to v1.1. Estimate 3.71M tokens. Idle
+cost stays $0: nothing touches the database without traffic. Before the
+deploy Rafael approves processor rows, generates keys offline, and sets
+up Cloudflare, Neon and DNS. Risk: staff see sensitive documents, so
+every view is task-scoped and audited.
+
+## Goals
+
+1. Staff authenticate through Cloudflare Access; the staff Worker
+   verifies the Access JWT and the database holds their roles
+   (`receiver`, `verifier`, `attester`, `custodian`, `admin`).
+2. The real intake replaces plan A's local intake-dev stand-in: pickup,
+   envelope upload, match, split, content check, signature field check
+   through the stamped page's transform, attestation, store or shred,
+   unmatched list and search, live and test codes handled per plan 0001.
+3. Custody timeline in the API, corrections, and Ed25519 JWS receipts
+   with separate live and test keys for `traceability` accounts.
+4. Time-driven work (expiry, retention, purge, IV-MTR) wakes the
+   database only when something is due, through a KV gate.
+5. Deletion, legal hold, account close, `extend_original` and
+   `release_original` as plan 0001 specifies.
+6. The first production deploy: every Worker on its host with real
+   bindings, reproducible from scripts, redeployed by a workflow, checked
+   by a production smoke test.
+7. IMb on the cover sheet and the IV-MTR pull, last and droppable.
+
+## Non-goals
+
+- Anything plan C owns: signup and caller login, live key issue, the
+  dashboard SPA, Stripe, Lob, caller email, price list numbers, account
+  export zip. Plan B calls plan C's contracts where named under
+  "Shared touch points" and fakes them in tests until they land.
+- The marketing site at the `paperfulpost.com` apex. Plan B serves the
+  docs site at `app.paperfulpost.com/docs` (handed from plan A) and
+  nothing else at the apex.
+- Vision-model page matching (handed from plan A). It needs a processor
+  that is not in `docs/compliance/processors.md`; staff match by eye as
+  plan 0001 allows. Deferred to a later plan, recorded under Deviations.
+- Two-person rule, automatic scan to original comparison, certified
+  destruction vendor, virtual-mailbox intake (plan 0001 Later list).
+- Publishing SDKs, CLI or MCP server to registries.
+- Counsel's text (terms, DPA, AUP, attestation wording). Copy stays
+  placeholder copy keys until Rafael approves it (conventions rule 32).
+
+## Approach
+
+### In plain terms
+
+Today paperfulpost works end to end on a laptop, with a pretend intake
+page standing in for staff. This plan builds the real back office and
+then switches the lights on.
+
+The back office is a website only staff can open. Cloudflare checks who
+they are before the page loads (like a building's front desk checking a
+badge), and our own database decides what each person may do (which
+doors their badge opens). Every step a person does with real paper is a
+small form that writes an entry in the request's logbook, and staff only
+ever see a customer's document while working the envelope it arrived in.
+
+Things that must happen on a date (a request expiring, data being
+deleted after 90 days) are handled by a clock that checks a sticky note
+every hour. The note says which hours have work due. If no note is due,
+the clock goes back to sleep without waking the database, so an idle
+system still costs nothing.
+
+Turning the lights on means creating the cloud resources, loading the
+database, setting secrets, pointing the three web addresses at the
+Workers, and running a test against the live system with a test key.
+Scripts do each step so it can be repeated, and Rafael does the few
+steps that need his accounts and his keys.
+
+### Staff authentication (decided here, default-proceeds)
+
+**Cloudflare Access (Zero Trust free plan, up to 50 users) in front of
+`staff.paperfulpost.com`, the Worker verifying the Access JWT, and roles
+in our database.** The Access policy admits members of a GitHub
+organization that has "Require two-factor authentication" turned on, so
+MFA (compliance checklist section 2) is enforced by structure, not by
+asking. Tradeoff in one line: Access costs $0 and keeps staff passwords
+and MFA secrets out of our database, at the price of configuration that
+lives in the Cloudflare dashboard rather than the repo and GitHub
+becoming the staff identity provider; building staff login with TOTP
+would reuse plan C's caller auth but adds a credential store and reset
+flows on the most privileged host.
+
+Defense in depth: the staff Worker refuses any request without a valid
+`Cf-Access-Jwt-Assertion` (RS256, keys from
+`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` cached per
+isolate for 10 minutes, `aud` must contain `ACCESS_AUD`, `iss` must equal
+`ACCESS_TEAM_ORIGIN`, `exp` and `nbf` checked), so a route that skipped
+Access still fails closed. WebCrypto only; no new dependency. Locally,
+`APP_ENV=local` and `DEV_STAFF_EMAIL` in `.dev.vars` stand in for the
+JWT; a deployed Worker with that variable refuses to start (the
+`DEV_WEBHOOK_RECEIVER_ORIGIN` pattern).
+
+**Shared with plan C:** nothing in the session layer, since callers use
+plan C's own login. Shared are `src/http/http-contract.ts` (security
+headers and `checkCSRF`, used unchanged), the audit constants file, and
+the files Worker's link check. If Rafael later prefers in-house staff
+login, it is plan C's `src/auth/` with a staff flag.
+
+### Staff identity in the database
+
+Plan A's rule holds: the one per-transaction setting is a credential
+reference, never an ID the Worker asserts. The staff Worker sets
+`pfp.staff_subject` to the verified JWT's `sub`. Definer functions
+`app_current_staff_id()` (looks up `staff` by subject, not disabled) and
+`app_require_staff_role(role)` (raises `ERR_STAFF_ROLE_REQUIRED`) derive
+identity, after OnlyHuman's `src/staff/staff-functions.sql` pattern. A
+new role `pfp_staff` has no table grants: only `staff_*` definer
+functions listed in `src/database/function-grants.json`. A catalog test
+fails if a `staff_*` function lacks the role call, and every
+document-reading function also takes an intake ID and checks the task.
+
+**Task scope.** A staff member sees a request's stamped pages, scans or
+envelope image only through a function that takes an open intake and a
+page matched in it (`staff_page_view(intake_id, scan_page)`), which
+writes `AUDIT_STAFF_DOCUMENT_VIEWED` and returns a 5-minute files link
+signed with `FILES_LINK_SIGNING_KEY`. There is no browse-all function.
+Custodian functions take a request ID but return no document content.
+
+### Real intake (promotes `src/intake/`)
+
+The match logic plan A wrote for this (`decode-qr-crop.ts`,
+`match-intake.ts`, `open-intake.ts`, `complete-intake.ts`,
+`render-scan-browser.ts`) moves under the staff Worker. Steps follow
+plan 0001's Intake table:
+
+1. **Pickup** (`receiver`): box, envelope count; `pickups` row; custody
+   event on the global chain (`chain = 'pickups'`), so a missing
+   envelope shows as a gap.
+2. **Open and scan** (`receiver`): envelope image (front and back) and
+   contents as separate uploads, postmark date and plant as printed,
+   postage kind, return address. Sealed under a per-intake key, as plan
+   A does. `intakes.mode` drops its `'test'` check.
+3. **Match** (system): unchanged from plan A (browser crops, server
+   decodes with `zxing-wasm`, `intake_match` re-checks account and mode).
+   Typed hints stay `manual_code`.
+4. **Test-mode codes at the real intake.** A `PT` code logs a
+   `test_page.received` custody event on its request's chain, marks the
+   intake page for shredding, and does no other work (plan 0001 rule
+   that plan A inverted locally).
+5. **Split** (system, or `verifier` when pages match more than one
+   account): one derived scan per matched request, built by the pdf
+   Worker from that request's pages only (plan A's result-file builder:
+   `embedPage` and re-encoded images), sealed under the request key by
+   the vault. The envelope image stays a separate object on its own
+   retention clock and never enters a derived scan. Plan A's refusal of
+   multi-request intakes is removed.
+6. **Duplicates and corrected pages** per plan 0001 (accepted, duplicate,
+   correction rules; 3-duplicate cutoff).
+
+**intake-dev is retired.** `workers/intake-dev/`, `create-intake-dev-app.ts`,
+`intake-dev-worker.ts`, the `pfp_intake_dev` role and its functions go;
+`e2e/prototype-loop.e2e.ts`, `pnpm dev` and `pnpm manual` drive the staff
+Worker locally with the dev identity. One intake path, not two.
+dependency-cruiser's `dev-intake-never-deployed` rule is removed with it.
+
+### Checks, attestation and outcome
+
+- **Content check** (`verifier`): scanned page beside our stamped page,
+  per page "matches" or "differs"; differs sends the request to
+  `requires_action` / `content_mismatch`.
+- **Signature field check** (`verifier`): signed, blank, unclear or
+  alternative method per field. Fields are stored in the caller's page
+  coordinates; the pdf Worker now records each stamped page's transform
+  (`page_codes.stamp_matrix`, six numbers, identity unless the page was
+  shrunk to 96%) and the console draws fields through it (plan A
+  carry-forward). A blank field sends the request to `requires_action`
+  / `blank_field`.
+- **Attestation** (`attester`), only if ordered: plan 0001's fixed
+  checklist and three outcomes; `attestations` row.
+- **Outcome**: `completed` with `signed`, `refused` or `rejected`
+  through plan A's `transitionSignatureRequest`, so events, custody and
+  charge settlement stay on one path.
+- **Corrections** (any role that could have made the entry): a
+  `correction` custody event naming `seq`, field, new value and reason
+  (`miskeyed`, `wrong_page_match`, `wrong_field_result`,
+  `wrong_postmark`, `other` with text). A correction that changes
+  status, outcome or a field result fires `signature_request.corrected`,
+  added as the tenth event type per plan 0001's Custody record.
+
+### Originals
+
+- **Store or shred** (`custodian`): "File in sleeve" (sleeve number,
+  `hold_until = received_at + hold_days`) or "Shred" (witness staff ID).
+  Fires `original.disposed`. A request reaches internal `closed`
+  (`requests.closed_at`) when its outcome is set and its paper has a
+  disposition.
+- **Shred list**: the custodian's screen lists paper due for shredding
+  (destroy within 14 days of outcome, hold expiry, test pages,
+  duplicates, unmatched after 90 days, `delete_data`), computed from the
+  database when the screen opens. No timer.
+- **`extend_original`**: replaces plan A's `not_available_yet`; extends
+  `hold_until` before expiry, charges the hold line through plan C's
+  billing contract, appends custody.
+- **`release_original`**: creates a pending release with a US address
+  checked by `verifyAddress` in `src/mail/mail-contract.ts` (plan C
+  implements it with Lob; the fake provider answers until then). It goes
+  ahead only after `confirmOriginalRelease`, which plan C's dashboard
+  calls behind the user's MFA. A custodian mails it by USPS Priority
+  Mail, records the tracking number; custody ends with
+  `original.released`. Under legal hold it needs `admin`.
+
+### Admin
+
+`admin` grants and revokes staff roles (audit events), suspends and
+unsuspends accounts (`accounts.suspended_at`, `suspended_reason`;
+`account.suspended` event; the API answers `403 account_suspended` to
+every key of a suspended account), cancels a request as staff
+(`canceled` / `by_staff`, fee refunded per plan 0004), sets and clears
+legal hold, and runs the unmatched-mail search from inside an unmatched
+intake (exact full signer name via `name_hmac` plus page count, at most
+10 results, audited). The first admin is granted by
+`pnpm staff:grant <email> admin`, run by Rafael against production with
+the owner connection (runbook step R9).
+
+### Receipts and timeline
+
+- `GET /v1/signature_requests/{id}/custody_events`: the timeline every
+  account gets (type, time, staff role, corrections). Hashes only for
+  `traceability` accounts. Added to the OpenAPI spec; SDKs regenerate.
+- At `closed`, for `traceability` accounts, the server builds the
+  receipt (request ID, `livemode`, outcome, every event, every scan's
+  SHA-256, the final hash, and whether one person did more than one of
+  receiving, verifying and attesting) and the **vault** signs it as a
+  JWS (EdDSA, Ed25519, WebCrypto) with `RECEIPT_KEY_LIVE` or
+  `RECEIPT_KEY_TEST`, chosen by the request's mode inside the vault.
+  Events after `closed` get signed addenda referencing the receipt's
+  final hash.
+- Public keys: `/.well-known/paperfulpost-keys.json` (live) and
+  `/.well-known/paperfulpost-test-keys.json` (test) on the API Worker,
+  read from committed `src/receipts/receipt-public-keys.json`. A test key
+  never appears in the live set. Rotation keeps old public keys listed.
+- Test helpers' `advance` to `completed` on a `traceability` test
+  account now returns a real test-key receipt (plan A left a seam).
+- `docs-site/guides/verify-receipt.md`: offline verification guide.
+
+### Time-driven work: the deadlines Worker and its KV gate
+
+A new Worker `pfp-deadlines` (`src/deadlines/`, no route) runs an hourly
+cron. The gate is the webhooks sweeper's idea applied to dates:
+
+- **Markers.** KV namespace `DEADLINES`, keys `due:YYYY-MM-DDTHH` (UTC
+  hour). Any transaction that creates a deadline (create sets
+  `expires_at`; an outcome starts the 90-day and `scan_retention_days`
+  clocks; filing sets `hold_until`; an unmatched intake starts 90 days;
+  test data 30 days) puts the marker for that hour **before** its
+  commit. A failed put aborts the transaction, so a deadline can never
+  exist without its marker; a marker without a commit only causes one
+  empty pass. Puts are idempotent, so there is no read-modify-write race.
+- **Pass.** Each hour the Worker lists `due:` keys up to the current
+  hour (one KV list). None due: it returns without opening a database
+  connection. Due: it runs a bounded pass (500 items per kind), deletes
+  the processed markers only after success, and re-puts the current
+  hour if items remain.
+- **What a pass does**: expire requests past `expires_at` (refunds per
+  plan 0004, `signature_request.expired`, puts the `OUTBOX_STATE` marker
+  so webhooks flow); delete signer name, address, return address, email,
+  envelope image and both PDFs 90 days after the outcome; delete scans
+  at `scan_retention_days`; delete test-mode data at 30 days, events at
+  30 days, request logs at 7 days, expired idempotency keys; purge audit
+  and custody rows past 7 years (`pfp_purge`). Anything under legal hold
+  is skipped. Object deletes follow plan A's `request_delete_data` /
+  `request_object_removed` two-step, so a failed R2 delete is retried.
+- **Database roles**: `pfp_deadlines` (definer functions only:
+  `deadline_expire_due`, `retention_due`, `retention_mark_removed`) and
+  the existing `pfp_purge`, each with its own login and Hyperdrive config.
+
+Rejected: Queues delayed messages (12-hour maximum delay, so a 90-day
+clock needs a chain of messages that is always in flight); a daily
+database query (breaks principle 1, the idle rule plan A handed over).
+
+### Deletion and account close
+
+- `delete_data` now also queues the held original for the custodian's
+  shred list; blocked under legal hold (already in plan A's function,
+  extended).
+- **Account close** (`closeAccount` in `src/account-close/account-close-contract.ts`,
+  called by plan C's dashboard route): cancel open requests with
+  `account_closed`, delete finished requests' data unless on legal hold,
+  queue held originals for shred (or a paid tracked return, handled as a
+  release), refund the balance through plan C's
+  `refundBalanceToCard`, and keep audit, custody, receipts and ledger 7
+  years. Audit event `AUDIT_ACCOUNT_CLOSED`.
+
+### IMb and IV-MTR (last, droppable)
+
+`src/postal/encode-imb.ts` from USPS-B-3200 (CRC-11, codeword
+conversion, character table) tested against the spec's published
+examples; the cover sheet prints the IMb with a fresh serial per
+generation when `USPS_MAILER_ID` is set, and prints nothing otherwise.
+The deadlines Worker pulls IV-MTR once a night only while a `due:`
+marker of kind `imb` exists (set when a cover sheet with an IMb is
+issued for an open request), writes `postal_events`, and fires
+`signature_request.updated` / `return_in_mail` on the first physical
+scan. If decision B4 (Mailer ID) is not in place when B13a would start,
+both units move to v1.1 and the cover sheet ships without a barcode, as
+plan 0001 allows.
+
+### First production deploy
+
+**Config (B10a).** Wrangler environments do not inherit bindings, so
+each `workers/*/wrangler.jsonc` gets a full `env.production` block:
+`name` equal to the top-level name (so service bindings keep resolving
+`pfp-vault` and `pfp-pdf` without the `-production` suffix), Hyperdrive
+IDs, KV IDs, queues, R2 bucket, rate limits, vars, and routes:
+
+| Worker | Production route | Bindings beyond plan A's local set |
+|---|---|---|
+| `pfp-api` | `app.paperfulpost.com` (custom domain) | `DEADLINES` KV; docs site assets |
+| `pfp-files` | `files.paperfulpost.com` (custom domain) | `STAFF_ORIGIN` var for CORS |
+| `pfp-staff` | `staff.paperfulpost.com` (custom domain, behind Access) | `DB_STAFF`, `VAULT`, `PDF`, `DOCUMENTS`, `OUTBOX_STATE`, `DEADLINES`, `WEBHOOK_QUEUE`, `ACCESS_AUD`, `ACCESS_TEAM_ORIGIN` |
+| `pfp-deadlines` | none, hourly cron | `DB_DEADLINES`, `DB_PURGE`, `DOCUMENTS`, `DEADLINES`, `OUTBOX_STATE`, `WEBHOOK_QUEUE`, `VAULT` |
+| `pfp-webhooks` | none | as local, real IDs |
+| `pfp-vault` | none, `workers_dev: false` | secrets only |
+| `pfp-pdf` | none, `workers_dev: false` | as local |
+
+`src/env/worker-config.test.ts` is extended: every deployed Worker has
+an `env.production` block whose binding names equal its top-level
+names, no production block names a local or placeholder ID, only the
+three named hosts have routes, `pfp-vault`, `pfp-pdf`, `pfp-webhooks`
+and `pfp-deadlines` have none, and no production block sets a `DEV_`
+variable.
+
+**Provisioning (B10b).** `scripts/provision-production.ts`, run once by
+Rafael with `wrangler login` and `NEON_OWNER_URL` in his shell:
+
+1. R2 bucket `pfp-documents` with location hint `enam` (R2 offers no US
+   jurisdiction; the hint keeps data in North America, noted against
+   decision 20) and no versioning.
+2. KV namespaces `pfp-outbox-state`, `pfp-deadlines`.
+3. Queues `pfp-webhooks` (message retention 4 days, as plan A requires)
+   and `pfp-webhooks-dlq`.
+4. Database: `applyDatabase` (roles, migrations, definitions) as the
+   owner; then creates logins `pfp_app_login`, `pfp_public_login`,
+   `pfp_queue_webhooks_login`, `pfp_staff_login`,
+   `pfp_deadlines_login`, `pfp_purge_login` with random passwords
+   generated in memory and never printed; then
+   `bound-login-sessions.sql` (plan A carry-forward). `pfp_admin_dev`
+   gets no login in production.
+5. One Hyperdrive config per login (caching disabled, since RLS settings
+   are transaction-local), created with the in-memory password.
+6. Writes every resource ID to `workers/production-ids.json` (IDs are
+   not secrets) for the commit that fills the `env.production` blocks.
+
+The script is idempotent: an existing resource is looked up, not
+recreated. `scripts/apply-production-database.ts` reruns step 4 without
+logins for later migrations; the deploy workflow runs it before
+deploying Workers.
+
+**Secrets (B10b).** `scripts/put-production-secrets.ts`, run only by
+Rafael on his machine, never in an agent session. It generates each
+value with WebCrypto, shows it once for his password manager (the
+escrow copy, decision 19), and pipes it to `wrangler secret put --env
+production`:
+
+| Secret | Worker | Escrow needed |
+|---|---|---|
+| `DOCUMENT_KEK`, `ACCOUNT_SECRET_KEK`, `ACCOUNT_KEY_KEK` | vault | Yes: loss loses every document and HMAC key |
+| `WEBHOOK_SECRET_KEK` | vault (and webhooks, as plan A wired it) | Yes |
+| `RECEIPT_KEY_LIVE`, `RECEIPT_KEY_TEST` | vault | Yes; public halves written to `src/receipts/receipt-public-keys.json` |
+| `PAGE_CODE_PEPPER` | api, staff | Yes: loss orphans every page in the mail |
+| `API_KEY_PEPPER`, `SIGNER_LINK_PEPPER`, `SIGNER_SESSION_KEY` | api, files | Recommended; loss forces key and link reissue |
+| `FILES_LINK_SIGNING_KEY` | api, files, staff | No: rotate freely |
+| `CLOUDFLARE_API_TOKEN`, `NEON_OWNER_URL` | GitHub environment `production` | Rafael's own records |
+
+Plan C adds its secrets (Stripe, Lob, email) to the same script's list.
+`STATIC_IP_RELAY_*` stays unset (the relay host is plan C's).
+
+**Deploy (B10a).** `scripts/deploy-production.ts`: build SPAs and docs,
+`apply-production-database.ts`, then `wrangler deploy --env production`
+in dependency order (vault, pdf, webhooks, deadlines, files, staff,
+api), then the smoke test. `.github/workflows/deploy.yml` runs it on
+push to `main` after the `ci` workflow passes, and on
+`workflow_dispatch`, in a GitHub environment `production` holding
+`CLOUDFLARE_API_TOKEN` (scoped to Workers, R2, KV, Queues, Hyperdrive
+edit on the one account) and `NEON_OWNER_URL`. Agents never hold these
+values; they push to `main` and read the workflow's result.
+
+**Smoke (B11).** `e2e/production-smoke.e2e.ts`, run by the workflow
+with `PFP_SMOKE_TEST_KEY` (a test-mode key of a dedicated smoke account,
+created by `pnpm admin` at runbook step R10): create a test request,
+open the signer page and PDF link, advance to `completed`, receive the
+webhook on a smoke endpoint (a route on the API Worker that accepts
+only the smoke account's endpoint secret and stores nothing), read the
+receipt against the test key set and fail if it verifies against the
+live set, load `staff.paperfulpost.com` unauthenticated and expect the
+Access redirect, check security headers on all three hosts. It also
+checks a deployed pdf Worker's CPU-limit failure maps to
+`pdf_unprocessable` (plan A carry-forward) with the oversized fixture.
+
+**Operations (B11).**
+
+- `scripts/check-logpush.ts` (plan A carry-forward): lists the
+  account's Logpush jobs through the Cloudflare API and fails the deploy
+  if any job exports Workers trace events, since a log destination is a
+  processor and request paths may hold signer link IDs.
+- **Ops alerts** (`src/ops-alerts/`): Cloudflare Email Routing's
+  `send_email` binding to Rafael's verified address (free; it can only
+  send to verified addresses). Rate-limited to one email per code per
+  hour by a KV key. Fires on `METRIC_EVENTS_HORIZON_HELD` (plan A said
+  plan B alerts on it), a webhook dead letter, a failed deadlines pass,
+  and a smoke failure.
+- Docs site (plan A carry-forward): `dist-docs/` served by the API
+  Worker's assets under `/docs`, not a separate R2 bucket (one fewer
+  resource).
+
+### Shared touch points with plan C
+
+Plan C runs concurrently. Files both plans edit, and the rule for each:
+
+| File | Plan B change | Rule |
+|---|---|---|
+| `drizzle/` migrations and `meta/_journal.json` | B's tables | Whoever merges second regenerates its migration on top (`pnpm db:generate`) before merge |
+| `src/database/function-grants.json`, `create-roles.sql`, `base-policies.sql`, `apply-database.ts` `DEFINITION_FILES` | new roles and functions | Append only; the second merge resolves by keeping both |
+| `src/audit/audit-shared.ts`, `src/errors/errors-shared.ts`, `src/events/events-shared.ts`, `src/copy/copy-drafts.json`, `docs/glossary.md` | new constants and keys | Append only |
+| `workers/*/wrangler.jsonc` | `env.production` blocks (B10a) | B10a lands first (day 1); plan C adds its bindings to the same blocks |
+| `scripts/put-production-secrets.ts` | the secret list | Plan C appends its secrets |
+| `src/api-kit/authenticate-api-key.ts` | suspended accounts refused (B5) | One added clause next to plan C's live-key and frozen checks |
+| `src/accounts/accounts-schema.ts` | `suspended_at`, `suspended_reason` (B5) | Plan C owns the file; B adds two columns only |
+| `src/billing/billing-contract.ts` | settle names `attestation_done`, `hold_filed`, `release_accepted` | Plan C owns prices and lines (`attestation`, `hold`, `release`); B adds only settle-event names |
+| `src/mail/mail-contract.ts` | calls `verifyAddress` | Plan C defines and implements it; B uses the fake |
+| `src/files/` | staff links and `STAFF_ORIGIN` CORS | Plan C's dashboard links use the same check unchanged |
+| `openapi.json`, SDKs | `custody_events` route, `corrected` event, `account_suspended` | `pnpm openapi:emit` and `pnpm sdks:generate` rerun by the second merge |
+
+Plan B calls plan C contracts that may not exist yet:
+`refundBalanceToCard` (B9), `verifyAddress` (B4), the dashboard calling
+`confirmOriginalRelease` and `closeAccount`. Plan B defines its own two
+functions and fakes plan C's two in tests; whichever plan lands second
+wires them.
+
+### Schedule toward 2026-12-24
+
+| Day | Agents | Rafael (runbook) |
+|---|---|---|
+| 12-21 | ASR round 1 and revision | R1 to R6 |
+| 12-22 | B1, B8, B10a, B10b, B7 in parallel; then B2, B3 | R7 to R9; first deploy (B12) of plan A's API in test mode |
+| 12-23 | B4, B5, B9, B6a, B6b, B11; redeploys on each merge | R10; walks a test envelope through the console |
+| 12-24 | Verification rounds; B13a and B13b if decision B4 holds | Live mode opens when plan C's gates and decisions 9, 14 and 20 hold |
+
+## Work units
+
+| # | Unit | Model tier | Why this tier | Token estimate |
+|---|---|---|---|---|
+| B1 | Staff identity: `staff`, `staff_roles`, `pfp_staff`, `app_require_staff_role`, Access JWT check, local dev identity, staff Worker shell and SPA entry (`workers/staff/`, `src/staff/`, `staff.html`, `vite.staff.config.ts`), catalog test | Opus | Auth and permission logic; a missed role check exposes every account's documents | 200k |
+| B2 | Real intake: pickup, envelope upload in live mode, match promoted from `src/intake/`, split into derived scans, test-code logging, duplicates, intake-dev retired, e2e loop and `pnpm manual` moved | Opus | Cross-account split and task-scoped document access are the insider controls | 320k |
+| B3 | Content check, field check through `stamp_matrix` (pdf Worker records it), attestation, outcome, corrections, `signature_request.corrected` | Opus | A wrong field mapping or transition gives a caller a false outcome | 280k |
+| B4 | Originals: file, shred list, witness, `original.disposed`, `closed`, `extend_original`, `release_original`, legal-hold release by admin | Opus | Physical custody and money for holds and releases | 220k |
+| B5 | Admin: role grants, account suspension, staff cancel, legal hold, unmatched search, `pnpm staff:grant` | Opus | Privilege changes and a cross-account search | 170k |
+| B6a | Console screens: pickup, new envelope, match, split review (pdf.js sandbox reused) | Sonnet | Forms over B1 and B2 functions, following plan A's intake page | 180k |
+| B6b | Console screens: content and field check, attestation, custodian, shred list, unmatched, corrections, admin | Sonnet | Forms over B3 to B5 functions | 220k |
+| B7 | Custody timeline route, receipts and addenda signed in the vault, key sets at `/.well-known/`, test-key receipts in `advance`, verification guide | Opus | Signing keys; a test receipt must never verify as live | 200k |
+| B8 | Deadlines Worker, `DEADLINES` KV gate with pre-commit markers, expiry transitions | Opus | The idle-cost rule and a race-free gate; first scheduled writer of request state | 170k |
+| B9 | Retention deletion and purge, `delete_data` shred link, account close | Opus | Retention, deletion and legal hold are named Opus triggers | 240k |
+| B10a | `env.production` blocks and routes for seven Workers, worker-config test, deploy script, deploy workflow | Sonnet | Mechanical config pinned by the extended config test | 160k |
+| B10b | Provisioning script, production database apply, login roles and Hyperdrive, secrets script, `docs/runbooks/first-deploy.md` | Opus | A wrong grant or a printed password on a production login is silent and lasting | 170k |
+| B11 | Production smoke, Logpush check, ops alerts, docs site under `/docs` | Sonnet | Test and script work against fixed shapes | 130k |
+| B12 | First deploy and the agent steps of the runbook; A4 precondition check; later redeploys | Sonnet | Runs B10's scripts and reads results; no secrets | 60k |
+| B13a | IMb encoder from USPS-B-3200 and its cover sheet print | Opus | Codeword and CRC math where a bug prints barcodes that silently never scan | 90k |
+| B13b | IV-MTR pull behind an `imb` marker, `postal_events`, `return_in_mail` | Sonnet | One vendor API behind B8's gate; the math is B13a's | 90k |
+| R | ASR rounds (3 expected, about 110k each) | Opus | Auth, personal data, retention, external data flows | 330k |
+| A | Author revisions across ASR rounds | Opus | Same | 120k |
+| V | Verification, 8 rounds of about 45k (B1; B2 with B6a; B3; B4, B5 with B6b; B7; B8 with B9; B10 to B12; B13) | Opus | Same triggers | 360k |
+| | **Total** | | | **3.71M** |
+
+Plan 0001 gave these units 630k plus review lines, and plan A moved 420k
+of it forward. This plan is larger because it adds the first deploy
+(B10 to B12, 520k, not in any parent unit), the deadlines Worker, the
+timeline route, corrections and ops alerts, which plan 0001 specified but
+assigned to no unit. Recorded so the retrospective can see it.
+
+**Dependencies and concurrency.**
+
+- Start as soon as this plan is approved, in parallel with each other
+  and with all of plan C: **B1, B8, B10a, B10b, B7, B13a**.
+- After B1: B2, B5. After B2: B3, B6a. After B3: B4, B6b (B6b also
+  needs B4 and B5). After B8: B9, B13b. After B10a and B10b: B12 (first
+  deploy of what exists), then B11.
+- Plan C overlap: B4 (billing settle names, `verifyAddress`), B5
+  (accounts columns, key authentication), B9 (`refundBalanceToCard`),
+  B10a (wrangler blocks). B1, B2, B3, B6a, B6b, B7, B8, B13a and B13b
+  touch no plan C file beyond the append-only lists above.
+
+## Data model changes
+
+One migration per unit that changes tables, each with a down file, as
+plan A's `drizzle/down/`. Generators in the same commit (rule 5).
+
+| Table or field | Unit | Generator | Rollback |
+|---|---|---|---|
+| `staff` (id, email, access_subject unique, created_at, disabled_at) | B1 | `src/staff/generate-staff.ts` | drop table |
+| `staff_roles` (staff_id, role in the five, granted_by, granted_at, revoked_at) | B1 | `src/staff/generate-staff-role.ts` | drop table |
+| `pickups` (id, box, picked_up_at, envelope_count, staff_id) | B2 | `src/intake/generate-pickup.ts` | drop table |
+| `intakes`: drop `mode = 'test'` check; add pickup_id, envelope_object_key, postmark_date, postmark_text, postage_kind, return_address_sealed, received_by, state adds `unmatched`, `split` | B2 | `generate-intake.ts` extended, every state | restore check after deleting live rows (down refuses if any exist) |
+| `intake_pages`: add content_result, derived_scan_file_id, duplicate, test_page, shred_due | B2, B3 | with intakes | drop columns |
+| `page_codes.stamp_matrix` (real[6], default identity) | B3 | `generate-page-code.ts` | drop column |
+| `signature_fields.result` values gain `alternative_method`; `checked_by` | B3 | `generate-signature-field.ts` | drop column, narrow check |
+| `attestations` (request_id, staff_id, checklist jsonb, outcome, attested_at) | B3 | `src/intake/generate-attestation.ts` | drop table |
+| `originals` (request_id, status held, destroyed, released, sleeve, hold_until, destroyed_at, witness_id, release_address_sealed, release_status, release_confirmed_at, tracking_number) | B4 | `src/originals/generate-original.ts`, every status | drop table |
+| `requests.closed_at` | B4 | `generate-request.ts` | drop column |
+| `accounts.suspended_at`, `suspended_reason` | B5 | `generate-account.ts` | drop columns |
+| `receipts` (request_id, mode, jws, final_hash, created_at), `receipt_addenda` (request_id, seq, jws) | B7 | `src/receipts/generate-receipt.ts` | drop tables |
+| `postal_events` (request_id, occurred_at, facility_zip, operation, kind) and `requests.imb_serial` | B13b, B13a | `src/postal/generate-postal-event.ts` | drop |
+
+Removed in B2: intake-dev functions and the `pfp_intake_dev` grants
+(the role itself stays in `create-roles.sql` until a later cleanup, since
+roles are cluster-level and never dropped by a down migration).
+
+New database roles: `pfp_staff`, `pfp_deadlines` (in `create-roles.sql`
+and `base-policies.sql`). `pfp_purge` gets its first grants (B9).
+
+## Tests
+
+All integration tests in vitest with PGlite or Postgres 16 unless named.
+
+- Every `staff_*` definer function calls `app_require_staff_role`
+  (catalog). Alarms on a staff function without a role check.
+- A staff member without the role gets `ERR_STAFF_ROLE_REQUIRED` from
+  each custody action; a disabled staff member gets it from all.
+  Alarms on role bypass.
+- `staff_page_view` for a page not matched in the given open intake, or
+  in a closed intake, returns nothing and writes no link. Alarms on
+  browse-all access.
+- Every staff document view writes `AUDIT_STAFF_DOCUMENT_VIEWED`. Alarms
+  on unaudited access.
+- Staff Worker: no JWT, a JWT with the wrong `aud`, `iss`, an expired one
+  and one signed by an unknown key all get 403 before any database call.
+  Alarms on Access bypass.
+- A deployed config with `DEV_STAFF_EMAIL` refuses to start. Alarms on
+  the dev identity reaching production.
+- An intake with pages of two accounts splits into two derived scans,
+  each holding only its own pages and no envelope image. Alarms on
+  cross-account leakage.
+- A `PT` code at the real intake logs and marks for shredding with no
+  check screens offered. Alarms on staff working test mail.
+- A page code from another account or mode matches nothing (plan A's
+  test kept through the promotion).
+- Field check on a page stamped at 96% draws the field at the
+  transformed position (compares against the stamped PDF's own
+  rendering). Alarms on the shrink transform being skipped.
+- A blank field and a differing page each move the request to the right
+  `requires_action` detail; a correction that fixes them fires
+  `signature_request.corrected` and cures it.
+- A duplicate of an accepted page is logged, kept as scan only, and does
+  not change the outcome.
+- Store fires `original.disposed`; a request reaches `closed` only with
+  outcome and disposition.
+- `extend_original` after `hold_until` refuses; `release_original`
+  without confirmation never appears on the custodian's list; a release
+  under legal hold without `admin` fails.
+- A suspended account's test and live keys get `account_suspended`.
+- The unmatched search needs `verifier`, an exact name and a page count,
+  caps at 10 and writes an audit event naming the intake.
+- A receipt verifies against the live key set and fails after one byte
+  changes; a test receipt says `livemode: false` and fails against the
+  live set. Alarms on forged or test-as-live receipts.
+- An account without `traceability` gets no hashes and no receipt.
+- Deadlines: with no `due:` marker the pass makes no database call (a
+  database fake that throws on open). Alarms on idle database wakes.
+- A create whose marker put fails does not commit. Alarms on a
+  deadline without a marker.
+- Expiry moves due requests to `expired` with plan 0004's refunds and
+  fires the event; markers are deleted only after a successful pass.
+- Retention deletes signer fields, envelope image and PDFs at 90 days,
+  scans at `scan_retention_days`, test data at 30 days, keeps custody
+  and receipts, and skips anything under legal hold.
+- Account close cancels open requests, deletes finished data, queues
+  originals, calls `refundBalanceToCard` once, and keeps the ledger.
+- IMb encoder matches every USPS-B-3200 example. Alarms on unscannable
+  barcodes.
+- Worker config test (extended as in Approach). Alarms on a production
+  block missing a binding or carrying a local ID.
+- Playwright smoke (`e2e/staff-console.e2e.ts`, local): one envelope
+  from pickup to shred through every screen, with axe. Category: smoke.
+- Playwright production smoke (`e2e/production-smoke.e2e.ts`): as in
+  Approach, against production with a test key. Category: smoke.
+- `e2e/prototype-loop.e2e.ts` runs through the staff Worker. Category:
+  critical.
+
+Removed: `src/intake/intake-guards.test.ts` assertions that only hold for
+the dev intake (test-mode only, single request), replaced above.
+
+## Security and privacy
+
+| Data | Classification | Read by | Written by | Logged? | Retention |
+|---|---|---|---|---|---|
+| Staff email, Access subject | `confidential` (staff personal data) | Staff Worker (own row), admin | Admin, `staff:grant` | ID only | Until removed, then 7 years in audit as ID |
+| Staff roles | `internal` | Staff Worker, admin | Admin | Audit event | 7 years in audit |
+| Envelope image | `confidential` signer data, encrypted per intake then request | Owning account, staff in task, audited | Receiver | Key and hash | 90 days after outcome, or with scans |
+| Return address, postmark, postage kind | Return address `confidential` sealed; others `internal` | Owning account, staff in task | Receiver | Return address no | 90 days after outcome; postmark with request |
+| Intake uploads and derived scans | `restricted`, encrypted | Staff in task, owning account (5-minute link) | Receiver, system | Key and hash | Unmatched 90 days; derived per `scan_retention_days` |
+| Content and field results, attestations, corrections | `internal` | Owning account, staff | Verifier, attester | Yes | With request; custody 7 years |
+| Originals: sleeve, witness, release address, tracking | Release address `confidential` sealed; rest `internal` | Custodian, owning account | Custodian, caller | Release address no | Release address 90 days after release |
+| Receipts and addenda | `internal` (IDs, hashes) | Owning account | Vault (signing) | Yes | 7 years |
+| Suspension reason | `confidential` | Admin | Admin | Audit event | 7 years |
+| Postal events | `internal` | Owning account, staff | Deadlines Worker | Yes | With request |
+
+- **Authn.** Staff: Access plus JWT verification plus `staff` row; MFA
+  by the GitHub organization's 2FA requirement. Callers: unchanged
+  (plan A keys; plan C login). The staff host sets the OnlyHuman
+  security headers, CSP with `frame-ancestors 'none'`, and `checkCSRF`
+  on every POST.
+- **Authz.** Default deny: `pfp_staff`, `pfp_deadlines` and `pfp_purge`
+  have no table grants beyond plan A's purge grants; every function is
+  listed in `function-grants.json` and checked by the catalog test.
+  Staff cross accounts by design (they work every account's mail), so
+  the boundary is the task, tested above. Every definer path that
+  follows a foreign key joins on `account_id` and `mode` (plan A
+  verify-02 rule).
+- **Inputs.** Uploads: PDF, JPEG, PNG by magic bytes, 20 MB, 50 pages
+  (plan A's limits). Staff forms: zod schemas at the staff route
+  boundary. Access JWT: parsed only in `src/staff/verify-access-jwt.ts`.
+  IV-MTR responses: zod at the boundary.
+- **Untrusted PDFs** render in the console only through plan A's
+  sandboxed pdf.js iframe with `isEvalSupported: false`.
+- **External calls.** Access certs URL (fixed host), IV-MTR (fixed
+  host, no personal data sent: barcodes only). No user-supplied URLs.
+- **Secrets.** Named in the table above by key. Agents never see
+  values: Rafael runs the provisioning and secrets scripts; the deploy
+  workflow holds the Cloudflare token and Neon owner URL in a GitHub
+  environment. No secret is printed by any script except
+  `put-production-secrets.ts` on Rafael's terminal, once, for escrow.
+- **Agent access.** No agent reads production data. The smoke test uses
+  a test key of a synthetic account and asserts on shapes, not content.
+  Production debugging uses IDs and Workers Logs, which hold no
+  personal data by plan A's logging rule.
+- **Breach detection.** Ops alerts above; audit events for every staff
+  view and privilege change; Access's own login log.
+
+## Compliance impact
+
+- **Section 1 (classification).** Every new column carries its token;
+  table above.
+- **Section 2 (security).** Staff MFA through the IdP; role and task
+  checks with cross-account and wrong-role tests; files served only from
+  the files origin; rate limits on the staff host (per connection, 120
+  a minute); audit for logins (Access log), role changes, document
+  views, legal hold, deletion, suspension and close.
+- **Section 3 (privacy).** Retention as plan 0001 states, now enforced
+  by B9; deletion reaches R2 objects; backups age out with Neon's
+  restore window (the free plan's window is under 7 days). Processors:
+  Cloudflare (adding Access and Email Routing to decision 14's row),
+  Neon, and GitHub as the staff identity provider (staff emails only).
+  These are decision B1 below. Data stored in the US: Neon US region,
+  R2 `enam` hint (R2 has no US jurisdiction option; legal flag raised
+  once here: whether a location hint meets the "stored in the US"
+  wording of decision 20 is for the DPIA).
+- **Section 4 (HR law).** No automated decision about people:
+  attestation and checks are human, as plan 0001 decided. Signer page
+  accessibility unchanged; console meets WCAG 2.2 AA via axe in smoke.
+- **Section 5 (SOC2).** CC6: role definitions in code, access tests,
+  audit events. CC7: ops alerts, Logpush check. CC8: deploy only from
+  `main` after CI, every commit with a `Plan:` trailer. A1: Neon restore
+  is the backup; R2 has none by design (plan 0001 Retention). C1 and P:
+  retention enforced.
+- **Section 6 (AI).** No LLM call: vision matching is deferred.
+
+## Cost impact
+
+- **Idle cost: $0 beyond the allowed list.** Every Worker scales to
+  zero. Crons: webhooks every minute and deadlines every hour, each
+  reading KV only (KV reads and lists within the included allowance).
+  Neon suspends after 5 idle minutes and nothing wakes it without
+  traffic or a due marker. Access: free plan up to 50 users (Cloudflare
+  may ask for a card at Zero Trust signup; $0). Email Routing: free.
+  Hyperdrive, KV, Queues, R2: within the Workers Paid plan the account
+  already pays (decision 1). Neon: free plan at launch size. GitHub
+  Actions: the deploy workflow adds a few minutes per merge to plan A's
+  decision A3 budget.
+- **Marginal.** KV marker puts: 1 to 3 per request (create, outcome,
+  filing). One IV-MTR query per night while IMb requests are open. Ops
+  emails capped at one per code per hour. Staff time and paper costs
+  are plan 0001's.
+- **Caps.** Deadlines pass bounded at 500 items per kind per hour, 60 s
+  CPU; retried by the next hour's marker, never by a tighter loop.
+
+## Open decisions for Rafael
+
+| # | Decision | Kind | Recommended default | Tradeoff | Gates units |
+|---|---|---|---|---|---|
+| B1 | Approve paperfulpost's processor rows in `docs/compliance/processors.md` (empty today): Cloudflare (Workers, R2, KV, Queues, Hyperdrive, Access, Email Routing, rate limiting, Turnstile), Neon (US region), and GitHub as the staff identity provider (staff emails only). Agents draft the rows; the commit carries his `Approved-by:` | blocking (processor approvals; parent decision 14) | Approve | Same vendors and DPAs as OnlyHuman; GitHub is new only as staff login | B12 (first deploy), any real data |
+| B2 | Rent the PO box (parent decision 4) and give its address for the cover sheet and pickup screen (`PO_BOX_ADDRESS` var) | blocking for real mail; build proceeds with a placeholder | Smallest box at the post office Rafael can visit most easily | Idle cost about $82 to $450 a year; nothing physical works without it | Live mode with real mail |
+| B3 | Key escrow (parent decision 19): Rafael runs `pnpm production:secrets` on his own machine and stores each shown value in his password manager | blocking (Rafael holds secrets) | As stated | One person holds the recovery copy; without any copy an overwrite loses every document | B12 |
+| B4 | Register a USPS Mailer ID and IV-MTR access (parent decision 6) | blocking (outward-facing account) | Yes, now, but do not wait on it | Only source of scan-level origin data; without it the barcode and pull move to v1.1 | B13a, B13b |
+| B5 | Confirm decision A4 (test documents readable by their link holder for 24 hours, watermarked, registered origins only) before any test document is reachable on the internet | blocking (outward-facing; plan A carry-forward) | Confirm | Makes embedding testable in production; a test PDF is readable by its link holder for a day | B12 |
+
+## ASR history
+
+| Round | File | Verdict |
+|---|---|---|
+
+### Rebuttals
+
+_None yet._
+
+## Verification
+
+| Round | File | Verdict |
+|---|---|---|
+
+## Runbook: steps only Rafael can do
+
+Written out in full by B10b in `docs/runbooks/first-deploy.md`; summary:
+
+| Step | What | When |
+|---|---|---|
+| R1 | Decisions B1, B3, B5 above (B2 and B4 can follow) | Before R7 |
+| R2 | Confirm `paperfulpost.com` is registered (parent decision 10) and add it as a zone in the Cloudflare account; set the registrar's nameservers to Cloudflare's | Day 1; DNS can take hours |
+| R3 | Create a Neon project in a US region on the free plan; copy the owner connection string into his shell as `NEON_OWNER_URL` and into the GitHub environment `production` | Day 1 |
+| R4 | Create a Cloudflare API token scoped to Workers Scripts, R2, KV, Queues, Hyperdrive (edit) and Account Logpush (read) on the one account; put it in the GitHub environment as `CLOUDFLARE_API_TOKEN` | Day 1 |
+| R5 | Create a GitHub organization for staff (or use an existing one) with "Require two-factor authentication" on; add himself | Day 1 |
+| R6 | Zero Trust: pick a team name, add GitHub as login method, create a self-hosted Access application for `staff.paperfulpost.com` allowing that organization; send the team name and application AUD tag to the thread (both are public identifiers, set as vars) | Day 1 |
+| R7 | `pnpm production:provision`, then commit `workers/production-ids.json` through an agent (IDs are not secrets) | Day 2 |
+| R8 | `pnpm production:secrets` (KEKs and other secrets, escrow in his password manager); public receipt keys land in `src/receipts/receipt-public-keys.json` for an agent to commit | Day 2 |
+| R9 | `pnpm staff:grant <his email> admin` against production | After B1 deploys |
+| R10 | `pnpm admin` against production to create the smoke account and test key; store the key as `PFP_SMOKE_TEST_KEY` in the GitHub environment | Before B11's smoke runs |
+| R11 | Enable Email Routing on the zone and verify his address for ops alerts | Before B11 deploys |
+| R12 | Approve copy keys he wants shown in production (conventions rule 32); placeholder copy keeps test mode usable meanwhile | Before live mode |
+
+Live mode additionally needs plan C's gates and parent decisions 9
+(counsel packet), 12 (prices) and 20 (DPIA). They are not re-raised
+here.
+
+## Concerns
+
+_None yet._
+
+## Deviations
+
+_Filled during execution._ Recorded at plan time:
+
+- Vision-model page matching (handed from plan A) is deferred: no
+  approved processor. Staff match by eye, as plan 0001 permits.
+- The docs site is served from the API Worker's assets, not a separate
+  R2 bucket as plan A's note assumed.
+- `signature_request.corrected` becomes the tenth public event type;
+  api.md listed nine, plan 0001's Custody record names it.
+- Plan A's intake-dev Worker is removed rather than kept beside the
+  real intake.
+
+## Token actuals
+
+_Appended after completion._
+
+Estimate and ratio use input (incl. cache writes) plus output. Cache
+reads are recorded separately. See `docs/process/planning.md`.
+
+| # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
+|---|---|---|---|---|---|---|
+
+## Retrospective
+
+_Required if any ratio exceeds 1.5. See
+`docs/process/token-retrospective.md`._
