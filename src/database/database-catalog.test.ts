@@ -8,7 +8,7 @@ import { DEFINITION_FILES } from '@/database/apply-database';
 
 const app = useTestApp();
 
-const REQUEST_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_intake_dev', 'pfp_purge'];
+const REQUEST_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_intake_dev', 'pfp_purge', 'pfp_auth', 'pfp_provider'];
 const ROLES_PARAM = `{${REQUEST_ROLES.join(',')}}`;
 
 const ISOLATION = '((account_id = app_current_account_id()) AND (mode = app_current_mode()))';
@@ -23,7 +23,7 @@ const DIRECT_WRITE_ALLOWLIST = [
   'pfp_app DELETE idempotency_keys', 'pfp_app DELETE metadata_index',
   'pfp_app INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_app INSERT events.${column}`), 'pfp_app INSERT files', 'pfp_app INSERT idempotency_keys',
   'pfp_app INSERT metadata_index', 'pfp_app INSERT page_codes', 'pfp_app INSERT request_charges', 'pfp_app INSERT request_logs',
-  'pfp_app INSERT requests', 'pfp_app INSERT signature_fields', 'pfp_app INSERT webhook_endpoints',
+  'pfp_app INSERT requests', 'pfp_app INSERT signature_fields', 'pfp_app INSERT task_outbox', 'pfp_app INSERT webhook_endpoints',
   'pfp_app UPDATE files', 'pfp_app UPDATE idempotency_keys', 'pfp_app UPDATE request_charges', 'pfp_app UPDATE requests',
   'pfp_app UPDATE webhook_endpoints',
   'pfp_purge DELETE audit_events', 'pfp_purge DELETE custody_events',
@@ -72,9 +72,13 @@ describe('database catalog', () => {
       const policy = byTable.get(name);
       return policy?.cmd !== 'ALL' || policy.qual !== ISOLATION || policy.check !== ISOLATION;
     })).toEqual([]);
-    // The only other pfp_app policies: its own account row and the public price list.
+    // The only other pfp_app policies: its own account row, user and
+    // acceptances (no mode), and the public price list and legal documents.
     expect(policies.filter((row) => !expected.includes(row.name)).map((row) => `${row.name} ${row.cmd} ${row.qual}`)).toEqual([
+      'account_users SELECT (account_id = app_current_account_id())',
       'accounts SELECT (id = app_current_account_id())',
+      'legal_acceptances SELECT (account_id = app_current_account_id())',
+      'legal_documents SELECT true',
       'price_list SELECT true',
     ]);
   });
@@ -150,11 +154,15 @@ describe('database catalog', () => {
     expect([...tableWrites, ...columnWrites].map((row) => row.grant).sort()).toEqual([...DIRECT_WRITE_ALLOWLIST].sort());
   });
 
-  it('never lets a request role read an API key HMAC, a signer or PDF token HMAC, or a wrapped endpoint secret', async () => {
+  it('never lets a request role read a key, token or recovery code HMAC, a password hash, an MFA secret or a wrapped endpoint secret', async () => {
+    // pfp_auth is left out: the auth Worker reads its credentials, through
+    // definer functions only (it has no table grant at all).
     const readable = await app.sql<{ grant: string }>(`
       select r.role || ' ' || c.table_name || '.' || c.column_name as grant
-      from information_schema.columns c cross join (values ('pfp_app'), ('pfp_public'), ('pfp_queue_webhooks'), ('pfp_intake_dev')) r(role)
-      where c.table_schema = 'public' and c.column_name in ('key_hmac', 'signer_token_hmac', 'signer_link_hmac', 'pdf_token_hmac', 'secret_wrapped')
+      from information_schema.columns c
+      cross join (values ('pfp_app'), ('pfp_public'), ('pfp_queue_webhooks'), ('pfp_intake_dev'), ('pfp_provider')) r(role)
+      where c.table_schema = 'public' and c.column_name in ('key_hmac', 'signer_token_hmac', 'signer_link_hmac', 'pdf_token_hmac', 'secret_wrapped',
+          'previous_secret_wrapped', 'token_hmac', 'password_hash', 'mfa_secret_sealed', 'mfa_last_step', 'recovery_code_hmacs', 'pending_email_sealed')
         and has_column_privilege(r.role, format('public.%I', c.table_name), c.column_name, 'select')`);
     expect(readable).toEqual([]);
   });
@@ -166,5 +174,19 @@ describe('database catalog', () => {
       where c.relname in ('audit_events', 'custody_events') and a.privilege_type in ('UPDATE', 'DELETE', 'TRUNCATE')
         and r.rolname <> (select rolname from pg_roles where oid = c.relowner) order by 1`);
     expect(rows.map((row) => row.grant)).toEqual(['pfp_purge DELETE audit_events', 'pfp_purge DELETE custody_events']);
+  });
+
+  it('lets no role update or delete a ledger entry, the table owner included', async () => {
+    const grants = await app.sql<{ grant: string }>(`
+      select r.rolname || ' ' || a.privilege_type as grant from pg_class c
+      cross join lateral aclexplode(c.relacl) a join pg_roles r on r.oid = a.grantee
+      where c.relname = 'ledger_entries' and a.privilege_type in ('UPDATE', 'DELETE', 'TRUNCATE')
+        and r.rolname <> (select rolname from pg_roles where oid = c.relowner)`);
+    expect(grants).toEqual([]);
+    const [account] = await app.sql<{ id: string }>(`insert into accounts (id, name, index_key_wrapped) values ('acct_ledgerowner01', 'Ledger Test Co', 'k') returning id`);
+    await app.sql(`select ledger_append($1, 'test', 'adjustment', 100, null, null, null, 'goodwill_credit')`, [account?.id]);
+    // The owner (a superuser here) is stopped by the trigger.
+    await expect(app.sql('update ledger_entries set cents = 1')).rejects.toThrow(/ERR_INTERNAL/u);
+    await expect(app.sql('delete from ledger_entries')).rejects.toThrow(/ERR_INTERNAL/u);
   });
 });

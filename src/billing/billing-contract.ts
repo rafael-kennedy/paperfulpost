@@ -1,13 +1,14 @@
-// Prices from price_list and the lines each request was
-// charged. A request stores its own lines, so a price
-// change never rewrites one. Test mode charges the same lines with no
-// money behind them; there is no ledger or top-up yet.
+// Prices from price_list, the lines each request was charged, the
+// ledger and the spend budgets. A request stores its own lines, so a
+// price change never rewrites one. Test mode charges the same lines and
+// writes the same ledger entries, but its balance never refuses a charge.
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
 import { createAppError } from '@/errors/app-error';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
-import { requestChargesTable } from '@/billing/billing-schema';
+import { LEDGER_CREDIT_KINDS, LEDGER_DEBIT_KINDS, requestChargesTable } from '@/billing/billing-schema';
+import { taskMessageSchema, type TaskMessage } from '@/tasks/tasks-contract';
 
 type ChargeState = 'refundable' | 'settled' | 'refunded';
 
@@ -110,4 +111,70 @@ export async function refundOpenCharges(tx: AppTransaction, requestID: string): 
 export async function settleCharges(tx: AppTransaction, requestID: string, settlesOn: 'first_return_received' | 'caller_end'): Promise<void> {
   await tx.update(requestChargesTable).set({ state: 'settled', settledAt: sql`app_now()` })
     .where(and(eq(requestChargesTable.requestID, requestID), eq(requestChargesTable.state, 'refundable'), eq(requestChargesTable.settlesOn, settlesOn)));
+}
+
+type LedgerKind = (typeof LEDGER_CREDIT_KINDS)[number] | (typeof LEDGER_DEBIT_KINDS)[number] | 'settle' | 'adjustment';
+
+// cents is signed: its effect on available. A settle entry's cents are the
+// positive amount that moved from refundable to settled.
+export type LedgerEntryInput = {
+  readonly accountID: string;
+  readonly mode: Mode;
+  readonly kind: LedgerKind;
+  readonly cents: number;
+  readonly requestID?: string;
+  readonly topUpID?: string;
+  readonly providerObjectID?: string;
+  readonly reason?: string;
+};
+
+export type LedgerAppendOutcome = {
+  readonly entryID: string;
+  readonly availableBefore: number;
+  readonly availableAfter: number;
+  // A credit to a closed account: send this after commit (enqueueTasks).
+  readonly closeTask: TaskMessage | null;
+};
+
+const appendRowSchema = z.object({
+  entry_id: z.string(), available_before: z.number().int(), available_after: z.number().int(), close_task_id: z.uuid().nullable(),
+});
+
+// Appends through ledger_append (billing-functions.sql), which locks the
+// account's balance row for the rest of the transaction. A live charge
+// past available raises ERR_INSUFFICIENT_BALANCE.
+export async function appendLedgerEntry(tx: AppTransaction, entry: LedgerEntryInput): Promise<LedgerAppendOutcome> {
+  const rows = await queryRows(tx, sql`select * from ledger_append(${entry.accountID}, ${entry.mode}, ${entry.kind}, ${entry.cents},
+    ${entry.requestID ?? null}, ${entry.topUpID ?? null}, ${entry.providerObjectID ?? null}, ${entry.reason ?? null})`);
+  const row = appendRowSchema.parse(rows[0]);
+  return {
+    entryID: row.entry_id,
+    availableBefore: row.available_before,
+    availableAfter: row.available_after,
+    closeTask: row.close_task_id === null ? null : taskMessageSchema.parse({ task: 'close_account', taskID: row.close_task_id, accountID: entry.accountID }),
+  };
+}
+
+// Budgets with a global cap: letters and address verifications (monthly,
+// with a per-account share), auth email (daily, global only) and signer
+// email (daily global, monthly per-account share by mode).
+export type SpendKind = 'letter' | 'verification' | 'auth_email' | 'signer_email';
+
+export type SpendSlot =
+  | { readonly taken: true; readonly alertDue: boolean }
+  | { readonly taken: false; readonly refusedBy: 'account' | 'global' };
+
+const spendRowSchema = z.object({ taken: z.boolean(), refused_by: z.enum(['account', 'global']).nullable(), alert_due: z.boolean() });
+
+// Takes one slot through spend_counter_take. A slot taken in a transaction
+// that rolls back is given back with it. alertDue is true for exactly the
+// take that reached the global alert point this period.
+export async function takeSpendSlot(
+  tx: AppTransaction,
+  slot: { readonly kind: SpendKind; readonly accountID: string | null; readonly mode: Mode },
+): Promise<SpendSlot> {
+  const rows = await queryRows(tx, sql`select * from spend_counter_take(${slot.kind}, ${slot.accountID}, ${slot.mode})`);
+  const row = spendRowSchema.parse(rows[0]);
+  if (row.taken) return { taken: true, alertDue: row.alert_due };
+  return { taken: false, refusedBy: row.refused_by ?? 'global' };
 }

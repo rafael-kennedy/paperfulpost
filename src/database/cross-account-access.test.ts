@@ -22,6 +22,20 @@ import { requestLogsTable } from '@/request-logs/request-logs-schema';
 import { generateRequestLog } from '@/request-logs/generate-request-log';
 import { webhookDeliveriesTable } from '@/webhooks/webhooks-schema';
 import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
+import { accountUsersTable } from '@/auth/auth-schema';
+import { generateAccountUser } from '@/auth/generate-account-user';
+import { accountBalancesTable, ledgerEntriesTable } from '@/billing/billing-schema';
+import { generateAccountBalance } from '@/billing/generate-account-balance';
+import { generateLedgerEntry } from '@/billing/generate-ledger-entry';
+import { legalAcceptancesTable, legalDocumentsTable } from '@/legal/legal-schema';
+import { generateLegalAcceptance } from '@/legal/generate-legal-acceptance';
+import { generateLegalDocument } from '@/legal/generate-legal-document';
+import { outboundEventsTable } from '@/mail/mail-schema';
+import { generateOutboundEvent } from '@/mail/generate-outbound-event';
+import { topUpsTable } from '@/payments/payments-schema';
+import { generateTopUp } from '@/payments/generate-top-up';
+import { taskOutboxTable } from '@/tasks/tasks-schema';
+import { generateTaskRow } from '@/tasks/generate-task-row';
 
 const app = useTestApp();
 
@@ -39,7 +53,23 @@ async function fillMode(context: ScenarioContext, account: SeededAccount, mode: 
   await insertGeneratedRow(context.sql, idempotencyKeysTable, generateIdempotencyKey(owner, context.rng));
   await insertGeneratedRow(context.sql, requestLogsTable, generateRequestLog({ ...owner, apiKeyID: account.testKey.id }, context.rng));
   await insertGeneratedRow(context.sql, embedOriginsTable, generateEmbedOrigin(owner, context.rng));
+  const topUp = generateTopUp(owner, context.rng);
+  await insertGeneratedRow(context.sql, topUpsTable, topUp);
+  await insertGeneratedRow(context.sql, ledgerEntriesTable, generateLedgerEntry({ ...owner, kind: 'top_up', cents: topUp.amountCents, topUpID: topUp.id }, context.rng));
+  await insertGeneratedRow(context.sql, accountBalancesTable, generateAccountBalance(owner, context.rng));
+  await insertGeneratedRow(context.sql, outboundEventsTable, generateOutboundEvent({ ...owner, requestID: request.requestID }, context.rng));
+  await insertGeneratedRow(context.sql, taskOutboxTable, generateTaskRow({ ...owner, requestID: request.requestID }, context.rng));
   return request.requestID;
+}
+
+// The account_id tables without a mode: the account's user and its legal
+// acceptances.
+async function fillAccount(context: ScenarioContext, account: SeededAccount): Promise<void> {
+  const user = generateAccountUser({ accountID: account.accountID }, context.rng);
+  await insertGeneratedRow(context.sql, accountUsersTable, user);
+  const document = generateLegalDocument({}, context.rng);
+  await insertGeneratedRow(context.sql, legalDocumentsTable, document);
+  await insertGeneratedRow(context.sql, legalAcceptancesTable, generateLegalAcceptance({ accountID: account.accountID, userID: user.id, documentID: document.id }, context.rng));
 }
 
 async function arrangeTwoAccounts() {
@@ -47,6 +77,8 @@ async function arrangeTwoAccounts() {
   const a = await seedAccount(context);
   const b = await seedAccount(context);
   const liveKeyA = await seedAPIKey(context, a, 'live');
+  await fillAccount(context, a);
+  await fillAccount(context, b);
   const requestA = await fillMode(context, a, 'test');
   await fillMode(context, a, 'live');
   const requestB = await fillMode(context, b, 'test');
@@ -58,7 +90,9 @@ async function arrangeTwoAccounts() {
 
 // Tables with an account_id that pfp_app can see no column of. Any other
 // account_id table is checked below, so none is skipped silently.
-const UNREADABLE_BY_APP = ['audit_events'];
+const UNREADABLE_BY_APP = ['account_freezes', 'account_sessions', 'audit_events', 'spend_counters'];
+// account_id tables without a mode, which either mode's key reads.
+const MODELESS = ['account_users', 'accounts', 'legal_acceptances'];
 
 // Every account_id table pfp_app can read at least one column of, column
 // grants included (api_keys and webhook_endpoints have only those).
@@ -91,7 +125,7 @@ describe('identity and account isolation', () => {
       if (own <= 0) leaks.push(`${table}: account A sees none of its own rows (${String(own)})`);
       const foreign = await countVisible(world.a.testKey.hmac, table, `${ownKey} <> '${world.a.accountID}'`);
       if (foreign !== 0) leaks.push(`${table}: account A sees ${String(foreign)} rows of another account`);
-      const otherMode = table === 'accounts' ? 0 : await countVisible(world.a.testKey.hmac, table, `mode <> 'test'`);
+      const otherMode = MODELESS.includes(table) ? 0 : await countVisible(world.a.testKey.hmac, table, `mode <> 'test'`);
       if (otherMode !== 0) leaks.push(`${table}: A's test key sees ${String(otherMode)} live rows`);
       const fromB = await countVisible(world.b.testKey.hmac, table, `${ownKey} = '${world.a.accountID}'`);
       if (fromB !== 0) leaks.push(`${table}: account B sees ${String(fromB)} of A's rows`);
@@ -111,7 +145,7 @@ describe('identity and account isolation', () => {
     const revoked = await seedAPIKey(world.context, world.b, 'test');
     await app.sql('update api_keys set revoked_at = now() where id = $1', [revoked.id]);
     const closed = await seedAccount(world.context);
-    await app.sql('update accounts set closed_at = now() where id = $1', [closed.accountID]);
+    await app.sql(`update accounts set close_state = 'closed', closing_at = now(), closed_at = now() where id = $1`, [closed.accountID]);
     const [link] = await app.sql<{ signer: string; pdf: string }>(
       'select signer_token_hmac as signer, pdf_token_hmac as pdf from requests where id = $1', [world.requestA]);
     const settings: Record<string, string> = {
@@ -159,7 +193,20 @@ describe('identity and account isolation', () => {
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname not like 'app\\_%' and has_function_privilege('pfp_app', p.oid, 'execute')
         and pg_get_function_identity_arguments(p.oid) ~ 'p_[a-z_]*id ' order by 1`);
-    expect(functions.map((row) => row.name)).toEqual(['custody_append', 'event_resend', 'request_delete_data', 'request_object_removed']);
+    expect(functions.map((row) => row.name)).toEqual(['custody_append', 'event_resend', 'ledger_append', 'request_delete_data', 'request_object_removed', 'spend_counter_take']);
+    // Ledger and spend counters: only the key's own account and mode.
+    const charge = async (hmac: string, accountID: string, mode: string, requestID: string) => app.callAs({
+      role: 'pfp_app', apiKeyHMAC: hmac, text: `select * from ledger_append($1, $2, 'charge', -200, $3, null, null, null)`, params: [accountID, mode, requestID],
+    });
+    expect((await charge(world.b.testKey.hmac, world.a.accountID, 'test', world.requestA)).code).toBe('ERR_NOT_FOUND');
+    expect((await charge(world.a.testKey.hmac, world.a.accountID, 'test', world.requestB)).code).toBe('ERR_NOT_FOUND');
+    expect((await charge(world.a.testKey.hmac, world.a.accountID, 'live', world.requestA)).code).toBe('ERR_NOT_FOUND');
+    expect((await charge(world.a.testKey.hmac, world.a.accountID, 'test', world.requestA)).code).toBeNull();
+    const take = async (hmac: string, accountID: string) => app.callAs({
+      role: 'pfp_app', apiKeyHMAC: hmac, text: `select * from spend_counter_take('signer_email', $1, 'test')`, params: [accountID],
+    });
+    expect((await take(world.b.testKey.hmac, world.a.accountID)).code).toBe('ERR_NOT_FOUND');
+    expect((await take(world.a.testKey.hmac, world.a.accountID)).code).toBeNull();
     // Resending an event: only the key's own account and mode, never B's.
     const eventOf = async (requestID: string) => String((await app.sql<{ id: string }>('select id from events where request_id = $1', [requestID]))[0]?.id);
     const resend = async (hmac: string, eventID: string) => app.callAs({ role: 'pfp_app', apiKeyHMAC: hmac, text: 'select * from event_resend($1)', params: [eventID] });

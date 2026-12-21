@@ -19,7 +19,7 @@ export function openPostgresDatabase(connectionString: string): OpenDatabase {
 // The request roles. pfp_admin_dev and
 // pfp_intake_dev (the dev intake Worker) are local only and kept
 // out of this list; only src/intake/ names the intake role (a test checks).
-export const DB_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_purge'] as const;
+export const DB_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_purge', 'pfp_auth', 'pfp_provider'] as const;
 export type DBRole = (typeof DB_ROLES)[number] | 'pfp_admin_dev' | 'pfp_intake_dev';
 
 export type TransactionOptions = {

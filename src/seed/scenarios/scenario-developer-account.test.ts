@@ -1,8 +1,10 @@
 // The seed scenario must build a world the app itself accepts: its test key
 // is an identity, its sealed fields open, its live link resolves with the
-// local embed origin, and its metadata is filterable.
+// local embed origin, its metadata is filterable, and its ledger, balance,
+// user and acceptances are readable and agree.
 import { describe, expect, it } from 'vitest';
 import { LOCAL_EMBED_ORIGIN, scenarioDeveloperAccount } from '@/seed/scenarios/scenario-developer-account';
+import { SEEDED_TOP_UP_CENTS } from '@/seed/scenarios/seed-dashboard-account';
 import { useTestApp } from '@/test-utils/setup-app';
 import { startScenario } from '@/test-utils/scenario';
 
@@ -42,5 +44,15 @@ describe('developer account scenario', () => {
     expect(await asKey('select line, cents from price_list order by line')).toEqual([
       { line: 'creation_fee', cents: 5 }, { line: 'minimum', cents: 200 }, { line: 'pages', cents: 50 }, { line: 'unbranded', cents: 100 },
     ]);
+
+    // The ledger agrees with the requests' charges and the cached balance:
+    // the top-up less three $2.00 creates, two of them settled.
+    expect(await asKey(`select kind, sum(cents)::int as cents from ledger_entries group by kind order by kind`)).toEqual([
+      { kind: 'charge', cents: -600 }, { kind: 'settle', cents: 400 }, { kind: 'top_up', cents: SEEDED_TOP_UP_CENTS },
+    ]);
+    expect(await asKey('select available_cents from account_balances')).toEqual([{ available_cents: SEEDED_TOP_UP_CENTS - 600 }]);
+    expect(await asKey('select email from account_users')).toEqual([{ email: world.dashboard.email }]);
+    expect(await asKey(`select d.kind from legal_acceptances a join legal_documents d on d.id = a.document_id order by d.kind`))
+      .toEqual([{ kind: 'aup' }, { kind: 'dpa' }, { kind: 'terms' }]);
   });
 });

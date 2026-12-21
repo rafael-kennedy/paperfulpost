@@ -1291,6 +1291,46 @@ login gate retired (C8); `outbound_letters` not built, Lob's letter ID in
 freeze refuses test mode too (decision C7); letters sent from the
 `pfp-tasks` queue on the api Worker, not a separate Worker (C7b)._
 
+C0 (schema and money core):
+
+- C0 creates the `pfp_auth` and `pfp_provider` roles (role files, local
+  logins, default-deny lists, `DB_ROLES`) so C2, C6 and C7b do not each
+  add them. Neither has a table grant; C0 grants only the task sweep
+  functions to `pfp_provider`. C2 and C6 grant their own functions.
+- `app_current_staff_id()` is defined in C0 (as the stub returning
+  null), not C3, as the work split asked. C3 still owns the actor kinds.
+- The task outbox is a new table, `task_outbox`, not rows in
+  `event_outbox`: an outbox row there needs an event and is swept by the
+  webhooks Worker. Same pattern (insert in the work's transaction, send
+  after commit, sweep undispatched rows after a minute), with
+  `task_outbox_pending` and `task_mark_dispatched` for the consumer and
+  `src/tasks/tasks-contract.ts` for the message schema.
+- `accounts.frozen_at` and `frozen_reason` (never written) are dropped:
+  `account_freezes` is the one freeze mechanism.
+- `ledger_append` holds the lock, the live balance check, idempotency by
+  `(kind, provider_object_id)` and the closed-account `close_account`
+  task. It returns `available` before and after, so C5 decides
+  `balance.low`; C4 adds the frozen and live-ready checks to it. Ledger
+  `cents` are the signed effect on `available`, except `settle`, whose
+  positive cents are the amount settled. pfp_app may append only
+  `charge`, `refund` and `settle` for its own account and mode.
+- The ledger refuses update and delete from every role, its owner
+  included (trigger). Plan B's 7-year deletion of ledger rows needs its
+  own exception there.
+- `spend_counter_take(kind, account, mode)` returns whether the slot was
+  taken, which cap refused it and whether the global alert point was
+  reached, instead of raising, so each caller picks its error code. The
+  per-account signer email counters are `signer_email_live` and
+  `signer_email_test`. Giving a letter slot back on a Lob rejection is
+  left to C7b.
+- `app_current_api_key_id()` already resolves nothing for a `closing` or
+  `closed` account (`close_state is null`).
+- `legal_acceptances.user_id` is nullable (set null when plan B deletes
+  the user 30 days after close); `ledger_entries.request_id` has no
+  foreign key, as `events.object_id`.
+- `ERR_INSUFFICIENT_BALANCE` (`402 balance_error / insufficient_balance`)
+  is added in C0, since `ledger_append` raises it.
+
 ## Token actuals
 
 _Appended after completion._

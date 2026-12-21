@@ -21,7 +21,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
   end
 $$;
 
--- The unrevoked key of an open account whose HMAC is this transaction's
+-- The unrevoked key of an open account (not closing or closed) whose HMAC is this transaction's
 -- pfp.api_key, or nothing. Live keys resolve to nothing while
 -- live mode is off.
 create or replace function app_current_api_key_id() returns text
@@ -31,7 +31,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
   join accounts a on a.id = k.account_id
   where k.key_hmac = nullif(current_setting('pfp.api_key', true), '')
     and k.revoked_at is null
-    and a.closed_at is null
+    and a.close_state is null
     and (k.mode = 'test' or coalesce((select s.live_mode_enabled from platform_settings s where s.id = 1), false))
 $$;
 
@@ -43,6 +43,28 @@ $$;
 create or replace function app_current_mode() returns text
 language sql stable security definer set search_path = public, pg_temp as $$
   select k.mode from api_keys k where k.id = app_current_api_key_id()
+$$;
+
+-- The staff member acting in this transaction. A stub that answers no
+-- one until the staff console derives it from the verified staff subject;
+-- that change replaces this body here, so there is one definition.
+create or replace function app_current_staff_id() returns text
+language sql stable security definer set search_path = public, pg_temp as $$
+  select null::text
+$$;
+
+-- Whether the role outside the current definer call (the SET ROLE
+-- target, else the login) holds p_role. Superusers are members of every
+-- role, so they never count: the owner arranging state in tests and the
+-- seed is not a request role. A definer function granted to several roles
+-- uses this to hold a request role to its own identity.
+create or replace function app_caller_has_role(p_role text) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (
+    select 1 from pg_roles r
+    where r.rolname = coalesce(nullif(current_setting('role', true), 'none'), session_user)
+      and not r.rolsuper and pg_has_role(r.oid, p_role, 'member')
+  )
 $$;
 
 -- One audit call. The actor is derived, never passed: the current

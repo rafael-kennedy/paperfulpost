@@ -21,6 +21,8 @@ export const DEFINITION_FILES = [
   'src/database/base-policies.sql',
   'src/database/account-policies.sql',
   'src/accounts/accounts-functions.sql',
+  'src/billing/billing-functions.sql',
+  'src/tasks/tasks-functions.sql',
   'src/requests/requests-functions.sql',
   'src/signer/signer-functions.sql',
   'src/webhooks/webhooks-functions.sql',

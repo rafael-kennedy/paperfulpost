@@ -72,10 +72,10 @@ describe('signer and PDF link resolution', () => {
       expect(await resolvesBoth(request)).toBe(true);
       const params = change.includes('$2') ? [request.requestID, app.clock.now().toISOString()] : [request.requestID];
       await app.sql(`update requests set ${change} where id = $1`, params);
-      if (name === 'accountClosed') await app.sql('update accounts set closed_at = now() where id = $1', [account.accountID]);
+      if (name === 'accountClosed') await app.sql(`update accounts set close_state = 'closed', closing_at = now(), closed_at = now() where id = $1`, [account.accountID]);
       if ((await resolve('signer_resolve', request.signerToken, request.signerLinkID)).length > 0) stillResolving.push(`${name} signer`);
       if ((await resolve('pdf_resolve', request.pdfToken)).length > 0) stillResolving.push(`${name} pdf`);
-      if (name === 'accountClosed') await app.sql('update accounts set closed_at = null where id = $1', [account.accountID]);
+      if (name === 'accountClosed') await app.sql('update accounts set close_state = null, closing_at = null, closed_at = null where id = $1', [account.accountID]);
     }
     expect(stillResolving).toEqual([]);
   });

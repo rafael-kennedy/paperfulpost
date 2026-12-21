@@ -4,8 +4,10 @@ import { classifyTable } from '@/database/classification';
 
 const timestamps = { withTimezone: true } as const;
 
-// The paying party. Accounts are created by the seed and the dev admin
-// command only; signup, billing and live mode do not exist yet.
+// The paying party. close_state is null while the account is open,
+// 'closing' from the moment close revokes its keys and sessions, and
+// 'closed' once no balance is left to refund. Freezes live in
+// account_freezes, one row per hold.
 export const accountsTable = pgTable('accounts', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
@@ -18,14 +20,22 @@ export const accountsTable = pgTable('accounts', {
   features: text('features').array().notNull().default(sql`'{}'::text[]`),
   // mailto: or https: only, checked at write and at render.
   supportContact: text('support_contact'),
+  // The business profile the go-live checklist asks for, beside name and
+  // support contact.
+  website: text('website'),
+  useCase: text('use_case'),
   lowBalanceCents: integer('low_balance_cents'),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
+  closeState: text('close_state'),
+  closingAt: timestamp('closing_at', timestamps),
   closedAt: timestamp('closed_at', timestamps),
-  frozenAt: timestamp('frozen_at', timestamps),
-  frozenReason: text('frozen_reason'),
 }, (t) => [
   check('accounts_id_prefix', sql`${t.id} like 'acct\\_%'`),
   check('accounts_features_known', sql`${t.features} <@ array['traceability', 'email_delivery']::text[]`),
+  check('accounts_website_https', sql`${t.website} is null or ${t.website} like 'https://%'`),
+  check('accounts_close_state', sql`(${t.closeState} is null and ${t.closingAt} is null and ${t.closedAt} is null)
+    or (${t.closeState} = 'closing' and ${t.closingAt} is not null and ${t.closedAt} is null)
+    or (${t.closeState} = 'closed' and ${t.closingAt} is not null and ${t.closedAt} is not null)`),
 ]);
 
 export const accountsClassified = classifyTable(accountsTable, {
@@ -36,11 +46,48 @@ export const accountsClassified = classifyTable(accountsTable, {
   apiVersion: { classification: 'internal' },
   features: { classification: 'internal' },
   supportContact: { classification: 'confidential' },
+  website: { classification: 'confidential' },
+  useCase: { classification: 'confidential' },
   lowBalanceCents: { classification: 'confidential' },
   createdAt: { classification: 'internal' },
+  closeState: { classification: 'internal' },
+  closingAt: { classification: 'internal' },
   closedAt: { classification: 'internal' },
-  frozenAt: { classification: 'internal' },
-  frozenReason: { classification: 'confidential' },
+});
+
+// The one freeze mechanism for disputes and staff suspension. The account
+// is frozen while any row is uncleared. One row per Stripe dispute
+// (dispute_id), and at most one open staff_suspension row. A lost
+// dispute's row keeps lost_at and is never cleared. Live mode disputes
+// only; test mode Stripe events never write here.
+export const accountFreezesTable = pgTable('account_freezes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  accountID: text('account_id').notNull().references(() => accountsTable.id),
+  reason: text('reason').notNull(),
+  disputeID: text('dispute_id'),
+  setAt: timestamp('set_at', timestamps).notNull().defaultNow(),
+  // 'system' for a Stripe dispute, 'staff:<id>' for a suspension.
+  setBy: text('set_by').notNull(),
+  lostAt: timestamp('lost_at', timestamps),
+  clearedAt: timestamp('cleared_at', timestamps),
+}, (t) => [
+  uniqueIndex('account_freezes_dispute_unique').on(t.disputeID),
+  uniqueIndex('account_freezes_open_suspension_unique').on(t.accountID).where(sql`${t.reason} = 'staff_suspension' and ${t.clearedAt} is null`),
+  index('account_freezes_open_idx').on(t.accountID).where(sql`${t.clearedAt} is null`),
+  check('account_freezes_reason', sql`${t.reason} in ('dispute', 'staff_suspension')`),
+  check('account_freezes_dispute_id', sql`(${t.reason} = 'dispute') = (${t.disputeID} is not null)`),
+  check('account_freezes_lost', sql`${t.lostAt} is null or (${t.reason} = 'dispute' and ${t.clearedAt} is null)`),
+]);
+
+export const accountFreezesClassified = classifyTable(accountFreezesTable, {
+  id: { classification: 'internal' },
+  accountID: { classification: 'internal' },
+  reason: { classification: 'internal' },
+  disputeID: { classification: 'internal' },
+  setAt: { classification: 'internal' },
+  setBy: { classification: 'internal' },
+  lostAt: { classification: 'internal' },
+  clearedAt: { classification: 'internal' },
 });
 
 // Keys are stored only as HMAC(API_KEY_PEPPER, key). The database derives

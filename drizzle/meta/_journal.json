@@ -71,6 +71,13 @@
       "when": 1797531635809,
       "tag": "0009_signer_city_state",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797888292144,
+      "tag": "0010_money_core",
+      "breakpoints": true
     }
   ]
 }

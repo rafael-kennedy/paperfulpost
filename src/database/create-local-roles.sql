@@ -12,7 +12,9 @@ begin
     array['pfp_queue_webhooks_login', 'pfp_queue_webhooks'],
     array['pfp_admin_dev_login', 'pfp_admin_dev'],
     array['pfp_intake_dev_login', 'pfp_intake_dev'],
-    array['pfp_purge_login', 'pfp_purge']
+    array['pfp_purge_login', 'pfp_purge'],
+    array['pfp_auth_login', 'pfp_auth'],
+    array['pfp_provider_login', 'pfp_provider']
   ] loop
     if not exists (select 1 from pg_roles where rolname = pair[1]) then
       execute format('create role %I login password %L in role %I', pair[1], 'local', pair[2]);

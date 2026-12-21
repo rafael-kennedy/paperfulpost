@@ -56,7 +56,7 @@ describe('login session limits', () => {
       const limits = ['idle_in_transaction_session_timeout=30s', 'statement_timeout=30s'];
       expect(rows.map((row) => [row.login, [...(row.settings ?? [])].sort()])).toEqual([
         ['migration_owner', []],
-        ...['pfp_admin_dev_login', 'pfp_app_login', 'pfp_intake_dev_login', 'pfp_public_login', 'pfp_purge_login', 'pfp_queue_webhooks_login'].map((login) => [login, limits]),
+        ...['pfp_admin_dev_login', 'pfp_app_login', 'pfp_auth_login', 'pfp_intake_dev_login', 'pfp_provider_login', 'pfp_public_login', 'pfp_purge_login', 'pfp_queue_webhooks_login'].map((login) => [login, limits]),
       ]);
     } finally {
       await pg.close();
@@ -77,7 +77,7 @@ describe('migrations', () => {
       expect(left[0]?.n).toBe(0);
       await applyMigrations(runner);
       const tables = await runner.query<{ n: number }>(`select count(*)::int as n from pg_tables where schemaname = 'public' and tablename <> '__migrations'`);
-      expect(tables[0]?.n).toBe(21);
+      expect(tables[0]?.n).toBe(34);
     } finally {
       await pg.close();
     }

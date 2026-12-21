@@ -21,6 +21,7 @@
   "intake_open": "pfp_intake_dev",
   "intake_read": "pfp_intake_dev",
   "intake_result": "pfp_intake_dev",
+  "ledger_append": "pfp_app",
   "outbox_mark_dispatched": "pfp_queue_webhooks",
   "outbox_pending": "pfp_queue_webhooks",
   "outbox_targets": "pfp_queue_webhooks",
@@ -29,5 +30,8 @@
   "request_delete_data": "pfp_app",
   "request_object_removed": "pfp_app",
   "signer_frame_origins": "pfp_public",
-  "signer_resolve": "pfp_public"
+  "signer_resolve": "pfp_public",
+  "spend_counter_take": "pfp_app",
+  "task_mark_dispatched": "pfp_provider",
+  "task_outbox_pending": "pfp_provider"
 }

@@ -9,7 +9,27 @@ import { useTestApp } from '@/test-utils/setup-app';
 import { startScenario } from '@/test-utils/scenario';
 import { seedAccount, seedRequest, seedWebhookEndpoint } from '@/seed/scenarios/scenario-builders';
 import { accountsTable, apiKeysTable, embedOriginsTable } from '@/accounts/accounts-schema';
-import { generateAccount } from '@/accounts/generate-account';
+import { generateAccount, generateClosedAccount } from '@/accounts/generate-account';
+import { accountFreezesTable } from '@/accounts/accounts-schema';
+import { generateAccountFreeze, generateLostDisputeFreeze, generateStaffSuspensionFreeze } from '@/accounts/generate-account-freeze';
+import { accountSessionsTable, accountUsersTable, authEmailTokensTable } from '@/auth/auth-schema';
+import { generateAccountUser, generateAccountUserWithMFA } from '@/auth/generate-account-user';
+import { generateAccountSession, generateRevokedAccountSession } from '@/auth/generate-account-session';
+import { generateAuthEmailToken } from '@/auth/generate-auth-email-token';
+import { accountBalancesTable, ledgerEntriesTable, spendCountersTable } from '@/billing/billing-schema';
+import { generateAccountBalance } from '@/billing/generate-account-balance';
+import { generateLedgerEntry } from '@/billing/generate-ledger-entry';
+import { generateSpendCounter } from '@/billing/generate-spend-counter';
+import { legalAcceptancesTable, legalDocumentsTable } from '@/legal/legal-schema';
+import { generateLegalAcceptance } from '@/legal/generate-legal-acceptance';
+import { generateLegalDocument } from '@/legal/generate-legal-document';
+import { outboundEventsTable } from '@/mail/mail-schema';
+import { generateOutboundEvent } from '@/mail/generate-outbound-event';
+import { providerEventsTable, topUpsTable } from '@/payments/payments-schema';
+import { generatePendingTopUp, generateTopUp } from '@/payments/generate-top-up';
+import { generateProviderEvent } from '@/payments/generate-provider-event';
+import { taskOutboxTable } from '@/tasks/tasks-schema';
+import { generateTaskRow } from '@/tasks/generate-task-row';
 import { generateAPIKey, generateRevokedAPIKey } from '@/accounts/generate-api-key';
 import { generateEmbedOrigin } from '@/accounts/generate-embed-origin';
 import { auditEventsTable } from '@/audit/audit-schema';
@@ -34,7 +54,7 @@ import { generateClosedIntake, generateIntake, generateIntakePage } from '@/inta
 import { generateSignatureField, generateSignatureFieldWithDeletedData } from '@/requests/generate-signature-field';
 import { webhookDeliveriesTable, webhookEndpointsTable } from '@/webhooks/webhooks-schema';
 import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
-import { generateWebhookEndpoint, generateWebhookEndpointWithMetadata } from '@/webhooks/generate-webhook-endpoint';
+import { generateWebhookEndpoint, generateWebhookEndpointMidRotation, generateWebhookEndpointWithMetadata } from '@/webhooks/generate-webhook-endpoint';
 import { generateCustodyEntry } from '@/custody/generate-custody-entry';
 import { platformSettingsTable } from '@/platform-settings/platform-settings-schema';
 import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';
@@ -49,6 +69,9 @@ type Parents = {
   readonly spareEventID: string;
   // A document file no request uses, for an incremental request.
   readonly fileID: string;
+  // A second account with no user yet (one user per account).
+  readonly userlessAccountID: string;
+  readonly userID: string; readonly documentID: string; readonly topUpID: string;
 };
 // singleton: the table holds one row, already seeded, which is removed
 // inside the rolled-back transaction first.
@@ -92,6 +115,31 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateRequestCharge', table: requestChargesTable, build: (p, rng) => generateRequestCharge({ accountID: p.accountID, requestID: p.requestID, line: 'attestation' }, rng) },
   { name: 'generatePlatformSettings', table: platformSettingsTable, build: (_p, rng) => generatePlatformSettings({}, rng), singleton: true },
   { name: 'generateRequestLog', table: requestLogsTable, build: (p, rng) => generateRequestLog({ accountID: p.accountID, apiKeyID: p.apiKeyID }, rng) },
+  { name: 'generateClosedAccount', table: accountsTable, build: (_p, rng) => generateClosedAccount({}, rng) },
+  { name: 'generateAccountFreeze', table: accountFreezesTable, build: (p, rng) => generateAccountFreeze({ accountID: p.accountID }, rng) },
+  { name: 'generateLostDisputeFreeze', table: accountFreezesTable, build: (p, rng) => generateLostDisputeFreeze({ accountID: p.accountID }, rng) },
+  { name: 'generateStaffSuspensionFreeze', table: accountFreezesTable, build: (p, rng) => generateStaffSuspensionFreeze({ accountID: p.accountID }, rng) },
+  { name: 'generateAccountUser', table: accountUsersTable, build: (p, rng) => generateAccountUser({ accountID: p.userlessAccountID }, rng) },
+  { name: 'generateAccountUserWithMFA', table: accountUsersTable, build: (p, rng) => generateAccountUserWithMFA({ accountID: p.userlessAccountID }, rng) },
+  { name: 'generateAccountSession', table: accountSessionsTable, build: (p, rng) => generateAccountSession({ accountID: p.accountID, userID: p.userID }, rng) },
+  { name: 'generateRevokedAccountSession', table: accountSessionsTable, build: (p, rng) => generateRevokedAccountSession({ accountID: p.accountID, userID: p.userID }, rng) },
+  { name: 'generateAuthEmailToken', table: authEmailTokensTable, build: (p, rng) => generateAuthEmailToken({ userID: p.userID }, rng) },
+  { name: 'generateLegalDocument', table: legalDocumentsTable, build: (_p, rng) => generateLegalDocument({}, rng) },
+  { name: 'generateLegalAcceptance', table: legalAcceptancesTable, build: (p, rng) => generateLegalAcceptance({ accountID: p.accountID, userID: p.userID, documentID: p.documentID }, rng) },
+  { name: 'generateLedgerEntry', table: ledgerEntriesTable, build: (p, rng) => generateLedgerEntry({ accountID: p.accountID }, rng) },
+  { name: 'generateLedgerEntry top_up', table: ledgerEntriesTable, build: (p, rng) => generateLedgerEntry({ accountID: p.accountID, kind: 'top_up', cents: 2500, topUpID: p.topUpID }, rng) },
+  { name: 'generateLedgerEntry request', table: ledgerEntriesTable, build: (p, rng) => generateLedgerEntry({ accountID: p.accountID, requestID: p.requestID }, rng) },
+  { name: 'generateAccountBalance', table: accountBalancesTable, build: (p, rng) => generateAccountBalance({ accountID: p.accountID }, rng) },
+  { name: 'generateAccountBalance live', table: accountBalancesTable, build: (p, rng) => generateAccountBalance({ accountID: p.accountID, mode: 'live' }, rng) },
+  { name: 'generateSpendCounter', table: spendCountersTable, build: (_p, rng) => generateSpendCounter({}, rng) },
+  { name: 'generateSpendCounter account', table: spendCountersTable, build: (p, rng) => generateSpendCounter({ accountID: p.accountID }, rng) },
+  { name: 'generateTopUp', table: topUpsTable, build: (p, rng) => generateTopUp({ accountID: p.accountID }, rng) },
+  { name: 'generatePendingTopUp', table: topUpsTable, build: (p, rng) => generatePendingTopUp({ accountID: p.accountID }, rng) },
+  { name: 'generateProviderEvent', table: providerEventsTable, build: (_p, rng) => generateProviderEvent({}, rng) },
+  { name: 'generateOutboundEvent', table: outboundEventsTable, build: (p, rng) => generateOutboundEvent({ accountID: p.accountID, requestID: p.requestID }, rng) },
+  { name: 'generateTaskRow', table: taskOutboxTable, build: (p, rng) => generateTaskRow({ accountID: p.accountID }, rng) },
+  { name: 'generateTaskRow send_letter', table: taskOutboxTable, build: (p, rng) => generateTaskRow({ accountID: p.accountID, requestID: p.requestID }, rng) },
+  { name: 'generateWebhookEndpointMidRotation', table: webhookEndpointsTable, build: (p, rng) => generateWebhookEndpointMidRotation({ accountID: p.accountID }, rng) },
 ];
 
 async function arrangeParents(): Promise<Parents> {
@@ -110,7 +158,15 @@ async function arrangeParents(): Promise<Parents> {
   await insertGeneratedRow(context.sql, intakesTable, intake);
   const file = generateFile({ accountID: account.accountID, purpose: 'document' }, context.rng);
   await insertGeneratedRow(context.sql, filesTable, file);
+  const userless = await seedAccount(context);
+  const user = generateAccountUser({ accountID: account.accountID }, context.rng);
+  await insertGeneratedRow(context.sql, accountUsersTable, user);
+  const document = generateLegalDocument({}, context.rng);
+  await insertGeneratedRow(context.sql, legalDocumentsTable, document);
+  const topUp = generateTopUp({ accountID: account.accountID }, context.rng);
+  await insertGeneratedRow(context.sql, topUpsTable, topUp);
   return {
+    userlessAccountID: userless.accountID, userID: user.id, documentID: document.id, topUpID: topUp.id,
     accountID: account.accountID, apiKeyID: account.testKey.id, apiKeyHMAC: account.testKey.hmac, requestID: request.requestID,
     endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id, intakeID: intake.id, fileID: file.id,
   };
