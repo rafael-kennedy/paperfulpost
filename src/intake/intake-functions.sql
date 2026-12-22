@@ -554,6 +554,8 @@ $$;
 -- request. A custodian's later work on a request's original (its intake
 -- closed) binds it through the originals row instead
 -- (app_original_bind), which counts only in the transaction that set it.
+-- An admin's cancel or legal hold binds it with an audit row naming the
+-- admin and the transaction (app_staff_admin_bind), likewise.
 create or replace function app_current_staff_request_id() returns text
 language sql stable security definer set search_path = public, pg_temp as $$
   select r.id from requests r
@@ -565,7 +567,12 @@ language sql stable security definer set search_path = public, pg_temp as $$
     or (r.id = nullif(current_setting('pfp.staff_original', true), '')
       and exists (
         select 1 from originals o
-        where o.request_id = r.id and o.bound_by = app_current_staff_id() and o.bound_xact = txid_current()::text)))
+        where o.request_id = r.id and o.bound_by = app_current_staff_id() and o.bound_xact = txid_current()::text))
+    or (r.id = nullif(current_setting('pfp.staff_admin_request', true), '')
+      and exists (
+        select 1 from audit_events a
+        where a.action = 'AUDIT_STAFF_REQUEST_BOUND' and a.subject_id = r.id and a.actor_kind = 'staff'
+          and a.actor_id = app_current_staff_id() and a.related_ids->>'xact' = txid_current()::text)))
   limit 1
 $$;
 
@@ -656,20 +663,31 @@ begin
 end
 $$;
 
+-- Whether a staff member may view documents of the intake they hold: a
+-- receiver, verifier or attester for an intake at work, and an admin for
+-- an unmatched one (its upload and envelope image only).
+create or replace function app_staff_may_view(p_staff_id text, p_intake intakes, p_kind text) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select case
+    when p_intake.state = 'unmatched' then app_staff_has_role(p_staff_id, 'admin') and p_kind in ('upload', 'envelope')
+    else app_staff_has_role(p_staff_id, 'receiver') or app_staff_has_role(p_staff_id, 'verifier') or app_staff_has_role(p_staff_id, 'attester')
+  end
+$$;
+
 -- A staff document view: for a page of an open intake held by the
 -- caller, the object to show, audited. No row, and no audit, when the
--- caller does not hold the intake or there is no such object; the Worker
--- then mints no link.
+-- caller does not hold the intake, may not view it, or there is no such
+-- object; the Worker then mints no link.
 create or replace function staff_page_view(p_intake_id text, p_scan_page integer, p_kind text)
 returns table (object_key text, staff_id text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('receiver', 'verifier', 'attester');
+  v_staff text := app_require_staff_role('receiver', 'verifier', 'attester', 'admin');
   v_intake intakes;
   v_key text;
 begin
   select * into v_intake from intakes i where i.id = p_intake_id and i.closed_at is null and i.assigned_to = v_staff;
-  if v_intake.id is null then
+  if v_intake.id is null or not app_staff_may_view(v_staff, v_intake, p_kind) then
     return;
   end if;
   v_key := app_intake_object_key(v_intake, p_scan_page, p_kind);
@@ -683,7 +701,7 @@ $$;
 
 -- The files Worker's staff door (/s/{link}): re-checks at fetch time that
 -- the intake is open and still held by the staff member the link was
--- minted for, that they are enabled and hold a role that may view, and
+-- minted for, that they are enabled and may still view it, and
 -- that the link's object is the one the intake and page rows name now.
 -- Answers how to open it; no row on any mismatch.
 create or replace function files_resolve_staff_link(p_intake_id text, p_scan_page integer, p_staff_id text, p_object_key text, p_kind text)
@@ -696,9 +714,9 @@ declare
   v_intake intakes;
 begin
   select i.* into v_intake from intakes i join staff s on s.id = i.assigned_to
-  where i.id = p_intake_id and i.closed_at is null and i.assigned_to = p_staff_id and s.disabled_at is null
-    and exists (select 1 from staff_roles g where g.staff_id = s.id and g.role in ('receiver', 'verifier', 'attester') and g.revoked_at is null);
-  if v_intake.id is null or app_intake_object_key(v_intake, p_scan_page, p_kind) is distinct from p_object_key then
+  where i.id = p_intake_id and i.closed_at is null and i.assigned_to = p_staff_id and s.disabled_at is null;
+  if v_intake.id is null or not app_staff_may_view(p_staff_id, v_intake, p_kind)
+    or app_intake_object_key(v_intake, p_scan_page, p_kind) is distinct from p_object_key then
     return;
   end if;
   if p_kind in ('upload', 'envelope') then

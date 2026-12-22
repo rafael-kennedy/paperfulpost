@@ -134,7 +134,8 @@ $$;
 
 -- One audit call. The actor is derived, never passed: the current
 -- API key, else the dashboard session's account user, else the acting
--- staff member, else the local admin role, else the system (a trigger or
+-- staff member, else the local admin role, else the production admin
+-- command's role, else the system (a trigger or
 -- a queue function). Rows hold IDs only. The admin test looks at the caller
 -- outside this definer function: the SET ROLE target, else the login
 -- (session_user), so pfp_admin_dev_login counts with or without SET ROLE.
@@ -160,6 +161,10 @@ begin
     select 1 from pg_roles r where r.rolname = v_caller and not r.rolsuper and pg_has_role(r.oid, 'pfp_admin_dev', 'member')
   ) then
     v_kind := 'admin_dev';
+  elsif exists (
+    select 1 from pg_roles r where r.rolname = v_caller and not r.rolsuper and pg_has_role(r.oid, 'pfp_admin', 'member')
+  ) then
+    v_kind := 'admin';
   end if;
   insert into audit_events (actor_kind, actor_id, account_id, mode, action, subject_type, subject_id, related_ids, at)
   values (v_kind, coalesce(v_key, v_user, v_staff), p_account_id, p_mode, p_action, p_subject_type, p_subject_id, coalesce(p_related, '{}'::jsonb), app_now());

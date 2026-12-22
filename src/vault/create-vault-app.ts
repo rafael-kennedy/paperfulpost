@@ -17,6 +17,7 @@ import {
 
 const fieldsRequestSchema = z.object({ context: sealingContextSchema, fields: fieldMapSchema });
 const indexRequestSchema = z.object({ account: accountIndexKeySchema, labels: z.array(indexLabelSchema).max(64) });
+const acrossAccountsRequestSchema = z.object({ accounts: z.array(accountIndexKeySchema).max(200), label: indexLabelSchema });
 const contextHeaderSchema = z.object({ [VAULT_CONTEXT_HEADER]: z.string().max(8192) });
 
 // Opens the first chunk before answering, so a wrong subject or key is an
@@ -78,6 +79,14 @@ export function createVaultApp(options: { readonly resolveKeys: () => Promise<Va
   app.post('/index-hmacs', validateRequest('json', indexRequestSchema), async (c) => {
     const { account, labels } = c.req.valid('json');
     return c.json({ hmacs: await computeIndexHMACs(await options.resolveKeys(), account, labels) });
+  });
+
+  app.post('/index-hmacs/accounts', validateRequest('json', acrossAccountsRequestSchema), async (c) => {
+    const { accounts, label } = c.req.valid('json');
+    const keys = await options.resolveKeys();
+    const hmacs: string[] = [];
+    for (const account of accounts) hmacs.push(...await computeIndexHMACs(keys, account, [label]));
+    return c.json({ hmacs });
   });
 
   app.post('/webhook-secrets', validateRequest('json', sealingSubjectSchema), async (c) =>

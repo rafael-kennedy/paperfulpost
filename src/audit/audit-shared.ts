@@ -66,3 +66,20 @@ export const AUDIT_TOP_UP_CREATED = 'AUDIT_TOP_UP_CREATED';
 export const AUDIT_TOP_UP_PAID = 'AUDIT_TOP_UP_PAID';
 export const AUDIT_TOP_UP_DISPUTE = 'AUDIT_TOP_UP_DISPUTE';
 export const AUDIT_REFUND_FAILED = 'AUDIT_REFUND_FAILED';
+
+// Admin work (src/admin/admin-functions.sql): staff roles, suspension, a
+// request bound to an admin's transaction (cancel, legal hold), legal
+// holds, the unmatched-mail search, test accounts made in the console,
+// and the production admin command's ledger adjustments.
+export const AUDIT_STAFF_ROLE_GRANTED = 'AUDIT_STAFF_ROLE_GRANTED';
+export const AUDIT_STAFF_ROLE_REVOKED = 'AUDIT_STAFF_ROLE_REVOKED';
+export const AUDIT_STAFF_SUBJECT_CLEARED = 'AUDIT_STAFF_SUBJECT_CLEARED';
+export const AUDIT_STAFF_ACCOUNT_SUSPENDED = 'AUDIT_STAFF_ACCOUNT_SUSPENDED';
+export const AUDIT_STAFF_ACCOUNT_UNSUSPENDED = 'AUDIT_STAFF_ACCOUNT_UNSUSPENDED';
+export const AUDIT_STAFF_REQUEST_BOUND = 'AUDIT_STAFF_REQUEST_BOUND';
+export const AUDIT_STAFF_LEGAL_HOLD_SET = 'AUDIT_STAFF_LEGAL_HOLD_SET';
+export const AUDIT_STAFF_LEGAL_HOLD_RELEASED = 'AUDIT_STAFF_LEGAL_HOLD_RELEASED';
+export const AUDIT_STAFF_UNMATCHED_SEARCHED = 'AUDIT_STAFF_UNMATCHED_SEARCHED';
+export const AUDIT_STAFF_UNMATCHED_REOPENED = 'AUDIT_STAFF_UNMATCHED_REOPENED';
+export const AUDIT_STAFF_TEST_ACCOUNT_CREATED = 'AUDIT_STAFF_TEST_ACCOUNT_CREATED';
+export const AUDIT_LEDGER_ADJUSTED = 'AUDIT_LEDGER_ADJUSTED';

@@ -136,6 +136,11 @@ create trigger accounts_audit after update on accounts
 grant execute on function admin_create_account(text, text, text), admin_create_api_key(text, text, text, text, text),
   admin_revoke_api_key(text), admin_add_embed_origin(text, text, text), admin_remove_embed_origin(text, text, text),
   admin_set_support_contact(text, text) to pfp_admin_dev;
+-- The production admin command's role: the same settings, but not account
+-- or key creation, which need the vault's KEK or the API key pepper
+-- (production accounts come from sign up or the staff console).
+grant execute on function admin_revoke_api_key(text), admin_add_embed_origin(text, text, text), admin_remove_embed_origin(text, text, text),
+  admin_set_support_contact(text, text) to pfp_admin;
 
 -- Keys from the dashboard, for the signed-in account user only: an API
 -- key cannot make or revoke keys. The mode is the dashboard's. No key for

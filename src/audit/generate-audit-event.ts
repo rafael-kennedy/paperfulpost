@@ -12,6 +12,7 @@ export type AuditEventRow = typeof auditEventsTable.$inferInsert;
 const ACTORS = [
   { kind: 'api_key', idPrefix: 'key' }, { kind: 'api_key', idPrefix: 'key' }, { kind: 'api_key', idPrefix: 'key' },
   { kind: 'account_user', idPrefix: 'usr' }, { kind: 'staff', idPrefix: 'stf' }, { kind: 'admin_dev', idPrefix: null },
+  { kind: 'admin', idPrefix: null },
 ] as const;
 
 // IDs only, as app_audit writes them.

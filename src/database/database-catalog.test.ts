@@ -8,7 +8,7 @@ import { DEFINITION_FILES } from '@/database/apply-database';
 
 const app = useTestApp();
 
-const REQUEST_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_intake_dev', 'pfp_purge', 'pfp_auth', 'pfp_provider', 'pfp_staff', 'pfp_deadlines'];
+const REQUEST_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_admin', 'pfp_intake_dev', 'pfp_purge', 'pfp_auth', 'pfp_provider', 'pfp_staff', 'pfp_deadlines'];
 const ROLES_PARAM = `{${REQUEST_ROLES.join(',')}}`;
 
 const ISOLATION = '((account_id = app_current_account_id()) AND (mode = app_current_mode()))';

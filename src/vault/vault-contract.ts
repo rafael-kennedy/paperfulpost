@@ -106,6 +106,9 @@ export type VaultClient = {
   readonly openFields: (context: VaultContext, sealed: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
   readonly createAccountIndexKey: (accountID: string) => Promise<{ indexKeyWrapped: string; keyVersion: number }>;
   readonly computeIndexHMACs: (account: AccountIndexKey, labels: readonly IndexLabel[]) => Promise<string[]>;
+  // One label's HMAC under each of up to 200 accounts' keys, in order: the
+  // unmatched-mail search's one vault call.
+  readonly computeIndexHMACAcrossAccounts: (accounts: readonly AccountIndexKey[], label: IndexLabel) => Promise<string[]>;
   readonly issueWebhookSecret: (endpoint: SealingSubject) => Promise<{ secret: string; secretWrapped: string; keyVersion: number }>;
   // The webhook-signature header value for one delivery.
   readonly signWebhook: (request: WebhookSignatureRequest) => Promise<string>;
@@ -162,6 +165,8 @@ export function createVaultClient(fetcher: (request: Request) => Promise<Respons
       postJSON('/account-index-keys', { accountID }, z.object({ indexKeyWrapped: z.string(), keyVersion: z.number() })),
     computeIndexHMACs: async (account, labels) =>
       (await postJSON('/index-hmacs', { account, labels }, z.object({ hmacs: z.array(z.string()) }))).hmacs,
+    computeIndexHMACAcrossAccounts: async (accounts, label) =>
+      (await postJSON('/index-hmacs/accounts', { accounts, label }, z.object({ hmacs: z.array(z.string()) }))).hmacs,
     issueWebhookSecret: async (endpoint) =>
       postJSON('/webhook-secrets', endpoint, z.object({ secret: z.string(), secretWrapped: z.string(), keyVersion: z.number() })),
     signWebhook: async (request) => (await postJSON('/webhook-signatures', request, z.object({ signature: z.string() }))).signature,
