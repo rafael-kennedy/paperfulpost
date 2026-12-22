@@ -24,7 +24,7 @@ import { createVaultClient } from '@/vault/vault-contract';
 import { readDeadlineMarkerStore } from '@/deadlines/deadlines-contract';
 import { createKVMarkerStore } from '@/events/events-contract';
 import {
-  createFakeMailProvider, createLobAddressVerifier, createLobMailProvider, readMailFromAddress, routeMailByMode, type AddressVerifier, type MailProvider,
+  createFakeAddressVerifier, createFakeMailProvider, createLobAddressVerifier, createLobMailProvider, readMailFromAddress, routeMailByMode, type AddressVerifier, type MailProvider,
   type PostalAddress,
 } from '@/mail/mail-contract';
 import type { TaskMessage } from '@/tasks/tasks-contract';
@@ -39,11 +39,12 @@ type Fetcher = { fetch: (request: Request) => Promise<Response> };
 
 const fetchStripe = async (request: Request): Promise<Response> => fetch(request);
 
-// Local runs use the fake Checkout for test mode and have no live mode;
-// deploys use Stripe with each mode's secret key. A mode whose key or
+// Local runs use the fake Checkout for both modes, so the go-live path can
+// be walked without Stripe; deploys use Stripe with each mode's secret key. A mode whose key or
 // webhook secret is unset refuses top-ups and webhooks.
 function readPaymentsConfig(env: WorkerEnv, appEnv: AppEnvName, appOrigin: string): PaymentsConfig {
   const webhookSecrets = { test: readOptionalSecret(env['STRIPE_WEBHOOK_SECRET_TEST']), live: readOptionalSecret(env['STRIPE_WEBHOOK_SECRET_LIVE']) };
+  if (appEnv === 'local') return { providers: { test: createFakePaymentProvider(appOrigin), live: createFakePaymentProvider(appOrigin, 'live') }, webhookSecrets };
   if (appEnv !== 'production') return { providers: { test: createFakePaymentProvider(appOrigin), live: null }, webhookSecrets: { test: webhookSecrets.test, live: null } };
   const testKey = readOptionalSecret(env['STRIPE_SECRET_KEY_TEST']);
   const liveKey = readOptionalSecret(env['STRIPE_SECRET_KEY_LIVE']);
@@ -60,8 +61,7 @@ const fetchLob = async (request: Request): Promise<Response> => fetch(request);
 
 type LobSettings = { readonly from: PostalAddress | null; readonly testKey: string | null; readonly liveKey: string | null };
 
-// Only deploys reach Lob: local runs keep the fake for test mode and have
-// no live mode. A Lob key counts only with our PO box to print as sender.
+// Only deploys reach Lob: local runs keep the fakes. A Lob key counts only with our PO box to print as sender.
 function readLobSettings(env: WorkerEnv, appEnv: AppEnvName): LobSettings {
   if (appEnv !== 'production') return { from: null, testKey: null, liveKey: null };
   const from = readMailFromAddress(env['MAIL_FROM_ADDRESS']);
@@ -70,14 +70,18 @@ function readLobSettings(env: WorkerEnv, appEnv: AppEnvName): LobSettings {
 }
 
 // Test letters go to Lob with its test key, which prints nothing, where
-// that key is set, else to the fake; live letters need the live key.
-function readMailProvider(lob: LobSettings, fake: MailProvider): MailProvider {
+// that key is set, else to the fake; live letters need the live key, except
+// in a local run, where the fake takes them and nothing is mailed.
+function readMailProvider(lob: LobSettings, appEnv: AppEnvName, deps: Parameters<typeof createFakeMailProvider>[0]): MailProvider {
+  const fake = createFakeMailProvider(deps);
+  if (appEnv === 'local') return routeMailByMode({ test: fake, live: createFakeMailProvider(deps, { live: true }) });
   if (lob.from === null) return routeMailByMode({ test: fake, live: null });
   const provider = createLobMailProvider({ apiKeys: { test: lob.testKey, live: lob.liveKey }, from: lob.from, fetcher: fetchLob });
   return routeMailByMode({ test: lob.testKey === null ? fake : provider, live: lob.liveKey === null ? null : provider });
 }
 
-function readAddressVerifier(lob: LobSettings): AddressVerifier | null {
+function readAddressVerifier(lob: LobSettings, appEnv: AppEnvName): AddressVerifier | null {
+  if (appEnv === 'local') return createFakeAddressVerifier();
   return lob.liveKey === null ? null : createLobAddressVerifier(lob.liveKey, fetchLob);
 }
 
@@ -135,8 +139,8 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     pdf: createPDFWorkerClient(async (request) => pdf.fetch(request)),
     auth: async (request) => auth.fetch(request),
     blobs,
-    mail: readMailProvider(lob, createFakeMailProvider({ vault: vaultClient, blobs })),
-    verifyAddress: readAddressVerifier(lob),
+    mail: readMailProvider(lob, appEnv, { vault: vaultClient, blobs }),
+    verifyAddress: readAddressVerifier(lob, appEnv),
     email: readEmailProvider(env, async (request) => fetch(request)),
     tasks: createBindingQueue<TaskMessage>(readBinding(env, 'TASKS', hasMethods('sendBatch'))),
     lobWebhookSecrets: { test: readOptionalSecret(env['LOB_WEBHOOK_SECRET_TEST']), live: readOptionalSecret(env['LOB_WEBHOOK_SECRET_LIVE']) },

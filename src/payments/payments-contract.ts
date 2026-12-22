@@ -126,13 +126,13 @@ export function createStripePaymentProvider(secretKey: string, fetcher: (request
 
 // Local runs and CI: Checkout is the fake page at /dev/fake_checkout on
 // the app origin (src/payments/fake-checkout-routes.ts), which posts a
-// signed checkout.session.completed to the test webhook. Refunds are
-// accepted at once, and no fee is kept.
-export function createFakePaymentProvider(appOrigin: string): PaymentProvider {
+// signed checkout.session.completed to the webhook of the session ID's
+// mode. Refunds are accepted at once, and no fee is kept.
+export function createFakePaymentProvider(appOrigin: string, mode: Mode = 'test'): PaymentProvider {
   return {
     readPaymentFee: async () => 0,
     createCheckout: async (request) => {
-      const sessionID = `cs_test_local_${generateRandomToken(12)}`;
+      const sessionID = `cs_${mode}_local_${generateRandomToken(12)}`;
       const query = new URLSearchParams({ session: sessionID, top_up: request.topUpID, amount: String(request.amountCents) });
       return { sessionID, checkoutURL: `${appOrigin}/dev/fake_checkout?${query.toString()}` };
     },

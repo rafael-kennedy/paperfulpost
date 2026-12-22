@@ -57,6 +57,13 @@ type Bindings = Pick<z.infer<typeof environmentSchema>, keyof typeof bindingsSha
 // the config would block.
 const NAMES_SET_OUTSIDE_CONFIG = new Set(['var OPERATOR_ALERT_EMAIL']);
 
+// What production binds that a local run does without: APP_ENV comes from
+// .dev.vars, email goes to the local mailbox, and these vars name only
+// deployed resources.
+const PRODUCTION_ONLY = new Set([
+  'var APP_ENV', 'email EMAIL', 'var EMAIL_FROM', 'var MAIL_FROM_ADDRESS', 'var TURNSTILE_SITE_KEY', 'var ACCESS_AUD', 'var ACCESS_TEAM_ORIGIN',
+]);
+
 // Each binding by kind and name, with the settings that must not differ
 // between local and production (IDs, origins and logins do differ).
 function listBindings(block: Bindings): Map<string, unknown> {
@@ -162,6 +169,16 @@ describe('worker configs', () => {
         expect(production.has(binding), `${folder}: ${binding}`).toBe(true);
         if (target !== null) expect(production.get(binding), `${folder}: ${binding}`).toEqual(target);
       }
+    }
+  });
+
+  // A binding missing locally leaves the local stack, and the browser tests
+  // on it, without a path that production has.
+  it('gives every local block each production binding, apart from those only a deploy can have', () => {
+    for (const { folder, config } of configs) {
+      const local = listBindings(config);
+      const missing = [...listBindings(config.env?.['production'] ?? {}).keys()].filter((binding) => !local.has(binding) && !PRODUCTION_ONLY.has(binding));
+      expect(missing, folder).toEqual([]);
     }
   });
 

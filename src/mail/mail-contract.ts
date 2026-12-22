@@ -99,10 +99,12 @@ function letterObjectKey(sealing: SealingContext): string {
   return `documents/${sealing.mode}/${sealing.accountID}/${sealing.subjectID}/letter`;
 }
 
-export function createFakeMailProvider(deps: MailDeps): MailProvider {
+// Takes test letters only, unless a local run, which has no Lob at all,
+// asks for live ones too.
+export function createFakeMailProvider(deps: MailDeps, options: { readonly live?: boolean } = {}): MailProvider {
   return {
     sendLetter: async ({ sealing, bytes }) => {
-      if (sealing.mode !== 'test') throw createAppError('ERR_LIVE_MODE_UNAVAILABLE');
+      if (sealing.mode !== 'test' && options.live !== true) throw createAppError('ERR_LIVE_MODE_UNAVAILABLE');
       const objectKey = letterObjectKey(sealing);
       const sealed = await sealBytes(deps.vault, { ...sealing, document: { kind: 'letter', objectID: objectKey } }, bytes);
       await deps.blobs.put(objectKey, sealed, 'application/octet-stream');
@@ -282,6 +284,12 @@ export function createLobAddressVerifier(apiKey: string, fetcher: Fetcher): Addr
     const { deliverability } = verificationSchema.parse(await response.json());
     return deliverability === 'undeliverable' ? 'undeliverable' : 'deliverable';
   };
+}
+
+// Local runs: no carrier is asked. 00000 is the postal code that cannot be
+// delivered to, as in test mode.
+export function createFakeAddressVerifier(): AddressVerifier {
+  return async (address) => (address.postal_code === '00000' ? 'undeliverable' : 'deliverable');
 }
 
 export type AddressCheckDeps = {

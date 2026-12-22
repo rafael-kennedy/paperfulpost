@@ -108,5 +108,8 @@ describe('top-ups', () => {
     expect(paid.status).toBe(303);
     expect(paid.headers.get('location')).toBe(`${TEST_ORIGINS.app}/balance?mode=test&top_up=${topUpID}&checkout=success`);
     expect(await readAvailable(signed.account.accountID, 'test')).toBe(2500);
+    // A live session on the fake page is for a local run only.
+    const live = await app.api.request(`${TEST_ORIGINS.app}/dev/fake_checkout`, { method: 'POST', body: new URLSearchParams({ ...checkout, session: 'cs_live_local_fixture', result: 'pay' }) });
+    expect(live.status).toBe(404);
   });
 });

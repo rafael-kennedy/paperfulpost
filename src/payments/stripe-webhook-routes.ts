@@ -22,7 +22,7 @@ function parseWebhookMode(raw: string | undefined): Mode {
 }
 
 // The signature, then the mode, then the event. Shared with the fake
-// checkout page, which signs its event with the test secret.
+// checkout page, which signs its events itself.
 export async function receiveStripeWebhook(
   deps: Pick<APIDeps, 'payments'> & StripeEventDeps,
   delivery: { readonly mode: Mode; readonly payload: string; readonly signature: string | null },
