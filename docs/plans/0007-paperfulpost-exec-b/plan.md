@@ -1552,6 +1552,19 @@ _Filled during execution._ Recorded at plan time:
   replaced by age-checked policies in retention-functions.sql, and
   `app_ledger_append_only` lets `pfp_purge` delete rows over seven years
   old; this touches `src/database/base-policies.sql` (not a policy file).
+- B6a: the sandboxed renderer is built as one document with its script and
+  the zxing wasm inside it (`vite.renderer.config.ts`, after the staff
+  build), allowed by a script hash under `connect-src 'none'`. Its opaque
+  origin sends no Access cookie, so any subresource would be refused in
+  production; inlining avoids an Access bypass path and an unauthenticated
+  route, at the price of a 3 MB document per new envelope screen.
+  `/assets/*` no longer sends `Access-Control-Allow-Origin`.
+- B6a: the console at `/` (hash paths) replaces the `/intake` page. It adds
+  claim, release, a split review screen and on-request document views. The
+  verifier's check ticks moved unchanged into
+  `src/intake/request-check.tsx` for B6b to replace. There is no list of
+  logged pickups: the last pickup ID carries to the new envelope form and
+  can be typed. Split review was not exercised in a browser.
 
 ## Token actuals
 

@@ -1,10 +1,11 @@
-// The intake page's one fetch boundary (a recorded rule 29 exception like
+// The intake screens' one fetch boundary (a recorded rule 29 exception like
 // signer-api-client.ts). Same-origin JSON POSTs, which the staff Worker's
 // checkCSRF requires; every answer is parsed with the shared schema before
-// the page sees it.
+// a screen sees it.
 import { z } from 'zod';
 import {
-  checkSheetSchema, errorAnswerSchema, INTAKE_API_PATH, intakeAnswerSchema, type CONTENT_RESULTS, type Crop, type FIELD_RESULTS,
+  checkSheetSchema, errorAnswerSchema, INTAKE_API_PATH, intakeAnswerSchema, workListSchema, type CONTENT_RESULTS, type Crop, type FIELD_RESULTS,
+  type PostageKind, type ReturnAddress,
 } from '@/intake/intake-shared';
 
 const intakeStateSchema = intakeAnswerSchema.extend({ failed: z.array(z.number().int()).optional(), matched: z.boolean().optional() });
@@ -57,17 +58,34 @@ const idSchema = z.object({ id: z.string() });
 const outcomeSchema = z.object({ outcome: z.string() });
 const stepSchema = z.object({ step: z.string().nullable() });
 const seqSchema = z.object({ seq: z.number().int() });
+const releasedSchema = z.object({ released: z.boolean() });
+const urlSchema = z.object({ url: z.url() });
 
-type Opening = { readonly pickupID: string; readonly envelope: ChosenFile; readonly files: readonly ChosenFile[] };
+// What the receiver reads off the envelope; null where there is nothing.
+export type EnvelopeDetails = {
+  readonly postmarkDate: string | null;
+  readonly postmarkText: string | null;
+  readonly postageKind: PostageKind | null;
+  readonly returnAddress: ReturnAddress | null;
+};
+export type Opening = { readonly pickupID: string; readonly envelope: ChosenFile; readonly files: readonly ChosenFile[]; readonly details: EnvelopeDetails };
+export type DocumentView = { readonly scanPage: number | null; readonly kind: 'upload' | 'envelope' | 'scan' | 'stamped' };
 type TypedHint = { readonly scanPage: number; readonly hint: string; readonly requestID: string | null };
 
 export const intakeAPI = {
+  listWork: async () => get('/intakes', workListSchema),
+  read: async (intakeID: string) => get(`/intakes/${intakeID}`, intakeStateSchema),
+  release: async (intakeID: string) => post(`/intakes/${intakeID}/release`, { body: {}, schema: releasedSchema }),
+  split: async (intakeID: string) => post(`/intakes/${intakeID}/split`, { body: {}, schema: outcomeSchema }),
+  view: async (intakeID: string, view: DocumentView) =>
+    post(`/intakes/${intakeID}/view`, { body: { scan_page: view.scanPage, kind: view.kind }, schema: urlSchema }),
   logPickup: async (pickup: { readonly box: string; readonly envelopeCount: number }) =>
     post('/pickups', { body: { box: pickup.box, envelope_count: pickup.envelopeCount }, schema: idSchema }),
   open: async (opening: Opening) => post('/intakes', {
     body: {
       pickup_id: opening.pickupID, envelope: encodeFile(opening.envelope), files: opening.files.map(encodeFile),
-      postmark_date: null, postmark_text: null, postage_kind: null, return_address: null,
+      postmark_date: opening.details.postmarkDate, postmark_text: opening.details.postmarkText, postage_kind: opening.details.postageKind,
+      return_address: opening.details.returnAddress,
     },
     schema: intakeStateSchema,
   }),

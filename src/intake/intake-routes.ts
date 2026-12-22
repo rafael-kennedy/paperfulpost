@@ -1,4 +1,4 @@
-// The intake page, its sandboxed renderer and its JSON routes, as a
+// The intake's sandboxed renderer and its JSON routes, as a
 // sub-app the staff app mounts behind Access and sign-in. Every step runs
 // as the signed-in staff member through staff_* functions, which take
 // roles and claims from the database, never from this file.
@@ -8,7 +8,7 @@ import { createAppError } from '@/errors/app-error';
 import { readCheckSheet, recordContentCheck, recordFieldCheck, reopenForCorrection } from '@/intake/check-intake';
 import { correctCheck } from '@/intake/correct-check';
 import {
-  attestBodySchema, contentCheckBodySchema, correctionBodySchema, fieldCheckBodySchema, hintBodySchema, INTAKE_API_PATH, INTAKE_PAGE_PATH,
+  attestBodySchema, contentCheckBodySchema, correctionBodySchema, fieldCheckBodySchema, hintBodySchema, INTAKE_API_PATH, 
   INTAKE_RENDERER_PATH, matchBodySchema, openBodySchema, outcomeBodySchema, pickupBodySchema, reopenBodySchema, viewBodySchema,
 } from '@/intake/intake-shared';
 import { finishScan, matchCrops, matchHint } from '@/intake/match-intake';
@@ -24,18 +24,25 @@ type StaffContext = Context<StaffHonoEnv>;
 const INTAKE_ID = /^itk_[A-Za-z0-9]{1,64}$/u;
 const REQUEST_ID = /^sr_[A-Za-z0-9]{1,64}$/u;
 
-const INTAKE_PAGE_POLICY = [
-  "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data: blob:", "connect-src 'self'", "frame-src 'self'",
-  "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'",
-].join('; ');
+const INLINE_SCRIPT_OPEN = '<script type="module">';
 
 // The renderer runs the PDF parser on untrusted scans, so it is sandboxed
-// by its own policy too: scripts only, an opaque origin with no access to
-// the page or its storage, and no network but its own assets.
-const INTAKE_RENDERER_POLICY = [
-  'sandbox allow-scripts', "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "connect-src 'self'", "img-src blob: data:",
-  "frame-ancestors 'self'", "base-uri 'none'", "form-action 'none'",
-].join('; ');
+// by its own policy too: an opaque origin with no access to the console or
+// its storage, no network at all, and only the one script its document
+// carries, named by hash. The script and the wasm are inline
+// (vite.renderer.config.ts) because an opaque origin sends no Access
+// cookie, so a subresource would be refused in production.
+async function buildRendererPolicy(html: string): Promise<string> {
+  const start = html.indexOf(INLINE_SCRIPT_OPEN);
+  const end = html.indexOf('</script>', start);
+  if (start === -1 || end === -1) throw createAppError('ERR_INTERNAL');
+  const script = new TextEncoder().encode(html.slice(start + INLINE_SCRIPT_OPEN.length, end));
+  const hash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', script))));
+  return [
+    'sandbox allow-scripts', "default-src 'none'", `script-src 'sha256-${hash}' 'wasm-unsafe-eval'`, "connect-src 'none'", 'img-src blob: data:',
+    "frame-ancestors 'self'", "base-uri 'none'", "form-action 'none'",
+  ].join('; ');
+}
 
 function readIntakeID(c: StaffContext): string {
   const id = c.req.param('id') ?? '';
@@ -152,20 +159,20 @@ function addCheckRoutes(app: Hono<StaffHonoEnv>): void {
   });
 }
 
-// A page: the built asset, with a policy of its own that the staff app
-// puts in place of its default. Framing it is allowed only from the staff
-// host (the renderer, framed by the intake page).
-async function servePage(c: StaffContext, page: { readonly path: string; readonly policy: string }): Promise<Response> {
-  c.set('contentSecurityPolicy', page.policy);
+// The renderer, with a policy of its own that the staff app puts in place
+// of its default. Framing it is allowed only from the staff host.
+async function serveRenderer(c: StaffContext): Promise<Response> {
+  const response = await c.var.deps.assets(new Request(new URL('/intake-renderer.html', c.req.url)));
+  if (!response.ok) throw createAppError('ERR_NOT_FOUND');
+  const html = await response.text();
+  c.set('contentSecurityPolicy', await buildRendererPolicy(html));
   c.set('frameAncestors', [c.var.deps.origin]);
-  const response = await c.var.deps.assets(new Request(new URL(page.path, c.req.url)));
-  return new Response(response.body, { status: response.status, headers: response.headers });
+  return new Response(html, { status: response.status, headers: response.headers });
 }
 
 export function createIntakeRoutes() {
   const app = new Hono<StaffHonoEnv>();
-  app.get(INTAKE_PAGE_PATH, async (c) => servePage(c, { path: '/intake.html', policy: INTAKE_PAGE_POLICY }));
-  app.get(INTAKE_RENDERER_PATH, async (c) => servePage(c, { path: '/intake-renderer.html', policy: INTAKE_RENDERER_POLICY }));
+  app.get(INTAKE_RENDERER_PATH, serveRenderer);
   addReceiverRoutes(app);
   addStepRoutes(app);
   addCheckRoutes(app);

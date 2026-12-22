@@ -47,7 +47,7 @@ if (manual) {
     if (run.status !== 0) process.exit(run.status ?? 1);
   }
 }
-for (const config of ['vite.config.ts', 'vite.staff.config.ts', 'vite.auth.config.ts']) {
+for (const config of ['vite.config.ts', 'vite.staff.config.ts', 'vite.renderer.config.ts', 'vite.auth.config.ts']) {
   const build = spawnSync('pnpm', ['exec', 'vite', 'build', '-c', config, '--logLevel', 'warn'], { stdio: 'inherit', env });
   if (build.status !== 0) process.exit(build.status ?? 1);
 }

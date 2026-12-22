@@ -1,9 +1,9 @@
 // The staff console's shell: who is signed in and which roles they hold.
-// The work screens hang off it. Every word is a placeholder copy key.
-import { useEffect, useState } from 'react';
+// The work screens hang off it once that is known. Every word is a placeholder copy key.
+import { useEffect, useState, type ReactNode } from 'react';
 import { readCopy, type CopyKey } from '@/copy/copy-shared';
 import { fetchStaffMember, type StaffMemberCall } from '@/staff/staff-api-client';
-import type { StaffRole } from '@/staff/staff-shared';
+import type { StaffMember, StaffRole } from '@/staff/staff-shared';
 import { Notice } from '@/ui/notice';
 
 function readRoleCopyKey(role: StaffRole): CopyKey {
@@ -28,7 +28,7 @@ function SignedInStaff({ call }: { call: StaffMemberCall | null }) {
   );
 }
 
-export function StaffConsole() {
+export function StaffConsole({ children }: { readonly children: (staff: StaffMember) => ReactNode }) {
   const [call, setCall] = useState<StaffMemberCall | null>(null);
   useEffect(() => {
     void fetchStaffMember().then(setCall);
@@ -37,6 +37,7 @@ export function StaffConsole() {
     <main className="mx-auto grid max-w-3xl gap-6 p-6 font-serif text-ink">
       <h1 className="font-display text-2xl">{readCopy('COPY_STAFF_TITLE')}</h1>
       <SignedInStaff call={call} />
+      {call?.kind === 'ok' ? children(call.staff) : null}
     </main>
   );
 }

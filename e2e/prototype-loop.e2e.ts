@@ -19,13 +19,15 @@ import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { z } from 'zod';
 
 const API = 'http://localhost:8787';
-const INTAKE = 'http://localhost:8792/intake';
+const CONSOLE = 'http://localhost:8792/';
 const RECEIVER = 'http://localhost:8790/received';
 const DOWNLOAD = '[Placeholder: download button]';
 const BOX = '[Placeholder: mailbox]';
 const LOG_PICKUP = '[Placeholder: log the pickup]';
 const ENVELOPE = '[Placeholder: choose the envelope image (PDF, JPEG or PNG)]';
 const UPLOAD = '[Placeholder: choose the scan files (PDF, JPEG or PNG)]';
+const NEW_ENVELOPE = '[Placeholder: new envelope]';
+const OPEN_ENVELOPE = '[Placeholder: open and match]';
 const FINISH_SCAN = '[Placeholder: finish the scan]';
 const CLAIM = '[Placeholder: claim for the next step]';
 const ACCEPT = '[Placeholder: Accept and complete]';
@@ -106,13 +108,14 @@ test('@critical @loop a request goes from create to completed through the signer
 
     // The staff intake: pickup, open the envelope with the scan, match
     // every page, finish the scan (split), then claim and accept.
-    await page.goto(INTAKE);
+    await page.goto(`${CONSOLE}#/pickup`);
     await page.getByLabel(BOX).fill('PO Box 100');
     await page.getByRole('button', { name: LOG_PICKUP }).click();
     writeFileSync('tmp/loop-envelope.pdf', await makeSamplePDF());
+    await page.getByRole('link', { name: NEW_ENVELOPE }).last().click();
     await page.getByLabel(ENVELOPE).setInputFiles('tmp/loop-envelope.pdf');
-    await expect(page.getByLabel(UPLOAD)).toBeEnabled();
     await page.getByLabel(UPLOAD).setInputFiles({ name: 'scan.pdf', mimeType: 'application/pdf', buffer: scan });
+    await page.getByRole('button', { name: OPEN_ENVELOPE }).click();
     await expect(page.getByText(`request ${id}, 0 pages not matched`)).toBeVisible({ timeout: 60_000 });
     await page.getByRole('button', { name: FINISH_SCAN }).click();
     await page.getByRole('button', { name: CLAIM }).click();

@@ -13,7 +13,7 @@ const SHARED_INFRASTRUCTURE = ['^src/errors/app-error\\.ts$', '^src/database/cla
 const PDF_PARSERS = 'node_modules/(pdf-lib|@pdf-lib|unpdf|pdfjs-dist|pako)/';
 // The signer page's one fetch boundary: browser code, held to the same rule as .tsx files.
 const SIGNER_API_CLIENT = '^src/signer/signer-api-client\\.ts$';
-// The intake page's fetch boundary, the second recorded rule 29
+// The intake screens' fetch boundary, the second recorded rule 29
 // exception, held to the same rule.
 const INTAKE_API_CLIENT = '^src/intake/intake-api-client\\.ts$';
 // The staff console page's fetch boundary, the third recorded rule 29

@@ -1,5 +1,5 @@
-// The dev intake's sandboxed renderer, the
-// only browser code that parses a scan. It runs in an iframe with
+// The intake's sandboxed renderer, the only browser code that parses a
+// scan. It runs in an iframe with
 // sandbox="allow-scripts" and a sandbox CSP of its own, so it has an
 // opaque origin: no access to the page, its storage or its cookies. The
 // page posts it one file at a time; it renders each page with pdfjs-dist
@@ -8,16 +8,19 @@
 // of each with the text it read and where it was. The server decodes each
 // crop again and trusts only its own reading. pdfjs runs on this thread
 // (globalThis.pdfjsWorker), since an opaque origin cannot start a Worker
-// from this origin's script.
+// from this origin's script. Its build (vite.renderer.config.ts) puts the
+// script and the wasm inside the document, since an opaque origin sends no
+// Access cookie and could load neither.
 import { getDocument } from 'pdfjs-dist';
 import * as pdfjsWorker from 'pdfjs-dist/build/pdf.worker.mjs';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
-import zxingWasmURL from 'zxing-wasm/reader/zxing_reader.wasm?url';
+import zxingWasmDataURL from 'zxing-wasm/reader/zxing_reader.wasm?url&inline';
 import { z } from 'zod';
 import { MAX_SCAN_PAGES, RENDERER_MESSAGES, type RenderedMessage } from '@/intake/intake-shared';
 
 Object.assign(globalThis, { pdfjsWorker });
-prepareZXingModule({ overrides: { locateFile: (path: string, prefix: string) => (path.endsWith('.wasm') ? new URL(zxingWasmURL, location.href).href : prefix + path) } });
+const zxingWasm = Uint8Array.from(atob(zxingWasmDataURL.slice(zxingWasmDataURL.indexOf(',') + 1)), (character) => character.charCodeAt(0));
+prepareZXingModule({ overrides: { wasmBinary: zxingWasm.buffer } });
 
 // 2x CSS pixels, 144 dpi: a stamped QR code's 1.5 mm modules stay
 // several pixels wide even on a 97% scan.

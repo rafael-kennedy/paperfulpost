@@ -3,7 +3,7 @@
 // and the upload caps. Browser-safe: no server import.
 import { z } from 'zod';
 import { MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
-import { STAFF_API_PATH } from '@/staff/staff-shared';
+import { STAFF_API_PATH, type StaffRole } from '@/staff/staff-shared';
 
 export { MAX_SCAN_BYTES, MAX_SCAN_PAGES };
 
@@ -22,10 +22,8 @@ export function sniffScanKind(bytes: Uint8Array): UploadKind | null {
   return SIGNATURES.find((signature) => signature.bytes.every((byte, index) => bytes[index] === byte))?.kind ?? null;
 }
 
-// The page is served at INTAKE_PAGE_PATH on the staff host; its JSON
-// routes sit under INTAKE_API_PATH. The sandboxed renderer is its own
-// document.
-export const INTAKE_PAGE_PATH = '/intake';
+// The intake's JSON routes on the staff host sit under INTAKE_API_PATH.
+// The sandboxed renderer is its own document.
 export const INTAKE_RENDERER_PATH = '/intake/renderer';
 export const INTAKE_API_PATH = STAFF_API_PATH;
 
@@ -66,7 +64,7 @@ export type Crop = z.infer<typeof cropSchema>;
 
 const uploadSchema = z.object({ name: z.string().max(200), data_base64: z.string().min(1) });
 
-const POSTAGE_KINDS = ['stamp', 'meter', 'permit', 'prepaid_label', 'other'] as const;
+export const POSTAGE_KINDS = ['stamp', 'meter', 'permit', 'prepaid_label', 'other'] as const;
 
 export const pickupBodySchema = z.object({ box: z.string().trim().min(1).max(64), envelope_count: z.number().int().min(0).max(1000) });
 
@@ -76,6 +74,9 @@ const returnAddressSchema = z.object({
   name: z.string().max(200).optional(), line1: z.string().min(1).max(200), line2: z.string().max(200).optional(),
   city: z.string().min(1).max(100), state: z.string().min(2).max(40), postal_code: z.string().min(3).max(20),
 });
+
+export type ReturnAddress = z.infer<typeof returnAddressSchema>;
+export type PostageKind = (typeof POSTAGE_KINDS)[number];
 
 export const openBodySchema = z.object({
   pickup_id: z.string().regex(/^pku_[A-Za-z0-9]{1,64}$/u),
@@ -163,6 +164,9 @@ export const viewBodySchema = z.object({ scan_page: z.number().int().min(1).max(
 export const INTAKE_STATES = ['open', 'split', 'unmatched', 'completed', 'missing_page', 'discarded'] as const;
 export const INTAKE_STEPS = ['scan', 'split_review', 'check', 'attest', 'file'] as const;
 
+// The role whose step each one is, as staff_claim_intake enforces it.
+export const STEP_ROLES = { scan: 'receiver', split_review: 'verifier', check: 'verifier', attest: 'attester', file: 'custodian' } as const satisfies Record<(typeof INTAKE_STEPS)[number], StaffRole>;
+
 // The intake as its holder sees it: no key, no document, no signer data.
 export const intakeAnswerSchema = z.object({
   id: z.string(),
@@ -183,6 +187,13 @@ export const intakeAnswerSchema = z.object({
   })),
 });
 export type IntakeAnswer = z.infer<typeof intakeAnswerSchema>;
+
+// One open envelope on the work list: its ID, next step, age and whether
+// someone holds it. No document or signer data.
+export const workListSchema = z.object({
+  data: z.array(z.object({ intake_id: z.string(), step: z.enum(INTAKE_STEPS), created: z.iso.datetime(), held: z.boolean(), held_by_me: z.boolean() })),
+});
+export type WorkItem = z.infer<typeof workListSchema>['data'][number];
 
 export const errorAnswerSchema = z.object({ error: z.string() });
 

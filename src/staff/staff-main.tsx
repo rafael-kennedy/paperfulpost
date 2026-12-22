@@ -5,12 +5,13 @@ import '@/ui/tokens.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { StaffConsole } from '@/staff/staff-console';
+import { StaffRoutes } from '@/web/staff-routes';
 
 const root = document.getElementById('root');
 if (root !== null) {
   createRoot(root).render(
     <StrictMode>
-      <StaffConsole />
+      <StaffConsole>{(staff) => <StaffRoutes staff={staff} />}</StaffConsole>
     </StrictMode>,
   );
 }

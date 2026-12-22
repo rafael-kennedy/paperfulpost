@@ -1,7 +1,6 @@
 // The intake's door for the staff Worker: the server-side QR decoder, and
-// the intake page, its sandboxed renderer and its JSON routes
-// (intake-routes.ts), which the staff app mounts behind Access and
-// sign-in.
+// the sandboxed renderer and JSON routes (intake-routes.ts), which the
+// staff app mounts behind Access and sign-in.
 import { prepareZXingModule, readBarcodes, type ZXingModuleOverrides, type ZXingReaderModule } from 'zxing-wasm/reader';
 import { createIntakeRoutes } from '@/intake/intake-routes';
 

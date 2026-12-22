@@ -55,7 +55,9 @@ async function signAccessJWT(options: TokenOptions = {}): Promise<string> {
 
 // The staff app over the test database; its database counts the queries
 // it sends, so a refusal can be shown to have sent none.
-function createTestStaffApp() {
+const PAGE = '<!doctype html><title>staff</title>';
+
+function createTestStaffApp(page: string = PAGE) {
   const queries = { count: 0 };
   const database = drizzle({ client: app.pg, logger: { logQuery: () => { queries.count += 1; } } });
   const keys = createAccessKeyStore({ fetcher: app.fetcher.fetch, clock: app.clock });
@@ -64,7 +66,7 @@ function createTestStaffApp() {
     resolveDeps: () => ({
       origin: STAFF_ORIGIN, database, clock: app.clock, rateLimiter: createMemoryRateLimiter(() => app.clock.now()),
       identity: { kind: 'access', settings: { audience: AUDIENCE, teamOrigin: TEAM_ORIGIN }, keys },
-      assets: async () => new Response('<!doctype html><title>staff</title>', { headers: { 'content-type': 'text/html' } }),
+      assets: async () => new Response(page, { headers: { 'content-type': 'text/html' } }),
       alertOperator: async (code, ids) => alerts.push([code, ids]),
       ...app.staffIntakeDeps,
     }),
@@ -141,6 +143,20 @@ describe('staff host', () => {
     await staff.request(token);
     await staff.request(token);
     expect(staff.alerts).toEqual([[ALERT_STAFF_ADMIN_BOUND, { staffID }]]);
+  });
+
+  // The renderer's frame has an opaque origin, which sends no Access
+  // cookie: its script must be inline, allowed by hash and nothing else.
+  it('serves the scan renderer sandboxed, with no network and only its own inline script', async () => {
+    app.fetcher.handlers.set(CERTS_URL, async () => new Response(await publishKeys([{ kid: 'k1', pair: teamKey }])));
+    await grantDesk();
+    const staff = createTestStaffApp('<!doctype html><body><script type="module">start();</script></body>');
+    const response = await staff.request(await signAccessJWT(), { path: '/intake/renderer' });
+    const policy = response.headers.get('content-security-policy') ?? '';
+    const hash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('start();')))));
+    expect(response.status).toBe(200);
+    expect(policy.split('; ')).toEqual(expect.arrayContaining(['sandbox allow-scripts', `script-src 'sha256-${hash}' 'wasm-unsafe-eval'`, "connect-src 'none'"]));
+    expect((await staff.request(null, { path: '/intake/renderer' })).status).toBe(403);
   });
 
   it('takes a POST only from its own origin', async () => {

@@ -5,7 +5,7 @@
 // a login with no usable staff row). Only then is the console page, its
 // assets or the staff API served. Every POST also passes checkCSRF with
 // this host's origin. Staff functions take their roles from the database,
-// never from this file. The intake's page, renderer and routes
+// never from this file. The intake's renderer and routes
 // (intake-contract.ts) are mounted behind the same checks.
 import { Hono, type Context } from 'hono';
 import { createAppError } from '@/errors/app-error';
@@ -23,6 +23,13 @@ import { readDevStaffLogin, verifyAccessJWT, type VerifiedStaffLogin } from '@/s
 type StaffContext = Context<StaffHonoEnv>;
 
 const ACCESS_JWT_HEADER = 'Cf-Access-Jwt-Assertion';
+
+// The console frames the intake's sandboxed renderer and previews nothing
+// else; document views are links to the files origin.
+const CONSOLE_POLICY = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", "connect-src 'self'", "frame-src 'self'",
+  "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'",
+].join('; ');
 
 async function readLogin(c: StaffContext): Promise<VerifiedStaffLogin> {
   const { identity, clock } = c.var.deps;
@@ -64,16 +71,11 @@ export function createStaffApp(options: { readonly resolveDeps: (c: StaffContext
     await next();
   });
 
-  app.get('/', async (c) => serveAsset(c, '/staff.html'));
-  // The built scripts and the zxing wasm. The intake renderer's opaque
-  // origin loads them as cross-origin requests, so they allow any origin;
-  // they hold no data.
-  app.get('/assets/*', async (c) => {
-    const response = await c.var.deps.assets(c.req.raw);
-    const headers = new Headers(response.headers);
-    headers.set('Access-Control-Allow-Origin', '*');
-    return new Response(response.body, { status: response.status, headers });
+  app.get('/', async (c) => {
+    c.set('contentSecurityPolicy', CONSOLE_POLICY);
+    return serveAsset(c, '/staff.html');
   });
+  app.get('/assets/*', async (c) => serveAsset(c, c.req.path));
   app.get(`${STAFF_API_PATH}/me`, (c) => c.json(c.var.staff satisfies StaffMember));
   app.route('/', createStaffIntakeRoutes());
   app.route('/', createStaffOriginalsRoutes());

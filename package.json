@@ -29,7 +29,7 @@
     "test:e2e": "playwright test --trace off",
     "test:python": "uv run --frozen --project packages/python pytest",
     "test:rust": "cargo test --locked --workspace --manifest-path packages/rust/Cargo.toml && cargo clippy --locked --workspace --all-targets --manifest-path packages/rust/Cargo.toml -- -D warnings && cargo fmt --all --manifest-path packages/rust/Cargo.toml --check",
-    "build": "vite build && vite build -c vite.staff.config.ts && vite build -c vite.auth.config.ts",
+    "build": "vite build && vite build -c vite.staff.config.ts && vite build -c vite.renderer.config.ts && vite build -c vite.auth.config.ts",
     "check:copy": "node scripts/check-copy.ts",
     "check:trailers": "node scripts/check-trailers.mjs",
     "check:glossary": "cspell --no-progress --no-summary --report flagged \"src/**\" \"scripts/**\" \"e2e/**\" \"packages/*/src/**\" \"docs-site/**/*.md\" \"docs/**/*.md\" \"*.md\"",
