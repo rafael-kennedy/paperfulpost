@@ -1566,6 +1566,38 @@ _Filled during execution._ Recorded at plan time:
   logged pickups: the last pickup ID carries to the new envelope form and
   can be typed. Split review was not exercised in a browser.
 
+- B10b: the scripts' Cloudflare REST calls (resources, Hyperdrive,
+  Access) use a scoped API token in `PFP_CLOUDFLARE_API_TOKEN`, falling
+  back to `wrangler auth token`, since `wrangler login`'s default OAuth
+  scopes carry no Access or Logpush read. The account ID comes from
+  `CLOUDFLARE_ACCOUNT_ID` and the Neon project from `NEON_PROJECT_ID`
+  (neither secret). The runbook names the token's permissions.
+- B10b: applying the schema as a CREATEROLE owner that is not a superuser
+  (Neon's `neondb_owner`, reproduced on a local Postgres 16 cluster)
+  failed at `alter function ... owner to definer_owner`. The production
+  apply grants the owner SET on `definer_owner` when missing, and grants
+  `definer_owner` CREATE on `public` for the length of the apply only.
+  `apply-database.ts` is unchanged.
+- B10b: logins get a SCRAM-SHA-256 verifier computed in the script, not a
+  password, so no statement log holds one. Provisioning reads what to
+  make from the production blocks' `pending:` placeholders and asks for
+  the public pending values (`ACCESS_AUD`, `ACCESS_TEAM_ORIGIN`,
+  `TURNSTILE_SITE_KEY`, `MAIL_FROM_ADDRESS`); it applies the schema only to
+  an empty database, so later migrations always pass the restore point.
+  `scripts/apply-production-database.ts` runs as `pnpm production:migrate`.
+- B10b: the secrets table follows what the code reads: `API_KEY_PEPPER`
+  is not put on files and `SIGNER_SESSION_KEY` is on api only (files reads
+  neither), `WEBHOOK_SECRET_KEK` is on the vault only, and
+  `IV_MTR_CREDENTIALS` is left out until code reads it.
+- B10b: the deploy runs `scripts/check-logpush.ts` and
+  `e2e/production-smoke.e2e.ts` only when those files exist (both are
+  B11's); without the smoke test the restore point stays for Neon's
+  7-day expiry. The production scripts refuse to run when `CI`,
+  `GITHUB_ACTIONS` or `CLAUDECODE` is set.
+- B10b: no loader exists for production `price_list` and
+  `legal_documents` rows; the runbook has Rafael ask an agent for a
+  reviewed SQL file once he approves them.
+
 ## Token actuals
 
 _Appended after completion._
