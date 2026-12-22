@@ -27,7 +27,7 @@ import { checkRequestOptions, readSignerPlace, sealSignerAndMetadata, type Seale
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import type { CreateRequestInput, SignatureRequestObject } from '@/requests/signature-request-schemas';
 import { runAccountTransaction, type APIDeps, type AccountScope } from '@/api-kit/api-context';
-import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
+import { putDeadlineMarker, putImbPullMarker } from '@/deadlines/deadlines-contract';
 import { readAccountProfile } from '@/accounts/accounts-contract';
 import { assertEndpointExists, enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 import { recordEvent, type RecordedEvent } from '@/events/events-contract';
@@ -148,6 +148,7 @@ async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps & Pick
   // The deadlines pass expires it; a create whose marker fails does not
   // commit.
   await putDeadlineMarker(deps.deadlines, { dueAt: expiresAt, granularity: 'hour' }, now);
+  if (written.imbDigits !== null) await putImbPullMarker(deps.deadlines, now);
   await tx.insert(requestsTable).values({
     id: written.requestID, accountID, mode, status: 'awaiting_signer', statusDetail: statusDetailFor(input.delivery),
     delivery: input.delivery, branding: input.branding, attestation: input.attestation, disposition: input.original.disposition,

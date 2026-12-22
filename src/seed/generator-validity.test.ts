@@ -24,6 +24,8 @@ import { legalAcceptancesTable, legalDocumentsTable } from '@/legal/legal-schema
 import { generateLegalAcceptance } from '@/legal/generate-legal-acceptance';
 import { generateLegalDocument } from '@/legal/generate-legal-document';
 import { outboundEventsTable } from '@/mail/mail-schema';
+import { postalEventsTable } from '@/postal/postal-schema';
+import { generatePostalEvent } from '@/postal/generate-postal-event';
 import { generateOutboundEvent } from '@/mail/generate-outbound-event';
 import { providerEventsTable, topUpsTable } from '@/payments/payments-schema';
 import { generatePendingTopUp, generateTopUp } from '@/payments/generate-top-up';
@@ -127,6 +129,8 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateCheckedSignatureField', table: signatureFieldsTable, build: (p, rng) => generateCheckedSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2, checkedBy: p.staffID }, rng) },
   { name: 'generateShrunkPageCode', table: pageCodesTable, build: (p, rng) => generateShrunkPageCode({ accountID: p.accountID, requestID: p.requestID, page: 9 }, rng) },
   { name: 'generatePageCode', table: pageCodesTable, build: (p, rng) => generatePageCode({ accountID: p.accountID, requestID: p.requestID, page: 9 }, rng) },
+  // The seeded request is a test one; a postal event's mode is its request's.
+  { name: 'generatePostalEvent', table: postalEventsTable, build: (p, rng) => generatePostalEvent({ accountID: p.accountID, requestID: p.requestID, mode: 'test' }, rng) },
   { name: 'generateMetadataIndexEntry', table: metadataIndexTable, build: (p, rng) => generateMetadataIndexEntry({ accountID: p.accountID, requestID: p.requestID }, rng) },
   { name: 'generateFile', table: filesTable, build: (p, rng) => generateFile({ accountID: p.accountID }, rng) },
   { name: 'generateFileWithMetadata', table: filesTable, build: (p, rng) => generateFileWithMetadata({ accountID: p.accountID }, rng) },

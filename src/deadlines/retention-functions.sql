@@ -435,6 +435,7 @@ begin
   delete from page_codes c where c.request_id = p_request.id;
   delete from metadata_index m where m.request_id = p_request.id;
   delete from outbound_events o where o.request_id = p_request.id;
+  delete from postal_events s where s.request_id = p_request.id;
   delete from request_charges c where c.request_id = p_request.id;
   delete from attestations a where a.request_id = p_request.id;
   delete from originals o where o.request_id = p_request.id;

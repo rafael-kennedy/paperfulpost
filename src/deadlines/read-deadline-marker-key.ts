@@ -14,6 +14,22 @@ export const DEADLINE_MARKER_PREFIX = 'due:';
 
 const DAY = 24 * HOUR;
 
+// The nightly IV-MTR pull has markers of its own, due:imb:YYYY-MM-DDTHH.
+// They sort after every hour's key, so they never wake the deadlines pass.
+export const IMB_MARKER_PREFIX = `${DEADLINE_MARKER_PREFIX}imb:`;
+const IMB_PULL_HOUR_UTC = 8;
+
+export function readImbMarkerKeyForHour(hourStart: number): string {
+  return `${IMB_MARKER_PREFIX}${new Date(hourStart).toISOString().slice(0, 13)}`;
+}
+
+// The next pull at least two hours off, so a writer whose commit the pull
+// at that hour cannot see names the night after.
+export function readNextImbMarkerKey(now: Date): string {
+  const offset = IMB_PULL_HOUR_UTC * HOUR;
+  return readImbMarkerKeyForHour(Math.ceil((readHourStart(now) + 2 * HOUR - offset) / DAY) * DAY + offset);
+}
+
 export function readMarkerKeyForHour(hourStart: number): string {
   return `${DEADLINE_MARKER_PREFIX}${new Date(hourStart).toISOString().slice(0, 13)}`;
 }

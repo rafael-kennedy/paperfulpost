@@ -35,6 +35,8 @@ import { generateLegalAcceptance } from '@/legal/generate-legal-acceptance';
 import { generateLegalDocument } from '@/legal/generate-legal-document';
 import { outboundEventsTable } from '@/mail/mail-schema';
 import { generateOutboundEvent } from '@/mail/generate-outbound-event';
+import { postalEventsTable } from '@/postal/postal-schema';
+import { generatePostalEvent } from '@/postal/generate-postal-event';
 import { topUpsTable } from '@/payments/payments-schema';
 import { generateTopUp } from '@/payments/generate-top-up';
 import { accountExportsTable } from '@/account-close/account-close-schema';
@@ -72,6 +74,7 @@ async function fillMode(context: ScenarioContext, account: SeededAccount, mode: 
   await insertGeneratedRow(context.sql, ledgerEntriesTable, generateLedgerEntry({ ...owner, kind: 'top_up', cents: topUp.amountCents, topUpID: topUp.id }, context.rng));
   await insertGeneratedRow(context.sql, accountBalancesTable, generateAccountBalance(owner, context.rng));
   await insertGeneratedRow(context.sql, outboundEventsTable, generateOutboundEvent({ ...owner, requestID: request.requestID }, context.rng));
+  await insertGeneratedRow(context.sql, postalEventsTable, generatePostalEvent({ ...owner, requestID: request.requestID }, context.rng));
   await insertGeneratedRow(context.sql, taskOutboxTable, generateTaskRow({ ...owner, requestID: request.requestID }, context.rng));
   await insertGeneratedRow(context.sql, accountExportsTable, generateAccountExport(owner, context.rng));
   const attester = generateStaff({}, context.rng);

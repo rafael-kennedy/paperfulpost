@@ -6,7 +6,8 @@
 // through a service binding (event snapshots, receipt addenda); the
 // DEADLINES KV namespace for its gate; OUTBOX_STATE and the webhooks queue
 // so expiry and cancel events are delivered; the documents bucket for the
-// objects retention deletes.
+// objects retention deletes. With IV_MTR_CREDENTIALS set it also asks
+// USPS, once a night, where returned envelopes have been seen.
 import { createR2BlobStore } from '@/blobs/blobs-contract';
 import { systemClock } from '@/clock/clock-contract';
 import { openPostgresDatabase, type AppDatabase, type OpenDatabase } from '@/database/database-contract';
@@ -22,6 +23,8 @@ import type { WebhookMessage } from '@/webhooks/webhooks-contract';
 import type { DeadlinePassDeps } from '@/deadlines/deadline-pass-deps';
 import { readIsolateDeadlineStore } from '@/deadlines/deadline-store';
 import { runDeadlinePass } from '@/deadlines/run-deadline-pass';
+import { runImbPull } from '@/deadlines/run-imb-pull';
+import { createIVMTRClient, readIVMTRCredentials } from '@/postal/postal-contract';
 
 type Fetcher = { fetch: (request: Request) => Promise<Response> };
 
@@ -35,6 +38,13 @@ function openOnce(databaseURL: string, onClose: (close: () => Promise<void>) => 
     }
     return opened.database;
   };
+}
+
+// The nightly IV-MTR pull, dormant until IV_MTR_CREDENTIALS is set.
+async function pullImbScans(env: WorkerEnv, deps: DeadlinePassDeps): Promise<void> {
+  const credentials = readIVMTRCredentials(env['IV_MTR_CREDENTIALS']);
+  if (credentials === null) return;
+  await runImbPull({ ...deps, ivmtr: createIVMTRClient(credentials, async (request) => fetch(request)) });
 }
 
 function readDeadlinePassDeps(env: WorkerEnv, alertOperator: DeadlinePassDeps['alertOperator'], onClose: (close: () => Promise<void>) => void): DeadlinePassDeps {
@@ -61,7 +71,9 @@ const deadlinesWorker: ExportedHandler = {
     const env = readWorkerEnv(rawEnv);
     const alertOperator = createWorkerAlertSender(env);
     try {
-      await runDeadlinePass(readDeadlinePassDeps(env, alertOperator, (close) => closers.push(close)));
+      const deps = readDeadlinePassDeps(env, alertOperator, (close) => closers.push(close));
+      await runDeadlinePass(deps);
+      await pullImbScans(env, deps);
     } catch (error) {
       logEvent({ level: 'error', code: toAppError(error).code, queue: 'deadlines' });
       logDebugCause(error);

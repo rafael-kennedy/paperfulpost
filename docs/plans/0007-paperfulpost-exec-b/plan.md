@@ -1626,6 +1626,19 @@ _Filled during execution._ Recorded at plan time:
   service type or routing code cannot lose a piece in IV-MTR. The session
   cannot reach USPS, so the four specification examples in the test were
   checked against two independent encoders, not the PDF of USPS-B-3200.
+- B13b: the pull has its own markers, `due:imb:YYYY-MM-DDTHH` at 08:00
+  UTC, which never wake the deadlines pass. IV-MTR's piece query takes one
+  barcode, so a night is one call per open request (at most 500), not one
+  query. The next night's marker is put before USPS is asked, so a failed
+  pull waits a night (a retried bad password would lock the account) and
+  raises `ALERT_IMB_PULL_FAILED`. URLs, client ID and field names come from
+  the IV-MTR API Developer Toolkit v2.5 as mirrored by a third party, and
+  have not been run against USPS: check them on the first live pull. Scan
+  times carry no offset and are stored as UTC. Only handling event types
+  `A` and `Actual` count as physical. `IV_MTR_CREDENTIALS` is JSON
+  `{username, password}`; the Mailer ID is needed only by `pfp-api`, since
+  the pull asks by the stored digits. Scan events are not yet on the
+  request object or the receipt.
 
 ## Token actuals
 

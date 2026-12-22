@@ -304,6 +304,8 @@ per name:
 | `TURNSTILE_SECRET_KEY` | auth | Kept by Cloudflare |
 | `STRIPE_SECRET_KEY_TEST`, `STRIPE_SECRET_KEY_LIVE`, `STRIPE_WEBHOOK_SECRET_TEST`, `STRIPE_WEBHOOK_SECRET_LIVE` | api | Kept by Stripe |
 | `LOB_API_KEY_TEST`, `LOB_API_KEY_LIVE`, `LOB_WEBHOOK_SECRET_TEST`, `LOB_WEBHOOK_SECRET_LIVE` | api | Kept by Lob |
+| `USPS_MAILER_ID`, `USPS_SERVICE_TYPE_ID`, `USPS_ROUTING_CODE` | api | Not credentials. Blank until USPS gives a Mailer ID; without it no barcode is printed. The service type is the 3-digit code for our mail class; the routing code (the PO box ZIP) is optional |
+| `IV_MTR_CREDENTIALS` | deadlines | Kept by USPS. One line: `{"username":"...","password":"..."}` of the USPS business gateway account that has IV-MTR; blank skips the nightly scan pull |
 | `OPERATOR_ALERT_EMAIL` | api, auth, webhooks, deadlines, staff | Not a credential: the address operator alerts go to |
 
 A Worker that was never deployed is created as an empty draft by its

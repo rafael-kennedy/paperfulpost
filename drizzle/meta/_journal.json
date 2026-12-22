@@ -155,6 +155,13 @@
       "when": 1797927277530,
       "tag": "0021_postal_barcode",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797927751756,
+      "tag": "0022_postal_events",
+      "breakpoints": true
     }
   ]
 }

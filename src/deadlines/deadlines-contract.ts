@@ -7,7 +7,7 @@
 // marker without a commit costs one empty pass.
 import { AppError, createAppError } from '@/errors/app-error';
 import { readIsolateMarkerStore, readWrittenMarkerKeys, type MarkerStore } from '@/deadlines/deadline-store';
-import { readDeadlineMarkerKey, readHourStart, readMarkerKeyForHour, type Deadline } from '@/deadlines/read-deadline-marker-key';
+import { readDeadlineMarkerKey, readHourStart, readMarkerKeyForHour, readNextImbMarkerKey, type Deadline } from '@/deadlines/read-deadline-marker-key';
 
 // A Worker's DEADLINES binding as a marker store that remembers, for its
 // isolate, the keys already put.
@@ -26,7 +26,15 @@ function isRateLimited(error: unknown): boolean {
 // hour has gone, and the key could be wanted again only for a deadline
 // already past.
 export async function putDeadlineMarker(store: MarkerStore, deadline: Deadline, now: Date): Promise<void> {
-  const key = readDeadlineMarkerKey(deadline, now);
+  await putMarkerKey(store, readDeadlineMarkerKey(deadline, now), now);
+}
+
+// Wakes the next nightly IV-MTR pull.
+export async function putImbPullMarker(store: MarkerStore, now: Date): Promise<void> {
+  await putMarkerKey(store, readNextImbMarkerKey(now), now);
+}
+
+async function putMarkerKey(store: MarkerStore, key: string, now: Date): Promise<void> {
   const written = readWrittenMarkerKeys(store);
   if (written?.has(key) === true && key > readMarkerKeyForHour(readHourStart(now))) return;
   try {

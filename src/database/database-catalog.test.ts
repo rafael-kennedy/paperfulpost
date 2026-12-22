@@ -44,7 +44,7 @@ const DIRECT_WRITE_ALLOWLIST = [
     'status', 'status_detail', 'updated_at'].map((column) => `pfp_provider UPDATE requests.${column}`),
   // The deadlines pass, held by its policies to the one due request
   // deadline_request_bind bound: the shared transition's writes.
-  'pfp_deadlines INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_deadlines INSERT events.${column}`), 'pfp_deadlines UPDATE request_charges',
+  'pfp_deadlines INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_deadlines INSERT events.${column}`), 'pfp_deadlines INSERT postal_events', 'pfp_deadlines UPDATE request_charges',
   ...['canceled_at', 'completed_at', 'outcome', 'pdf_token_hmac', 'received_at', 'signer_link_hmac', 'signer_token_hmac',
     'status', 'status_detail', 'updated_at'].map((column) => `pfp_deadlines UPDATE requests.${column}`),
 ];

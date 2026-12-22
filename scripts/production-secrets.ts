@@ -67,6 +67,7 @@ export const PRODUCTION_SECRETS: readonly ProductionSecret[] = [
   { name: 'USPS_MAILER_ID', workers: ['api'], source: 'operator', escrow: 'Not a credential.', check: matches(/^(\d{6}|\d{9})$/u) },
   { name: 'USPS_SERVICE_TYPE_ID', workers: ['api'], source: 'operator', escrow: 'Not a credential.', check: matches(/^\d{3}$/u) },
   { name: 'USPS_ROUTING_CODE', workers: ['api'], source: 'operator', escrow: 'Not a credential.', check: matches(/^(\d{5}|\d{9}|\d{11})$/u) },
+  { name: 'IV_MTR_CREDENTIALS', workers: ['deadlines'], source: 'vendor', escrow: 'Kept by USPS. One line: {"username":"...","password":"..."}', check: matches(/^\{.+\}$/u) },
   {
     name: 'OPERATOR_ALERT_EMAIL', workers: ['api', 'auth', 'webhooks', 'deadlines', 'staff'], source: 'operator', escrow: 'Not a credential.',
     check: (value) => z.email().safeParse(value).success,

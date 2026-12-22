@@ -48,6 +48,8 @@
   "close_refund_refused": "pfp_provider",
   "custody_append": "pfp_app,pfp_deadlines,pfp_provider,pfp_staff",
   "deadline_expire_due": "pfp_deadlines",
+  "deadline_imb_bind": "pfp_deadlines",
+  "deadline_imb_open": "pfp_deadlines",
   "deadline_next_due": "pfp_deadlines",
   "deadline_receipt_addendum_payload": "pfp_deadlines",
   "deadline_receipt_addendum_record": "pfp_deadlines",
