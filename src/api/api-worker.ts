@@ -28,6 +28,7 @@ import {
   type PostalAddress,
 } from '@/mail/mail-contract';
 import type { TaskMessage } from '@/tasks/tasks-contract';
+import { readEmailProvider } from '@/email/email-contract';
 import { consumeTask, readTaskRetryDelaySeconds, sweepTasks } from '@/api/consume-task';
 import { createBindingQueue } from '@/queues/queues-contract';
 import { receiptKeySetsSchema, type ReceiptKeySets } from '@/receipts/receipts-shared';
@@ -136,6 +137,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     blobs,
     mail: readMailProvider(lob, createFakeMailProvider({ vault: vaultClient, blobs })),
     verifyAddress: readAddressVerifier(lob),
+    email: readEmailProvider(env, async (request) => fetch(request)),
     tasks: createBindingQueue<TaskMessage>(readBinding(env, 'TASKS', hasMethods('sendBatch'))),
     lobWebhookSecrets: { test: readOptionalSecret(env['LOB_WEBHOOK_SECRET_TEST']), live: readOptionalSecret(env['LOB_WEBHOOK_SECRET_LIVE']) },
     clock: systemClock,

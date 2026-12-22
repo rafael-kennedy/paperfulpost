@@ -358,7 +358,7 @@ HTTP 400, `invalid_request_error`. `delivery` is `mail_with_return_envelope` and
 
 ## outbound_capacity
 
-HTTP 429, `rate_limit_error`. The live letters or address verifications for this calendar month (UTC) are used up, for your account or for the service. Nothing was charged. Use `link`, or retry next month.
+HTTP 429, `rate_limit_error`. The live letters or address verifications for this calendar month (UTC) are used up, for your account or for the service, or the signer emails of `delivery: "email"` are (your account's share for this calendar month, 500 live and 20 test, or the service's for this UTC day). Nothing was charged. Use `link`, or retry when the period turns over.
 
 <a id="rate_limited"></a>
 

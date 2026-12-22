@@ -7,7 +7,9 @@
 // under a lock and records signature_request.created; its outbox row goes
 // to the queue once it commits. A mailed request's send_letter task is
 // written in the same transaction and sent to the pfp-tasks queue after
-// it, whose consumer posts the letter (src/mail/send-letter-task.ts).
+// it, whose consumer posts the letter (src/mail/send-letter-task.ts). An
+// emailed request's signer email is sent after the commit
+// (src/requests/send-signer-email.ts).
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
@@ -40,9 +42,10 @@ import { DAY } from '@/clock/clock-contract';
 import { isMailedDelivery } from '@/requests/requests-shared';
 import { readPriceOptions } from '@/requests/read-price-options';
 import { enqueueTasks, insertSendLetterTask, type TaskMessage } from '@/tasks/tasks-contract';
+import { planSignerEmail, readSignerEmailSender, sendSignerEmail, takeSignerEmailSlot, type SignerEmailPlan, type SignerEmailSender } from '@/requests/send-signer-email';
 
 // What this file reaches besides the database and the clock.
-type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'verifyAddress' | 'alertOperator' | 'queue' | 'tasks' | 'secrets' | 'deadlines'>;
+type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'verifyAddress' | 'alertOperator' | 'queue' | 'tasks' | 'secrets' | 'deadlines' | 'email'>;
 
 // 50 test requests per account per UTC day.
 const TEST_DAILY_CREATE_LIMIT = 50;
@@ -70,15 +73,19 @@ type Preflight = {
   readonly priceList: ReadonlyMap<string, number>;
   readonly available: number;
   readonly attachFile: AttachableFile | null;
+  readonly signerEmailSender: SignerEmailSender | null;
 };
 
-async function readPreflight(tx: AppTransaction, key: { readonly accountID: string; readonly mode: Mode }, input: { readonly source: PDFSource; readonly webhookEndpoint: string | undefined }): Promise<Preflight> {
+type PreflightInput = { readonly source: PDFSource; readonly webhookEndpoint: string | undefined; readonly delivery: CreateRequestInput['delivery'] };
+
+async function readPreflight(tx: AppTransaction, key: { readonly accountID: string; readonly mode: Mode }, input: PreflightInput): Promise<Preflight> {
   await enforceTestDailyLimit(tx, key.mode, false);
   const profile = await readAccountProfile(tx, key.accountID);
   if (input.webhookEndpoint !== undefined) await assertEndpointExists(tx, input.webhookEndpoint, 'webhook_endpoint');
   const attachFile = 'fileID' in input.source ? await findAttachableFile(tx, input.source.fileID, 'file') : null;
   if (attachFile !== null) await assertFileUnused(tx, attachFile.fileID);
-  return { ...profile, priceList: await readPriceList(tx), available: await readAvailableBalance(tx), attachFile };
+  const signerEmailSender = await readSignerEmailSender(tx, input.delivery);
+  return { ...profile, priceList: await readPriceList(tx), available: await readAvailableBalance(tx), attachFile, signerEmailSender };
 }
 
 async function assertFileUnused(tx: AppTransaction, fileID: string): Promise<void> {
@@ -108,6 +115,7 @@ type Written = {
   readonly pageCodes: IssuedPageCodes;
   readonly stampedObjectKey: string;
   readonly stampedLayout: 'whole' | 'incremental';
+  readonly signerEmail: SignerEmailPlan | null;
 };
 
 function statusDetailFor(delivery: CreateRequestInput['delivery']): string {
@@ -126,7 +134,7 @@ async function takeLetterSlot(tx: AppTransaction, owner: { readonly accountID: s
 }
 
 // What the commit leaves to do once it has happened.
-type Inserted = { readonly balanceLow: RecordedEvent | null; readonly letterAlertDue: boolean; readonly tasks: TaskMessage[] };
+type Inserted = { readonly balanceLow: RecordedEvent | null; readonly letterAlertDue: boolean; readonly signerEmailAlertDue: boolean; readonly tasks: TaskMessage[] };
 
 async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps & Pick<APIDeps, 'deadlines'>, written: Written): Promise<Inserted> {
   const { accountID, mode } = written.sealing;
@@ -154,9 +162,10 @@ async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps & Pick
   }
   const balanceLow = await chargeAccount(tx, deps, { owner, price: written.price });
   const letterAlertDue = await takeLetterSlot(tx, owner, input.delivery);
+  const signerEmailAlertDue = written.signerEmail !== null && (await takeSignerEmailSlot(tx, owner));
   await tx.execute(sql`select custody_append(${written.requestID}, 'request.created', ${JSON.stringify({ page_count: written.pageCount, delivery: input.delivery, branding: input.branding })}::jsonb)`);
   const tasks = isMailedDelivery(input.delivery) ? [await insertSendLetterTask(tx, owner)] : [];
-  return { balanceLow, letterAlertDue, tasks };
+  return { balanceLow, letterAlertDue, signerEmailAlertDue, tasks };
 }
 
 // The one commit. bind ties the Idempotency-Key claim to the request in
@@ -164,7 +173,7 @@ async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps & Pick
 // attempt whose claim was taken over rolls back here. The charge is in it
 // too: a live create the balance cannot cover rolls back whole. Returns
 // the outbox rows and the tasks to send.
-type Committed = { readonly outboxIDs: string[]; readonly letterAlertDue: boolean; readonly tasks: TaskMessage[] };
+type Committed = { readonly outboxIDs: string[]; readonly letterAlertDue: boolean; readonly signerEmailAlertDue: boolean; readonly tasks: TaskMessage[] };
 
 async function writeRequest(scope: Scope, written: Written, bind: BindClaim): Promise<Committed> {
   const deps = scope.deps;
@@ -172,13 +181,13 @@ async function writeRequest(scope: Scope, written: Written, bind: BindClaim): Pr
     await bind(tx, written.requestID);
     await enforceTestDailyLimit(tx, written.sealing.mode, true);
     if (written.newFile === null) await assertFileUnused(tx, written.fileID);
-    const { balanceLow, letterAlertDue, tasks } = await insertRequestRows(tx, deps, written);
+    const { balanceLow, letterAlertDue, signerEmailAlertDue, tasks } = await insertRequestRows(tx, deps, written);
     const { sealing, snapshot } = await readRequestSnapshot(tx, deps.vault, written.requestID);
     const created = await recordEvent(tx, deps, {
       type: 'signature_request.created', owner: sealing, objectID: written.requestID, apiVersion: API_VERSION, request: { sealing, snapshot },
     });
     const outboxIDs = balanceLow === null ? [created.outboxID] : [created.outboxID, balanceLow.outboxID];
-    return { outboxIDs, letterAlertDue, tasks };
+    return { outboxIDs, letterAlertDue, signerEmailAlertDue, tasks };
   }).catch((error: unknown) => rethrowFileAlreadyUsed(error, 'file'));
 }
 
@@ -287,8 +296,9 @@ async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) 
   const key = scope.principal;
   const { input } = body;
   const source = readPDFSource(input.file, body.upload, 'file');
-  const preflight = await runAccountTransaction(scope, async (tx) => readPreflight(tx, key, { source, webhookEndpoint: input.webhook_endpoint }));
+  const preflight = await runAccountTransaction(scope, async (tx) => readPreflight(tx, key, { source, webhookEndpoint: input.webhook_endpoint, delivery: input.delivery }));
   checkRequestOptions(input, { mode: key.mode, features: preflight.features });
+  const signerEmail = planSignerEmail(preflight.signerEmailSender, { mode: key.mode, signerEmail: input.signer.email });
   const requested = input.signature_fields ?? [];
   let document: ResolvedDocument;
   if (preflight.attachFile === null) {
@@ -315,7 +325,7 @@ async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) 
   if (fileID === undefined) throw createAppError('ERR_INTERNAL');
   const written: Written = {
     requestID, input, sealing, signer, links: issued.columns, price, pageCount: document.pageCount, fields: document.fields, fileID, newFile: document.newFile, pageCodes,
-    stampedObjectKey, stampedLayout: document.basis.kind,
+    stampedObjectKey, stampedLayout: document.basis.kind, signerEmail,
   };
   return { written, issued };
 }
@@ -339,6 +349,9 @@ export async function createSignatureRequest(scope: Scope, body: CreateBody, bin
   await enqueueOutboxRows(deps.queue, committed.outboxIDs);
   await enqueueTasks(deps.tasks, committed.tasks);
   if (committed.letterAlertDue) await deps.alertOperator(ALERT_LETTER_BUDGET, {});
+  if (written.signerEmail !== null) {
+    await sendSignerEmail(deps, { plan: written.signerEmail, signerURL: issued.links.signerURL, requestID: written.requestID, alertDue: committed.signerEmailAlertDue });
+  }
   const created = await retrieveSignatureRequest(scope, written.requestID, issued.links);
   return { body: created, savedBody: { ...created, signer_url: null, pdf_url: null }, sealing: written.sealing };
 }

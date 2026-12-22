@@ -20,7 +20,10 @@ export const ALERT_LETTER_DEAD_LETTER = 'ALERT_LETTER_DEAD_LETTER';
 // and a close_account task out of retries, waiting in pfp-tasks-dlq.
 export const ALERT_CLOSE_REFUND_OWED = 'ALERT_CLOSE_REFUND_OWED';
 export const ALERT_CLOSE_DEAD_LETTER = 'ALERT_CLOSE_DEAD_LETTER';
+// A committed delivery: "email" request whose signer email the provider
+// refused: the signer got nothing and the caller does not know.
+export const ALERT_SIGNER_EMAIL_FAILED = 'ALERT_SIGNER_EMAIL_FAILED';
 
 export type AlertCode = typeof ALERT_LETTER_BUDGET | typeof ALERT_VERIFICATION_BUDGET | typeof ALERT_AUTH_EMAIL_BUDGET | typeof ALERT_SIGNER_EMAIL_BUDGET | typeof ALERT_STAFF_ADMIN_BOUND
   | typeof ALERT_STRIPE_REFUND_FAILED | typeof ALERT_STRIPE_REFUND_UNKNOWN | typeof ALERT_LOB_CREDENTIALS | typeof ALERT_LETTER_DEAD_LETTER
-  | typeof ALERT_CLOSE_REFUND_OWED | typeof ALERT_CLOSE_DEAD_LETTER;
+  | typeof ALERT_CLOSE_REFUND_OWED | typeof ALERT_CLOSE_DEAD_LETTER | typeof ALERT_SIGNER_EMAIL_FAILED;

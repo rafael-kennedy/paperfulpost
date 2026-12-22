@@ -23,6 +23,7 @@ import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
 import type { AlertIDs } from '@/ops-alerts/ops-alerts-contract';
 import type { Mode } from '@/accounts/accounts-shared';
 import type { TaskQueue } from '@/tasks/tasks-contract';
+import type { EmailProvider } from '@/email/email-contract';
 
 export type APIDeps = {
   // Names the session cookie: without the __Host- prefix only locally.
@@ -58,6 +59,8 @@ export type APIDeps = {
   // Lob's live address verification; null without a live key, which
   // refuses live mailed creates.
   readonly verifyAddress: AddressVerifier | null;
+  // The signer email of a delivery: "email" create, sent after its commit.
+  readonly email: EmailProvider;
   // The auth Worker (AUTH service binding), which answers every /auth/*
   // request: its pages and its calls.
   readonly auth: (request: Request) => Promise<Response>;

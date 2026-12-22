@@ -32,8 +32,8 @@ export const METRIC_STRIPE_EVENT_REFUSED = 'METRIC_STRIPE_EVENT_REFUSED';
 // it repeated, or it named no mailed request of ours (or another letter).
 export const METRIC_LOB_EVENT_REFUSED = 'METRIC_LOB_EVENT_REFUSED';
 
-// A live mailed request refused because a letter or verification budget is
-// spent.
+// A create refused because a letter, verification or signer email budget
+// is spent.
 export const METRIC_OUTBOUND_REFUSED = 'METRIC_OUTBOUND_REFUSED';
 
 // One deadline class in an hourly deadlines pass: how many due items it
@@ -56,7 +56,7 @@ export type LogEvent =
   | { readonly level: 'info'; readonly metric: typeof METRIC_STAFF_ADMIN_BOUND }
   | { readonly level: 'info'; readonly metric: typeof METRIC_EMAIL_REFUSED; readonly budget: 'auth' | 'signer'; readonly reason: 'connection_limited' | 'account_limited' | 'budget_exhausted' }
   | { readonly level: 'info'; readonly metric: typeof METRIC_OPERATOR_ALERT; readonly code: AlertCode; readonly outcome: 'sent' | 'repeat' | 'failed' }
-  | { readonly level: 'info'; readonly metric: typeof METRIC_OUTBOUND_REFUSED; readonly budget: 'letter' | 'verification'; readonly reason: 'account' | 'global' }
+  | { readonly level: 'info'; readonly metric: typeof METRIC_OUTBOUND_REFUSED; readonly budget: 'letter' | 'verification' | 'signer_email'; readonly reason: 'account' | 'global' }
   | { readonly level: 'info'; readonly metric: typeof METRIC_STRIPE_EVENT_REFUSED; readonly reason: StripeEventRefusal }
   | { readonly level: 'info'; readonly metric: typeof METRIC_LOB_EVENT_REFUSED; readonly reason: LobEventRefusal }
   | { readonly level: 'info'; readonly metric: typeof METRIC_DEADLINE_CLASS_RUN; readonly deadline: string; readonly processed: number; readonly failed: number; readonly bounded: boolean };

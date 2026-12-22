@@ -179,7 +179,7 @@ export const PUBLIC_ERROR_CODES = {
   ERR_TERMS_UNAVAILABLE: { status: 503, type: 'api_error', code: 'terms_unavailable', message: 'Sign up is not open yet because the terms are not published. Try again later.' },
   ERR_EXPORT_TOO_LARGE: { status: 413, type: 'invalid_request_error', code: 'export_too_large', message: 'The export is larger than 1 GB. Download the ledger and requests separately, or contact support.' },
   ERR_INSUFFICIENT_BALANCE: { status: 402, type: 'balance_error', code: 'insufficient_balance', message: 'The live balance does not cover this request. Top up the balance in the dashboard and retry.' },
-  ERR_OUTBOUND_CAPACITY: { status: 429, type: 'rate_limit_error', code: 'outbound_capacity', message: 'The mailing capacity for this month is used up. Nothing was charged. Use delivery link, or try again next month.' },
+  ERR_OUTBOUND_CAPACITY: { status: 429, type: 'rate_limit_error', code: 'outbound_capacity', message: 'The mailing or signer email capacity is used up for now. Nothing was charged. Use delivery link, or try again later.' },
   ERR_TEST_MODE_DAILY_LIMIT: { status: 429, type: 'rate_limit_error', code: 'test_mode_daily_limit', message: 'This account created 50 test signature requests today (UTC). Try again tomorrow.' },
   ERR_RATE_LIMITED: { status: 429, type: 'rate_limit_error', code: 'rate_limited', message: 'Too many requests. Slow down and retry with backoff.' },
   ERR_CONFIG_INVALID: { status: 500, type: 'api_error', code: 'service_misconfigured', message: 'The service is misconfigured. Retry later; we have been alerted.' },

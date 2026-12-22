@@ -1694,3 +1694,38 @@ C12 (close and export):
   again under its key). Nothing sweeps accounts left in `closing`.
 - `GET /dashboard/api/{mode}/account_close` lists the mode's held
   originals with any release (`held_originals`), for the close screen.
+
+C8 (signer email and the test signer page):
+
+- **Test signer page login gate: retired**, as Carry-forwards from plan A
+  describe: a test-mode signer page opens for whoever holds its link, with
+  decision A4's controls (watermark on every page, 24-hour links,
+  registered origins, 50 test requests a day) and no dashboard session
+  check. The parent plan's test "An unauthenticated browser gets 404 on a
+  test-mode signer page" is retired with it. No code changed: no gate was
+  ever built. This takes effect only once Rafael confirms decision A4,
+  which plan B lists as B5, blocking before any test document is
+  reachable on the internet (B12 checks it at the first deploy).
+- The signer email slot is taken inside the create's transaction (after
+  the charge, as the letter slot), not through `sendBudgetedEmail` after
+  commit: a spent share refuses the create with `outbound_capacity` before
+  anything is charged, and a create that rolls back gives the slot back.
+  The email itself is sent after commit through the new `APIDeps.email`
+  (the api Worker's `EMAIL` binding in production, already configured;
+  the local mailbox locally). `outbound_capacity`'s message and its
+  `errors.md` entry now name signer email too; OpenAPI and the SDKs are
+  regenerated for the `delivery` description.
+- A send the provider refuses after commit is not retried: the request
+  stays created and charged, the error is logged and the new
+  `ALERT_SIGNER_EMAIL_FAILED` alert names the request. A retry would need
+  the signer address and the raw signer token kept after commit, which
+  this plan stores nowhere. The caller can rotate the link and send it
+  themselves.
+- A test email create is refused with `feature_unavailable` for an
+  account with no user (one made by the staff console's test accounts):
+  it has no own address for the email to go to.
+- Templates `EMAIL_SIGNER` and `EMAIL_SIGNER_TEST` (draft copy keys
+  `COPY_EMAIL_SIGNER_*`, pending Rafael's copy approval). The `[TEST]`
+  subject prefix is in the test subject's copy; the test alarms if it is
+  lost. With no support contact set, the email says so
+  (`COPY_EMAIL_SIGNER_SUPPORT_UNSET`).

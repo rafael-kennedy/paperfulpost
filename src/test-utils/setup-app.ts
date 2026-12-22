@@ -95,8 +95,9 @@ const TEST_MAIL_FROM = { name: 'Synthetic Returns', line1: 'PO Box 1', city: 'Te
 
 // The provider deps of an API app that never takes a payment or sends a
 // letter: the concurrency suite's apps.
-export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'providerDatabase' | 'payments' | 'deadlines' | 'alertOperator' | 'tasks' | 'lobWebhookSecrets' | 'receiptKeySets'> {
+export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'providerDatabase' | 'payments' | 'deadlines' | 'alertOperator' | 'tasks' | 'lobWebhookSecrets' | 'receiptKeySets' | 'email'> {
   return {
+    email: createCapturingEmailProvider(),
     receiptKeySets: { live: [], test: [] },
     providerDatabase: database, deadlines: createMemoryMarkerStore(), alertOperator: async () => false,
     payments: { providers: { test: null, live: null }, webhookSecrets: { test: null, live: null } },
@@ -228,6 +229,8 @@ async function setupApp() {
   // binding does. Its email and operator alerts are kept in memory.
   const authEmail = createCapturingEmailProvider();
   const operatorAlerts: AlertCode[] = [];
+  // The API Worker's email: signer email only.
+  const apiEmail = createCapturingEmailProvider();
   const auth = createAuthApp({
     resolveDeps: () => ({
       appEnv: 'test', appOrigin: TEST_ORIGINS.app, database: db, clock, vault, email: authEmail, botCheck: fakeBotCheck, turnstileSiteKey: null,
@@ -241,7 +244,7 @@ async function setupApp() {
       auth: async (request) => auth.fetch(request), appEnv: 'test',
       database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
       queue, outboxMarker, secrets: TEST_API_SECRETS, mail, tasks, lobWebhookSecrets: TEST_LOB_WEBHOOK_SECRETS,
-      verifyAddress: createLobAddressVerifier('live_fake', fetcher.fetch),
+      verifyAddress: createLobAddressVerifier('live_fake', fetcher.fetch), email: apiEmail,
       providerDatabase: db, deadlines, alertOperator: async (code) => operatorAlerts.push(code),
       payments,
     }),
@@ -378,6 +381,7 @@ async function setupApp() {
     // and of the API.
     auth,
     authEmail,
+    apiEmail,
     operatorAlerts,
     files,
     staffAs,
@@ -465,6 +469,7 @@ async function setupApp() {
       deadlines.refuseWrites = false;
       deadlines.failWrites = false;
       authEmail.sent.length = 0;
+      apiEmail.sent.length = 0;
       operatorAlerts.length = 0;
       webhookQueries.count = 0;
       deadlineOpens.count = 0;

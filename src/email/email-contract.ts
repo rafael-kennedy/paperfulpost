@@ -22,6 +22,8 @@ const EMAIL_TEMPLATES = {
   EMAIL_CHANGE_CONFIRM: { subject: 'COPY_EMAIL_CHANGE_CONFIRM_SUBJECT', body: 'COPY_EMAIL_CHANGE_CONFIRM_BODY' },
   EMAIL_CHANGED_NOTICE: { subject: 'COPY_EMAIL_CHANGED_NOTICE_SUBJECT', body: 'COPY_EMAIL_CHANGED_NOTICE_BODY' },
   EMAIL_OPERATOR_ALERT: { subject: 'COPY_EMAIL_OPERATOR_ALERT_SUBJECT', body: 'COPY_EMAIL_OPERATOR_ALERT_BODY' },
+  EMAIL_SIGNER: { subject: 'COPY_EMAIL_SIGNER_SUBJECT', body: 'COPY_EMAIL_SIGNER_BODY' },
+  EMAIL_SIGNER_TEST: { subject: 'COPY_EMAIL_SIGNER_TEST_SUBJECT', body: 'COPY_EMAIL_SIGNER_TEST_BODY' },
 } as const satisfies Record<string, { subject: CopyKey; body: CopyKey }>;
 
 type EmailTemplateName = keyof typeof EMAIL_TEMPLATES;
@@ -29,7 +31,11 @@ type EmailTemplateName = keyof typeof EMAIL_TEMPLATES;
 export type EmailContent =
   | { readonly template: 'EMAIL_SIGN_UP_LINK' | 'EMAIL_ACCOUNT_EXISTS' | 'EMAIL_RESET_PASSWORD' | 'EMAIL_CHANGE_CONFIRM'; readonly link: string }
   | { readonly template: 'EMAIL_CHANGED_NOTICE' }
-  | { readonly template: 'EMAIL_OPERATOR_ALERT'; readonly code: string; readonly time: string; readonly ids: string };
+  | { readonly template: 'EMAIL_OPERATOR_ALERT'; readonly code: string; readonly time: string; readonly ids: string }
+  // business and support are the caller's own text; signer is the
+  // signer.email a test email stands in for.
+  | { readonly template: 'EMAIL_SIGNER'; readonly link: string; readonly business: string; readonly support: string }
+  | { readonly template: 'EMAIL_SIGNER_TEST'; readonly link: string; readonly business: string; readonly support: string; readonly signer: string };
 
 type RenderedEmail = { readonly subject: string; readonly text: string; readonly html: string; readonly template: EmailTemplateName };
 
