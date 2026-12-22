@@ -146,18 +146,24 @@ scratch files cannot leave (R2-1). Allowlist: `packages/paperful`,
 scaffolding in `sdk-repo/`: root `package.json` (`packageManager`
 `pnpm@<version>+sha512.<hash>` for corepack, R2-4; dev dependencies
 `typescript`, `vitest` and `@types/node` at this repository's locked
-versions), `pnpm-workspace.yaml`, a root `Cargo.toml` workspace whose
-only member is `packages/rust`, README, LICENSE, `scripts/` (the
+versions), `pnpm-workspace.yaml`, a root `vitest.config.ts` (no
+aliases, no global setup, R3-4), README, LICENSE, the MCP public key
+(R3-3), `scripts/` (the
 `release:first` and `release:mcp-listing` scripts), and
 `.github/workflows/ci.yml` and `release.yml`. It refuses any path outside
 the allowlist, any `.env*` or `tmp/`, and key-shaped content (gitleaks
-over the tree).
+over the tree). No root `Cargo.toml`: cargo runs in `packages/rust`
+(`--manifest-path packages/rust/Cargo.toml`) in public CI, `build`,
+`crates` and the hand scripts, so its `Cargo.lock` travels as is (R3-6).
+In the public tree the MCP package resolves `paperful*` imports to the
+SDK's `dist/`, so public CI, `build` and `check-packages.mjs` build the
+SDK before typechecking or testing the MCP package (R3-4).
 
 Lockfiles come from this repository's locked versions, never a fresh
 resolution (R2-3): `pnpm-lock.yaml` is this repository's lockfile
 filtered to the public importers (unit 5 picks `pnpm deploy` output or a
-filtered lockfile), the root `Cargo.lock` is `packages/rust/Cargo.lock`,
-and `packages/python/uv.lock` travels as is. A test asserts every package
+filtered lockfile); `packages/rust/Cargo.lock` and
+`packages/python/uv.lock` travel as is. A test asserts every package
 in the public lockfiles resolves to the same version as here.
 
 The script writes the tree to a fresh `sync/<sha>` branch of a temp clone
@@ -165,15 +171,19 @@ of `paperfulpost-sdks` and commits with the source commit ID. **Pushing
 that branch is the publication point** (R2-1): a pushed branch, and the
 `refs/pull/N/head` a pull request leaves, are public and permanent. So the
 review that matters is the local one before the push: the script prints
-the full file list and `git diff --stat` against the public `main` and
-pushes only after Rafael types `y` (he opens the full diff when the stat
-surprises him). The push and `gh pr create` use a fine-grained GitHub
-token scoped to `paperfulpost-sdks` only, Contents write and Pull requests
-write, no Administration (R2-2), read at a hidden prompt, passed to those
-two commands through the environment and never stored. The script pushes
-only `refs/heads/sync/*`; it never pushes `main` and never creates tags,
-and `sdks-sync.test.ts` asserts that from the git commands it runs. The
-public `ci.yml` checks the pull request; Rafael merges it. One way only:
+the full file list and `git diff --stat` against the public `main` (on
+the first sync, `main` holds only GitHub's README, which the sync
+replaces, R3-2) and pushes only after Rafael types `y` (he opens the full
+diff when the stat surprises him). The push uses a fine-grained GitHub
+token scoped to `paperfulpost-sdks` only, Contents write and Workflows
+write (the allowlist holds workflow files), no Pull requests and no
+Administration (R2-2, R3-1), read at a hidden prompt, passed to `git
+push` through the environment and never written to disk. The script
+pushes only `refs/heads/sync/*`; it never pushes `main`, never creates
+tags and never opens or merges a pull request, and `sdks-sync.test.ts`
+asserts that from the git commands it runs. It prints the compare URL;
+Rafael opens the pull request in the browser, the public `ci.yml` checks
+it, and he merges it. One way only:
 nothing flows back, and a change made in the public repository is
 overwritten by the next sync. No agent, stored token or workflow can write
 there.
@@ -225,10 +235,12 @@ New dependencies (checklist section 2), all pinned by commit SHA:
 `actions/download-artifact` (move built files between jobs, so the
 token-holding jobs never build); `actions/setup-node`,
 `astral-sh/setup-uv`, `dtolnay/rust-toolchain` (already used by
-`ci.yml`; pnpm comes from corepack, not `pnpm/action-setup`); `pypa/gh-action-pypi-publish` (PyPI's own trusted publishing
+`ci.yml`; pnpm comes from corepack, not `pnpm/action-setup`);
+`pypa/gh-action-pypi-publish` (PyPI's own trusted publishing
 client); `rust-lang/crates-io-auth-action` (crates.io's own OIDC
 exchange); `cargo-audit` (RustSec's advisory checker, a pinned release
-binary checked against a SHA-256); `hatchling`, pinned by hash. `mcp-publisher` runs only on Rafael's machine, a pinned release
+binary checked against a SHA-256); `hatchling`, pinned by hash.
+`mcp-publisher` runs only on Rafael's machine, a pinned release
 checked against a SHA-256 in the script.
 
 **MCP registry listing (R1-2).** Checked 2026-12-22: the registry's
@@ -257,6 +269,11 @@ the `paperfulpost.com` zone can add a key and rewrite the listing, so no
 API token may hold Zone DNS edit (plan 0007's Cloudflare token is checked
 in unit 6 and the breach steps say so); the TXT check above catches a
 stray key at the next release.
+
+**Tool check (R3-5).** `sdks:sync`, `release:first` and
+`release:mcp-listing` first check for the tools they call (`git`,
+`gitleaks`, `gh` logged in, Node with corepack, `uv`, `cargo`) and stop
+with a message naming the missing one.
 
 **First publish.** `pnpm release:first` on Rafael's machine, from a clean
 clone of `paperfulpost-sdks` at `origin/main` (refuses a dirty tree or
@@ -319,7 +336,7 @@ with launch.
 | 5 | `pnpm sdks:sync`, lockfile derivation and its test | Opus | Decides what leaves the private repository; an allowlist mistake publishes private code forever | 150k |
 | 6 | `release:first`, `release:mcp-listing`, README "Releasing" section with Rafael's steps and breach response | Opus | Runs irreversible publishes; ordering and abort-on-doubt checks are easy to get subtly wrong | 100k |
 | 7 | Docs site: install lines, pinned MCP quickstart, "For agents" block; `install-commands.test.ts`; docs-site test updates | Sonnet | Prose following an existing site | 80k |
-| 8 | ASR rounds (expected 3, 2 spent) | Opus | Plan touches external data flows (publishing) and supply chain | 240k |
+| 8 | ASR rounds (expected 3, 3 spent) | Opus | Plan touches external data flows (publishing) and supply chain | 240k |
 | 9 | Verification rounds (expected 2) | Opus | Same trigger | 120k |
 | | **Total** | | | **1,240k** |
 
@@ -388,13 +405,13 @@ directly.
   repository requests `id-token`.
 - **pack** `sdks-sync.test.ts` (R2-1, R2-5): runs the real export (`git
   archive` of the current `HEAD`) into a temp directory, with a stub in
-  place of `git push` and `gh` that records the commands. Alarms on: a
+  place of `git push` that records the commands. Alarms on: a
   path outside the allowlist expansion of `git ls-files`, any gitignored,
   `.env*`, `tmp/` or `codegen` path; a public lockfile entry whose
   resolved version differs from this repository's (R2-3); a push to any
   ref but `refs/heads/sync/*`, any push of `main` or a tag, or `git tag`
-  at all (R2-2). Then, in the temp tree, `pnpm install --frozen-lockfile
-  --ignore-scripts`, typecheck, the packages' tests and
+  at all (R2-2), or any `gh` call (R3-1). Then, in the temp tree, `pnpm install --frozen-lockfile
+  --ignore-scripts`, an SDK build, typecheck, the packages' tests and
   `check-packages.mjs` (TypeScript build, `uv build`, `cargo package
   --locked`) must pass, so a tree that will not build fails here, not at
   Rafael's first sync.
@@ -441,14 +458,20 @@ environment `release` (required reviewer, tag-only deployment rule), and
 the approval page shows the commit, which he checks is on `main`; a tag
 ruleset limits `v*` to him, and he creates tags in the GitHub UI on
 `main` after merging; a `main` branch ruleset with no bypass requires a
-pull request; the sync's token can write only `paperfulpost-sdks`
-contents and pull requests, exists only for one push, and the script is
-tested never to push `main` or tags (R2-2); public CI and the build job
+pull request, which only Rafael opens and merges in the browser; the
+sync's token can write only `paperfulpost-sdks` contents and workflows
+(no pull requests), lives in his password manager with a 90-day expiry
+and is typed at a prompt per sync, and the script is tested never to push
+`main` or tags or call `gh` (R2-2, R3-1); public CI and the build job
 run `pnpm audit`, `pip-audit` and `cargo audit` on lockfiles carried
 over from this repository (R2-3); Actions on fork pull requests need his
-approval. Residual: the token acts as Rafael, an admin, so it could
-create a tag past the ruleset if the script were changed; the test, the
-local y/N and the commit shown at approval are the controls. The
+approval. Residual (R3-1): the token acts as Rafael, an admin, so a
+changed script could push a `sync/*` branch with an edited workflow and
+create a `v*` tag on it past the ruleset; a tag runs the tagged commit's
+`release.yml`, so the `build` job's ancestor check does not stop that.
+The control is that Rafael approves only a run he started himself, by
+tagging in the UI, whose commit is the tip of `main`; the test and the
+local y/N narrow the chance. The
 MCP listing uses a domain key only he holds (R1-2). Breach detection: the
 registries' publish emails and the response steps above (R1-9).
 
@@ -484,6 +507,10 @@ public repository receive only public code.
 
 ### Rafael's steps (click paths)
 
+Prerequisites on your machine: gitleaks, `gh` logged in (`gh auth
+login`), Node 24 with corepack enabled, `uv`, and a Rust toolchain
+(rustup); the scripts check and name any that is missing (R3-5).
+
 R1 to R3 any time; R4 to R7 after units 1 to 7 merge. Do R2 and R6
 close together: until PyPI has the first release, anyone could claim the
 name and void the pending publisher.
@@ -497,7 +524,8 @@ name and void the pending publisher.
   `release.yml`, environment `release` > Add.
 - **R3 GitHub, crates.io.** GitHub 2FA on (Settings > Password and
   authentication). New repository `paperfulpost-sdks`, Public, no
-  template, default (SHA-1) object format > Create. Its Settings >
+  template, tick "Add a README file" (so `main` exists, R3-2), default
+  (SHA-1) object format > Create. Its Settings >
   Actions > General > "Require approval for all external contributors" >
   Save. Settings > Rules > Rulesets > New branch ruleset `main`, Active,
   target the default branch, Require a pull request before merging, Block
@@ -510,10 +538,17 @@ name and void the pending publisher.
   admin > Create. GitHub > Settings > Developer settings > Fine-grained
   tokens > Generate new token `sdks-sync`, expiry 90 days, Only select
   repositories `paperfulpost-sdks`, Permissions: Contents Read and write,
-  Pull requests Read and write, nothing else > Generate; save it in the
-  password manager. crates.io > Log in with GitHub > Account Settings >
-  verify email. `pnpm sdks:sync` here, check the printed file list and
-  diff stat, type `y`, paste the token, then merge the pull request.
+  Workflows Read and write, nothing else > Generate; save it in the
+  password manager (R3-1). crates.io > Log in with GitHub > Account
+  Settings > verify email. MCP key, before the first sync (R3-3): the
+  `release:mcp-listing --init` script in `sdk-repo/scripts/`, run here,
+  prints a new key (save it in the
+  password manager), the TXT record and the public key; Cloudflare >
+  paperfulpost.com > DNS > Add record, TXT, name `@`, the printed value >
+  Save; commit the public key to `sdk-repo/` here and merge. Then `pnpm
+  sdks:sync`, check the printed file list and diff stat, type `y`, paste
+  the token, open the printed compare URL > Create pull request, wait for
+  CI > Merge.
   `release:first` reads these settings with `gh api` and stops if the
   environment has no required reviewer or no tag rule, or `main` has no
   ruleset.
@@ -536,11 +571,8 @@ name and void the pending publisher.
   check the commit shown is the tip of `main` > Approve. PyPI publishes;
   npm and crates skip. Later: bump versions here, merge, `pnpm
   sdks:sync`, merge there, tag in the UI, approve.
-- **R7 MCP listing.** In the `paperfulpost-sdks` clone at the released
-  tag. Once: `pnpm release:mcp-listing --init` prints a
-  new key (save it in the password manager) and the TXT record; Cloudflare
-  > paperfulpost.com > DNS > Add record, TXT, name `@`, the printed value
-  > Save; commit the printed public key here and sync it. Each release: `pnpm release:mcp-listing`, paste the key at the
+- **R7 MCP listing.** Each release, in the `paperfulpost-sdks` clone at
+  the released tag: `pnpm release:mcp-listing`, paste the key at the
   prompt, check the printed listing.
 
 ## ASR history
@@ -549,6 +581,7 @@ name and void the pending publisher.
 |---|---|---|
 | 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED (1 blocker, 5 majors, 5 minors) |
 | 2 | [asr-02.md](asr-02.md) | CHANGES REQUIRED (5 majors, 5 minors) |
+| 3 | [asr-03.md](asr-03.md) | CHANGES REQUIRED (1 major, 5 minors) |
 
 Round 1. R1-1 became blocking decision 1, already put to Rafael; the plan
 is written around the recommended option, with the fallback stated. All
@@ -585,6 +618,18 @@ Round 2. All findings fixed in the plan:
 | R2-8 (minor) | MCP listing: TXT check against the committed public key; residual and Zone DNS edit rule |
 | R2-9 (minor) | `crates` job compares the repackaged `.crate` SHA-256 with the built one; workflow test |
 | R2-10 (minor) | Workflow test checks triggers and per-file permissions; npm job pins a Node 24 with npm 11.5.1+ and checks it |
+
+Round 3. All findings fixed in the plan, taking the simplifications
+proposed:
+
+| ID | Where fixed |
+|---|---|
+| R3-1 | Sync: token Contents and Workflows write only, no Pull requests, no `gh`; script prints a compare URL, Rafael opens and merges in the browser; Security residual (tag runs the tagged commit's `release.yml`; control is approving only his own run on the tip of `main`) and 90-day token wording; R3; `sdks-sync.test.ts` alarms on `gh` |
+| R3-2 (minor) | R3: "Add a README file"; Sync: first sync replaces it |
+| R3-3 (minor) | R3: MCP key, TXT record and public key before the first sync; public key in the sync allowlist; R7 keeps only the per-release step |
+| R3-4 (minor) | Sync: public `vitest.config.ts`; SDK built before MCP typecheck in public CI, `build`, `check-packages.mjs` and the sync test |
+| R3-5 (minor) | Rafael's steps: prerequisites line; Approach: tool check in the scripts |
+| R3-6 (minor) | Sync: no public root `Cargo.toml`; cargo runs in `packages/rust` with its own `Cargo.lock` |
 
 ### Rebuttals
 
