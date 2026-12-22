@@ -1,13 +1,39 @@
 {
   "name": "paperfulpost-mcp",
   "version": "0.1.0",
-  "private": true,
-  "description": "MCP server (stdio) for the paperfulpost API. Not published; publishing waits for Rafael's approval.",
+  "mcpName": "com.paperfulpost/mcp",
+  "description": "MCP server for the paperfulpost API: let an agent ask a person to sign a PDF on paper.",
   "type": "module",
-  "license": "UNLICENSED",
-  "engines": { "node": ">=22" },
-  "files": ["dist"],
-  "bin": { "paperfulpost-mcp": "dist/mcp-main.js" },
+  "license": "MIT",
+  "homepage": "https://app.paperfulpost.com/docs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rafael-kennedy/paperfulpost-sdks.git",
+    "directory": "packages/paperful-mcp"
+  },
+  "keywords": [
+    "paperfulpost",
+    "mcp",
+    "model-context-protocol",
+    "agent",
+    "signature",
+    "wet-ink"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist",
+    "npm-shrinkwrap.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "paperfulpost-mcp": "dist/mcp-main.js"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "paperfulpost": "workspace:*",

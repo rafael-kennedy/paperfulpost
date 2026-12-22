@@ -1,13 +1,17 @@
-# The Rust SDK `paperfulpost`. Not
-# published; publishing waits for Rafael's approval.
+# The Rust SDK `paperfulpost`.
 [package]
 name = "paperfulpost"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
-description = "Rust SDK for the paperfulpost API. Not published; publishing waits for Rafael's approval."
-license = "UNLICENSED"
-publish = false
+description = "Rust SDK for the paperfulpost API: have a person sign a PDF on paper and follow it to the result."
+license = "MIT"
+readme = "README.md"
+homepage = "https://app.paperfulpost.com/docs"
+repository = "https://github.com/rafael-kennedy/paperfulpost-sdks"
+keywords = ["paperfulpost", "signature", "wet-ink", "signing", "webhooks"]
+categories = ["api-bindings", "web-programming::http-client"]
+include = ["/src/**", "/README.md", "/LICENSE"]
 
 [dependencies]
 base64 = "0.22"

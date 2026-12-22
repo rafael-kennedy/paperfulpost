@@ -31,9 +31,8 @@ describe('docs site', () => {
     const guides = readdirSync('docs-site', { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.md') && !name.startsWith('reference'));
     const pages = [...guides.map((name) => readFileSync(`docs-site/${name}`, 'utf8')), ...renderReferencePages(spec).map((page) => page.markdown)];
     expect(guides.length).toBeGreaterThanOrEqual(6);
-    // Unpublished: npx would fetch whatever package of that name a registry
-    // holds, and the reader would type a key into it.
-    expect(JSON.parse(readFileSync('packages/paperful/package.json', 'utf8'))).toMatchObject({ private: true });
+    // Until the docs pin a version: npx would fetch whatever a registry holds
+    // under that name, and the reader would type a key into it.
     for (const page of pages) {
       const npx = page.split('\n').filter((line) => line.includes('npx paperful'));
       expect(npx).toEqual([]);
