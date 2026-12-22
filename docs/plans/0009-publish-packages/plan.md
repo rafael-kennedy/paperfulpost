@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR |
+| Status | Verifying |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-22 |
@@ -597,6 +597,7 @@ name and void the pending publisher.
 | 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED (1 blocker, 5 majors, 5 minors) |
 | 2 | [asr-02.md](asr-02.md) | CHANGES REQUIRED (5 majors, 5 minors) |
 | 3 | [asr-03.md](asr-03.md) | CHANGES REQUIRED (1 major, 5 minors) |
+| 4 | [asr-04.md](asr-04.md) | APPROVED (3 minors) |
 
 Round 1. R1-1 became blocking decision 1, already put to Rafael; the plan
 is written around the recommended option, with the fallback stated. All
@@ -646,6 +647,9 @@ proposed:
 | R3-5 (minor) | Rafael's steps: prerequisites line; Approach: tool check in the scripts |
 | R3-6 (minor) | Sync: no public root `Cargo.toml`; cargo runs in `packages/rust` with its own `Cargo.lock` |
 
+Round 4. Approved; the minors went to the units: R4-1 to unit 6, R4-2 to
+unit 4 (see their Deviations).
+
 ### Rebuttals
 
 _None._
@@ -654,6 +658,7 @@ _None._
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | [verify-01.md](verify-01.md) | PASS (5 minors), fixed in `7e0de6b` (V1-1, V1-2, V1-3, V1-5) and in the commit that records this row (V1-4) |
 
 ## Concerns
 
@@ -826,6 +831,22 @@ Unit 7 (docs install lines):
   should not be deployed before Rafael's R4 and R6: until then the npm and
   crates.io names are unclaimed.
 
+Verification round 1 fixes:
+
+- V1-1: `release:first` reads the commit's `ci.yml` runs from
+  `/actions/runs?head_sha=` (every run completed and `success`, at least
+  one) rather than check-runs, since check-runs name the job, not the
+  workflow; the `main` ruleset check also requires the `checks` status
+  check. The audits run after the pack, so `uv sync` cannot add files
+  before `check-packages.mjs`. `cargo-audit` is a new prerequisite for R4.
+- V1-2: the post-build check reads `$CARGO_HOME/config.toml`,
+  `$CARGO_HOME/config` and `~/.npmrc` only, as asked to keep it small; a
+  `.cargo/config.toml` or `.npmrc` above the clone is not read.
+- V1-5: quickstart step 1 now exports `PAPERFUL_API_URL` as
+  `https://api.paperfulpost.com` (step 2 uses the variable). The
+  carry-forward notes that host has no production route yet; that is
+  pre-existing and unchanged.
+
 ## Token actuals
 
 _Appended after completion._
@@ -833,9 +854,79 @@ _Appended after completion._
 Estimate and ratio use input (incl. cache writes) plus output. Cache reads are
 recorded separately. See `docs/process/planning.md`.
 
-| # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
+Figures are the harness-reported totals of each subagent run; the harness
+does not split input, output and cache reads, so each ratio compares that
+total with the estimate. Runs with no recorded figure are left out, so the
+recorded total is a lower bound.
+
+| # | Unit | Estimate | Total reported | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| 1 | Rename | 180k | 178.6k | not reported apart | 0.99 | Harness subagent usage |
+| 2 | Publishable manifests | 80k | 174.5k | not reported apart | 2.18 | Harness subagent usage |
+| 3 | `check-packages.mjs` and pack tests | 120k | 177.9k | not reported apart | 1.48 | Harness subagent usage |
+| 4 | `sdk-repo/` scaffolding and workflow test | 170k | 175.9k | not reported apart | 1.03 | Harness subagent usage |
+| 5 | `sdks:sync` | 150k | 181.1k | not reported apart | 1.21 | Harness subagent usage |
+| 6 | `release:first`, `release:mcp-listing`, Releasing | 100k | 238.4k | not reported apart | 2.38 | Harness subagent usage |
+| 7 | Docs site | 80k | 139.3k | not reported apart | 1.74 | Harness subagent usage |
+| 8 | ASR rounds 1 to 4 | 240k | 319.0k recorded (round 2 revision 86.7k; round 3 review 88.8k, revision 70.5k; round 4 review 73.0k); round 1 review and revision not recorded | not reported apart | at least 1.33 | Harness subagent usage |
+| 9 | Verification round 1 and its fix round | 120k | 329.3k (verify-01 199.3k; fix round about 130k, `estimated`) | not reported apart | about 2.74 | Harness subagent usage; the fix round is the fixing agent's own estimate from its context size |
+| | Orchestrator | not estimated | not recorded | | | |
+| | **Total** | **1,240k** | **about 1,914k recorded** | | **about 1.54** | Without the estimated fix round, 1,784k measured, 1.44 |
 
 ## Retrospective
 
-_Required if any ratio exceeds 1.5. See `docs/process/token-retrospective.md`._
+Required: the recorded total is about 1.54 times the estimate (a lower
+bound, as ASR round 1 and the orchestrator are not recorded), and units 2,
+6, 7 and the verification row are each over 1.5.
+
+| Field | Value |
+|---|---|
+| Estimate | 1,240k |
+| Actual | about 1,914k recorded (lower bound) |
+| Ratio | about 1.54 |
+| Units over 1.5x | 2 (2.18), 6 (2.38), 7 (1.74), 9 verification (about 2.74) |
+
+### Where the tokens went
+
+Rough shares, judged from the unit reports and the briefs, not measured.
+
+| Activity | Approx. share |
+|---|---|
+| Reading code and docs | 45% |
+| Writing code and docs | 20% |
+| Test runs and output | 15% |
+| ASR rounds | 17% (row 8) |
+| Rework after failure | 3% |
+| Other | under 5% |
+
+### Root cause
+
+Every unit ran as a fresh subagent that first reads the same brief list:
+AGENTS.md, conventions, testing, generators, the plan's unit row,
+Approach, Tests, Security, Shared touch points, the ASR fix tables and the
+carry-forward file. In this plan (over 800 lines) that reading costs most
+of 100k before any work, so no unit ran under about 140k whatever its
+size. The estimates were set by the size of the work alone: the two 80k
+units (2 and 7) could not fit, and unit 6 (100k) wrote two scripts with
+stubbed-machine tests and a long README section. Verification was
+estimated at 120k for two rounds; one round read 13 commits of
+supply-chain code at 199.3k, and its five minors cost a fix round.
+
+### Estimate wrong, or work wrong?
+
+The estimate. Units that ran to the estimate's shape (1, 4) landed near
+1.0; the overruns track the per-agent reading floor, not rework.
+
+### Proposed process change
+
+1. `docs/process/planning.md` calibration table (policy, needs Rafael):
+   add a per-subagent floor of about 120k for a unit run as its own agent
+   on a plan over 500 lines, and a verification round on a supply-chain
+   or multi-unit diff at 150k to 200k. The orchestrator puts this, with
+   the table above as evidence, to Rafael and links the message here.
+2. Unit briefs (orchestrator practice, not policy): name only the plan
+   sections a unit needs by heading and line range, instead of the full
+   list, so the reading floor falls.
+3. Record ASR and orchestrator usage as each run ends (orchestrator
+   practice, not policy): round 1 and the orchestrator are missing here
+   because they were not written down at the time.
