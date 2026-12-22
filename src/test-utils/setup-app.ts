@@ -193,7 +193,7 @@ async function setupApp() {
   const auth = createAuthApp({
     resolveDeps: () => ({
       appEnv: 'test', appOrigin: TEST_ORIGINS.app, database: db, clock, vault, email: authEmail, botCheck: fakeBotCheck, turnstileSiteKey: null,
-      rateLimiter, alertOperator: async (code) => operatorAlerts.push(code), assets: fetchTestAssets, secrets: TEST_AUTH_SECRETS,
+      rateLimiter, alertOperator: async (code) => operatorAlerts.push(code), assets: fetchTestAssets, secrets: TEST_AUTH_SECRETS, deadlines,
     }),
   });
   const api = createAPIApp({

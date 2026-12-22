@@ -9,7 +9,7 @@ import { createAppError } from '@/errors/app-error';
 import { computeSessionHMAC } from '@/http/http-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import {
-  callAuthFunction, computeLimitKey, computeRecoveryCodeHMAC, runAuthCall, type AuthDeps,
+  callAuthFunction, callAuthWriteFunction, computeLimitKey, computeRecoveryCodeHMAC, runAuthCall, type AuthDeps,
 } from '@/auth/auth-context';
 import { AUTH_STATUS_SECOND_FACTOR, AUTH_STATUS_SIGNED_IN, type AuthStatus } from '@/auth/auth-shared';
 import type { secondFactorRequestSchema, signInRequestSchema, stepUpRequestSchema } from '@/auth/auth-shared';
@@ -20,7 +20,7 @@ import type { secondFactorRequestSchema, signInRequestSchema, stepUpRequestSchem
 const PASSWORD_FAILURE_CAP = 20;
 const SECOND_FACTOR_FAILURE_CAP = 10;
 
-type SessionDeps = Pick<AuthDeps, 'database' | 'clock' | 'vault' | 'secrets' | 'rateLimiter' | 'botCheck'>;
+type SessionDeps = Pick<AuthDeps, 'database' | 'clock' | 'vault' | 'secrets' | 'rateLimiter' | 'botCheck' | 'deadlines'>;
 
 const sessionStateSchema = z.object({
   user_id: z.string(),
@@ -98,7 +98,7 @@ export async function signIn(
     throw createAppError('ERR_SIGN_IN_FAILED');
   }
   const session = await createSessionToken(deps);
-  await callAuthFunction(deps, sql`select auth_start_session(${record.user_id}, ${session.tokenHMAC}) as id`, z.object({ id: z.string() }));
+  await callAuthWriteFunction(deps, { query: sql`select auth_start_session(${record.user_id}, ${session.tokenHMAC}) as id`, schema: z.object({ id: z.string() }), writes: 'session' });
   return { status: record.mfa_enabled ? AUTH_STATUS_SECOND_FACTOR : AUTH_STATUS_SIGNED_IN, sessionToken: session.token };
 }
 

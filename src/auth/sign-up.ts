@@ -10,7 +10,7 @@ import { API_KEY_PREFIXES } from '@/accounts/accounts-shared';
 import { computeHMAC, createPublicID, generateRandomToken, hashPassword, openSealedText, sealText } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
-import { buildAuthLink, callAuthFunction, type AuthDeps } from '@/auth/auth-context';
+import { buildAuthLink, callAuthFunction, callAuthWriteFunction, type AuthDeps } from '@/auth/auth-context';
 import { createSessionToken } from '@/auth/auth-sessions';
 import { readSignUpLink, type AuthConfig, type completeSignUpRequestSchema, type signUpRequestSchema } from '@/auth/auth-shared';
 import { sendAuthEmail } from '@/auth/send-auth-email';
@@ -65,10 +65,10 @@ export async function completeSignUp(
   const testKey = `${API_KEY_PREFIXES.test}${generateRandomToken()}`;
   const keyHMAC = await computeHMAC(deps.secrets.apiKeyPepper, testKey);
   const session = await createSessionToken(deps);
-  await callAuthFunction(
-    deps,
-    sql`select auth_complete_sign_up(${email}, ${passwordHash}, ${accountID}, ${indexKeyWrapped}, ${keyHMAC}, ${testKey.slice(-4)}, ${session.tokenHMAC}) as user_id`,
-    z.object({ user_id: z.string() }),
-  );
+  await callAuthWriteFunction(deps, {
+    query: sql`select auth_complete_sign_up(${email}, ${passwordHash}, ${accountID}, ${indexKeyWrapped}, ${keyHMAC}, ${testKey.slice(-4)}, ${session.tokenHMAC}) as user_id`,
+    schema: z.object({ user_id: z.string() }),
+    writes: 'session',
+  });
   return { testKey, sessionToken: session.token };
 }

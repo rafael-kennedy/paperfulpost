@@ -1,7 +1,7 @@
 // Breakage alarms for sessions after sign up: the second factor and its
 // replay and failure caps, recovery codes, step-up and its shared limits,
 // revocation on password reset, password change and email change, and
-// closed accounts.
+// closed accounts; the deletion markers of sessions and reset tokens.
 import { describe, expect, it } from 'vitest';
 import { useTestApp, type TestApp } from '@/test-utils/setup-app';
 import {
@@ -105,6 +105,16 @@ describe('step-up', () => {
 });
 
 describe('recovery and changes', () => {
+  // The deadlines pass deletes a session 7 days after its 7-day expiry and
+  // a reset token a day after its 1-hour expiry; without these markers no
+  // pass ever wakes for them.
+  it('puts the daily deletion markers for a new session and a reset token before they commit', async () => {
+    await signedUp(app, 'markers@example.com');
+    expect([...app.deadlines.values.keys()]).toContain('due:2026-01-20T00');
+    await createAuthTestClient(app, '192.0.2.64').post('/password-reset', { email: 'markers@example.com', botToken: LOCAL_BOT_PASS_TOKEN });
+    expect([...app.deadlines.values.keys()].sort()).toEqual(['due:2026-01-07T00', 'due:2026-01-20T00']);
+  });
+
   it('ends every session when a reset completes, and the old password stops working', async () => {
     const owner = await signedUp(app, 'reset@example.com');
     await createAuthTestClient(app, '192.0.2.60').post('/password-reset', { email: 'reset@example.com', botToken: LOCAL_BOT_PASS_TOKEN });

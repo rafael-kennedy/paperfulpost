@@ -8,7 +8,7 @@ import { generateRandomToken, generateRecoveryCode, hashPassword, openSealedText
 import { createAppError } from '@/errors/app-error';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import {
-  buildAuthLink, callAuthFunction, computeEmailTokenHMAC, computeRecoveryCodeHMAC, runAuthCall, type AuthDeps,
+  buildAuthLink, callAuthFunction, callAuthWriteFunction, computeEmailTokenHMAC, computeRecoveryCodeHMAC, runAuthCall, type AuthDeps,
 } from '@/auth/auth-context';
 import { createSessionToken, requireSignedIn } from '@/auth/auth-sessions';
 import type {
@@ -27,7 +27,9 @@ export async function requestPasswordReset(deps: AuthDeps, request: { readonly i
   if (!(await deps.botCheck.verify(body.botToken, ip))) throw createAppError('ERR_BOT_CHECK_FAILED');
   const token = generateRandomToken();
   const tokenHMAC = await computeEmailTokenHMAC(deps, 'reset', token);
-  const [row] = await callAuthFunction(deps, sql`select auth_request_password_reset(${body.email}, ${tokenHMAC}) as issued`, z.object({ issued: z.boolean() }));
+  const [row] = await callAuthWriteFunction(deps, {
+    query: sql`select auth_request_password_reset(${body.email}, ${tokenHMAC}) as issued`, schema: z.object({ issued: z.boolean() }), writes: 'email_token',
+  });
   if (row?.issued !== true) return;
   await sendAuthEmail(deps, { to: body.email, ip, content: { template: 'EMAIL_RESET_PASSWORD', link: buildAuthLink(deps, 'reset-password', token) } });
 }
@@ -57,7 +59,9 @@ export async function startEmailChange(
   const token = generateRandomToken();
   const tokenHMAC = await computeEmailTokenHMAC(deps, 'change_email', token);
   const sealed = await sealText(deps.secrets.signUpLinkKey, CHANGE_EMAIL_PURPOSE, request.body.email);
-  const [row] = await callAuthFunction(deps, sql`select auth_start_email_change(${state.tokenHMAC}, ${tokenHMAC}, ${sealed}) as email`, z.object({ email: z.string() }));
+  const [row] = await callAuthWriteFunction(deps, {
+    query: sql`select auth_start_email_change(${state.tokenHMAC}, ${tokenHMAC}, ${sealed}) as email`, schema: z.object({ email: z.string() }), writes: 'email_token',
+  });
   await sendAuthEmail(deps, {
     to: request.body.email, ip: request.ip, content: { template: 'EMAIL_CHANGE_CONFIRM', link: buildAuthLink(deps, 'confirm-email-change', token) },
   });

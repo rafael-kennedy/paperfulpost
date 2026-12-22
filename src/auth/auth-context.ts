@@ -3,11 +3,13 @@
 // auth_* definer functions.
 import { z } from 'zod';
 import type { BotCheck } from '@/bot-check/bot-check-contract';
-import type { Clock } from '@/clock/clock-contract';
+import { DAY, HOUR, type Clock } from '@/clock/clock-contract';
 import { computeHMAC } from '@/crypto/crypto-contract';
 import { queryRows, runInTransaction, type AppDatabase, type AppTransaction } from '@/database/database-contract';
+import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
 import type { EmailProvider } from '@/email/email-contract';
 import type { AppEnvName } from '@/env/env-contract';
+import type { MarkerStore } from '@/events/events-contract';
 import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
 import type { RateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { VaultClient } from '@/vault/vault-contract';
@@ -39,6 +41,9 @@ export type AuthDeps = {
   readonly turnstileSiteKey: string | null;
   readonly rateLimiter: RateLimiter;
   readonly alertOperator: (code: AlertCode) => Promise<unknown>;
+  // The DEADLINES KV namespace: markers for the deletion of sessions and
+  // emailed tokens.
+  readonly deadlines: MarkerStore;
   // The built auth pages (Vite's dist-auth/), by path.
   readonly assets: (request: Request) => Promise<Response>;
   readonly secrets: AuthSecrets;
@@ -52,6 +57,25 @@ export async function runAuthTransaction<T>(deps: Pick<AuthDeps, 'database' | 'c
 export async function callAuthFunction<T>(deps: Pick<AuthDeps, 'database' | 'clock'>, query: SQL, schema: z.ZodType<T>): Promise<T[]> {
   const rows = await runAuthTransaction(deps, async (tx) => queryRows(tx, query));
   return rows.map((row) => schema.parse(row));
+}
+
+// When the deadlines pass deletes a written row, counted from its write: a
+// session 7 days after its 7-day expiry, an emailed token a day after its
+// 1-hour expiry (auth-functions.sql sets both expiries).
+const DELETE_AFTER_WRITE_MS = { session: 14 * DAY, email_token: DAY + HOUR } as const;
+
+// An auth_* call that writes a session or an emailed token, with the daily
+// marker for that row's deletion put before the commit.
+export async function callAuthWriteFunction<T>(
+  deps: Pick<AuthDeps, 'database' | 'clock' | 'deadlines'>,
+  call: { readonly query: SQL; readonly schema: z.ZodType<T>; readonly writes: keyof typeof DELETE_AFTER_WRITE_MS },
+): Promise<T[]> {
+  const rows = await runAuthTransaction(deps, async (tx) => {
+    const now = deps.clock.now();
+    await putDeadlineMarker(deps.deadlines, { dueAt: new Date(now.getTime() + DELETE_AFTER_WRITE_MS[call.writes]), granularity: 'day' }, now);
+    return queryRows(tx, call.query);
+  });
+  return rows.map((row) => call.schema.parse(row));
 }
 
 // One auth_* function call whose answer is nothing.

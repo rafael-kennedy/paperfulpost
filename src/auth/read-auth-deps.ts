@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { createTurnstileBotCheck, fakeBotCheck } from '@/bot-check/bot-check-contract';
 import { systemClock } from '@/clock/clock-contract';
 import { decodeBase64URL } from '@/crypto/crypto-contract';
+import { readDeadlineMarkerStore } from '@/deadlines/deadlines-contract';
 import { openPostgresDatabase } from '@/database/database-contract';
 import { readEmailProvider } from '@/email/email-contract';
 import { hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readRequiredSecret, readRequiredURL, type WorkerEnv } from '@/env/env-contract';
@@ -50,6 +51,7 @@ export function readAuthDeps(env: WorkerEnv, onClose: (close: () => Promise<void
     turnstileSiteKey: readTurnstileSiteKey(env, production),
     rateLimiter: readRateLimitBindings(env, ['RL_SIGN_UP_IP', 'RL_SIGN_IN_IP', 'RL_SIGN_IN_EMAIL', 'RL_RESET_IP', 'RL_EMAIL_LINK', 'RL_AUTH_EMAIL_IP']),
     alertOperator: async (code) => sendOperatorAlert(alerts, code),
+    deadlines: readDeadlineMarkerStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put'))),
     assets: async (request) => assets.fetch(request),
     secrets: {
       passwordPepper: readRequiredSecret(env['PASSWORD_PEPPER']),
