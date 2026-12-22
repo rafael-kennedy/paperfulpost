@@ -136,13 +136,14 @@ describe('worker configs', () => {
     }
   });
 
-  it('routes only the app, files and staff hosts, and only in production', () => {
+  it('routes only the app, api, files and staff hosts, and only in production', () => {
     const routed = configs.flatMap(({ folder, config }) => {
       expect([config.route, config.routes, config.env?.['production']?.route], folder).toEqual([undefined, undefined, undefined]);
       return (config.env?.['production']?.routes ?? []).map((route) => [folder, route.pattern, route.custom_domain]);
     });
     expect(routed).toEqual([
       ['api', 'app.paperfulpost.com', true],
+      ['api', 'api.paperfulpost.com', true],
       ['files', 'files.paperfulpost.com', true],
       ['staff', 'staff.paperfulpost.com', true],
     ]);

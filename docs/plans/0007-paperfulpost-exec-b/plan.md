@@ -1614,6 +1614,8 @@ _Filled during execution._ Recorded at plan time:
   when it finishes with subjects it could not expire or delete. The
   admin-bind alert was already wired before this unit.
 
+- Orchestrator, after B11: pfp-api also takes the custom domain `api.paperfulpost.com`, because openapi.json, the SDK default base URLs, the docs examples and the receipt guide all name it. The Worker does not check its host, and the dashboard session cookie is host-only on app, so the api host serves key-authenticated calls only.
+
 ## Token actuals
 
 _Appended after completion._
