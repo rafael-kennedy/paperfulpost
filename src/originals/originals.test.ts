@@ -158,6 +158,24 @@ describe('filing and shredding at the file step', () => {
   });
 });
 
+describe('the file step without the claim', () => {
+  it('refuses filing and shredding at intake from a custodian who does not hold the intake, writing nothing', async () => {
+    const { live, staffIDs } = await arrangeTraceable(703);
+    const held = await createStamped(live, 1, { form: HOLD });
+    const shredded = await createStamped(live, 1);
+    const heldIntake = await checkedToFile(held);
+    expect((await callStaff(STAFF.admin, `/intakes/${heldIntake}/release`, {})).status).toBe(200);
+    const shredIntake = await checkedToFile(shredded);
+    expect((await callStaff(STAFF.admin, `/intakes/${shredIntake}/release`, {})).status).toBe(200);
+    expect((await callStaff(STAFF.custodian, `/intakes/${heldIntake}/file`, { request_id: held.id, sleeve: 'D-004' })).body)
+      .toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
+    expect((await callStaff(STAFF.custodian, `/intakes/${shredIntake}/shred`, { request_id: shredded.id, witness_id: staffIDs.get('verifier') })).body)
+      .toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
+    expect(await app.sql('select request_id from originals where request_id in ($1, $2)', [held.id, shredded.id])).toEqual([]);
+    expect(await app.sql('select state from intakes where id in ($1, $2) and closed_at is not null', [heldIntake, shredIntake])).toEqual([]);
+  });
+});
+
 describe('a release', () => {
   it('waits for a stepped-up confirmation, waits for an admin under legal hold, and settles its line when mailed', async () => {
     const { live, account, liveKey } = await arrangeTraceable(711);
@@ -208,6 +226,33 @@ describe('a release', () => {
     expect(hasMarkerAt(new Date(app.clock.now().getTime() + 90 * DAY).toISOString())).toBe(true);
     expect(await app.sql(`select type from custody_events where request_id = $1 and type like 'original.%' order by seq`, [stamped.id]))
       .toEqual([{ type: 'original.filed' }, { type: 'original.release_requested' }, { type: 'original.release_confirmed' }, { type: 'original.released' }]);
+  });
+});
+
+describe('an unconfirmed release', () => {
+  it('is withdrawn with its sealed address by delete_data, and by the 90-day documents clock', async () => {
+    const { live } = await arrangeTraceable(712);
+    app.fetcher.handlers.set('https://api.lob.com/v1/us_verifications', () => Response.json({ deliverability: 'deliverable' }));
+    const asked: Stamped[] = [];
+    for (const sleeve of ['E-001', 'E-002']) {
+      const stamped = await createStamped(live, 1, { form: HOLD });
+      const intake = await checkedToFile(stamped);
+      await callStaff(STAFF.custodian, `/intakes/${intake}/file`, { request_id: stamped.id, sleeve });
+      expect((await live.post(`/v1/signature_requests/${stamped.id}/release_original`, { json: { to: TO } })).status).toBe(200);
+      asked.push(stamped);
+    }
+    const [deleted, aged] = asked;
+    if (deleted === undefined || aged === undefined) throw new TypeError('two requests expected');
+    const readRelease = async (id: string) => app.sql('select release_status, release_address_sealed is not null as address from originals where request_id = $1', [id]);
+    expect(await readRelease(deleted.id)).toEqual([{ release_status: 'pending', address: true }]);
+
+    expect((await live.post(`/v1/signature_requests/${deleted.id}/delete_data`)).status).toBe(200);
+    expect(await readRelease(deleted.id)).toEqual([{ release_status: null, address: false }]);
+
+    const [ended] = await app.sql<{ at: Date }>('select completed_at as at from requests where id = $1', [aged.id]);
+    app.clock.set(new Date((ended?.at.getTime() ?? 0) + 90 * DAY + HOUR));
+    await app.deadlinePass.run();
+    expect(await readRelease(aged.id)).toEqual([{ release_status: null, address: false }]);
   });
 });
 

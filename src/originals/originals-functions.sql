@@ -583,3 +583,13 @@ grant select (request_id, account_id, mode, status, sleeve, hold_until, filed_at
 create policy staff_request on originals for select to pfp_staff using (request_id = app_current_staff_request_id());
 create policy deadline_request on originals for select to pfp_deadlines using (request_id = app_current_deadline_request_id());
 create policy provider_request on originals for select to pfp_provider using (request_id = app_current_provider_request_id());
+
+-- Withdraws a release the account user never confirmed, and with it the
+-- sealed address: when the request's documents go (90 days after its end)
+-- and when its data is deleted. A confirmed release keeps its address
+-- until it is mailed, then 90 days (retention_release_addresses_delete).
+create or replace function app_original_withdraw_pending_release(p_request_id text) returns void
+language sql volatile security definer set search_path = public, pg_temp as $$
+  update originals set release_id = null, release_status = null, release_address_sealed = null, release_requested_at = null, updated_at = app_now()
+  where request_id = p_request_id and release_status = 'pending'
+$$;

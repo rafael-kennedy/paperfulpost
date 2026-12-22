@@ -52,11 +52,14 @@ language sql stable security definer set search_path = public, pg_temp as $$
 $$;
 
 -- The destroy path of an account that lost a dispute: 30 days after the
--- loss, while the lost freeze stands.
+-- loss, while the lost freeze stands, unless the account is still frozen
+-- for another reason (an open dispute or a staff suspension, which has its
+-- own path).
 create or replace function app_request_lost_dispute_due(p_request requests) returns timestamptz
 language sql stable security definer set search_path = public, pg_temp as $$
   select min(f.lost_at) + interval '30 days' from account_freezes f
   where f.account_id = p_request.account_id and f.lost_at is not null and f.cleared_at is null and app_request_destroyable(p_request)
+    and not exists (select 1 from account_freezes g where g.account_id = p_request.account_id and g.lost_at is null and g.cleared_at is null)
 $$;
 
 -- The destroy path of a suspended account's paper: 90 days after it was
@@ -105,6 +108,7 @@ begin
     signer_name_sealed = null, signer_address_sealed = null, name_hmac = null, address_hmac = null, signer_city = null, signer_state = null,
     signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null, documents_deleted_at = app_now()
   where id = p_request.id;
+  perform app_original_withdraw_pending_release(p_request.id);
   perform app_custody_append_request(p_request, 'request.documents_deleted', '{}'::jsonb);
 end
 $$;
@@ -218,35 +222,53 @@ begin
 end
 $$;
 
--- The envelope image and return address of an intake: 90 days after the
--- latest end among the requests of its pages (test pages aside; with the
--- scans for a request that keeps its envelope image, 30 days for a test
--- request), at once when any of their data was deleted, and 90 days after
--- arrival for an envelope that brought no page of a request.
-create or replace function app_intake_envelope_due(p_intake intakes) returns timestamptz
+-- When an intake's envelope image (p_keep_image true) or return address
+-- (false) is due: 90 days after the latest end among the requests of its
+-- pages (test pages aside; the image of a request that keeps its envelope
+-- image goes with the scans, 30 days for a test request, while its return
+-- address stays on the 90-day clock), at once when any of their data was
+-- deleted, and 90 days after arrival for an envelope that brought no page
+-- of a request. An intake whose scan was never finished is held at most
+-- 90 days after arrival too.
+create or replace function app_intake_paper_due(p_intake intakes, p_keep_image boolean) returns timestamptz
 language sql stable security definer set search_path = public, pg_temp as $$
   select case
-    when p_intake.envelope_object_key is null and p_intake.return_address_sealed is null then null
     when exists (select 1 from intake_pages p join requests r on r.id = p.request_id where p.intake_id = p_intake.id and r.legal_hold) then null
+    when p_intake.state = 'open' then p_intake.created_at + interval '90 days'
     when not exists (select 1 from intake_pages p where p.intake_id = p_intake.id and not p.test_page) then
-      case when p_intake.state <> 'open' then p_intake.created_at + interval '90 days' end
+      p_intake.created_at + interval '90 days'
     else least(
       (select min(r.data_deleted_at) from intake_pages p join requests r on r.id = p.request_id where p.intake_id = p_intake.id and not p.test_page),
       (select case when bool_and(app_request_ended_at(r) is not null) then max(app_request_ended_at(r) + case
           when r.mode = 'test' then interval '30 days'
-          when r.keep_envelope_image then make_interval(days => r.scan_retention_days)
+          when r.keep_envelope_image and p_keep_image then make_interval(days => r.scan_retention_days)
           else interval '90 days' end) end
         from intake_pages p join requests r on r.id = p.request_id where p.intake_id = p_intake.id and not p.test_page))
   end
 $$;
 
+create or replace function app_intake_envelope_due(p_intake intakes) returns timestamptz
+language sql stable security definer set search_path = public, pg_temp as $$
+  select app_intake_paper_due(p_intake, true) where p_intake.envelope_object_key is not null
+$$;
+
+create or replace function app_intake_return_address_due(p_intake intakes) returns timestamptz
+language sql stable security definer set search_path = public, pg_temp as $$
+  select app_intake_paper_due(p_intake, false) where p_intake.return_address_sealed is not null
+$$;
+
 -- The upload: when its split (or a delete_data reaching it) set it due,
--- and 90 days after arrival for an envelope that matched no page. Never
--- while the intake is open: its split deletes it.
+-- and 90 days after arrival for an envelope that matched no page. While
+-- the intake is open its split deletes it, unless the scan is never
+-- finished: then 90 days after arrival, as unmatched mail, unless a
+-- request it matched is under legal hold.
 create or replace function app_intake_upload_due(p_intake intakes) returns timestamptz
 language sql stable security definer set search_path = public, pg_temp as $$
   select case
-    when p_intake.sources = '[]'::jsonb or p_intake.state = 'open' then null
+    when p_intake.sources = '[]'::jsonb then null
+    when p_intake.state = 'open' then case when not exists (
+        select 1 from intake_pages p join requests r on r.id = p.request_id where p.intake_id = p_intake.id and r.legal_hold
+      ) then p_intake.created_at + interval '90 days' end
     when p_intake.upload_delete_due is not null then p_intake.upload_delete_due
     when not exists (select 1 from intake_pages p where p.intake_id = p_intake.id and not p.test_page) then p_intake.created_at + interval '90 days'
   end
@@ -254,7 +276,7 @@ $$;
 
 create or replace function retention_intake_due(p_limit integer) returns table (id text)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select d.id from (select i.id, least(app_intake_envelope_due(i), app_intake_upload_due(i)) as due from intakes i) d
+  select d.id from (select i.id, least(app_intake_envelope_due(i), app_intake_return_address_due(i), app_intake_upload_due(i)) as due from intakes i) d
   where d.due <= app_now()
   order by d.due, d.id
   limit greatest(p_limit, 0)
@@ -272,8 +294,18 @@ begin
   if v_intake.id is null then
     return;
   end if;
+  -- A scan never finished in 90 days follows the unmatched path: its
+  -- matches (no split made a derived scan of them) and claim are dropped,
+  -- and it leaves the work list.
+  if v_intake.state = 'open' and app_intake_upload_due(v_intake) <= app_now() then
+    delete from intake_pages where intake_id = v_intake.id;
+    if v_intake.assigned_to is not null then
+      perform app_audit('AUDIT_STAFF_INTAKE_RELEASED', 'intake', v_intake.id, null, null, jsonb_build_object('holder', v_intake.assigned_to));
+    end if;
+    update intakes set state = 'unmatched', assigned_to = null, assigned_at = null where id = v_intake.id returning * into v_intake;
+  end if;
   v_envelope := app_intake_envelope_due(v_intake) <= app_now();
-  if v_envelope and v_intake.return_address_sealed is not null then
+  if app_intake_return_address_due(v_intake) <= app_now() then
     update intakes set return_address_sealed = null where id = v_intake.id;
   end if;
   if v_envelope and v_intake.envelope_object_key is not null then
@@ -393,11 +425,20 @@ $$;
 
 -- When the 7-year retention of a request ends: 7 years after it closed,
 -- or after it was canceled or expired (those never close). A completed
--- request that never closed keeps its paper, and is never due.
+-- request that never closed keeps its paper, and is never due. A request
+-- whose original is still held is never due either: a hold (extensions
+-- included) may run to received_at + 2555 days, past closed_at + 7 years,
+-- and the request, its original and its chain must outlive the paper. Once
+-- the original is shredded or released, the 7 years run from that
+-- disposition when it is later than the close.
 create or replace function app_request_seven_year_due(p_request requests) returns timestamptz
-language sql immutable set search_path = public, pg_temp as $$
-  select coalesce(p_request.closed_at, case when p_request.status in ('canceled', 'expired') then app_request_ended_at(p_request) end) + interval '7 years'
-  where not p_request.legal_hold
+language sql stable security definer set search_path = public, pg_temp as $$
+  select greatest(v.ended, v.disposed) + interval '7 years'
+  from (select
+      coalesce(p_request.closed_at, case when p_request.status in ('canceled', 'expired') then app_request_ended_at(p_request) end) as ended,
+      (select coalesce(o.destroyed_at, o.released_at) from originals o where o.request_id = p_request.id) as disposed) v
+  where v.ended is not null and not p_request.legal_hold
+    and not exists (select 1 from originals o where o.request_id = p_request.id and o.status = 'held')
 $$;
 
 -- A top-up goes with the last ledger entry naming it.
@@ -594,7 +635,7 @@ language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
   return case p_class
     when 'request_retention' then (select min(app_request_retention_due(r)) from requests r)
-    when 'intake_retention' then (select min(least(app_intake_envelope_due(i), app_intake_upload_due(i))) from intakes i)
+    when 'intake_retention' then (select min(least(app_intake_envelope_due(i), app_intake_return_address_due(i), app_intake_upload_due(i))) from intakes i)
     when 'hold_expiry' then (select min(app_original_hold_expiry_due(o)) from originals o)
     when 'release_addresses' then (select min(o.release_address_delete_due) from originals o join requests r on r.id = o.request_id
       where o.release_address_sealed is not null and not r.legal_hold)

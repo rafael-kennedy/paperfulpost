@@ -6,8 +6,9 @@
 // closed account kept forever.
 import { describe, expect, it } from 'vitest';
 import { DAY, HOUR } from '@/clock/clock-contract';
+import { generateCustodyEntry } from '@/custody/generate-custody-entry';
 import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
-import { generateOriginal, generateReleasedOriginal } from '@/originals/generate-original';
+import { generateDestroyedOriginal, generateOriginal, generateReleasedOriginal } from '@/originals/generate-original';
 import { originalsTable } from '@/originals/originals-schema';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { seedAccount, seedPriceList, seedRequest } from '@/seed/scenarios/scenario-builders';
@@ -98,6 +99,46 @@ describe('row retention', () => {
     expect(await count('originals where request_id = $1 and release_address_sealed is not null', [released.requestID])).toBe(1);
     await passAt(now + 90 * DAY + HOUR);
     expect(await count('originals where request_id = $1 and release_address_sealed is not null', [released.requestID])).toBe(0);
+  });
+
+  it('keeps a request, its original and its chain past 7 years while a maximal hold is unshredded, then 7 years from the shred', async () => {
+    const context = startScenario(app, 9205);
+    await seedPriceList(context);
+    const account = await seedAccount(context);
+    const staff = generateStaff({}, context.rng);
+    const witness = generateStaff({}, context.rng);
+    for (const member of [staff, witness]) await insertGeneratedRow(app.sql, staffTable, member);
+    const now = app.clock.now().getTime();
+    const held = await seedRequest(context, account, { status: 'completed' });
+    await app.sql(`update requests set received_at = $2, closed_at = $2 where id = $1`, [held.requestID, new Date(now)]);
+    await insertGeneratedRow(app.sql, originalsTable, generateOriginal({
+      requestID: held.requestID, accountID: account.accountID, filedBy: staff.id, filedAt: new Date(now), holdUntil: new Date(now + 2555 * DAY),
+    }, context.rng));
+    const entry = generateCustodyEntry({}, context.rng);
+    expect((await app.callAs({
+      role: 'pfp_app', apiKeyHMAC: account.testKey.hmac, commit: true,
+      text: 'select custody_append($1, $2, $3::jsonb)', params: [held.requestID, entry.type, JSON.stringify(entry.body)],
+    })).code).toBeNull();
+    const kept = async (): Promise<boolean[]> => [
+      await count('requests where id = $1', [held.requestID]) > 0,
+      await count('originals where request_id = $1', [held.requestID]) > 0,
+      await count('custody_events where request_id = $1', [held.requestID]) > 0,
+    ];
+    expect(await kept()).toEqual([true, true, true]);
+    await passForAnotherClass();
+    // closed_at + 7 years is a day or two after hold_until; nobody has shredded.
+    await passAt(now + 2560 * DAY);
+    expect(await kept()).toEqual([true, true, true]);
+
+    const shredAt = now + 2600 * DAY;
+    await app.sql(`delete from originals where request_id = $1`, [held.requestID]);
+    await insertGeneratedRow(app.sql, originalsTable, generateDestroyedOriginal({
+      requestID: held.requestID, accountID: account.accountID, filedBy: staff.id, witnessID: witness.id, filedAt: new Date(now), destroyedAt: new Date(shredAt),
+    }, context.rng));
+    await passAt(shredAt + 7 * 365 * DAY);
+    expect(await kept()).toEqual([true, true, true]);
+    await passAt(shredAt + 7 * 366 * DAY + HOUR);
+    expect(await kept()).toEqual([false, false, false]);
   });
 
   it('deletes a request closed 7 years ago with its child rows and chain, the ledger entries and the closed account row', async () => {

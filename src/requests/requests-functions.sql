@@ -131,6 +131,7 @@ begin
     and i.account_id = p_request.account_id and i.mode = p_request.mode;
   update intakes i set upload_delete_due = coalesce(i.upload_delete_due, app_now())
   where i.state = 'open' and exists (select 1 from intake_pages p where p.intake_id = i.id and p.request_id = p_request.id);
+  perform app_original_withdraw_pending_release(p_request.id);
   perform app_custody_append_request(p_request, 'request.data_deleted', jsonb_build_object('reason', p_reason));
 end
 $$;

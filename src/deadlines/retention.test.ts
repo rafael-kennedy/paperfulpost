@@ -15,7 +15,7 @@ import { makePlainPDF } from '@/test-utils/make-documents';
 import { createRng } from '@/seed/create-rng';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
-import { createIntakeFixtures, STAFF, type Stamped } from '@/test-utils/create-intake-fixtures';
+import { createIntakeFixtures, cropsFor, STAFF, type Stamped } from '@/test-utils/create-intake-fixtures';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, errorCode } from '@/test-utils/test-client';
@@ -172,6 +172,34 @@ describe('intake retention', () => {
     expect(await app.sql('select sources, envelope_object_key, data_key_wrapped from intakes where id = $1', [intake]))
       .toEqual([{ sources: [], envelope_object_key: null, data_key_wrapped: null }]);
   });
+  it('deletes a return address 90 days after the outcome even when the request keeps its envelope image with the scans', async () => {
+    const { live } = await arrange(9107);
+    const kept = await createStamped(live, 1, { form: { keep_envelope_image: 'true', scan_retention_days: '400' } });
+    const { intake } = await scan([kept]);
+    await claimAndCheck(intake, kept);
+    await recordSigned(intake, kept);
+    const ended = await endedAt(kept.id);
+    await passAt(ended + 90 * DAY + HOUR);
+    expect(await app.sql('select envelope_object_key is not null as image, return_address_sealed is not null as address from intakes where id = $1', [intake]))
+      .toEqual([{ image: true, address: false }]);
+    await passAt(ended + 400 * DAY + HOUR);
+    expect(await app.sql('select envelope_object_key is not null as image from intakes where id = $1', [intake])).toEqual([{ image: false }]);
+  });
+
+  it('takes an intake whose scan was never finished off the work list 90 days after it arrived, deleting its upload, image and key', async () => {
+    const { live } = await arrange(9108);
+    const stamped = await createStamped(live);
+    const intake = await open([stamped.pdf]);
+    await callStaff(STAFF.receiver, `/intakes/${intake}/match`, { crops: await cropsFor(stamped, 1) });
+    const arrived = app.clock.now().getTime();
+    await passAt(arrived + 89 * DAY);
+    expect(intakeObjects(intake).length).toBeGreaterThan(1);
+    await passAt(arrived + 90 * DAY + HOUR);
+    expect(intakeObjects(intake)).toEqual([]);
+    expect(await app.sql('select state, assigned_to, sources, envelope_object_key, return_address_sealed, data_key_wrapped from intakes where id = $1', [intake]))
+      .toEqual([{ state: 'unmatched', assigned_to: null, sources: [], envelope_object_key: null, return_address_sealed: null, data_key_wrapped: null }]);
+    expect((await callStaff(STAFF.everyone, '/intakes')).body).toEqual({ data: [] });
+  });
 });
 
 describe('closed and frozen accounts', () => {
@@ -211,7 +239,7 @@ describe('closed and frozen accounts', () => {
     expect(await app.sql('select count(*)::int as n from audit_events where action = $1 and subject_id = $2', [AUDIT_ACCOUNT_DATA_DELETED, account.accountID])).toEqual([{ n: 1 }]);
   });
 
-  it('cancels a lost dispute\'s open requests and destroys its held originals 30 days on, and a suspended account\'s 90 days after receipt', async () => {
+  it('cancels a lost dispute\'s open requests and destroys its held originals 30 days on, and a suspended account\'s (lost or not) 90 days after receipt', async () => {
     const { live, otherLive, account, other } = await arrange(9106);
     const open = await createStamped(live, 1);
     const filed = await createStamped(live, 1, { form: HOLD });
@@ -222,6 +250,9 @@ describe('closed and frozen accounts', () => {
     const now = app.clock.now();
     await insertGeneratedRow(app.sql, accountFreezesTable, generateLostDisputeFreeze({ accountID: account.accountID, setAt: now, lostAt: now }, rng));
     await insertGeneratedRow(app.sql, accountFreezesTable, generateStaffSuspensionFreeze({ accountID: other.accountID, setAt: now }, rng));
+    // Also lost a dispute, but still frozen for another reason: only the
+    // suspension's own path reaches it.
+    await insertGeneratedRow(app.sql, accountFreezesTable, generateLostDisputeFreeze({ accountID: other.accountID, setAt: now, lostAt: now }, rng));
     await putDeadlineMarker(app.deadlines, { dueAt: new Date(now.getTime() + 30 * DAY), granularity: 'hour' }, now);
 
     await passAt(now.getTime() + 29 * DAY);

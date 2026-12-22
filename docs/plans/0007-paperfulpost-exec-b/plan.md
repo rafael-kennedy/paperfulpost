@@ -1532,22 +1532,27 @@ _Filled during execution._ Recorded at plan time:
   then follows the normal clocks; a processing request or one with a held
   original is shredded in full, which puts its original on the shred list
   with reason `delete_data`. The lost-dispute path applies while the lost
-  freeze is uncleared, without checking for another open freeze. Suspension
-  destroys at `received_at` plus 90 days while `staff_suspension` is open.
+  freeze is uncleared and no other freeze (an open dispute or a staff
+  suspension) stands, as planned (verification round 1 restored the
+  second condition, which the first build left out). Suspension destroys
+  at `received_at` plus 90 days while `staff_suspension` is open.
 - B9: `request_delete_data` now refuses under legal hold with a new public
   error code, `legal_hold` (409); OpenAPI and SDKs regenerated.
 - B9: deleting an envelope image or an unmatched upload writes no custody
   entry (intakes have no chain); request deletes log `request.data_deleted`
   with a reason, and a hold expiry logs `original.hold_expired`.
-- B9: account export objects are not deleted: no export table exists yet,
-  so that class waits for the unit that builds exports.
+- B9: account export objects are deleted by the `account_exports` class a
+  day after each export was created; plan C's C12 (`e0bbe9c`) added the
+  table and the class after B9.
 - B9: the events marker is written by `recordEvent` through a new
   `EventDeps.deadlines`; a request reaching a terminal state, a legal hold
   release and an unmatched finished scan also put a retention marker. The
   7-year and row-window classes use day markers.
 - B9: the ledger purge deletes old entries without moving the cached
-  balance, and a request's custody chain is purged whole, seven years after
-  its last entry.
+  balance. A request's custody chain is purged whole at the request's own
+  7-year due time (`app_custody_purge_due`, the same time as the request's
+  rows); an entry whose request is gone goes at once, and one with no
+  request 7 years after it was written.
 - B9: the four `using (true)` purge policies in base-policies.sql are
   replaced by age-checked policies in retention-functions.sql, and
   `app_ledger_append_only` lets `pfp_purge` delete rows over seven years
@@ -1639,6 +1644,34 @@ _Filled during execution._ Recorded at plan time:
   `{username, password}`; the Mailer ID is needed only by `pfp-api`, since
   the pull asks by the stored digits. Scan events are not yet on the
   request object or the receipt.
+
+Verification round 1 fixes (`verify-01.md`):
+
+- V1-1: a request whose original is still held is never due for the
+  7-year delete, and once the original is shredded or released the 7 years
+  run from the later of the close and that disposition. The plan said "7
+  years after `closed_at`"; a hold can outlast that by a day or two.
+- V1-5: an intake whose scan is never finished follows the unmatched path
+  90 days after it arrived (opening it puts that marker): its matches and
+  claim are dropped, it leaves the work list as `unmatched`, and its
+  upload, envelope image, return address and key are deleted. A matched
+  request under legal hold keeps it.
+- V1-6: a pending (never confirmed) release is withdrawn with its sealed
+  address when the request's documents go on the 90-day clock and on
+  `delete_data`. A confirmed release keeps its address until it is mailed
+  (then 90 days). An intake's return address now always goes 90 days after
+  the outcome; only the envelope image follows `scan_retention_days` under
+  `keep_envelope_image`.
+- V1-7: the API Worker answers on a host other than the app origin's only
+  `/v1/`, `/.well-known/`, `/docs`, and the Stripe and Lob webhooks; `/auth/`,
+  the dashboard API and pages and the signer session answer 404 there, so a
+  session cookie is never set or accepted on `api.paperfulpost.com`. The
+  production smoke test checks that host's headers and a refused dashboard
+  call (`PFP_SMOKE_API_ORIGIN` overrides it).
+- V1-8: `pnpm admin --production` and `pnpm staff:grant --production` call
+  `refuseOutsideOwnerMachine` before reading their credential.
+- V1-4 (a custodian who also holds a viewing role can view documents on a
+  file-step claim) is left as built; accepted for Rafael's review.
 
 ## Token actuals
 

@@ -25,6 +25,7 @@ import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 import { importAESKey } from '@/vault/vault-crypto';
 import { LOCAL_DATABASE_NAME, readDevVars, readSuperuserURL } from './open-local-database.ts';
+import { refuseOutsideOwnerMachine } from './production-terminal.ts';
 
 function fail(message: string): never {
   console.error(message);
@@ -38,6 +39,7 @@ function readMode(raw: string | undefined): Mode {
 
 const PRODUCTION_FLAG = '--production';
 const production = process.argv.includes(PRODUCTION_FLAG);
+if (production) refuseOutsideOwnerMachine('pnpm admin --production');
 const args = process.argv.slice(2).filter((arg) => arg !== PRODUCTION_FLAG);
 
 function argument(index: number, name: string): string {

@@ -8,8 +8,10 @@
 // key names no mode) and stored; then the intake row is written. A
 // refused upload stores nothing.
 import { sql } from 'drizzle-orm';
+import { DAY } from '@/clock/clock-contract';
 import { computeSHA256Hex, createPublicID } from '@/crypto/crypto-contract';
 import { queryRows } from '@/database/database-contract';
+import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
 import { createParamError } from '@/errors/app-error';
 import { MAX_SCAN_BYTES, MAX_SCAN_PAGES, sniffScanKind, type OpenBody } from '@/intake/intake-shared';
 import type { ScanKind } from '@/pdf-worker/pdf-worker-contract';
@@ -81,6 +83,8 @@ async function sealReturnAddress(call: StaffCall, key: IntakeKey, address: OpenB
   return sealed['return_address'] ?? null;
 }
 
+const UNFINISHED_RETENTION_MS = 90 * DAY;
+
 export async function openIntake(call: StaffCall, body: OpenBody): Promise<string> {
   const envelope = decodeUploadBase64(body.envelope.data_base64, 'envelope');
   await checkEnvelope(call, envelope);
@@ -101,6 +105,10 @@ export async function openIntake(call: StaffCall, body: OpenBody): Promise<strin
       postmark_text: body.postmark_text, postage_kind: body.postage_kind, return_address_sealed: await sealReturnAddress(call, key, body.return_address),
     };
     const hashes = { envelope: image.sha256, sources: stored.slice(0, -1).map((file) => file.sha256) };
+    // A scan never finished is deleted 90 days after arrival
+    // (app_intake_upload_due).
+    const now = call.deps.clock.now();
+    await putDeadlineMarker(call.deps.deadlines, { dueAt: new Date(now.getTime() + UNFINISHED_RETENTION_MS), granularity: 'hour' }, now);
     await runStaffTransaction(call.deps, call.login, async (tx) => queryRows(tx, sql`select staff_intake_open(${intakeID}, ${body.pickup_id},
       ${JSON.stringify(sealedEnvelope)}::jsonb, ${JSON.stringify(sources)}::jsonb, ${JSON.stringify(hashes)}::jsonb)`));
   } catch (error) {

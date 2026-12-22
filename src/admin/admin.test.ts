@@ -237,7 +237,9 @@ describe('admin', () => {
         .then(() => ({ code: 0, stderr: '' }), (error: unknown) => z.object({ code: z.number(), stderr: z.string() }).parse(error));
     const unreachable = 'postgres://pfp_admin_login:unused@127.0.0.1:1/unused';
     for (const command of [['account:create', 'Smoke'], ['key:create', 'acct_synthetic']]) {
-      expect(await admin([...command, '--production'], { PFP_ADMIN_URL: unreachable })).toEqual({ code: 1, stderr: expect.stringContaining('is local only') as unknown });
+      // As on the owner's machine, where none of the CI or agent markers is set.
+      const owner = { PFP_ADMIN_URL: unreachable, CI: '', GITHUB_ACTIONS: '', CLAUDECODE: '' };
+      expect(await admin([...command, '--production'], owner)).toEqual({ code: 1, stderr: expect.stringContaining('is local only') as unknown });
     }
     expect(await admin(['feature:set', 'acct_synthetic', 'traceability', 'on'], { LOCAL_POSTGRES_URL: 'postgres://u:p@db.example.com/x' }))
       .toEqual({ code: 1, stderr: expect.stringContaining('Refusing db.example.com') as unknown });

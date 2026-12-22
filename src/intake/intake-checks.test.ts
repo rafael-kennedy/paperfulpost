@@ -11,12 +11,12 @@ import { findDerivedScanPage, placeFieldOnStampedPage, type CheckSheet, type Int
 import { createRng } from '@/seed/create-rng';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { countDarkPixels } from '@/test-utils/count-dark-pixels';
-import { createIntakeFixtures, STAFF } from '@/test-utils/create-intake-fixtures';
+import { createIntakeFixtures, cropsFor, STAFF } from '@/test-utils/create-intake-fixtures';
 import { makeCornerPDF } from '@/test-utils/make-documents';
 import { useTestApp } from '@/test-utils/setup-app';
 
 const app = useTestApp();
-const { arrange, createStamped, callStaff, scan, checkAll, readRequest, eventTypes } = createIntakeFixtures(app);
+const { arrange, createStamped, callStaff, open, scan, checkAll, readRequest, eventTypes } = createIntakeFixtures(app);
 
 const CHECKLIST = { pen_impression: false, surface_ink: false, varying_pressure: false, no_toner_sheen: false, examined_original: true };
 
@@ -199,5 +199,44 @@ describe('the check steps', () => {
     }
     expect(await countCustody(stamped.id)).toBe(entries);
     expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'processing', status_detail: 'received', signature_fields: [{ result: 'signed' }] });
+  });
+
+  it('refuse scan, split review and attestation calls of the step\'s role without the claim, and a claim of another step\'s role, writing nothing', async () => {
+    const { live, otherLive } = await arrange(632);
+    const claim = async (email: string, intake: string) => (await callStaff(email, `/intakes/${intake}/claim`, {})).body;
+    const pagesOf = async (intake: string) => app.sql('select scan_page from intake_pages where intake_id = $1', [intake]);
+
+    // The scan step, its receiver's claim released by an admin.
+    const scanned = await createStamped(live);
+    const opened = await open([scanned.pdf]);
+    expect((await callStaff(STAFF.admin, `/intakes/${opened}/release`, {})).status).toBe(200);
+    expect(await claim(STAFF.verifier, opened)).toEqual({ error: 'ERR_STAFF_CLAIM_REFUSED' });
+    expect((await callStaff(STAFF.receiver, `/intakes/${opened}/match`, { crops: await cropsFor(scanned) })).body).toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
+    expect((await callStaff(STAFF.receiver, `/intakes/${opened}/finish`, {})).body).toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
+    expect(await pagesOf(opened)).toEqual([]);
+
+    // The split review of an envelope of two accounts.
+    const one = await createStamped(live, 1);
+    const two = await createStamped(otherLive, 1);
+    const { intake: shared, outcome } = await scan([one, two]);
+    expect(outcome).toBe('split_review');
+    const sharedEntries = await countCustody(one.id);
+    expect((await callStaff(STAFF.verifier, `/intakes/${shared}/split`, {})).body).toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
+    expect(await countCustody(one.id)).toBe(sharedEntries);
+    expect(await readRequest(live, one.id)).toMatchObject({ status: 'awaiting_signer' });
+
+    // The attestation, waiting for an attester.
+    const attesting = await createStamped(live, 1, { form: { attestation: 'true' } });
+    const { intake } = await scan([attesting]);
+    await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {});
+    await checkAll(intake, attesting.id);
+    await callStaff(STAFF.verifier, `/intakes/${intake}/outcome`, { request_id: attesting.id, outcome: 'signed' });
+    expect((await callStaff(STAFF.verifier, `/intakes/${intake}/submit`, {})).body).toEqual({ step: 'attest' });
+    expect(await claim(STAFF.receiver, intake)).toEqual({ error: 'ERR_STAFF_CLAIM_REFUSED' });
+    const entries = await countCustody(attesting.id);
+    expect((await callStaff(STAFF.attester, `/intakes/${intake}/attest`, { request_id: attesting.id, checklist: CHECKLIST, outcome: 'printed' })).body)
+      .toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
+    expect(await countCustody(attesting.id)).toBe(entries);
+    expect(await readRequest(live, attesting.id)).toMatchObject({ status: 'processing', status_detail: 'attesting' });
   });
 });

@@ -120,12 +120,12 @@ async function arrangeTwoAccounts() {
   const sessionA = await seedSession(context, { accountID: a.accountID, userID: userA });
   const sessionB = await seedSession(context, { accountID: b.accountID, userID: userB });
   const requestA = await fillMode(context, a, 'test');
-  await fillMode(context, a, 'live');
+  const liveRequestA = await fillMode(context, a, 'live');
   const requestB = await fillMode(context, b, 'test');
   // A custody chain for A's request, appended as A's own key.
   const appended = await app.callAs({ role: 'pfp_app', apiKeyHMAC: a.testKey.hmac, commit: true, text: `select custody_append($1, 'request.created', '{}'::jsonb)`, params: [requestA] });
   expect(appended.code).toBeNull();
-  return { context, a, b, userA, sessionA, sessionB, liveKeyA, requestA, requestB };
+  return { context, a, b, userA, sessionA, sessionB, liveKeyA, requestA, liveRequestA, requestB };
 }
 
 // Tables with an account_id that pfp_app can see no column of. Any other
@@ -318,6 +318,18 @@ describe('identity and account isolation', () => {
     const due = await app.callAs({ role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: 'select retention_request_next_due($1) as due', params: [world.requestB] });
     expect(due.rows).toEqual([{ due: null }]);
     expect(await app.sql('select * from originals where request_id = $1', [world.requestB])).toEqual(beforeB);
+    // Nor is the same account's request of the other mode: A's test key
+    // against A's live request.
+    await app.sql(`update originals set hold_until = $2 where request_id = $1`, [world.liveRequestA, new Date(app.clock.now().getTime() + 86_400_000)]);
+    await app.sql(`update requests set status = 'completed', status_detail = null, outcome = 'signed', closed_at = $2,
+      signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null where id = $1`, [world.liveRequestA, app.clock.now()]);
+    const beforeLive = await app.sql('select * from originals where request_id = $1', [world.liveRequestA]);
+    expect((await app.callAs({ role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: 'select * from original_extend($1, 30)', params: [world.liveRequestA] })).code)
+      .toBe('ERR_NOT_FOUND');
+    expect((await app.callAs({
+      role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: `select original_release_create($1, 'rel_crossmode00000001', 'v1.sealed')`, params: [world.liveRequestA],
+    })).code).toBe('ERR_NOT_FOUND');
+    expect(await app.sql('select * from originals where request_id = $1', [world.liveRequestA])).toEqual(beforeLive);
     // Keys and endpoint secrets: only the identity's own account and mode.
     const sessionA = { session: { tokenHMAC: world.sessionA, mode: 'test' } };
     const sessionB = { session: { tokenHMAC: world.sessionB, mode: 'test' } };

@@ -14,6 +14,7 @@ import { makeSamplePDF } from '@/test-utils/make-sample-pdf';
 const APP = process.env['PFP_SMOKE_APP_ORIGIN'] ?? 'https://app.paperfulpost.com';
 const FILES = process.env['PFP_SMOKE_FILES_ORIGIN'] ?? 'https://files.paperfulpost.com';
 const STAFF = process.env['PFP_SMOKE_STAFF_ORIGIN'] ?? 'https://staff.paperfulpost.com';
+const API = process.env['PFP_SMOKE_API_ORIGIN'] ?? 'https://api.paperfulpost.com';
 
 // Refuses anything but a test key, so a live one is never spent here. The
 // message never holds the value.
@@ -142,11 +143,15 @@ function expectSecurityHeaders(response: Response): void {
   expect(header('x-frame-options'), response.url).toBe('DENY');
 }
 
-test('@smoke the app and files hosts send the security headers, and the docs are served', async () => {
+test('@smoke the app, API and files hosts send the security headers, and the docs are served', async () => {
   const docs = await fetch(`${APP}/docs/quickstart`);
   expect(docs.status).toBe(200);
   expectSecurityHeaders(docs);
   expectSecurityHeaders(await fetch(`${APP}/v1/events`));
+  expectSecurityHeaders(await fetch(`${API}/v1/events`));
+  // The API host answers no session route.
+  const dashboard = await fetch(`${API}/dashboard/api/test/api_keys`);
+  expect([dashboard.status, dashboard.headers.get('set-cookie')]).toEqual([404, null]);
   expectSecurityHeaders(await fetch(`${FILES}/production-smoke-missing`));
 });
 

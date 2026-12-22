@@ -86,6 +86,23 @@ function authenticate(): MiddlewareHandler<APIHonoEnv> {
   };
 }
 
+// The API host (api.paperfulpost.com) serves key-authenticated calls only,
+// with the signed provider webhooks, the receipt key sets and the docs: no
+// sign in, dashboard call, page or signer session, so a session cookie is
+// never set or accepted there and stays on the app host.
+const API_HOST_PATHS = ['/v1/', '/.well-known/', '/docs', '/webhooks/stripe/', '/webhooks/lob/'] as const;
+
+function isOffAppHost(c: APIContext): boolean {
+  return new URL(c.req.url).host !== new URL(c.var.deps.origins.app).host;
+}
+
+function refuseOffAppHost(): MiddlewareHandler<APIHonoEnv> {
+  return async (c, next) => {
+    if (isOffAppHost(c) && !API_HOST_PATHS.some((prefix) => c.req.path.startsWith(prefix))) throw createAppError('ERR_ROUTE_NOT_FOUND');
+    await next();
+  };
+}
+
 export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) => APIDeps }) {
   const app = new OpenAPIHono<APIHonoEnv>();
   app.use(async (c, next) => {
@@ -100,11 +117,13 @@ export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) =>
   // its own security headers (its pages alone allow Turnstile), so this
   // is mounted before the API's headers.
   app.all('/auth/*', async (c) => {
+    if (isOffAppHost(c)) throw createAppError('ERR_ROUTE_NOT_FOUND');
     const response = await c.var.deps.auth(c.req.raw);
     return new Response(response.body, response);
   });
   app.route('/', createDocsRoutes());
   app.use(securityHeaders());
+  app.use(refuseOffAppHost());
   app.use('/v1/*', authenticate());
   // The dashboard's calls, as its signed-in session (its own shell).
   app.route('/dashboard/api', createDashboardAPIApp());

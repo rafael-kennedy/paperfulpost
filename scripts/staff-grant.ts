@@ -12,6 +12,7 @@
 import pg from 'pg';
 import { STAFF_ROLES } from '@/staff/staff-shared';
 import { LOCAL_DATABASE_NAME, readSuperuserURL } from './open-local-database.ts';
+import { refuseOutsideOwnerMachine } from './production-terminal.ts';
 
 function fail(message: string): never {
   console.error(message);
@@ -26,6 +27,7 @@ const role = STAFF_ROLES.find((candidate) => candidate === rawRole) ?? fail(`The
 
 function readConnectionString(): string {
   if (!production) return readSuperuserURL(LOCAL_DATABASE_NAME);
+  refuseOutsideOwnerMachine('pnpm staff:grant --production');
   return process.env['NEON_OWNER_URL'] ?? fail('Set NEON_OWNER_URL in this shell to run with --production.');
 }
 
