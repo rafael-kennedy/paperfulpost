@@ -41,6 +41,8 @@ import { taskOutboxTable } from '@/tasks/tasks-schema';
 import { generateTaskRow } from '@/tasks/generate-task-row';
 import { attestationsTable, intakesTable } from '@/intake/intake-schema';
 import { generateAttestation } from '@/intake/generate-attestation';
+import { generateOriginal } from '@/originals/generate-original';
+import { originalsTable } from '@/originals/originals-schema';
 import { generateSplitIntake } from '@/intake/generate-intake';
 import { staffTable } from '@/staff/staff-schema';
 import { generateStaff } from '@/staff/generate-staff';
@@ -74,6 +76,7 @@ async function fillMode(context: ScenarioContext, account: SeededAccount, mode: 
   const intake = generateSplitIntake({}, context.rng);
   await insertGeneratedRow(context.sql, intakesTable, intake);
   await insertGeneratedRow(context.sql, attestationsTable, generateAttestation({ ...owner, requestID: request.requestID, intakeID: intake.id, staffID: attester.id }, context.rng));
+  await insertGeneratedRow(context.sql, originalsTable, generateOriginal({ ...owner, requestID: request.requestID, filedBy: attester.id }, context.rng));
   await insertGeneratedRow(context.sql, receiptsTable, generateReceipt({ ...owner, requestID: request.requestID }, context.rng));
   await insertGeneratedRow(context.sql, receiptAddendaTable, generateReceiptAddendum({ ...owner, requestID: request.requestID }, context.rng));
   return request.requestID;
@@ -283,9 +286,28 @@ describe('identity and account isolation', () => {
       where n.nspname = 'public' and p.proname not like 'app\\_%' and has_function_privilege('pfp_app', p.oid, 'execute')
         and pg_get_function_identity_arguments(p.oid) ~ 'p_[a-z_]*id ' order by 1`);
     expect(functions.map((row) => row.name)).toEqual([
-      'api_key_revoke', 'custody_append', 'event_resend', 'ledger_append', 'receipt_addendum_payload', 'receipt_addendum_record', 'receipt_payload',
-      'receipt_record', 'request_delete_data', 'request_object_removed', 'spend_counter_take', 'top_up_attach_session', 'webhook_endpoint_rotate_secret',
+      'api_key_revoke', 'custody_append', 'event_resend', 'ledger_append', 'original_extend', 'original_release_confirm', 'original_release_create',
+      'receipt_addendum_payload', 'receipt_addendum_record', 'receipt_payload', 'receipt_record', 'request_close_without_paper', 'request_delete_data',
+      'request_object_removed', 'spend_counter_take', 'top_up_attach_session', 'webhook_endpoint_rotate_secret',
     ]);
+    // Originals: another account's request or release is never found, and
+    // nothing of it changes.
+    await app.sql(`update originals set hold_until = $2, release_id = 'rel_crossaccount0000', release_status = 'pending',
+      release_address_sealed = 'v1.sealed', release_requested_at = $2 where request_id = $1`, [world.requestB, new Date(app.clock.now().getTime() + 86_400_000)]);
+    await app.sql(`update requests set status = 'completed', status_detail = null, outcome = 'signed', closed_at = $2,
+      signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null where id = $1`, [world.requestB, app.clock.now()]);
+    const beforeB = await app.sql('select * from originals where request_id = $1', [world.requestB]);
+    const extend = await app.callAs({ role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: 'select * from original_extend($1, 30)', params: [world.requestB] });
+    expect(extend.code).toBe('ERR_NOT_FOUND');
+    const release = await app.callAs({
+      role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: `select original_release_create($1, 'rel_crossaccount0001', 'v1.sealed')`, params: [world.requestB],
+    });
+    expect(release.code).toBe('ERR_NOT_FOUND');
+    const confirm = await app.callAs({ role: 'pfp_app', ...asSettings({ session: { tokenHMAC: world.sessionA, mode: 'test' } }), text: `select original_release_confirm('rel_crossaccount0000')` });
+    expect(confirm.code).toBe('ERR_NOT_FOUND');
+    const close = await app.callAs({ role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: 'select request_close_without_paper($1)', params: [world.requestB] });
+    expect(close.code).toBeNull();
+    expect(await app.sql('select * from originals where request_id = $1', [world.requestB])).toEqual(beforeB);
     // Keys and endpoint secrets: only the identity's own account and mode.
     const sessionA = { session: { tokenHMAC: world.sessionA, mode: 'test' } };
     const sessionB = { session: { tokenHMAC: world.sessionB, mode: 'test' } };

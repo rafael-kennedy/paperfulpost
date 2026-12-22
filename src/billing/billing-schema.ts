@@ -44,7 +44,9 @@ export const requestChargesTable = pgTable('request_charges', {
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
 }, (t) => [
   index('request_charges_account_idx').on(t.accountID, t.mode, t.state),
-  uniqueIndex('request_charges_line_unique').on(t.requestID, t.line),
+  // One of each line per request, but a hold may be extended more than
+  // once, each extension its own hold_extension line.
+  uniqueIndex('request_charges_line_unique').on(t.requestID, t.line).where(sql`${t.line} <> 'hold_extension'`),
   check('request_charges_mode', sql`${t.mode} in ('test', 'live')`),
   check('request_charges_amounts', sql`${t.quantity} >= 1 and ${t.unitCents} >= 0 and ${t.cents} >= 0`),
   // Never both settled and refunded.

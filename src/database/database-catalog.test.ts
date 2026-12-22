@@ -170,7 +170,7 @@ describe('database catalog', () => {
       select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r'
         and has_any_column_privilege('pfp_staff', c.oid, 'select, insert, update, references') order by 1`);
-    expect(tables.map((row) => row.name)).toEqual(['attestations', 'event_outbox', 'events', 'outbound_events', 'receipts', 'request_charges', 'requests', 'signature_fields']);
+    expect(tables.map((row) => row.name)).toEqual(['attestations', 'event_outbox', 'events', 'originals', 'outbound_events', 'receipts', 'request_charges', 'requests', 'signature_fields']);
   });
 
   it('runs every security definer function as definer_owner with a pinned search_path', async () => {

@@ -74,20 +74,17 @@ language sql stable security definer set search_path = public, pg_temp as $$
     group by c.actor having count(distinct c.role) > 1)
 $$;
 
--- The receipt payload of a completed request of a traceability account
--- that has none yet, and the mode whose key must sign it; no row
--- otherwise.
+-- The receipt payload of a closed request of a traceability account that
+-- has none yet (completed, and its paper filed for a hold, shredded or
+-- released), and the mode whose key must sign it; no row otherwise.
 create or replace function receipt_payload(p_request_id text) returns table (mode text, payload jsonb)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_request requests := app_receipt_request(p_request_id);
   v_head custody_events;
 begin
-  if not app_receipt_traceable(v_request) or exists (select 1 from receipts r where r.request_id = v_request.id) then
+  if not app_receipt_traceable(v_request) or v_request.closed_at is null or exists (select 1 from receipts r where r.request_id = v_request.id) then
     return;
-  end if;
-  if v_request.status <> 'completed' then
-    perform app_raise('ERR_TRANSITION_INVALID');
   end if;
   v_head := app_receipt_chain_head(v_request.id);
   mode := v_request.mode;
@@ -124,7 +121,7 @@ declare
   v_request requests := app_receipt_request(p_request_id);
   v_head custody_events;
 begin
-  if not app_receipt_traceable(v_request) or v_request.status <> 'completed' then
+  if not app_receipt_traceable(v_request) or v_request.closed_at is null then
     perform app_raise('ERR_TRANSITION_INVALID');
   end if;
   v_head := app_receipt_require_head(v_request.id, p_final_hash, p_jws);
@@ -183,6 +180,44 @@ $$;
 
 grant execute on function receipt_payload(text), receipt_record(text, text, text), receipt_addendum_payload(text),
   receipt_addendum_record(text, integer, text, text) to pfp_app;
+
+-- The same for staff work on a bound request: the request closing at the
+-- custodian's step, and custody entries after its receipt (a later
+-- disposal, a release, a correction).
+create or replace function staff_receipt_payload(p_request_id text) returns table (mode text, payload jsonb)
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  perform app_require_staff_role('custodian', 'verifier', 'attester', 'admin');
+  return query select * from receipt_payload(p_request_id);
+end
+$$;
+
+create or replace function staff_receipt_record(p_request_id text, p_jws text, p_final_hash text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  perform app_require_staff_role('custodian', 'verifier', 'attester', 'admin');
+  perform receipt_record(p_request_id, p_jws, p_final_hash);
+end
+$$;
+
+create or replace function staff_receipt_addendum_payload(p_request_id text) returns table (mode text, seq integer, payload jsonb)
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  perform app_require_staff_role('custodian', 'verifier', 'attester', 'admin');
+  return query select * from receipt_addendum_payload(p_request_id);
+end
+$$;
+
+create or replace function staff_receipt_addendum_record(p_request_id text, p_seq integer, p_jws text, p_final_hash text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  perform app_require_staff_role('custodian', 'verifier', 'attester', 'admin');
+  perform receipt_addendum_record(p_request_id, p_seq, p_jws, p_final_hash);
+end
+$$;
+
+grant execute on function staff_receipt_payload(text), staff_receipt_record(text, text, text), staff_receipt_addendum_payload(text),
+  staff_receipt_addendum_record(text, integer, text, text) to pfp_staff;
 
 -- The roles that write a request's event snapshot read the one bound
 -- request's receipt (pfp_app reads its own, account-policies.sql).

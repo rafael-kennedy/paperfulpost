@@ -35,6 +35,7 @@ export const DEFINITION_FILES = [
   'src/custody/custody-functions.sql',
   'src/intake/intake-functions.sql',
   'src/intake/intake-check-functions.sql',
+  'src/originals/originals-functions.sql',
   'src/receipts/receipts-functions.sql',
 ] as const;
 

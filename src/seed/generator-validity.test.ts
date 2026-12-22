@@ -48,11 +48,11 @@ import { generateRequestLog } from '@/request-logs/generate-request-log';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
 import { generatePageCode, generateShrunkPageCode } from '@/requests/generate-page-code';
-import { generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestWithDeletedData } from '@/requests/generate-request';
+import { generateClosedRequest, generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestWithDeletedData } from '@/requests/generate-request';
 import { attestationsTable, intakePagesTable, intakesTable, pickupsTable } from '@/intake/intake-schema';
 import { generateAttestation } from '@/intake/generate-attestation';
 import {
-  generateCheckedIntakePage, generateClosedIntake, generateDuplicateIntakePage, generateIntake, generateIntakePage, generateSplitIntake, generateTestIntakePage, generateUnmatchedIntake,
+  generateCheckedIntakePage, generateClosedIntake, generateDisposedIntakePage, generateDuplicateIntakePage, generateIntake, generateIntakePage, generateSplitIntake, generateTestIntakePage, generateUnmatchedIntake,
 } from '@/intake/generate-intake';
 import { generatePickup } from '@/intake/generate-pickup';
 import { generateCheckedSignatureField, generateSignatureField, generateSignatureFieldWithDeletedData } from '@/requests/generate-signature-field';
@@ -60,6 +60,8 @@ import { webhookDeliveriesTable, webhookEndpointsTable } from '@/webhooks/webhoo
 import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
 import { generateWebhookEndpoint, generateWebhookEndpointMidRotation, generateWebhookEndpointWithMetadata } from '@/webhooks/generate-webhook-endpoint';
 import { generateCustodyEntry } from '@/custody/generate-custody-entry';
+import { originalsTable } from '@/originals/originals-schema';
+import { generateDestroyedOriginal, generateOriginal, generateOriginalWithRelease, generateReleasedOriginal } from '@/originals/generate-original';
 import { platformSettingsTable } from '@/platform-settings/platform-settings-schema';
 import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';
 import { staffRolesTable, staffTable } from '@/staff/staff-schema';
@@ -80,6 +82,8 @@ type Parents = {
   readonly userlessAccountID: string;
   readonly userID: string; readonly documentID: string; readonly topUpID: string;
   readonly staffID: string; readonly pickupID: string;
+  // Another staff member, to witness a shredding.
+  readonly witnessID: string;
 };
 // singleton: the table holds one row, already seeded, which is removed
 // inside the rolled-back transaction first.
@@ -111,6 +115,7 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateTestIntakePage', table: intakePagesTable, build: (p, rng) => generateTestIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
   { name: 'generateDuplicateIntakePage', table: intakePagesTable, build: (p, rng) => generateDuplicateIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
   { name: 'generateCheckedIntakePage', table: intakePagesTable, build: (p, rng) => generateCheckedIntakePage({ intakeID: p.intakeID, requestID: p.requestID, derivedScanFileID: p.fileID, contentCheckedBy: p.staffID }, rng) },
+  { name: 'generateDisposedIntakePage', table: intakePagesTable, build: (p, rng) => generateDisposedIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
   { name: 'generateAttestation', table: attestationsTable, build: (p, rng) => generateAttestation({ accountID: p.accountID, requestID: p.requestID, intakeID: p.intakeID, staffID: p.staffID }, rng) },
   { name: 'generatePickup', table: pickupsTable, build: (p, rng) => generatePickup({ staffID: p.staffID }, rng) },
   { name: 'generateRequestWithDeletedData', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID }, rng) },
@@ -167,6 +172,11 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateStaffRole', table: staffRolesTable, build: (p, rng) => generateStaffRole({ staffID: p.staffID }, rng) },
   { name: 'generateStaffRole granted by staff', table: staffRolesTable, build: (p, rng) => generateStaffRole({ staffID: p.staffID, grantedBy: p.staffID }, rng) },
   { name: 'generateRevokedStaffRole', table: staffRolesTable, build: (p, rng) => generateRevokedStaffRole({ staffID: p.staffID }, rng) },
+  { name: 'generateClosedRequest', table: requestsTable, build: (p, rng) => generateClosedRequest({ accountID: p.accountID }, rng) },
+  { name: 'generateOriginal', table: originalsTable, build: (p, rng) => generateOriginal({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID }, rng) },
+  { name: 'generateDestroyedOriginal', table: originalsTable, build: (p, rng) => generateDestroyedOriginal({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID, witnessID: p.witnessID }, rng) },
+  { name: 'generateOriginalWithRelease', table: originalsTable, build: (p, rng) => generateOriginalWithRelease({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID }, rng) },
+  { name: 'generateReleasedOriginal', table: originalsTable, build: (p, rng) => generateReleasedOriginal({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID }, rng) },
   { name: 'generateWebhookEndpointMidRotation', table: webhookEndpointsTable, build: (p, rng) => generateWebhookEndpointMidRotation({ accountID: p.accountID }, rng) },
 ];
 
@@ -197,8 +207,10 @@ async function arrangeParents(): Promise<Parents> {
   await insertGeneratedRow(context.sql, staffTable, staff);
   const pickup = generatePickup({ staffID: staff.id }, context.rng);
   await insertGeneratedRow(context.sql, pickupsTable, pickup);
+  const witness = generateSignedInStaff({}, context.rng);
+  await insertGeneratedRow(context.sql, staffTable, witness);
   return {
-    staffID: staff.id, pickupID: pickup.id,
+    staffID: staff.id, pickupID: pickup.id, witnessID: witness.id,
     userlessAccountID: userless.accountID, userID: user.id, documentID: document.id, topUpID: topUp.id,
     accountID: account.accountID, apiKeyID: account.testKey.id, apiKeyHMAC: account.testKey.hmac, requestID: request.requestID,
     endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id, intakeID: intake.id, fileID: file.id,

@@ -12,7 +12,7 @@ begin
     'api_keys', 'embed_origins', 'requests', 'signature_fields', 'page_codes', 'files', 'events', 'event_outbox',
     'webhook_endpoints', 'webhook_deliveries', 'idempotency_keys', 'custody_events', 'request_charges',
     'metadata_index', 'request_logs', 'ledger_entries', 'account_balances', 'top_ups', 'outbound_events', 'task_outbox',
-    'attestations', 'receipts', 'receipt_addenda'
+    'attestations', 'receipts', 'receipt_addenda', 'originals'
   ] loop
     execute format(
       'create policy account_mode_isolation on %I to pfp_app

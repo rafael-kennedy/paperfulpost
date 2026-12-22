@@ -243,8 +243,11 @@ begin
 end
 $$;
 
--- An admin re-opens an open intake for a correction by assigning it to a
--- verifier who holds no other claim, whatever its next step.
+-- An admin re-opens a split intake for a correction by assigning it to a
+-- verifier who holds no other claim, whatever its next step. A closed one
+-- (completed or missing_page; its paper filed or shredded) opens again as
+-- split; it closes again once the verifier submits, its paper already
+-- disposed of.
 create or replace function staff_assign_for_correction(p_intake_id text, p_staff_id text) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -253,7 +256,7 @@ begin
   perform app_require_staff_role('admin');
   perform 1 from staff s where s.id = p_staff_id for update;
   select * into v_intake from intakes where id = p_intake_id for update;
-  if v_intake.id is null or v_intake.closed_at is not null or v_intake.state <> 'split' then
+  if v_intake.id is null or not (v_intake.state = 'split' or v_intake.state in ('completed', 'missing_page')) then
     perform app_raise('ERR_NOT_FOUND');
   end if;
   if v_intake.assigned_to is not null or not app_staff_has_role(p_staff_id, 'verifier')
@@ -261,8 +264,9 @@ begin
     or exists (select 1 from intakes o where o.assigned_to = p_staff_id) then
     perform app_raise('ERR_STAFF_CLAIM_REFUSED');
   end if;
-  update intakes set assigned_to = p_staff_id, assigned_at = app_now() where id = v_intake.id;
-  perform app_audit('AUDIT_STAFF_INTAKE_REOPENED', 'intake', v_intake.id, null, null, jsonb_build_object('assigned_to', p_staff_id));
+  update intakes set state = 'split', closed_at = null, assigned_to = p_staff_id, assigned_at = app_now() where id = v_intake.id;
+  perform app_audit('AUDIT_STAFF_INTAKE_REOPENED', 'intake', v_intake.id, null, null, jsonb_build_object(
+    'assigned_to', p_staff_id, 'was_closed', v_intake.closed_at is not null));
 end
 $$;
 

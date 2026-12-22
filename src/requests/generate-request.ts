@@ -122,3 +122,12 @@ export function generateRequestInMail(overrides: Partial<RequestRow> & { readonl
     ...overrides,
   }, rng);
 }
+
+// Done: completed, and its paper disposed of (or a test request, which has
+// none), so internally closed.
+export function generateClosedRequest(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
+  return generateRequest({
+    status: 'completed', statusDetail: null, signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null,
+    closedAt: daysAfterSeed(0), ...overrides,
+  }, rng);
+}

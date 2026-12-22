@@ -108,3 +108,8 @@ export function generateTestIntakePage(overrides: Partial<IntakePageRow> & { rea
 export function generateDuplicateIntakePage(overrides: Partial<IntakePageRow> & { readonly intakeID: string; readonly requestID: string }, rng: Rng): IntakePageRow {
   return generateIntakePage({ duplicate: true, shredDue: daysAfterSeed(14), ...overrides }, rng);
 }
+
+// A page whose paper a custodian filed or shredded.
+export function generateDisposedIntakePage(overrides: Partial<IntakePageRow> & { readonly intakeID: string; readonly requestID: string }, rng: Rng): IntakePageRow {
+  return generateIntakePage({ disposedAt: daysAfterSeed(0), ...overrides }, rng);
+}

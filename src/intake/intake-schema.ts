@@ -124,6 +124,8 @@ export const intakePagesTable = pgTable('intake_pages', {
   testPage: boolean('test_page').notNull().default(false),
   // When its paper is due for the shred list.
   shredDue: timestamp('shred_due', timestamps),
+  // When a custodian filed or shredded this page's paper.
+  disposedAt: timestamp('disposed_at', timestamps),
   // The verifier's content check of the page against our stamped page:
   // matches or differs, and who ticked it.
   contentResult: text('content_result'),
@@ -150,6 +152,7 @@ export const intakePagesClassified = classifyTable(intakePagesTable, {
   duplicate: { classification: 'internal' },
   testPage: { classification: 'internal' },
   shredDue: { classification: 'internal' },
+  disposedAt: { classification: 'internal' },
   contentResult: { classification: 'internal' },
   contentCheckedBy: { classification: 'internal' },
   createdAt: { classification: 'internal' },

@@ -71,6 +71,10 @@ export const requestsTable = pgTable('requests', {
   completedAt: timestamp('completed_at', timestamps),
   canceledAt: timestamp('canceled_at', timestamps),
   dataDeletedAt: timestamp('data_deleted_at', timestamps),
+  // Internal: the request is done, its outcome set and its paper disposed
+  // of (filed for a hold, shredded or released). Its receipt is built here,
+  // and its 7-year retention counts from here.
+  closedAt: timestamp('closed_at', timestamps),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', timestamps).notNull().defaultNow(),
 }, (t) => [
@@ -100,6 +104,7 @@ export const requestsTable = pgTable('requests', {
   check('requests_branding', sql`${t.branding} in ('standard', 'unbranded')`),
   check('requests_disposition', sql`(${t.disposition} = 'destroy' and ${t.holdDays} is null)
     or (${t.disposition} = 'hold' and ${t.holdDays} between 30 and 2555)`),
+  check('requests_closed', sql`${t.closedAt} is null or ${t.status} = 'completed'`),
   check('requests_scan_retention', sql`${t.scanRetentionDays} between 30 and 2555`),
   check('requests_stamped_layout', sql`${t.stampedLayout} = 'whole' or (${t.stampedLayout} = 'incremental' and ${t.fileID} is not null)`),
   check('requests_page_count', sql`${t.pageCount} between 1 and 30`),
@@ -157,6 +162,7 @@ export const requestsClassified = classifyTable(requestsTable, {
   completedAt: { classification: 'internal' },
   canceledAt: { classification: 'internal' },
   dataDeletedAt: { classification: 'internal' },
+  closedAt: { classification: 'internal' },
   createdAt: { classification: 'internal' },
   updatedAt: { classification: 'internal' },
 });

@@ -551,14 +551,22 @@ $$;
 -- The request one transaction of the shared transition works on, bound
 -- by staff_request_bind. The setting is an asserted ID, so it counts only
 -- while the acting staff member holds an open intake with a page of that
--- request.
+-- request. A custodian's later work on a request's original (its intake
+-- closed) binds it through the originals row instead
+-- (app_original_bind), which counts only in the transaction that set it.
 create or replace function app_current_staff_request_id() returns text
 language sql stable security definer set search_path = public, pg_temp as $$
   select r.id from requests r
-  where app_caller_has_role('pfp_staff') and r.id = nullif(current_setting('pfp.staff_request', true), '')
-    and exists (
-      select 1 from intake_pages p join intakes i on i.id = p.intake_id
-      where p.request_id = r.id and not p.test_page and i.closed_at is null and i.assigned_to = app_current_staff_id())
+  where app_caller_has_role('pfp_staff') and (
+    (r.id = nullif(current_setting('pfp.staff_request', true), '')
+      and exists (
+        select 1 from intake_pages p join intakes i on i.id = p.intake_id
+        where p.request_id = r.id and not p.test_page and i.closed_at is null and i.assigned_to = app_current_staff_id()))
+    or (r.id = nullif(current_setting('pfp.staff_original', true), '')
+      and exists (
+        select 1 from originals o
+        where o.request_id = r.id and o.bound_by = app_current_staff_id() and o.bound_xact = txid_current()::text)))
+  limit 1
 $$;
 
 create or replace function app_current_staff_request_account_id() returns text
@@ -579,7 +587,7 @@ language plpgsql volatile security definer set search_path = public, pg_temp as 
 declare
   v_intake intakes;
 begin
-  perform app_require_staff_role('receiver', 'verifier', 'attester');
+  perform app_require_staff_role('receiver', 'verifier', 'attester', 'custodian');
   v_intake := app_intake_claimed(p_intake_id);
   if not exists (select 1 from intake_pages p where p.intake_id = v_intake.id and p.request_id = p_request_id and not p.test_page) then
     perform app_raise('ERR_NOT_FOUND');
@@ -590,7 +598,9 @@ end
 $$;
 
 -- Submitting a step's form releases the claim, so the next role can claim
--- the intake.
+-- the intake. An intake left with nothing to file or shred (re-opened for
+-- a correction after its paper was filed) closes here; then the answer is
+-- null.
 create or replace function staff_intake_submit(p_intake_id text) returns text
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -598,6 +608,9 @@ declare
 begin
   perform app_require_staff_role('receiver', 'verifier', 'attester', 'custodian');
   v_intake := app_intake_claimed(p_intake_id);
+  if app_intake_close_if_done(v_intake.id) is not null then
+    return null;
+  end if;
   update intakes set assigned_to = null, assigned_at = null where id = v_intake.id;
   return app_intake_next_step(v_intake.id);
 end
