@@ -108,12 +108,14 @@ export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'p
 // The signer page's built HTML stands in for Vite's output in tests; the
 // routes serve it as they would the real one.
 const TEST_SIGNER_HTML = '<!doctype html><title>signer page</title><div id="root"></div>';
+const TEST_DASHBOARD_HTML = '<!doctype html><title>dashboard page</title><div id="root"></div>';
 const TEST_AUTH_HTML = '<!doctype html><title>auth page</title><div id="root"></div>';
 
 export async function fetchTestAssets(request: Request): Promise<Response> {
   const path = new URL(request.url).pathname;
   if (path === '/signer.html') return new Response(TEST_SIGNER_HTML, { headers: { 'content-type': 'text/html' } });
   if (path === '/auth.html') return new Response(TEST_AUTH_HTML, { headers: { 'content-type': 'text/html' } });
+  if (path === '/dashboard.html') return new Response(TEST_DASHBOARD_HTML, { headers: { 'content-type': 'text/html' } });
   return new Response('not found', { status: 404 });
 }
 

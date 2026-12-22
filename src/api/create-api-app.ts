@@ -25,6 +25,7 @@ import { securityHeaders } from '@/http/http-contract';
 import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { respondToAPIError } from '@/api-kit/respond-to-api-error';
 import { createWebhookEndpointsRoutes } from '@/webhooks/webhook-endpoints-routes';
+import { createDashboardPageRoutes } from '@/api/dashboard-page-routes';
 import { createDashboardAPIApp } from '@/dashboard-api/create-dashboard-api-app';
 import { createFakeCheckoutRoutes } from '@/payments/fake-checkout-routes';
 import { createStripeWebhookRoutes } from '@/payments/stripe-webhook-routes';
@@ -119,6 +120,7 @@ export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) =>
   app.route('/', createBillingRoutes());
   app.route('/', createRequestLogsRoutes());
   app.route('/', createSignerRoutes());
+  app.route('/', createDashboardPageRoutes());
   app.openAPIRegistry.registerComponent('securitySchemes', 'apiKey', {
     type: 'http', scheme: 'bearer', description: 'A pfp_test_ key as a bearer token, or as the basic auth user name with an empty password.',
   });

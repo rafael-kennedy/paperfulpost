@@ -1729,3 +1729,18 @@ C8 (signer email and the test signer page):
   subject prefix is in the test subject's copy; the test alarms if it is
   lost. With no support contact set, the email says so
   (`COPY_EMAIL_SIGNER_SUPPORT_UNSET`).
+
+C9 (SPA shell and brand):
+
+- The typed client (`src/web/api-client.ts`) is not Hono's `hc`: the route
+  files register with `app.openapi` without chaining, so their types do not
+  reach a client. Each call names a zod schema and the answer is parsed with
+  it, as the auth and signer clients do.
+- New dependencies `react-router` and `@tanstack/react-query`, as
+  OnlyHuman's shell uses (routing, and query state for the screens).
+- The script wordmark is the logo cropped to a static image, with a black
+  only copy for print, not a font: no script font is shipped.
+- The mode is `?mode=live` in the page address (test by default), matching
+  the Checkout return address.
+- The overview and the other screens are titles only until C10 and C11.
+

@@ -23,6 +23,7 @@
         "src/**/*-worker.ts",
         "src/relay/relay-server.ts",
         "src/signer/signer-main.tsx",
+        "src/web/start-web-app.tsx",
         "scripts/*.{ts,mjs}",
         "src/**/*.test.{ts,tsx}",
         "e2e/**/*.ts"
