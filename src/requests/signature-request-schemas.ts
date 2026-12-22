@@ -2,7 +2,9 @@
 // Registered through @hono/zod-openapi, so they are both
 // the runtime validation and the emitted spec.
 import { z } from '@hono/zod-openapi';
-import { BRANDING_STYLES, DELIVERY_METHODS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
+import {
+  ATTESTATION_OUTCOMES, BRANDING_STYLES, DELIVERY_METHODS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_RESULTS, SIGNATURE_FIELD_SOURCES,
+} from '@/requests/requests-shared';
 import { metadataSchema, prefixedIDSchema } from '@/api-kit/api-schemas';
 
 // Multipart sends every value as a string, so these accept "true", "false"
@@ -146,6 +148,7 @@ export const signatureRequestSchema = z.object({
   signature_fields: z.array(z.object({
     page: z.number().int(), x: z.number(), y: z.number(), width: z.number(), height: z.number(),
     kind: z.enum(SIGNATURE_FIELD_KINDS), source: z.enum(SIGNATURE_FIELD_SOURCES), label: z.string().nullable(),
+    result: z.enum(SIGNATURE_FIELD_RESULTS).nullable().openapi({ description: 'What staff found in the field on the returned page; null until it is checked. A correction may change it (signature_request.corrected).' }),
   })),
   tracking: z.object({
     outbound: z.object({
@@ -164,6 +167,7 @@ export const signatureRequestSchema = z.object({
     scan: z.string().nullable(),
     receipt: z.null(),
     original: z.object({ disposition: z.enum(['destroy', 'hold']), held_until: z.string().nullable() }),
+    attestation: z.enum(ATTESTATION_OUTCOMES).nullable().openapi({ description: 'The attester\'s finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.' }),
   }).nullable(),
   webhook_endpoint: z.string().nullable(),
   expires_at: z.string(),

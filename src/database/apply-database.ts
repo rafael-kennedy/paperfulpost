@@ -34,6 +34,7 @@ export const DEFINITION_FILES = [
   'src/webhooks/webhooks-functions.sql',
   'src/custody/custody-functions.sql',
   'src/intake/intake-functions.sql',
+  'src/intake/intake-check-functions.sql',
 ] as const;
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');

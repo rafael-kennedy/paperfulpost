@@ -6,7 +6,7 @@
 import { PDFDocument } from 'pdf-lib';
 import QRCode from 'qrcode';
 import { expect } from 'vitest';
-import { INTAKE_API_PATH, type Crop } from '@/intake/intake-shared';
+import { checkSheetSchema, INTAKE_API_PATH, type CheckSheet, type Crop } from '@/intake/intake-shared';
 import { createRng } from '@/seed/create-rng';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { seedAccount, seedAPIKey, seedPriceList, type SeededAccount } from '@/seed/scenarios/scenario-builders';
@@ -67,6 +67,15 @@ const STAFF_GRANTS: readonly (readonly [StaffName, readonly StaffRole[]])[] = [
   ['everyone', ['receiver', 'verifier', 'attester', 'custodian', 'admin']],
 ];
 
+// A document of the test's own, and more form fields (signature fields,
+// attestation).
+type StampedExtra = { readonly pdf?: Uint8Array; readonly form?: Readonly<Record<string, string>> };
+
+type CheckResults = {
+  readonly content?: (page: number) => 'matches' | 'differs';
+  readonly field?: (position: number) => 'signed' | 'blank' | 'unclear' | 'alternative_method';
+};
+
 type Arranged = {
   readonly account: SeededAccount; readonly other: SeededAccount; readonly live: TestClient; readonly test: TestClient; readonly otherLive: TestClient;
   readonly staffIDs: ReadonlyMap<StaffName, string>;
@@ -105,11 +114,12 @@ export function createIntakeFixtures(app: TestApp) {
 
   // A link request created through the API, its stamped PDF read from
   // pdf_url, and the QR text of each stamped page.
-  const createStamped = async (client: TestClient, pages = 2): Promise<Stamped> => {
+  const createStamped = async (client: TestClient, pages = 2, extra: StampedExtra = {}): Promise<Stamped> => {
     const form = new FormData();
-    form.set('file', pdfBlob(makePlainPDF(pages)));
+    form.set('file', pdfBlob(extra.pdf ?? makePlainPDF(pages)));
     form.set('signer[name]', 'Test Signer');
     form.set('metadata[ref]', 'loop');
+    for (const [name, value] of Object.entries(extra.form ?? {})) form.set(name, value);
     const created = await client.post('/v1/signature_requests', { form });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     const pdf = new Uint8Array(await (await app.files.request(String(created.body['pdf_url']))).arrayBuffer());
@@ -161,6 +171,24 @@ export function createIntakeFixtures(app: TestApp) {
     return { intake, outcome: finished.body['outcome'] };
   };
 
+  // The verifier's checks of every page and field of one request, as
+  // given (by default every page matches and every field is signed).
+  // Answers the check sheet as it was before them.
+  const checkAll = async (intake: string, requestID: string, results: CheckResults = {}): Promise<CheckSheet> => {
+    const sheet = checkSheetSchema.parse((await callStaff(STAFF.verifier, `/intakes/${intake}/requests/${requestID}`)).body);
+    for (const page of sheet.pages) {
+      const result = results.content?.(page.page) ?? 'matches';
+      const checked = await callStaff(STAFF.verifier, `/intakes/${intake}/content`, { request_id: requestID, scan_page: page.scan_page, result });
+      expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+    }
+    for (const field of sheet.fields) {
+      const result = results.field?.(field.position) ?? 'signed';
+      const checked = await callStaff(STAFF.verifier, `/intakes/${intake}/field`, { request_id: requestID, position: field.position, result });
+      expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+    }
+    return sheet;
+  };
+
   const readRequest = async (client: TestClient, id: string): Promise<Record<string, unknown>> => (await client.get(`/v1/signature_requests/${id}`)).body;
 
   const eventTypes = async (id: string): Promise<string[]> =>
@@ -168,7 +196,7 @@ export function createIntakeFixtures(app: TestApp) {
 
   const intakeObjects = (intake: string): string[] => [...app.blobs.objects.keys()].filter((key) => key.startsWith(`intake/${intake}/`));
 
-  return { arrange, createStamped, callStaff, logPickup, open, scan, readRequest, eventTypes, intakeObjects };
+  return { arrange, createStamped, callStaff, logPickup, open, scan, checkAll, readRequest, eventTypes, intakeObjects };
 }
 
 function parseJSONObject(text: string): Record<string, unknown> {

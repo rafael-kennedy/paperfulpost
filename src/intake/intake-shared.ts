@@ -94,7 +94,70 @@ export const hintBodySchema = z.object({
   hint: z.string().max(32),
   request_id: z.string().regex(/^sr_[A-Za-z0-9]{1,64}$/u).nullable(),
 });
-export const outcomeBodySchema = z.object({ request_id: z.string().regex(/^sr_[A-Za-z0-9]{1,64}$/u), outcome: z.enum(['signed', 'refused']) });
+const requestIDSchema = z.string().regex(/^sr_[A-Za-z0-9]{1,64}$/u);
+export const outcomeBodySchema = z.object({ request_id: requestIDSchema, outcome: z.enum(['signed', 'refused']) });
+
+// The verifier's checks and the attester's look (intake-check-functions.sql).
+export const CONTENT_RESULTS = ['matches', 'differs'] as const;
+export const FIELD_RESULTS = ['signed', 'blank', 'unclear', 'alternative_method'] as const;
+export const ATTESTATION_FINDINGS = ['no_sign_of_printing', 'printed', 'alternative_method'] as const;
+const CORRECTION_REASONS = ['miskeyed', 'wrong_page_match', 'wrong_field_result', 'wrong_postmark', 'other'] as const;
+
+export const contentCheckBodySchema = z.object({ request_id: requestIDSchema, scan_page: z.number().int().min(1).max(MAX_SCAN_PAGES), result: z.enum(CONTENT_RESULTS) });
+export const fieldCheckBodySchema = z.object({ request_id: requestIDSchema, position: z.number().int().min(1).max(100), result: z.enum(FIELD_RESULTS) });
+// The fixed checklist; the attester must have examined the original.
+export const attestBodySchema = z.object({
+  request_id: requestIDSchema,
+  checklist: z.object({
+    pen_impression: z.boolean(), surface_ink: z.boolean(), varying_pressure: z.boolean(), no_toner_sheen: z.boolean(), examined_original: z.literal(true),
+  }).strict(),
+  outcome: z.enum(ATTESTATION_FINDINGS),
+});
+export const correctionBodySchema = z.object({
+  request_id: requestIDSchema,
+  seq: z.number().int().min(1),
+  correction: z.discriminatedUnion('field', [
+    z.object({ field: z.literal('content_result'), scan_page: z.number().int().min(1).max(MAX_SCAN_PAGES), value: z.enum(CONTENT_RESULTS) }),
+    z.object({ field: z.literal('field_result'), position: z.number().int().min(1).max(100), value: z.enum(FIELD_RESULTS) }),
+  ]),
+  reason: z.enum(CORRECTION_REASONS),
+});
+export type CorrectionBody = z.infer<typeof correctionBodySchema>;
+export const reopenBodySchema = z.object({ staff_id: z.string().regex(/^stf_[A-Za-z0-9]{1,64}$/u) });
+
+const stampMatrixSchema = z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()]);
+
+// One request's check sheet: the pages this envelope brought, and the
+// fields on them in the caller's page coordinates with their page's stamp
+// transform.
+export const checkSheetSchema = z.object({
+  request_id: z.string(),
+  status: z.string(),
+  status_detail: z.string().nullable(),
+  attestation: z.boolean(),
+  pages: z.array(z.object({ scan_page: z.number().int(), page: z.number().int(), content_result: z.enum(CONTENT_RESULTS).nullable() })),
+  fields: z.array(z.object({
+    position: z.number().int(), page: z.number().int(), kind: z.enum(['sign', 'date']), x: z.number(), y: z.number(), width: z.number(), height: z.number(),
+    result: z.enum(FIELD_RESULTS).nullable(), stamp_matrix: stampMatrixSchema,
+  })),
+});
+export type CheckSheet = z.infer<typeof checkSheetSchema>;
+
+type SheetField = CheckSheet['fields'][number];
+
+// Where a field is on the stamped PDF: its page there (the cover sheet
+// comes first) and its rectangle in that page's points from the bottom
+// left, through the transform the pdf Worker drew the caller's page with.
+// The transform is a uniform scale and a shift, so a rectangle stays one.
+export function placeFieldOnStampedPage(field: SheetField): { readonly stampedPage: number; readonly x: number; readonly y: number; readonly width: number; readonly height: number } {
+  const [a, b, c, d, e, f] = field.stamp_matrix;
+  const corners = [[field.x, field.y], [field.x + field.width, field.y + field.height]].map(([x = 0, y = 0]) => [a * x + c * y + e, b * x + d * y + f]);
+  const xs = corners.map(([x = 0]) => x);
+  const ys = corners.map(([, y = 0]) => y);
+  const left = Math.min(...xs);
+  const bottom = Math.min(...ys);
+  return { stampedPage: field.page + 1, x: left, y: bottom, width: Math.max(...xs) - left, height: Math.max(...ys) - bottom };
+}
 export const viewBodySchema = z.object({ scan_page: z.number().int().min(1).max(MAX_SCAN_PAGES).nullable(), kind: z.enum(['upload', 'envelope', 'scan', 'stamped']) });
 
 export const INTAKE_STATES = ['open', 'split', 'unmatched', 'completed', 'missing_page', 'discarded'] as const;

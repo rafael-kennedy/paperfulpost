@@ -3,13 +3,14 @@
 // its scanned contents), let the sandboxed renderer find and crop each QR
 // code, send the crops for the server to decode and match, type a hint for
 // a page that did not decode, finish the scan, then claim the intake for
-// its check and record "Accept and complete" or "Refused" per request.
+// its check, tick each page's content and each field, and record "Accept
+// and complete" or "Refused" per request.
 // Every word is a placeholder copy key.
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { readCopy } from '@/copy/copy-shared';
+import { readCopy, type CopyKey } from '@/copy/copy-shared';
 import { intakeAPI, type APIAnswer, type ChosenFile, type IntakeState } from '@/intake/intake-api-client';
 import {
-  INTAKE_RENDERER_PATH, RENDERER_MESSAGES, renderedMessageSchema, sniffScanKind, type Crop, type RenderedMessage,
+  CONTENT_RESULTS, FIELD_RESULTS, INTAKE_RENDERER_PATH, RENDERER_MESSAGES, renderedMessageSchema, sniffScanKind, type CheckSheet, type Crop, type RenderedMessage,
 } from '@/intake/intake-shared';
 import { Button } from '@/ui/button';
 import { Field, FilesField, TextInput } from '@/ui/form-controls';
@@ -153,32 +154,88 @@ function ScanPages({ intake, onDone }: StepProps) {
   );
 }
 
-function CheckForm({ intake, onDone }: StepProps) {
+type CheckSheetState = { readonly kind: 'loading' } | { readonly kind: 'ready'; readonly sheet: CheckSheet } | { readonly kind: 'error'; readonly code: string };
+
+const CONTENT_COPY = { matches: 'COPY_INTAKE_CONTENT_MATCHES', differs: 'COPY_INTAKE_CONTENT_DIFFERS' } as const satisfies Record<(typeof CONTENT_RESULTS)[number], CopyKey>;
+const FIELD_COPY = {
+  signed: 'COPY_INTAKE_FIELD_SIGNED', blank: 'COPY_INTAKE_FIELD_BLANK', unclear: 'COPY_INTAKE_FIELD_UNCLEAR', alternative_method: 'COPY_INTAKE_FIELD_ALTERNATIVE',
+} as const satisfies Record<(typeof FIELD_RESULTS)[number], CopyKey>;
+
+// One request's checks: each page's content result and each field's
+// result, then the outcome. The scans and stamped pages are viewed beside
+// it; the staff screens replace this list.
+function RequestCheck({ intake, requestID, onDone }: StepProps & { readonly requestID: string }) {
+  const [state, setState] = useState<CheckSheetState>({ kind: 'loading' });
   const [busy, setBusy] = useState(false);
-  const run = async (call: () => Promise<PageState>) => {
+  const reload = async () => {
+    const answer = await intakeAPI.readCheckSheet(intake.id, requestID);
+    setState(answer.kind === 'ok' ? { kind: 'ready', sheet: answer.value } : { kind: 'error', code: answer.code });
+  };
+  useEffect(() => {
+    void reload();
+  }, [intake.id, requestID]);
+  const tick = async (call: () => Promise<APIAnswer<unknown>>) => {
     setBusy(true);
-    onDone(await call());
+    const answer = await call();
+    if (answer.kind === 'error') setState({ kind: 'error', code: answer.code });
+    else await reload();
     setBusy(false);
   };
+  const decide = async (outcome: 'signed' | 'refused') => {
+    setBusy(true);
+    onDone(fromAnswer(await intakeAPI.recordOutcome(intake.id, { requestID, outcome })));
+    setBusy(false);
+  };
+  if (state.kind === 'loading') return null;
+  if (state.kind === 'error') return <Notice tone="danger">{readCopy('COPY_INTAKE_ERROR', { code: state.code })}</Notice>;
+  const { sheet } = state;
+  return (
+    <div className="grid gap-2 border-t border-rule pt-2" data-request={requestID}>
+      {sheet.pages.map((page) => (
+        <div key={page.scan_page} className="flex flex-wrap items-center gap-2">
+          <p>{readCopy('COPY_INTAKE_CHECK_PAGE', { page: page.page, scan: page.scan_page, result: page.content_result === null ? readCopy('COPY_INTAKE_CHECK_UNSET') : readCopy(CONTENT_COPY[page.content_result]) })}</p>
+          {page.content_result === null ? CONTENT_RESULTS.map((result) => (
+            <Button key={result} tone="secondary" size="small" busy={busy}
+              onClick={() => void tick(async () => intakeAPI.checkContent(intake.id, { requestID, scanPage: page.scan_page, result }))}>{readCopy(CONTENT_COPY[result])}</Button>
+          )) : null}
+        </div>
+      ))}
+      {sheet.fields.map((field) => (
+        <div key={field.position} className="flex flex-wrap items-center gap-2">
+          <p>{readCopy('COPY_INTAKE_CHECK_FIELD', { position: field.position, page: field.page, result: field.result === null ? readCopy('COPY_INTAKE_CHECK_UNSET') : readCopy(FIELD_COPY[field.result]) })}</p>
+          {field.result === null ? FIELD_RESULTS.map((result) => (
+            <Button key={result} tone="secondary" size="small" busy={busy}
+              onClick={() => void tick(async () => intakeAPI.checkField(intake.id, { requestID, position: field.position, result }))}>{readCopy(FIELD_COPY[result])}</Button>
+          )) : null}
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-3">
+        <Button busy={busy} onClick={() => void decide('signed')}>{readCopy('COPY_INTAKE_ACCEPT')}</Button>
+        <Button tone="secondary" busy={busy} onClick={() => void decide('refused')}>{readCopy('COPY_INTAKE_REFUSE')}</Button>
+      </div>
+    </div>
+  );
+}
+
+function CheckForm({ intake, onDone }: StepProps) {
   const waiting = intake.requests.filter((request) => request.status === 'processing' && request.status_detail === 'received');
   return (
     <div className="grid gap-3">
-      {waiting.map((request) => (
-        <div key={request.request_id} className="flex flex-wrap gap-3">
-          <Button busy={busy} onClick={() => void run(async () => fromAnswer(await intakeAPI.recordOutcome(intake.id, { requestID: request.request_id, outcome: 'signed' })))}>
-            {readCopy('COPY_INTAKE_ACCEPT')}
-          </Button>
-          <Button tone="secondary" busy={busy} onClick={() => void run(async () => fromAnswer(await intakeAPI.recordOutcome(intake.id, { requestID: request.request_id, outcome: 'refused' })))}>
-            {readCopy('COPY_INTAKE_REFUSE')}
-          </Button>
-        </div>
-      ))}
-      <Button tone="secondary" busy={busy} onClick={() => void run(async () => {
-        const answer = await intakeAPI.submit(intake.id);
-        return answer.kind === 'ok' ? { kind: 'submitted', step: answer.value.step } : { kind: 'error', code: answer.code };
-      })}>{readCopy('COPY_INTAKE_SUBMIT')}</Button>
+      {waiting.map((request) => <RequestCheck key={request.request_id} intake={intake} requestID={request.request_id} onDone={onDone} />)}
     </div>
   );
+}
+
+// Submitting the step's form gives the claim back for the next step.
+function SubmitStep({ intake, onDone }: StepProps) {
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    const answer = await intakeAPI.submit(intake.id);
+    onDone(answer.kind === 'ok' ? { kind: 'submitted', step: answer.value.step } : { kind: 'error', code: answer.code });
+    setBusy(false);
+  };
+  return <Button tone="secondary" busy={busy} onClick={() => void submit()}>{readCopy('COPY_INTAKE_SUBMIT')}</Button>;
 }
 
 function FinishScan({ intake, onDone }: StepProps) {
@@ -202,6 +259,7 @@ function IntakeView({ intake, onDone }: StepProps) {
       <ScanPages intake={intake} onDone={onDone} />
       {intake.step === 'scan' ? <FinishScan intake={intake} onDone={onDone} /> : null}
       {intake.step === 'check' ? <CheckForm intake={intake} onDone={onDone} /> : null}
+      {intake.step === 'scan' || intake.step === null ? null : <SubmitStep intake={intake} onDone={onDone} />}
     </section>
   );
 }

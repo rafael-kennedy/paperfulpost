@@ -8,6 +8,9 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.signature_request_result_type_0_attestation_type_1 import SignatureRequestResultType0AttestationType1
+from ..models.signature_request_result_type_0_attestation_type_2_type_1 import SignatureRequestResultType0AttestationType2Type1
+from ..models.signature_request_result_type_0_attestation_type_3_type_1 import SignatureRequestResultType0AttestationType3Type1
 from ..models.signature_request_result_type_0_outcome import SignatureRequestResultType0Outcome
 from typing import cast
 
@@ -32,6 +35,10 @@ class SignatureRequestResultType0:
             scan (None | str):
             receipt (None):
             original (SignatureRequestResultType0Original):
+            attestation (None | SignatureRequestResultType0AttestationType1 |
+                SignatureRequestResultType0AttestationType2Type1 | SignatureRequestResultType0AttestationType3Type1): The
+                attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome
+                rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
      """
 
     outcome: SignatureRequestResultType0Outcome
@@ -40,6 +47,7 @@ class SignatureRequestResultType0:
     scan: None | str
     receipt: None
     original: SignatureRequestResultType0Original
+    attestation: None | SignatureRequestResultType0AttestationType1 | SignatureRequestResultType0AttestationType2Type1 | SignatureRequestResultType0AttestationType3Type1
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -62,6 +70,16 @@ class SignatureRequestResultType0:
 
         original = self.original.to_dict()
 
+        attestation: None | str
+        if isinstance(self.attestation, SignatureRequestResultType0AttestationType1):
+            attestation = self.attestation.value
+        elif isinstance(self.attestation, SignatureRequestResultType0AttestationType2Type1):
+            attestation = self.attestation.value
+        elif isinstance(self.attestation, SignatureRequestResultType0AttestationType3Type1):
+            attestation = self.attestation.value
+        else:
+            attestation = self.attestation
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -72,6 +90,7 @@ class SignatureRequestResultType0:
             "scan": scan,
             "receipt": receipt,
             "original": original,
+            "attestation": attestation,
         })
 
         return field_dict
@@ -112,6 +131,44 @@ class SignatureRequestResultType0:
 
 
 
+        def _parse_attestation(data: object) -> None | SignatureRequestResultType0AttestationType1 | SignatureRequestResultType0AttestationType2Type1 | SignatureRequestResultType0AttestationType3Type1:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                attestation_type_1 = SignatureRequestResultType0AttestationType1(data)
+
+
+
+                return attestation_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                attestation_type_2_type_1 = SignatureRequestResultType0AttestationType2Type1(data)
+
+
+
+                return attestation_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                attestation_type_3_type_1 = SignatureRequestResultType0AttestationType3Type1(data)
+
+
+
+                return attestation_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SignatureRequestResultType0AttestationType1 | SignatureRequestResultType0AttestationType2Type1 | SignatureRequestResultType0AttestationType3Type1, data)
+
+        attestation = _parse_attestation(d.pop("attestation"))
+
+
         signature_request_result_type_0 = cls(
             outcome=outcome,
             received_at=received_at,
@@ -119,6 +176,7 @@ class SignatureRequestResultType0:
             scan=scan,
             receipt=receipt,
             original=original,
+            attestation=attestation,
         )
 
 

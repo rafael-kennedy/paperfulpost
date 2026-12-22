@@ -6,6 +6,7 @@ class ErrorErrorCode(StrEnum):
     API_KEY_MISSING = "api_key_missing"
     API_VERSION_INVALID = "api_version_invalid"
     BOT_CHECK_FAILED = "bot_check_failed"
+    CHECKS_INCOMPLETE = "checks_incomplete"
     CSRF_REJECTED = "csrf_rejected"
     CUSTODY_BODY_INVALID = "custody_body_invalid"
     DELIVERY_MISMATCH = "delivery_mismatch"

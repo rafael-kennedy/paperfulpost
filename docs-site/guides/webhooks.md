@@ -39,7 +39,7 @@ Each endpoint picks `rich` (default: the event with a snapshot of the request in
 
 ## Events
 
-`signature_request.created`, `.updated`, `.requires_action`, `.completed`, `.canceled`, `.expired`, `original.disposed`, `balance.low`, `account.suspended`. Filter with `enabled_events` on the endpoint (`["*"]` for all).
+`signature_request.created`, `.updated`, `.requires_action`, `.completed`, `.canceled`, `.expired`, `.corrected`, `original.disposed`, `balance.low`, `account.suspended`. `signature_request.corrected` fires when staff correct a check entry that changes a signature field's `result` or the request's status; the snapshot holds the corrected values. Filter with `enabled_events` on the endpoint (`["*"]` for all).
 
 ## Delivery and retries
 

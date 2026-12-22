@@ -6,6 +6,7 @@ class WebhookEndpointUpdateEnabledEventsItem(StrEnum):
     ORIGINAL_DISPOSED = "original.disposed"
     SIGNATURE_REQUEST_CANCELED = "signature_request.canceled"
     SIGNATURE_REQUEST_COMPLETED = "signature_request.completed"
+    SIGNATURE_REQUEST_CORRECTED = "signature_request.corrected"
     SIGNATURE_REQUEST_CREATED = "signature_request.created"
     SIGNATURE_REQUEST_EXPIRED = "signature_request.expired"
     SIGNATURE_REQUEST_REQUIRES_ACTION = "signature_request.requires_action"

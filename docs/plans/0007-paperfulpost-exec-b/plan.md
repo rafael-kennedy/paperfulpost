@@ -1379,6 +1379,51 @@ _Filled during execution._ Recorded at plan time:
   the staff app through `createStaffIntakeRoutes()` in the intake
   contract, since only route files may import Hono.
 
+- B3: the content result lives on `intake_pages` (`content_result`,
+  `content_checked_by`), one per scanned page, as the data model table
+  says; `attestations` also carries `intake_id`, and is one per request.
+  `requests` gains a unique index on (id, account_id, mode) for the
+  composite foreign key.
+- B3: the pdf Worker answers each stamp (whole and incremental) with the
+  transform of each of the caller's pages in an `x-pdf-matrices` header,
+  which the API checks (identity or a uniform shrink) and stores on each
+  page code row; pages past the caller's (the appended signature page, an
+  unbranded reference) keep the identity. The console draws a field at
+  `placeFieldOnStampedPage` (`src/intake/intake-shared.ts`), on the stamped
+  page after the cover sheet.
+- B3: before the outcome a verifier may tick a page or field again (each
+  tick is its own custody entry); after it only a correction changes one.
+  The outcome needs every page and field checked (new code
+  `checks_incomplete`, 409). `refused` completes whatever the checks say.
+  `signed` goes, in this order, to `missing_page`, `content_mismatch`,
+  `blank_field`, `unreadable` (a field marked unclear), `processing` /
+  `attesting` when attestation was ordered, else `completed` / `signed`.
+  The `checking` detail is not used.
+- B3: corrections cover `content_result` and `field_result` only (no
+  postmark or page match corrections yet). They need a claim: the
+  verifier's own at the check step, or one an admin gives by re-opening a
+  split intake for a named verifier (`staff_assign_for_correction`,
+  `AUDIT_STAFF_INTAKE_REOPENED`). An admin does not correct without a
+  claim, since the shared transition and the event need the request
+  bound; closed intakes (B4) are not covered. `signature_request.corrected`
+  fires for a corrected field result and for a status change; a request
+  waiting in `requires_action` on its checks, or in `attesting`, then
+  takes the step the corrected checks lead to.
+- B3: the public request object gains `signature_fields[].result` and
+  `result.attestation`, so callers see what a corrected event changed;
+  `pfp_staff`, `pfp_deadlines` and `pfp_provider` read the bound request's
+  attestation for its snapshot. OpenAPI and SDKs regenerated.
+- B3: the attestation line settles on any attester finding, and every
+  other step to `completed` refunds it (`refundChargesSettlingOn`, a new
+  function in plan C's billing contract), the test helper's advance
+  included.
+- B3: the intake page ticks each page and field and offers submit at any
+  held step; the attestation and correction screens are B6b's. The e2e
+  loop (`pnpm test:e2e`) passes on a running stack; started cold by
+  Playwright, webhook deliveries did not arrive within the poll in two
+  runs (devtools and loop alike), which is the local queue start, not the
+  intake.
+
 ## Token actuals
 
 _Appended after completion._

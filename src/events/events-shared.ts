@@ -1,8 +1,10 @@
-// The nine public event types (api.md, Webhooks). Endpoints subscribe to
-// any of them, or to every type with ["*"].
+// The ten public event types (api.md, Webhooks, and
+// signature_request.corrected for staff corrections). Endpoints subscribe
+// to any of them, or to every type with ["*"].
 export const EVENT_TYPES = [
   'signature_request.created', 'signature_request.updated', 'signature_request.requires_action', 'signature_request.completed',
   'signature_request.canceled', 'signature_request.expired', 'original.disposed', 'balance.low', 'account.suspended',
+  'signature_request.corrected',
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number];

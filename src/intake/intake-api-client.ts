@@ -3,7 +3,9 @@
 // checkCSRF requires; every answer is parsed with the shared schema before
 // the page sees it.
 import { z } from 'zod';
-import { errorAnswerSchema, INTAKE_API_PATH, intakeAnswerSchema, type Crop } from '@/intake/intake-shared';
+import {
+  checkSheetSchema, errorAnswerSchema, INTAKE_API_PATH, intakeAnswerSchema, type CONTENT_RESULTS, type Crop, type FIELD_RESULTS,
+} from '@/intake/intake-shared';
 
 const intakeStateSchema = intakeAnswerSchema.extend({ failed: z.array(z.number().int()).optional(), matched: z.boolean().optional() });
 export type IntakeState = z.infer<typeof intakeStateSchema>;
@@ -18,6 +20,14 @@ async function readAnswer<T>(response: Response, schema: z.ZodType<T>): Promise<
   }
   const error = errorAnswerSchema.safeParse(body);
   return { kind: 'error', code: error.success ? error.data.error : 'ERR_INTERNAL' };
+}
+
+async function get<T>(path: string, schema: z.ZodType<T>): Promise<APIAnswer<T>> {
+  try {
+    return await readAnswer(await fetch(`${INTAKE_API_PATH}${path}`, { credentials: 'same-origin' }), schema);
+  } catch {
+    return { kind: 'error', code: 'ERR_INTERNAL' };
+  }
 }
 
 async function post<T>(path: string, call: { readonly body: unknown; readonly schema: z.ZodType<T> }): Promise<APIAnswer<T>> {
@@ -46,6 +56,7 @@ function encodeFile(file: ChosenFile) {
 const idSchema = z.object({ id: z.string() });
 const outcomeSchema = z.object({ outcome: z.string() });
 const stepSchema = z.object({ step: z.string().nullable() });
+const seqSchema = z.object({ seq: z.number().int() });
 
 type Opening = { readonly pickupID: string; readonly envelope: ChosenFile; readonly files: readonly ChosenFile[] };
 type TypedHint = { readonly scanPage: number; readonly hint: string; readonly requestID: string | null };
@@ -68,4 +79,9 @@ export const intakeAPI = {
   recordOutcome: async (intakeID: string, decided: { readonly requestID: string; readonly outcome: 'signed' | 'refused' }) =>
     post(`/intakes/${intakeID}/outcome`, { body: { request_id: decided.requestID, outcome: decided.outcome }, schema: intakeStateSchema }),
   submit: async (intakeID: string) => post(`/intakes/${intakeID}/submit`, { body: {}, schema: stepSchema }),
+  readCheckSheet: async (intakeID: string, requestID: string) => get(`/intakes/${intakeID}/requests/${requestID}`, checkSheetSchema),
+  checkContent: async (intakeID: string, check: { readonly requestID: string; readonly scanPage: number; readonly result: (typeof CONTENT_RESULTS)[number] }) =>
+    post(`/intakes/${intakeID}/content`, { body: { request_id: check.requestID, scan_page: check.scanPage, result: check.result }, schema: seqSchema }),
+  checkField: async (intakeID: string, check: { readonly requestID: string; readonly position: number; readonly result: (typeof FIELD_RESULTS)[number] }) =>
+    post(`/intakes/${intakeID}/field`, { body: { request_id: check.requestID, position: check.position, result: check.result }, schema: seqSchema }),
 };

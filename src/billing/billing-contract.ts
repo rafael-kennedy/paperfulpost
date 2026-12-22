@@ -212,6 +212,14 @@ export async function refundOpenCharges(tx: AppTransaction, requestID: string): 
     .where(and(eq(requestChargesTable.requestID, requestID), eq(requestChargesTable.state, 'refundable')));
 }
 
+// Refunds the refundable lines that settle on this moment, once it can no
+// longer come: attestation_done when a request completes without the
+// attestation it ordered (a refusal, or a transition that skips it).
+export async function refundChargesSettlingOn(tx: AppTransaction, requestID: string, settlesOn: SettleEvent): Promise<void> {
+  await tx.update(requestChargesTable).set({ state: 'refunded', refundedAt: sql`app_now()` })
+    .where(and(eq(requestChargesTable.requestID, requestID), eq(requestChargesTable.state, 'refundable'), eq(requestChargesTable.settlesOn, settlesOn)));
+}
+
 // Settles the refundable lines that settle on this moment. Each line
 // settled or refunded writes its ledger entry through the request_charges
 // trigger, whichever role moves it.

@@ -45,7 +45,9 @@ $$;
 -- The intake's next step, derived from its own state and its requests':
 -- scan (the receiver uploads and matches), split_review (pages of more
 -- than one account or mode, for a verifier), check (a request it brought
--- is waiting on its checks), file (the paper is to be filed or shredded).
+-- is waiting on its checks), attest (a request it brought passed its
+-- checks and waits for the attestation it ordered), file (the paper is to
+-- be filed or shredded).
 -- Null for a closed or unmatched intake, which no claim reaches.
 create or replace function app_intake_next_step(p_intake_id text) returns text
 language sql stable security definer set search_path = public, pg_temp as $$
@@ -58,6 +60,11 @@ language sql stable security definer set search_path = public, pg_temp as $$
       where p.intake_id = i.id and p.derived_scan_file_id is not null and not p.duplicate
         and r.status = 'processing' and r.status_detail = 'received'
     ) then 'check'
+    when exists (
+      select 1 from intake_pages p join requests r on r.id = p.request_id
+      where p.intake_id = i.id and p.derived_scan_file_id is not null and not p.duplicate
+        and r.status = 'processing' and r.status_detail = 'attesting'
+    ) then 'attest'
     else 'file'
   end
   from intakes i where i.id = p_intake_id
@@ -582,51 +589,6 @@ begin
 end
 $$;
 
--- The outcome of one request of a split intake, by a verifier holding it
--- at its check step: which step the Worker takes through the shared
--- transition. Refused for a frozen account, and unless the request is
--- received and waiting. signed needs every page of the request in this
--- envelope, else the request goes to requires_action / missing_page. The
--- content and signature field checks come before it.
-create or replace function staff_intake_outcome(p_intake_id text, p_request_id text, p_outcome text)
-returns table (status text, status_detail text, outcome text, result_scan_file_id text)
-language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare
-  v_intake intakes;
-  v_request requests;
-  v_file text;
-begin
-  perform app_require_staff_role('verifier');
-  v_intake := app_intake_claimed(p_intake_id);
-  perform app_intake_require_step(v_intake, 'check');
-  if p_outcome not in ('signed', 'refused') then
-    perform app_raise('ERR_INVALID_REQUEST');
-  end if;
-  select max(p.derived_scan_file_id) into v_file from intake_pages p
-  where p.intake_id = v_intake.id and p.request_id = p_request_id and not p.test_page and not p.duplicate;
-  if v_file is null then
-    perform app_raise('ERR_NOT_FOUND');
-  end if;
-  select * into v_request from requests r where r.id = p_request_id for update;
-  if app_account_frozen(v_request.account_id) then
-    perform app_raise('ERR_ACCOUNT_FROZEN');
-  end if;
-  if v_request.data_deleted_at is not null then
-    perform app_raise('ERR_REQUEST_DATA_DELETED');
-  end if;
-  if not (v_request.status = 'processing' and v_request.status_detail = 'received') then
-    perform app_raise('ERR_TRANSITION_INVALID');
-  end if;
-  if p_outcome = 'signed' and exists (
-    select 1 from page_codes c where c.request_id = v_request.id and c.account_id = v_request.account_id and c.mode = v_request.mode
-      and not exists (select 1 from intake_pages q where q.intake_id = v_intake.id and q.request_id = c.request_id and q.page = c.page and not q.test_page)) then
-    return query select 'requires_action'::text, 'missing_page'::text, null::text, null::text;
-    return;
-  end if;
-  return query select 'completed'::text, null::text, p_outcome, v_file;
-end
-$$;
-
 -- Submitting a step's form releases the claim, so the next role can claim
 -- the intake.
 create or replace function staff_intake_submit(p_intake_id text) returns text
@@ -748,7 +710,7 @@ grant execute on function staff_work_list(), staff_claim_intake(text), staff_rel
   staff_intake_open(text, text, jsonb, jsonb, jsonb), staff_intake_read(text), staff_intake_match(text, integer, text, text, text),
   staff_intake_match_hint(text, integer, text, text[]), staff_intake_finish_scan(text), staff_intake_split_sources(text),
   staff_intake_split(text, jsonb), staff_intake_split_close(text), staff_intake_upload_removed(text), staff_request_bind(text, text),
-  staff_intake_outcome(text, text, text), staff_intake_submit(text), staff_page_view(text, integer, text) to pfp_staff;
+  staff_intake_submit(text), staff_page_view(text, integer, text) to pfp_staff;
 grant execute on function files_resolve_staff_link(text, integer, text, text, text) to pfp_public;
 grant execute on function app_now(), app_current_staff_request_id(), app_current_staff_request_account_id(), app_current_staff_request_mode() to pfp_staff;
 

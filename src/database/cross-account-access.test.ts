@@ -39,6 +39,11 @@ import { topUpsTable } from '@/payments/payments-schema';
 import { generateTopUp } from '@/payments/generate-top-up';
 import { taskOutboxTable } from '@/tasks/tasks-schema';
 import { generateTaskRow } from '@/tasks/generate-task-row';
+import { attestationsTable, intakesTable } from '@/intake/intake-schema';
+import { generateAttestation } from '@/intake/generate-attestation';
+import { generateSplitIntake } from '@/intake/generate-intake';
+import { staffTable } from '@/staff/staff-schema';
+import { generateStaff } from '@/staff/generate-staff';
 
 const app = useTestApp();
 
@@ -62,6 +67,11 @@ async function fillMode(context: ScenarioContext, account: SeededAccount, mode: 
   await insertGeneratedRow(context.sql, accountBalancesTable, generateAccountBalance(owner, context.rng));
   await insertGeneratedRow(context.sql, outboundEventsTable, generateOutboundEvent({ ...owner, requestID: request.requestID }, context.rng));
   await insertGeneratedRow(context.sql, taskOutboxTable, generateTaskRow({ ...owner, requestID: request.requestID }, context.rng));
+  const attester = generateStaff({}, context.rng);
+  await insertGeneratedRow(context.sql, staffTable, attester);
+  const intake = generateSplitIntake({}, context.rng);
+  await insertGeneratedRow(context.sql, intakesTable, intake);
+  await insertGeneratedRow(context.sql, attestationsTable, generateAttestation({ ...owner, requestID: request.requestID, intakeID: intake.id, staffID: attester.id }, context.rng));
   return request.requestID;
 }
 

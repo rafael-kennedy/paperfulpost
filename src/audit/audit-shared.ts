@@ -27,6 +27,9 @@ export const AUDIT_STAFF_INTAKE_RELEASED = 'AUDIT_STAFF_INTAKE_RELEASED';
 export const AUDIT_STAFF_INTAKE_UNMATCHED = 'AUDIT_STAFF_INTAKE_UNMATCHED';
 export const AUDIT_STAFF_INTAKE_SPLIT = 'AUDIT_STAFF_INTAKE_SPLIT';
 export const AUDIT_STAFF_DOCUMENT_VIEWED = 'AUDIT_STAFF_DOCUMENT_VIEWED';
+// An admin re-opening a split intake for a verifier's correction
+// (src/intake/intake-check-functions.sql).
+export const AUDIT_STAFF_INTAKE_REOPENED = 'AUDIT_STAFF_INTAKE_REOPENED';
 
 // Dashboard sign-in (src/auth/auth-functions.sql). Rows name the account
 // user, never the email.

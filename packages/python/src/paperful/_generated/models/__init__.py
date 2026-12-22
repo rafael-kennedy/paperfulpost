@@ -73,11 +73,17 @@ from .signature_request_options_branding import SignatureRequestOptionsBranding
 from .signature_request_options_delivery import SignatureRequestOptionsDelivery
 from .signature_request_options_original import SignatureRequestOptionsOriginal
 from .signature_request_result_type_0 import SignatureRequestResultType0
+from .signature_request_result_type_0_attestation_type_1 import SignatureRequestResultType0AttestationType1
+from .signature_request_result_type_0_attestation_type_2_type_1 import SignatureRequestResultType0AttestationType2Type1
+from .signature_request_result_type_0_attestation_type_3_type_1 import SignatureRequestResultType0AttestationType3Type1
 from .signature_request_result_type_0_original import SignatureRequestResultType0Original
 from .signature_request_result_type_0_original_disposition import SignatureRequestResultType0OriginalDisposition
 from .signature_request_result_type_0_outcome import SignatureRequestResultType0Outcome
 from .signature_request_signature_fields_item import SignatureRequestSignatureFieldsItem
 from .signature_request_signature_fields_item_kind import SignatureRequestSignatureFieldsItemKind
+from .signature_request_signature_fields_item_result_type_1 import SignatureRequestSignatureFieldsItemResultType1
+from .signature_request_signature_fields_item_result_type_2_type_1 import SignatureRequestSignatureFieldsItemResultType2Type1
+from .signature_request_signature_fields_item_result_type_3_type_1 import SignatureRequestSignatureFieldsItemResultType3Type1
 from .signature_request_signature_fields_item_source import SignatureRequestSignatureFieldsItemSource
 from .signature_request_signer import SignatureRequestSigner
 from .signature_request_status import SignatureRequestStatus
@@ -173,11 +179,17 @@ __all__ = (
     "SignatureRequestOptionsDelivery",
     "SignatureRequestOptionsOriginal",
     "SignatureRequestResultType0",
+    "SignatureRequestResultType0AttestationType1",
+    "SignatureRequestResultType0AttestationType2Type1",
+    "SignatureRequestResultType0AttestationType3Type1",
     "SignatureRequestResultType0Original",
     "SignatureRequestResultType0OriginalDisposition",
     "SignatureRequestResultType0Outcome",
     "SignatureRequestSignatureFieldsItem",
     "SignatureRequestSignatureFieldsItemKind",
+    "SignatureRequestSignatureFieldsItemResultType1",
+    "SignatureRequestSignatureFieldsItemResultType2Type1",
+    "SignatureRequestSignatureFieldsItemResultType3Type1",
     "SignatureRequestSignatureFieldsItemSource",
     "SignatureRequestSigner",
     "SignatureRequestStatus",

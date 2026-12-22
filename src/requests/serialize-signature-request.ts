@@ -9,7 +9,8 @@ import { readRequestPrices, type Price } from '@/billing/billing-contract';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import {
-  BRANDING_STYLES, DELIVERY_METHODS, isMailedDelivery, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES,
+  ATTESTATION_OUTCOMES, BRANDING_STYLES, DELIVERY_METHODS, isMailedDelivery, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS,
+  SIGNATURE_FIELD_RESULTS, SIGNATURE_FIELD_SOURCES,
 } from '@/requests/requests-shared';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import { openMetadataField, type SealingContext, type VaultClient } from '@/vault/vault-contract';
@@ -50,14 +51,14 @@ export async function selectRequestRecords(tx: AppTransaction, query: { readonly
 
 type FieldObject = SignatureRequestObject['signature_fields'][number];
 
-const fieldEnumsSchema = z.object({ kind: z.enum(SIGNATURE_FIELD_KINDS), source: z.enum(SIGNATURE_FIELD_SOURCES) });
+const fieldEnumsSchema = z.object({ kind: z.enum(SIGNATURE_FIELD_KINDS), source: z.enum(SIGNATURE_FIELD_SOURCES), result: z.enum(SIGNATURE_FIELD_RESULTS).nullable() });
 
 async function readFields(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, FieldObject[]>> {
   if (requestIDs.length === 0) return new Map();
   const rows = await tx.select({
     requestID: signatureFieldsTable.requestID, page: signatureFieldsTable.page, x: signatureFieldsTable.x, y: signatureFieldsTable.y,
     width: signatureFieldsTable.width, height: signatureFieldsTable.height, kind: signatureFieldsTable.kind, source: signatureFieldsTable.source,
-    label: signatureFieldsTable.label,
+    label: signatureFieldsTable.label, result: signatureFieldsTable.result,
   }).from(signatureFieldsTable).where(inArray(signatureFieldsTable.requestID, [...requestIDs])).orderBy(signatureFieldsTable.position);
   const fields = new Map<string, FieldObject[]>();
   for (const row of rows) {
@@ -86,17 +87,36 @@ async function readOutboundEvents(tx: AppTransaction, requestIDs: readonly strin
   return events;
 }
 
+type AttestationOutcome = (typeof ATTESTATION_OUTCOMES)[number];
+
+const attestationRowSchema = z.object({ request_id: z.string(), outcome: z.enum(ATTESTATION_OUTCOMES) });
+
+// The attester's outcome, for requests that ordered attestation and had it.
+async function readAttestations(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, AttestationOutcome>> {
+  if (requestIDs.length === 0) return new Map();
+  const rows = await queryRows(tx, sql`select request_id, outcome from attestations
+    where request_id in (${sql.join(requestIDs.map((id) => sql`${id}`), sql`, `)})`);
+  return new Map(rows.map((raw) => {
+    const row = attestationRowSchema.parse(raw);
+    return [row.request_id, row.outcome];
+  }));
+}
+
 export type RequestChildren = {
   readonly prices: ReadonlyMap<string, Price>;
   readonly fields: ReadonlyMap<string, FieldObject[]>;
   readonly outbound: ReadonlyMap<string, TrackingEvent[]>;
+  readonly attestations: ReadonlyMap<string, AttestationOutcome>;
 };
 
 export async function readRequestChildren(tx: AppTransaction, requestIDs: readonly string[]): Promise<RequestChildren> {
-  return { prices: await readRequestPrices(tx, requestIDs), fields: await readFields(tx, requestIDs), outbound: await readOutboundEvents(tx, requestIDs) };
+  return {
+    prices: await readRequestPrices(tx, requestIDs), fields: await readFields(tx, requestIDs), outbound: await readOutboundEvents(tx, requestIDs),
+    attestations: await readAttestations(tx, requestIDs),
+  };
 }
 
-function buildResult(record: RequestRecord): SignatureRequestObject['result'] {
+function buildResult(record: RequestRecord, attestation: AttestationOutcome | null): SignatureRequestObject['result'] {
   if (record.status !== 'completed' || record.outcome === null) return null;
   return {
     outcome: record.outcome,
@@ -105,6 +125,7 @@ function buildResult(record: RequestRecord): SignatureRequestObject['result'] {
     scan: record.resultScanFileID,
     receipt: null,
     original: { disposition: record.disposition, held_until: null },
+    attestation,
   };
 }
 
@@ -138,7 +159,7 @@ export async function serializeSignatureRequest(vault: VaultClient, record: Requ
     signature_fields: extra.children.fields.get(record.id) ?? [],
     tracking: { outbound: isMailedDelivery(record.delivery) ? { carrier: 'usps', events: extra.children.outbound.get(record.id) ?? [] } : null },
     price: toPriceObject(price),
-    result: buildResult(record),
+    result: buildResult(record, extra.children.attestations.get(record.id) ?? null),
     webhook_endpoint: record.webhookEndpointID,
     expires_at: toISO(record.expiresAt),
     data_deleted: record.dataDeletedAt !== null,

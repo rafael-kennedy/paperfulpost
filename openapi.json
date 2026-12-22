@@ -182,6 +182,20 @@
                     "string",
                     "null"
                   ]
+                },
+                "result": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "signed",
+                    "blank",
+                    "unclear",
+                    "alternative_method",
+                    null
+                  ],
+                  "description": "What staff found in the field on the returned page; null until it is checked. A correction may change it (signature_request.corrected)."
                 }
               },
               "required": [
@@ -192,7 +206,8 @@
                 "height",
                 "kind",
                 "source",
-                "label"
+                "label",
+                "result"
               ]
             }
           },
@@ -298,6 +313,19 @@
                   "disposition",
                   "held_until"
                 ]
+              },
+              "attestation": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "no_sign_of_printing",
+                  "printed",
+                  "alternative_method",
+                  null
+                ],
+                "description": "The attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise."
               }
             },
             "required": [
@@ -306,7 +334,8 @@
               "postmark",
               "scan",
               "receipt",
-              "original"
+              "original",
+              "attestation"
             ]
           },
           "webhook_endpoint": {
@@ -483,6 +512,7 @@
                   "staff_role_required",
                   "staff_claim_refused",
                   "staff_claim_required",
+                  "checks_incomplete",
                   "link_invalid",
                   "mfa_state_invalid",
                   "not_signed_in",
@@ -1363,11 +1393,12 @@
                 "signature_request.expired",
                 "original.disposed",
                 "balance.low",
-                "account.suspended"
+                "account.suspended",
+                "signature_request.corrected"
               ]
             },
             "minItems": 1,
-            "maxItems": 9,
+            "maxItems": 10,
             "default": [
               "*"
             ],
@@ -1413,11 +1444,12 @@
                 "signature_request.expired",
                 "original.disposed",
                 "balance.low",
-                "account.suspended"
+                "account.suspended",
+                "signature_request.corrected"
               ]
             },
             "minItems": 1,
-            "maxItems": 9,
+            "maxItems": 10,
             "description": "[\"*\"] for every event type, or a non-empty list of event types. An empty list is refused.",
             "example": [
               "*"

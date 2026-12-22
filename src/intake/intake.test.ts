@@ -19,7 +19,7 @@ import { createIntakeFixtures, cropsFor, hintOf, latin1, makeCrop, readLatin1, S
 import { TEST_ORIGINS, TEST_SECRETS, TEST_STAFF_ORIGIN, useTestApp } from '@/test-utils/setup-app';
 
 const app = useTestApp();
-const { arrange, createStamped, callStaff, logPickup, open, scan, readRequest, eventTypes, intakeObjects } = createIntakeFixtures(app);
+const { arrange, createStamped, callStaff, logPickup, open, scan, checkAll, readRequest, eventTypes, intakeObjects } = createIntakeFixtures(app);
 
 async function readScanFiles(requestID: string): Promise<{ id: string; account_id: string; page_count: number }[]> {
   return app.sql(`select f.id, f.account_id, f.page_count from files f where f.purpose = 'scan'
@@ -74,6 +74,7 @@ describe('the scan, split and check of one live request', () => {
 
     // The verifier claims it for its check and records the outcome.
     expect((await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {})).body).toMatchObject({ step: 'check' });
+    await checkAll(intake, stamped.id);
     const checked = await callStaff(STAFF.verifier, `/intakes/${intake}/outcome`, { request_id: stamped.id, outcome: 'signed' });
     expect(checked.status, JSON.stringify(checked.body)).toBe(200);
     expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'completed', result: { outcome: 'signed', scan: derived?.id } });
@@ -91,6 +92,7 @@ describe('the scan, split and check of one live request', () => {
     expect((await callStaff(STAFF.receiver, `/intakes/${intake}`)).body).toMatchObject({ requests: [{ request_id: stamped.id, missing_pages: 1 }] });
     await callStaff(STAFF.receiver, `/intakes/${intake}/finish`, {});
     await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {});
+    await checkAll(intake, stamped.id);
     await callStaff(STAFF.verifier, `/intakes/${intake}/outcome`, { request_id: stamped.id, outcome: 'signed' });
     expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'requires_action', status_detail: 'missing_page', result: null });
   });

@@ -9,6 +9,9 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 from ..models.signature_request_signature_fields_item_kind import SignatureRequestSignatureFieldsItemKind
+from ..models.signature_request_signature_fields_item_result_type_1 import SignatureRequestSignatureFieldsItemResultType1
+from ..models.signature_request_signature_fields_item_result_type_2_type_1 import SignatureRequestSignatureFieldsItemResultType2Type1
+from ..models.signature_request_signature_fields_item_result_type_3_type_1 import SignatureRequestSignatureFieldsItemResultType3Type1
 from ..models.signature_request_signature_fields_item_source import SignatureRequestSignatureFieldsItemSource
 from typing import cast
 
@@ -33,6 +36,10 @@ class SignatureRequestSignatureFieldsItem:
             kind (SignatureRequestSignatureFieldsItemKind):
             source (SignatureRequestSignatureFieldsItemSource):
             label (None | str):
+            result (None | SignatureRequestSignatureFieldsItemResultType1 |
+                SignatureRequestSignatureFieldsItemResultType2Type1 | SignatureRequestSignatureFieldsItemResultType3Type1): What
+                staff found in the field on the returned page; null until it is checked. A correction may change it
+                (signature_request.corrected).
      """
 
     page: int
@@ -43,6 +50,7 @@ class SignatureRequestSignatureFieldsItem:
     kind: SignatureRequestSignatureFieldsItemKind
     source: SignatureRequestSignatureFieldsItemSource
     label: None | str
+    result: None | SignatureRequestSignatureFieldsItemResultType1 | SignatureRequestSignatureFieldsItemResultType2Type1 | SignatureRequestSignatureFieldsItemResultType3Type1
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -67,6 +75,16 @@ class SignatureRequestSignatureFieldsItem:
         label: None | str
         label = self.label
 
+        result: None | str
+        if isinstance(self.result, SignatureRequestSignatureFieldsItemResultType1):
+            result = self.result.value
+        elif isinstance(self.result, SignatureRequestSignatureFieldsItemResultType2Type1):
+            result = self.result.value
+        elif isinstance(self.result, SignatureRequestSignatureFieldsItemResultType3Type1):
+            result = self.result.value
+        else:
+            result = self.result
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -79,6 +97,7 @@ class SignatureRequestSignatureFieldsItem:
             "kind": kind,
             "source": source,
             "label": label,
+            "result": result,
         })
 
         return field_dict
@@ -116,6 +135,44 @@ class SignatureRequestSignatureFieldsItem:
         label = _parse_label(d.pop("label"))
 
 
+        def _parse_result(data: object) -> None | SignatureRequestSignatureFieldsItemResultType1 | SignatureRequestSignatureFieldsItemResultType2Type1 | SignatureRequestSignatureFieldsItemResultType3Type1:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                result_type_1 = SignatureRequestSignatureFieldsItemResultType1(data)
+
+
+
+                return result_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                result_type_2_type_1 = SignatureRequestSignatureFieldsItemResultType2Type1(data)
+
+
+
+                return result_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                result_type_3_type_1 = SignatureRequestSignatureFieldsItemResultType3Type1(data)
+
+
+
+                return result_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SignatureRequestSignatureFieldsItemResultType1 | SignatureRequestSignatureFieldsItemResultType2Type1 | SignatureRequestSignatureFieldsItemResultType3Type1, data)
+
+        result = _parse_result(d.pop("result"))
+
+
         signature_request_signature_fields_item = cls(
             page=page,
             x=x,
@@ -125,6 +182,7 @@ class SignatureRequestSignatureFieldsItem:
             kind=kind,
             source=source,
             label=label,
+            result=result,
         )
 
 

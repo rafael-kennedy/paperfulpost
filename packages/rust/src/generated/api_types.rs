@@ -294,6 +294,8 @@ pub enum ErrorErrorCode {
     StaffClaimRefused,
     #[serde(rename = "staff_claim_required")]
     StaffClaimRequired,
+    #[serde(rename = "checks_incomplete")]
+    ChecksIncomplete,
     #[serde(rename = "link_invalid")]
     LinkInvalid,
     #[serde(rename = "mfa_state_invalid")]
@@ -390,6 +392,7 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::StaffRoleRequired => f.write_str("staff_role_required"),
             Self::StaffClaimRefused => f.write_str("staff_claim_refused"),
             Self::StaffClaimRequired => f.write_str("staff_claim_required"),
+            Self::ChecksIncomplete => f.write_str("checks_incomplete"),
             Self::LinkInvalid => f.write_str("link_invalid"),
             Self::MfaStateInvalid => f.write_str("mfa_state_invalid"),
             Self::NotSignedIn => f.write_str("not_signed_in"),
@@ -457,6 +460,7 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "staff_role_required" => Ok(Self::StaffRoleRequired),
             "staff_claim_refused" => Ok(Self::StaffClaimRefused),
             "staff_claim_required" => Ok(Self::StaffClaimRequired),
+            "checks_incomplete" => Ok(Self::ChecksIncomplete),
             "link_invalid" => Ok(Self::LinkInvalid),
             "mfa_state_invalid" => Ok(Self::MfaStateInvalid),
             "not_signed_in" => Ok(Self::NotSignedIn),
@@ -3147,6 +3151,9 @@ impl ::std::str::FromStr for SignatureRequestOptionsOriginal {
     PartialOrd
 )]
 pub struct SignatureRequestResult {
+    ///The attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub attestation: ::std::option::Option<SignatureRequestResultAttestation>,
     pub original: SignatureRequestResultOriginal,
     pub outcome: SignatureRequestResultOutcome,
     pub postmark: (),
@@ -3159,6 +3166,66 @@ pub struct SignatureRequestResult {
 impl SignatureRequestResult {
     pub fn builder() -> builder::SignatureRequestResult {
         ::std::default::Default::default()
+    }
+}
+///The attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum SignatureRequestResultAttestation {
+    #[serde(rename = "no_sign_of_printing")]
+    NoSignOfPrinting,
+    #[serde(rename = "printed")]
+    Printed,
+    #[serde(rename = "alternative_method")]
+    AlternativeMethod,
+}
+impl ::std::convert::TryFrom<&str> for SignatureRequestResultAttestation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for SignatureRequestResultAttestation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for SignatureRequestResultAttestation {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::NoSignOfPrinting => f.write_str("no_sign_of_printing"),
+            Self::Printed => f.write_str("printed"),
+            Self::AlternativeMethod => f.write_str("alternative_method"),
+        }
+    }
+}
+impl ::std::str::FromStr for SignatureRequestResultAttestation {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "no_sign_of_printing" => Ok(Self::NoSignOfPrinting),
+            "printed" => Ok(Self::Printed),
+            "alternative_method" => Ok(Self::AlternativeMethod),
+            _ => Err("invalid value".into()),
+        }
     }
 }
 ///`SignatureRequestResultOriginal`
@@ -3306,6 +3373,9 @@ pub struct SignatureRequestSignatureFieldsItem {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub label: ::std::option::Option<::std::string::String>,
     pub page: i64,
+    ///What staff found in the field on the returned page; null until it is checked. A correction may change it (signature_request.corrected).
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub result: ::std::option::Option<SignatureRequestSignatureFieldsItemResult>,
     pub source: SignatureRequestSignatureFieldsItemSource,
     pub width: f64,
     pub x: f64,
@@ -3368,6 +3438,70 @@ impl ::std::str::FromStr for SignatureRequestSignatureFieldsItemKind {
         match value {
             "sign" => Ok(Self::Sign),
             "date" => Ok(Self::Date),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///What staff found in the field on the returned page; null until it is checked. A correction may change it (signature_request.corrected).
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum SignatureRequestSignatureFieldsItemResult {
+    #[serde(rename = "signed")]
+    Signed,
+    #[serde(rename = "blank")]
+    Blank,
+    #[serde(rename = "unclear")]
+    Unclear,
+    #[serde(rename = "alternative_method")]
+    AlternativeMethod,
+}
+impl ::std::convert::TryFrom<&str> for SignatureRequestSignatureFieldsItemResult {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for SignatureRequestSignatureFieldsItemResult {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for SignatureRequestSignatureFieldsItemResult {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Signed => f.write_str("signed"),
+            Self::Blank => f.write_str("blank"),
+            Self::Unclear => f.write_str("unclear"),
+            Self::AlternativeMethod => f.write_str("alternative_method"),
+        }
+    }
+}
+impl ::std::str::FromStr for SignatureRequestSignatureFieldsItemResult {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "signed" => Ok(Self::Signed),
+            "blank" => Ok(Self::Blank),
+            "unclear" => Ok(Self::Unclear),
+            "alternative_method" => Ok(Self::AlternativeMethod),
             _ => Err("invalid value".into()),
         }
     }
@@ -3782,6 +3916,8 @@ pub enum WebhookEndpointCreateEnabledEventsItem {
     BalanceLow,
     #[serde(rename = "account.suspended")]
     AccountSuspended,
+    #[serde(rename = "signature_request.corrected")]
+    SignatureRequestCorrected,
 }
 impl ::std::convert::TryFrom<&str> for WebhookEndpointCreateEnabledEventsItem {
     type Error = self::error::ConversionError;
@@ -3815,6 +3951,7 @@ impl ::std::fmt::Display for WebhookEndpointCreateEnabledEventsItem {
             Self::OriginalDisposed => f.write_str("original.disposed"),
             Self::BalanceLow => f.write_str("balance.low"),
             Self::AccountSuspended => f.write_str("account.suspended"),
+            Self::SignatureRequestCorrected => f.write_str("signature_request.corrected"),
         }
     }
 }
@@ -3836,6 +3973,7 @@ impl ::std::str::FromStr for WebhookEndpointCreateEnabledEventsItem {
             "original.disposed" => Ok(Self::OriginalDisposed),
             "balance.low" => Ok(Self::BalanceLow),
             "account.suspended" => Ok(Self::AccountSuspended),
+            "signature_request.corrected" => Ok(Self::SignatureRequestCorrected),
             _ => Err("invalid value".into()),
         }
     }
@@ -4141,6 +4279,8 @@ pub enum WebhookEndpointUpdateEnabledEventsItem {
     BalanceLow,
     #[serde(rename = "account.suspended")]
     AccountSuspended,
+    #[serde(rename = "signature_request.corrected")]
+    SignatureRequestCorrected,
 }
 impl ::std::convert::TryFrom<&str> for WebhookEndpointUpdateEnabledEventsItem {
     type Error = self::error::ConversionError;
@@ -4174,6 +4314,7 @@ impl ::std::fmt::Display for WebhookEndpointUpdateEnabledEventsItem {
             Self::OriginalDisposed => f.write_str("original.disposed"),
             Self::BalanceLow => f.write_str("balance.low"),
             Self::AccountSuspended => f.write_str("account.suspended"),
+            Self::SignatureRequestCorrected => f.write_str("signature_request.corrected"),
         }
     }
 }
@@ -4195,6 +4336,7 @@ impl ::std::str::FromStr for WebhookEndpointUpdateEnabledEventsItem {
             "original.disposed" => Ok(Self::OriginalDisposed),
             "balance.low" => Ok(Self::BalanceLow),
             "account.suspended" => Ok(Self::AccountSuspended),
+            "signature_request.corrected" => Ok(Self::SignatureRequestCorrected),
             _ => Err("invalid value".into()),
         }
     }
@@ -7361,6 +7503,10 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct SignatureRequestResult {
+        attestation: ::std::result::Result<
+            ::std::option::Option<super::SignatureRequestResultAttestation>,
+            ::std::string::String,
+        >,
         original: ::std::result::Result<
             super::SignatureRequestResultOriginal,
             ::std::string::String,
@@ -7383,6 +7529,7 @@ pub mod builder {
     impl ::std::default::Default for SignatureRequestResult {
         fn default() -> Self {
             Self {
+                attestation: Err("no value supplied for attestation".to_string()),
                 original: Err("no value supplied for original".to_string()),
                 outcome: Err("no value supplied for outcome".to_string()),
                 postmark: Err("no value supplied for postmark".to_string()),
@@ -7393,6 +7540,20 @@ pub mod builder {
         }
     }
     impl SignatureRequestResult {
+        pub fn attestation<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<
+                ::std::option::Option<super::SignatureRequestResultAttestation>,
+            >,
+            T::Error: ::std::fmt::Display,
+        {
+            self.attestation = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for attestation: {e}")
+                });
+            self
+        }
         pub fn original<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<super::SignatureRequestResultOriginal>,
@@ -7471,6 +7632,7 @@ pub mod builder {
             value: SignatureRequestResult,
         ) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
+                attestation: value.attestation?,
                 original: value.original?,
                 outcome: value.outcome?,
                 postmark: value.postmark?,
@@ -7483,6 +7645,7 @@ pub mod builder {
     impl ::std::convert::From<super::SignatureRequestResult> for SignatureRequestResult {
         fn from(value: super::SignatureRequestResult) -> Self {
             Self {
+                attestation: Ok(value.attestation),
                 original: Ok(value.original),
                 outcome: Ok(value.outcome),
                 postmark: Ok(()),
@@ -7570,6 +7733,10 @@ pub mod builder {
             ::std::string::String,
         >,
         page: ::std::result::Result<i64, ::std::string::String>,
+        result: ::std::result::Result<
+            ::std::option::Option<super::SignatureRequestSignatureFieldsItemResult>,
+            ::std::string::String,
+        >,
         source: ::std::result::Result<
             super::SignatureRequestSignatureFieldsItemSource,
             ::std::string::String,
@@ -7585,6 +7752,7 @@ pub mod builder {
                 kind: Err("no value supplied for kind".to_string()),
                 label: Err("no value supplied for label".to_string()),
                 page: Err("no value supplied for page".to_string()),
+                result: Err("no value supplied for result".to_string()),
                 source: Err("no value supplied for source".to_string()),
                 width: Err("no value supplied for width".to_string()),
                 x: Err("no value supplied for x".to_string()),
@@ -7631,6 +7799,18 @@ pub mod builder {
             self.page = value
                 .try_into()
                 .map_err(|e| format!("error converting supplied value for page: {e}"));
+            self
+        }
+        pub fn result<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<
+                ::std::option::Option<super::SignatureRequestSignatureFieldsItemResult>,
+            >,
+            T::Error: ::std::fmt::Display,
+        {
+            self.result = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for result: {e}"));
             self
         }
         pub fn source<T>(mut self, value: T) -> Self
@@ -7685,6 +7865,7 @@ pub mod builder {
                 kind: value.kind?,
                 label: value.label?,
                 page: value.page?,
+                result: value.result?,
                 source: value.source?,
                 width: value.width?,
                 x: value.x?,
@@ -7700,6 +7881,7 @@ pub mod builder {
                 kind: Ok(value.kind),
                 label: Ok(value.label),
                 page: Ok(value.page),
+                result: Ok(value.result),
                 source: Ok(value.source),
                 width: Ok(value.width),
                 x: Ok(value.x),

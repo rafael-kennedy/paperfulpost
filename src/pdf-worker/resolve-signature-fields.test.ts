@@ -38,7 +38,7 @@ function fieldsOf(response: { status: number; body: Record<string, unknown> }): 
   return response.body['signature_fields'];
 }
 
-const field = (values: Record<string, unknown>) => ({ kind: 'sign', label: null, ...values });
+const field = (values: Record<string, unknown>) => ({ kind: 'sign', label: null, result: null, ...values });
 
 describe('signature fields', () => {
   it('appends a signature page to a PDF with no tags and no fields', async () => {

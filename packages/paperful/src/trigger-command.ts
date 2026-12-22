@@ -1,8 +1,8 @@
 // paperful trigger EVENT: makes a test signature request (or uses
 // --request sr_...) and moves it so that the API fires EVENT, with the
 // same test helper a test suite would call. Events with no test helper
-// (original.disposed, balance.low, account.suspended) cannot be
-// triggered yet.
+// (original.disposed, balance.low, account.suspended,
+// signature_request.corrected) cannot be triggered yet.
 import { parseArgs } from 'node:util';
 import type { Paperful } from './paperful-client.ts';
 import { CONNECTION_OPTIONS, guardAPI, isFailure, resolveClient } from './cli-client.ts';

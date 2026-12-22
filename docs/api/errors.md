@@ -300,6 +300,12 @@ HTTP 400, `invalid_request_error`. `delivery` is `mail_with_return_envelope` and
 
 409, `invalid_request_error`. Claim this envelope before working on it. It may have been released or claimed by someone else. Staff console only; API keys never see it.
 
+<a id="checks_incomplete"></a>
+
+## checks_incomplete
+
+409, `invalid_request_error`. Check every page and every signature field of this return before recording its outcome. Staff console only; API keys never see it.
+
 <a id="file_link_invalid"></a>
 
 ## file_link_invalid

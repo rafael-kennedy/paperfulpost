@@ -405,6 +405,11 @@ export interface components {
                 /** @enum {string} */
                 source: "tag" | "anchor" | "rect" | "appended";
                 label: string | null;
+                /**
+                 * @description What staff found in the field on the returned page; null until it is checked. A correction may change it (signature_request.corrected).
+                 * @enum {string|null}
+                 */
+                result: "signed" | "blank" | "unclear" | "alternative_method" | null;
             }[];
             tracking: {
                 /** @description The outbound letter's journey, oldest first, for mail deliveries; null for others. Test mode letters report no events. */
@@ -431,6 +436,11 @@ export interface components {
                     disposition: "destroy" | "hold";
                     held_until: string | null;
                 };
+                /**
+                 * @description The attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
+                 * @enum {string|null}
+                 */
+                attestation: "no_sign_of_printing" | "printed" | "alternative_method" | null;
             } | null;
             webhook_endpoint: string | null;
             expires_at: string;
@@ -463,7 +473,7 @@ export interface components {
                 /** @enum {string} */
                 type: "invalid_request_error" | "authentication_error" | "balance_error" | "rate_limit_error" | "api_error";
                 /** @enum {string} */
-                code: "parameter_invalid" | "parameter_missing" | "resource_missing" | "route_not_found" | "unsupported_media_type" | "api_version_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "not_available_yet" | "feature_unavailable" | "endpoint_limit_reached" | "embed_origin_limit_reached" | "setting_invalid" | "address_undeliverable" | "page_limit_for_return_envelope" | "request_open" | "request_not_cancelable" | "transition_invalid" | "request_data_deleted" | "links_unavailable" | "file_not_pdf" | "file_too_large" | "file_already_used" | "pdf_encrypted" | "pdf_too_many_pages" | "pdf_unprocessable" | "pdf_rewrite_too_large" | "signature_field_not_found" | "url_refused" | "url_fetch_failed" | "custody_body_invalid" | "api_key_missing" | "invalid_api_key" | "live_mode_unavailable" | "file_link_invalid" | "csrf_rejected" | "live_not_ready" | "account_frozen" | "staff_access_refused" | "staff_role_required" | "staff_claim_refused" | "staff_claim_required" | "link_invalid" | "mfa_state_invalid" | "not_signed_in" | "sign_in_failed" | "second_factor_invalid" | "bot_check_failed" | "step_up_required" | "terms_unavailable" | "insufficient_balance" | "outbound_capacity" | "test_mode_daily_limit" | "rate_limited" | "service_misconfigured" | "internal_error" | "delivery_mismatch" | "document_unavailable";
+                code: "parameter_invalid" | "parameter_missing" | "resource_missing" | "route_not_found" | "unsupported_media_type" | "api_version_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "not_available_yet" | "feature_unavailable" | "endpoint_limit_reached" | "embed_origin_limit_reached" | "setting_invalid" | "address_undeliverable" | "page_limit_for_return_envelope" | "request_open" | "request_not_cancelable" | "transition_invalid" | "request_data_deleted" | "links_unavailable" | "file_not_pdf" | "file_too_large" | "file_already_used" | "pdf_encrypted" | "pdf_too_many_pages" | "pdf_unprocessable" | "pdf_rewrite_too_large" | "signature_field_not_found" | "url_refused" | "url_fetch_failed" | "custody_body_invalid" | "api_key_missing" | "invalid_api_key" | "live_mode_unavailable" | "file_link_invalid" | "csrf_rejected" | "live_not_ready" | "account_frozen" | "staff_access_refused" | "staff_role_required" | "staff_claim_refused" | "staff_claim_required" | "checks_incomplete" | "link_invalid" | "mfa_state_invalid" | "not_signed_in" | "sign_in_failed" | "second_factor_invalid" | "bot_check_failed" | "step_up_required" | "terms_unavailable" | "insufficient_balance" | "outbound_capacity" | "test_mode_daily_limit" | "rate_limited" | "service_misconfigured" | "internal_error" | "delivery_mismatch" | "document_unavailable";
                 message: string;
                 param: string | null;
                 doc_url: string;
@@ -686,7 +696,7 @@ export interface components {
              *       "*"
              *     ]
              */
-            enabled_events?: ("*" | "signature_request.created" | "signature_request.updated" | "signature_request.requires_action" | "signature_request.completed" | "signature_request.canceled" | "signature_request.expired" | "original.disposed" | "balance.low" | "account.suspended")[];
+            enabled_events?: ("*" | "signature_request.created" | "signature_request.updated" | "signature_request.requires_action" | "signature_request.completed" | "signature_request.canceled" | "signature_request.expired" | "original.disposed" | "balance.low" | "account.suspended" | "signature_request.corrected")[];
             /**
              * @default rich
              * @enum {string}
@@ -702,7 +712,7 @@ export interface components {
              *       "*"
              *     ]
              */
-            enabled_events?: ("*" | "signature_request.created" | "signature_request.updated" | "signature_request.requires_action" | "signature_request.completed" | "signature_request.canceled" | "signature_request.expired" | "original.disposed" | "balance.low" | "account.suspended")[];
+            enabled_events?: ("*" | "signature_request.created" | "signature_request.updated" | "signature_request.requires_action" | "signature_request.completed" | "signature_request.canceled" | "signature_request.expired" | "original.disposed" | "balance.low" | "account.suspended" | "signature_request.corrected")[];
             /** @enum {string} */
             payload_style?: "rich" | "doorbell";
             metadata?: components["schemas"]["Metadata"] & unknown;

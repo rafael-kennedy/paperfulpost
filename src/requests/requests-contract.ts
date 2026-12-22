@@ -2,7 +2,7 @@
 // its personal data, metadata and every stored copy are sealed under, and the one status transition.
 import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { refundOpenCharges, settleCharges } from '@/billing/billing-contract';
+import { refundChargesSettlingOn, refundOpenCharges, settleCharges } from '@/billing/billing-contract';
 import type { AppTransaction } from '@/database/database-contract';
 import { computeHMAC } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
@@ -132,7 +132,9 @@ function isCallerEnd(step: RequestStep): boolean {
 //   pages line and the creation fee;
 // - every canceled and every expired: settle the fee on a caller end,
 //   then refund every line still refundable, so nothing not done is kept.
-// Attestation and hold settle on the staff paths' own events. Cancel is allowed
+// Attestation settles on the attester's path before its step to completed;
+// any other completed refunds it, since it can no longer be done. Hold
+// settles on the custodian's own event. Cancel is allowed
 // only before a return or from requires_action, where lines settled at
 // receipt stay settled.
 async function applyCharges(tx: AppTransaction, step: RequestStep): Promise<void> {
@@ -143,6 +145,7 @@ async function applyCharges(tx: AppTransaction, step: RequestStep): Promise<void
     await settleCharges(tx, requestID, 'first_return_received');
     await settleCharges(tx, requestID, 'caller_end');
   }
+  if (step.status === 'completed') await refundChargesSettlingOn(tx, requestID, 'attestation_done');
   if (step.status !== 'canceled' && step.status !== 'expired') return;
   if (isCallerEnd(step)) await settleCharges(tx, requestID, 'caller_end');
   await refundOpenCharges(tx, requestID);
@@ -176,4 +179,12 @@ export async function transitionSignatureRequest(tx: AppTransaction, deps: Trans
   return recordEvent(tx, deps, {
     type: EVENT_FOR_STATUS[step.status], owner: sealing, objectID: requestID, apiVersion: API_VERSION, request: { sealing, snapshot },
   });
+}
+
+// signature_request.corrected: a staff correction changed a field result
+// or the request's status. Its snapshot carries the corrected values. Runs
+// in the correcting transaction, under the role bound to the request.
+export async function recordCorrectedEvent(tx: AppTransaction, deps: TransitionDeps, requestID: string): Promise<RecordedEvent> {
+  const { sealing, snapshot } = await readRequestSnapshot(tx, deps.vault, requestID);
+  return recordEvent(tx, deps, { type: 'signature_request.corrected', owner: sealing, objectID: requestID, apiVersion: API_VERSION, request: { sealing, snapshot } });
 }

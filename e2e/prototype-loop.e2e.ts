@@ -5,8 +5,8 @@
 // page; the scan simulator prints, signs and scans it; on the staff Worker's
 // intake page, signed in as the seeded staff member, a pickup is logged,
 // the envelope opened with the scan, every page matched by its QR code and
-// the scan finished (split); the intake is claimed for its check and
-// accepted. The local receiver then holds updated (received) and
+// the scan finished (split); the intake is claimed for its check, every
+// page's content and every field ticked, and accepted. The local receiver then holds updated (received) and
 // completed, signed with the endpoint's secret and carrying the metadata;
 // the request is completed and signed with its derived scan as the result
 // file; and the old signer link is gone. Each run makes its own request
@@ -29,6 +29,8 @@ const UPLOAD = '[Placeholder: choose the scan files (PDF, JPEG or PNG)]';
 const FINISH_SCAN = '[Placeholder: finish the scan]';
 const CLAIM = '[Placeholder: claim for the next step]';
 const ACCEPT = '[Placeholder: Accept and complete]';
+const CONTENT_MATCHES = '[Placeholder: content matches]';
+const FIELD_SIGNED = '[Placeholder: signed]';
 const SUBMIT = '[Placeholder: submit this step]';
 const UNAVAILABLE = '[Placeholder: this link is not available]';
 
@@ -114,7 +116,18 @@ test('@critical @loop a request goes from create to completed through the signer
     await expect(page.getByText(`request ${id}, 0 pages not matched`)).toBeVisible({ timeout: 60_000 });
     await page.getByRole('button', { name: FINISH_SCAN }).click();
     await page.getByRole('button', { name: CLAIM }).click();
+    // The verifier ticks each page's content and each field; each tick
+    // takes its buttons away.
+    for (const name of [CONTENT_MATCHES, FIELD_SIGNED]) {
+      const buttons = page.getByRole('button', { name, exact: true });
+      await expect(buttons.first()).toBeVisible();
+      for (let left = await buttons.count(); left > 0; left -= 1) {
+        await buttons.first().click();
+        await expect(buttons).toHaveCount(left - 1);
+      }
+    }
     await page.getByRole('button', { name: ACCEPT }).click();
+    await expect(page.getByRole('button', { name: ACCEPT })).toHaveCount(0);
     await page.getByRole('button', { name: SUBMIT }).click();
     await expect(page.getByRole('status')).toBeVisible();
 
