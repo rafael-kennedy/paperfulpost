@@ -41,6 +41,14 @@ export async function insertSendLetterTask(
   return readTaskMessage({ ...row });
 }
 
+// Whether a letter task was ever written for the request (under the
+// caller's RLS): a request at printing without one was put there by a
+// test helper or seed, and has no letter that could be in flight.
+export async function hasSendLetterTask(tx: AppTransaction, requestID: string): Promise<boolean> {
+  const rows = await queryRows(tx, sql`select 1 from task_outbox where task = 'send_letter' and subject_id = ${requestID} limit 1`);
+  return rows.length > 0;
+}
+
 // For the sweep, as pfp_provider: the rows still undispatched a minute
 // after their last send, as messages to send again.
 export async function readPendingTasks(tx: AppTransaction, limit: number): Promise<TaskMessage[]> {

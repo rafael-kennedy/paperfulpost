@@ -107,8 +107,8 @@ describe('the go-live gate', () => {
 
     expect((await client.post(`/v1/signature_requests/${open.requestID}/cancel`)).status).toBe(200);
     expect((await client.post(`/v1/signature_requests/${closed.requestID}/delete_data`)).status).toBe(200);
-    expect(await app.callAs({ role: 'pfp_app', apiKeyHMAC: liveKey.hmac, text: `select entry_id from ledger_append($1, 'live', 'refund', 100, $2, null, null, null)`, params: [accountID, open.requestID] }))
-      .toMatchObject({ code: null });
+    expect(await app.sql(`select count(*)::int as n from ledger_entries where request_id = $1 and kind = 'refund'`, [open.requestID]))
+      .not.toEqual([{ n: 0 }]);
     expect((await callDashboard(app, { method: 'POST', path: `/live/api_keys/${liveKey.id}/revoke` }, session)).status).toBe(200);
 
     await callDashboard(app, { method: 'POST', path: '/live/legal_acceptances' }, { ...session, json: { documents: [newer] } });

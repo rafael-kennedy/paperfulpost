@@ -1026,7 +1026,11 @@ unless marked; Stripe, Lob, Turnstile and Email Service are faked at the
 - **Breach detection.** Provider webhook signature failures and
   counter limits are logged with codes and alert Rafael through plan B's
   `sendOperatorAlert` (C1) above a threshold per hour (codes and IDs only); Stripe and Lob dashboards show API key use.
-- **Dependencies.** None new. Turnstile's script loads from Cloudflare at
+- **Dependencies.** Two new, both added by C9 for the dashboard shell
+  it copies from OnlyHuman, which pins the same majors: `react-router`
+  (routing between the dashboard screens) and `@tanstack/react-query`
+  (query state and refetching for the screens). Both run in the browser
+  only and handle no secrets. Turnstile's script loads from Cloudflare at
   run time on auth pages only.
 
 ## Compliance impact
@@ -1550,56 +1554,6 @@ C6 (Stripe):
   `OPERATOR_ALERT_EMAIL` to its `.dev.vars`. Alerts read their settings
   when sent, so a Worker without them still serves requests.
 
-C10 (dashboard: keys, webhook endpoints, requests, events):
-
-- One new dashboard-only route, `GET
-  /dashboard/api/{mode}/v1/signature_requests/{id}/scan_link`: no route
-  served a returned scan. It answers a 5-minute link to a new door on the
-  files Worker, `GET /r/{link}`, signed with `FILES_LINK_SIGNING_KEY` and
-  re-checked by `files_resolve_result_scan`, so delete_data ends it. The
-  public API still has no scan download.
-- Postal data is what the request object holds: outbound tracking events,
-  the return's received time and a released original's tracking number.
-  The postmark is null in v1 and the envelope image has no caller route,
-  so neither is shown.
-- Events are listed oldest first, as the events route orders them.
-- The webhook screen has add, edit, rotate, deliveries and resend. It has
-  no delete, and the request page has no cancel: neither is in the screen
-  list.
-
-C13 (critical path and local wiring):
-
-- The path the unit asks for goes live, which a local run could not do. So
-  `APP_ENV=local` now fakes live mode as it fakes test mode: the fake
-  Checkout takes live sessions (refused under any other environment), the
-  fake mail provider takes live letters, and addresses are checked by a
-  fake that refuses only postal code 00000. Deploys are unchanged.
-- The test adds what the brief names to the path under Tests: accepting
-  documents at sign up, the profile, a live top-up and key, a mailed live
-  request, the staff console and the `completed` webhook.
-- Added the session-only, audited `GET
-  /dashboard/api/{mode}/original_releases/{id}/address`, so the release
-  confirm screen shows where the original would go. This closes the C11
-  note above.
-- The local-block check in `worker-config.test.ts` is that every production
-  binding has a local one, apart from a named list only a deploy can have.
-- The browser tests' shared steps are in `src/test-utils/` (imports use the
-  `@/` alias).
-
-## Token actuals
-
-_Appended after completion._
-
-Estimate and ratio use input (incl. cache writes) plus output. Cache reads are
-recorded separately. See `docs/process/planning.md`.
-
-| # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
-|---|---|---|---|---|---|---|
-
-## Retrospective
-
-_Required if any ratio exceeds 1.5. See `docs/process/token-retrospective.md`._
-
 C7 (Lob client, letter build, verification, budgets, event table):
 
 - Lob's fields and event names were checked against Lob's OpenAPI spec
@@ -1678,6 +1632,88 @@ C7b (letter task and Lob webhook):
   `LOB_WEBHOOK_SECRET_LIVE`. `MailProvider.removeLetter` is removed, since
   nothing calls it now.
 
+C8 (signer email and the test signer page):
+
+- **Test signer page login gate: retired**, as Carry-forwards from plan A
+  describe: a test-mode signer page opens for whoever holds its link, with
+  decision A4's controls (watermark on every page, 24-hour links,
+  registered origins, 50 test requests a day) and no dashboard session
+  check. The parent plan's test "An unauthenticated browser gets 404 on a
+  test-mode signer page" is retired with it. No code changed: no gate was
+  ever built. This takes effect only once Rafael confirms decision A4,
+  which plan B lists as B5, blocking before any test document is
+  reachable on the internet (B12 checks it at the first deploy).
+- The signer email slot is taken inside the create's transaction (after
+  the charge, as the letter slot), not through `sendBudgetedEmail` after
+  commit: a spent share refuses the create with `outbound_capacity` before
+  anything is charged, and a create that rolls back gives the slot back.
+  The email itself is sent after commit through the new `APIDeps.email`
+  (the api Worker's `EMAIL` binding in production, already configured;
+  the local mailbox locally). `outbound_capacity`'s message and its
+  `errors.md` entry now name signer email too; OpenAPI and the SDKs are
+  regenerated for the `delivery` description.
+- A send the provider refuses after commit is not retried: the request
+  stays created and charged, the error is logged and the new
+  `ALERT_SIGNER_EMAIL_FAILED` alert names the request. A retry would need
+  the signer address and the raw signer token kept after commit, which
+  this plan stores nowhere. The caller can rotate the link and send it
+  themselves.
+- A test email create is refused with `feature_unavailable` for an
+  account with no user (one made by the staff console's test accounts):
+  it has no own address for the email to go to.
+- Templates `EMAIL_SIGNER` and `EMAIL_SIGNER_TEST` (draft copy keys
+  `COPY_EMAIL_SIGNER_*`, pending Rafael's copy approval). The `[TEST]`
+  subject prefix is in the test subject's copy; the test alarms if it is
+  lost. With no support contact set, the email says so
+  (`COPY_EMAIL_SIGNER_SUPPORT_UNSET`).
+
+C9 (SPA shell and brand):
+
+- The typed client (`src/web/api-client.ts`) is not Hono's `hc`: the route
+  files register with `app.openapi` without chaining, so their types do not
+  reach a client. Each call names a zod schema and the answer is parsed with
+  it, as the auth and signer clients do.
+- New dependencies `react-router` and `@tanstack/react-query`, as
+  OnlyHuman's shell uses (routing, and query state for the screens).
+- The script wordmark is the logo cropped to a static image, with a black
+  only copy for print, not a font: no script font is shipped.
+- The mode is `?mode=live` in the page address (test by default), matching
+  the Checkout return address.
+- The overview and the other screens are titles only until C10 and C11.
+
+C10 (dashboard: keys, webhook endpoints, requests, events):
+
+- One new dashboard-only route, `GET
+  /dashboard/api/{mode}/v1/signature_requests/{id}/scan_link`: no route
+  served a returned scan. It answers a 5-minute link to a new door on the
+  files Worker, `GET /r/{link}`, signed with `FILES_LINK_SIGNING_KEY` and
+  re-checked by `files_resolve_result_scan`, so delete_data ends it. The
+  public API still has no scan download.
+- Postal data is what the request object holds: outbound tracking events,
+  the return's received time and a released original's tracking number.
+  The postmark is null in v1 and the envelope image has no caller route,
+  so neither is shown.
+- Events are listed oldest first, as the events route orders them.
+- The webhook screen has add, edit, rotate, deliveries and resend. It has
+  no delete, and the request page has no cancel: neither is in the screen
+  list.
+
+C11 (balance, settings, close and release screens):
+
+- Added dashboard-only routes the screens needed and no earlier unit
+  built, per mode under `/dashboard/api/{mode}`: `GET` and `POST
+  /embed_origins`, `POST /embed_origins/remove`, `GET` and `POST
+  /low_balance` (`{low_balance_cents}`, null turns `balance.low` off,
+  one value for both modes), over new session-only definer functions
+  `account_add_embed_origin`, `account_remove_embed_origin` and
+  `account_set_low_balance`.
+- The release confirmation sits on the request's detail page, not a
+  screen of its own. No route serves the sealed release address, so the
+  user confirms without seeing it; the screen says so. Showing it needs
+  a new session-only read of that address.
+- The close button appears once an export was tried or the user ticks
+  that they need none, so an export never blocks close.
+
 C12 (close and export):
 
 - The export is built on the api Worker, not the files Worker, and is
@@ -1731,68 +1767,58 @@ C12 (close and export):
 - `GET /dashboard/api/{mode}/account_close` lists the mode's held
   originals with any release (`held_originals`), for the close screen.
 
-C8 (signer email and the test signer page):
+C13 (critical path and local wiring):
 
-- **Test signer page login gate: retired**, as Carry-forwards from plan A
-  describe: a test-mode signer page opens for whoever holds its link, with
-  decision A4's controls (watermark on every page, 24-hour links,
-  registered origins, 50 test requests a day) and no dashboard session
-  check. The parent plan's test "An unauthenticated browser gets 404 on a
-  test-mode signer page" is retired with it. No code changed: no gate was
-  ever built. This takes effect only once Rafael confirms decision A4,
-  which plan B lists as B5, blocking before any test document is
-  reachable on the internet (B12 checks it at the first deploy).
-- The signer email slot is taken inside the create's transaction (after
-  the charge, as the letter slot), not through `sendBudgetedEmail` after
-  commit: a spent share refuses the create with `outbound_capacity` before
-  anything is charged, and a create that rolls back gives the slot back.
-  The email itself is sent after commit through the new `APIDeps.email`
-  (the api Worker's `EMAIL` binding in production, already configured;
-  the local mailbox locally). `outbound_capacity`'s message and its
-  `errors.md` entry now name signer email too; OpenAPI and the SDKs are
-  regenerated for the `delivery` description.
-- A send the provider refuses after commit is not retried: the request
-  stays created and charged, the error is logged and the new
-  `ALERT_SIGNER_EMAIL_FAILED` alert names the request. A retry would need
-  the signer address and the raw signer token kept after commit, which
-  this plan stores nowhere. The caller can rotate the link and send it
-  themselves.
-- A test email create is refused with `feature_unavailable` for an
-  account with no user (one made by the staff console's test accounts):
-  it has no own address for the email to go to.
-- Templates `EMAIL_SIGNER` and `EMAIL_SIGNER_TEST` (draft copy keys
-  `COPY_EMAIL_SIGNER_*`, pending Rafael's copy approval). The `[TEST]`
-  subject prefix is in the test subject's copy; the test alarms if it is
-  lost. With no support contact set, the email says so
-  (`COPY_EMAIL_SIGNER_SUPPORT_UNSET`).
+- The path the unit asks for goes live, which a local run could not do. So
+  `APP_ENV=local` now fakes live mode as it fakes test mode: the fake
+  Checkout takes live sessions (refused under any other environment), the
+  fake mail provider takes live letters, and addresses are checked by a
+  fake that refuses only postal code 00000. Deploys are unchanged.
+- The test adds what the brief names to the path under Tests: accepting
+  documents at sign up, the profile, a live top-up and key, a mailed live
+  request, the staff console and the `completed` webhook.
+- Added the session-only, audited `GET
+  /dashboard/api/{mode}/original_releases/{id}/address`, so the release
+  confirm screen shows where the original would go. This closes the C11
+  note above.
+- The local-block check in `worker-config.test.ts` is that every production
+  binding has a local one, apart from a named list only a deploy can have.
+- The browser tests' shared steps are in `src/test-utils/` (imports use the
+  `@/` alias).
 
-C9 (SPA shell and brand):
+Verification round 1 fixes (`verify-01.md`):
 
-- The typed client (`src/web/api-client.ts`) is not Hono's `hc`: the route
-  files register with `app.openapi` without chaining, so their types do not
-  reach a client. Each call names a zod schema and the answer is parsed with
-  it, as the auth and signer clients do.
-- New dependencies `react-router` and `@tanstack/react-query`, as
-  OnlyHuman's shell uses (routing, and query state for the screens).
-- The script wordmark is the logo cropped to a static image, with a black
-  only copy for print, not a font: no script font is shipped.
-- The mode is `?mode=live` in the page address (test by default), matching
-  the Checkout return address.
-- The overview and the other screens are titles only until C10 and C11.
+- V1-1: the api Worker's minute task sweep is gated by the existing
+  `outbox:last_write` KV marker rather than a marker of its own. Every
+  request create or transition records an event, which touches it; close
+  begin and every applied Stripe event touch it too. A positive admin
+  ledger adjustment on a closed account (`pnpm admin`, run by hand) is the
+  one task writer that does not: its close task waits for the next marker
+  write, or for the runbook's re-drive.
+- V1-2: caller cancel, and the staff admin cancel with it, refuses a
+  request at `printing` with no tracking ID only when a `send_letter` task
+  row exists for it. A request put at `printing` by a test helper or a
+  seed has no letter in flight and stays cancelable.
+- V1-3: a signature failure on either provider webhook sends
+  `ALERT_LOB_SIGNATURE_FAILED` or `ALERT_STRIPE_SIGNATURE_FAILED` on the
+  first failure, capped at one an hour per code by `sendOperatorAlert`,
+  rather than above a count threshold.
+- V1-5: the reset email is sent after the response through a new
+  `AuthDeps.runAfterResponse` (the auth Worker's `waitUntil`, with its
+  connections closed once that work settles).
+- V1-6 (MFA enrollment without a step-up) is left as built, matching the
+  approved plan's step-up list; accepted for Rafael's review.
 
+## Token actuals
 
-C11 (balance, settings, close and release screens):
+_Appended after completion._
 
-- Added dashboard-only routes the screens needed and no earlier unit
-  built, per mode under `/dashboard/api/{mode}`: `GET` and `POST
-  /embed_origins`, `POST /embed_origins/remove`, `GET` and `POST
-  /low_balance` (`{low_balance_cents}`, null turns `balance.low` off,
-  one value for both modes), over new session-only definer functions
-  `account_add_embed_origin`, `account_remove_embed_origin` and
-  `account_set_low_balance`.
-- The release confirmation sits on the request's detail page, not a
-  screen of its own. No route serves the sealed release address, so the
-  user confirms without seeing it; the screen says so. Showing it needs
-  a new session-only read of that address.
-- The close button appears once an export was tried or the user ticks
-  that they need none, so an export never blocks close.
+Estimate and ratio use input (incl. cache writes) plus output. Cache reads are
+recorded separately. See `docs/process/planning.md`.
+
+| # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
+|---|---|---|---|---|---|---|
+
+## Retrospective
+
+_Required if any ratio exceeds 1.5. See `docs/process/token-retrospective.md`._

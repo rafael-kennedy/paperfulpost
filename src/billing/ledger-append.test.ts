@@ -48,8 +48,7 @@ describe('ledger_append', () => {
     expect(await readAvailable(accountID, 'live')).toBe(300);
     expect(await charge(300)).toMatchObject({ availableBefore: 300, availableAfter: 0, closeTask: null });
 
-    const settled = await app.transact({ role: 'pfp_app', apiKeyHMAC: liveKey.hmac }, async (tx) =>
-      appendLedgerEntry(tx, { accountID, mode: 'live', kind: 'settle', cents: 300, requestID: live.requestID }));
+    const settled = await appendAsOwner({ accountID, mode: 'live', kind: 'settle', cents: 300, requestID: live.requestID });
     expect(settled).toMatchObject({ availableBefore: 0, availableAfter: 0 });
 
     const testCharge = await app.transact({ role: 'pfp_app', apiKeyHMAC: account.testKey.hmac }, async (tx) =>
@@ -67,7 +66,7 @@ describe('ledger_append', () => {
     expect(await app.sql('select count(*)::int as n from ledger_entries')).toEqual([{ n: 1 }]);
   });
 
-  it('lets pfp_app append only charge, refund and settle', async () => {
+  it('lets pfp_app append only charge entries directly', async () => {
     const { account } = await arrangeLiveAccount();
     const credit = await app.callAs({
       role: 'pfp_app', apiKeyHMAC: account.testKey.hmac,

@@ -107,6 +107,27 @@ describe('the send_letter task', () => {
     expect(posts()).toHaveLength(5);
   });
 
+  it('refuses a caller cancel while the letter may be at Lob unrecorded, and refunds only unsettled lines once it is recorded', async () => {
+    const { client, accountID } = await arrangeLive(7806);
+    // The first post times out after Lob may have accepted it.
+    answerLetters([() => { throw new DOMException('timed out', 'TimeoutError'); }, () => Response.json({ id: 'ltr_after_timeout' })]);
+    const id = await createMailed(client);
+    const inFlight = await client.post(`/v1/signature_requests/${id}/cancel`, { json: {} });
+    expect(inFlight.status).toBe(409);
+    expect(inFlight.body).toMatchObject({ error: { code: 'request_not_cancelable' } });
+    await runAttempts(1);
+    const betweenRetries = await client.post(`/v1/signature_requests/${id}/cancel`, { json: {} });
+    expect(betweenRetries.status).toBe(409);
+    expect(await readRequest(id)).toEqual({ status: 'awaiting_signer', status_detail: 'printing', mail_tracking_id: null });
+    await runAttempts(1);
+    expect(await readRequest(id)).toMatchObject({ mail_tracking_id: 'ltr_after_timeout' });
+    const recorded = await client.post(`/v1/signature_requests/${id}/cancel`, { json: {} });
+    expect(recorded.body).toMatchObject({ status: 'canceled', status_detail: 'by_caller' });
+    expect(await app.sql(`select line, state from request_charges where request_id = $1 and settles_on = 'lob_accepted' order by line`, [id]))
+      .toEqual([{ line: 'outbound_letter', state: 'settled' }, { line: 'outbound_page', state: 'settled' }, { line: 'return_envelope', state: 'settled' }]);
+    expect(await readMoney(accountID)).toMatchObject({ letter_slots: 2 });
+  });
+
   it('dead-letters a letter whose outcome stays unknown without a refund, and a re-drive past 24 hours adopts the letter Lob has', async () => {
     const { client, accountID } = await arrangeLive(7803);
     const posts = answerLetters([() => Response.json({}, { status: 503 })]);
@@ -139,5 +160,24 @@ describe('the send_letter task', () => {
     await sweepTasks(app.tasks.deps);
     await app.tasks.drain();
     expect(await readRequest(id)).toMatchObject({ status: 'awaiting_signer', status_detail: 'in_mail', mail_tracking_id: expect.stringMatching(/^trk_test_/u) });
+  });
+  it('sends no query while no task or event was written in the last 15 minutes, so Neon can suspend', async () => {
+    expect(await sweepTasks(app.tasks.deps)).toBeNull();
+    expect(app.tasks.queries.count).toBe(0);
+
+    const context = startScenario(app, 7805);
+    await seedPriceList(context);
+    const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
+    app.tasks.queue.failNext(1);
+    const id = await createMailed(client);
+    app.clock.advance(MINUTE);
+    expect(await sweepTasks(app.tasks.deps)).toBe(1);
+    await app.tasks.drain();
+    expect(await readRequest(id)).toMatchObject({ status_detail: 'in_mail' });
+
+    app.clock.advance(16 * MINUTE);
+    app.tasks.queries.count = 0;
+    expect(await sweepTasks(app.tasks.deps)).toBeNull();
+    expect(app.tasks.queries.count).toBe(0);
   });
 });

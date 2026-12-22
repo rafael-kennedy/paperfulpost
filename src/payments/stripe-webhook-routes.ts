@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import { MODES, type Mode } from '@/accounts/accounts-shared';
 import { createAppError } from '@/errors/app-error';
 import { logEvent, METRIC_STRIPE_EVENT_REFUSED } from '@/logging/logging-contract';
+import { ALERT_STRIPE_SIGNATURE_FAILED } from '@/ops-alerts/ops-alerts-shared';
 import { parseStripeEvent, verifyStripeSignature } from '@/payments/payments-contract';
 import { applyStripeEvent, type StripeEventDeps } from '@/payments/apply-stripe-event';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
@@ -31,6 +32,7 @@ export async function receiveStripeWebhook(
   if (secret === null) throw createAppError('ERR_CONFIG_INVALID');
   if (!await verifyStripeSignature({ secret, payload: delivery.payload, header: delivery.signature, now: deps.clock.now() })) {
     logEvent({ level: 'info', metric: METRIC_STRIPE_EVENT_REFUSED, reason: 'signature' });
+    await deps.alertOperator(ALERT_STRIPE_SIGNATURE_FAILED, { mode: delivery.mode });
     throw createAppError('ERR_INVALID_REQUEST');
   }
   const event = parseStripeEvent(delivery.payload);

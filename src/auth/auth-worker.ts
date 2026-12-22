@@ -17,11 +17,13 @@ const authApp = createAuthApp({
 const authWorker: ExportedHandler = {
   fetch: async (request, rawEnv, ctx) => {
     const closers: (() => Promise<void>)[] = [];
+    // Work started after the response, which the connections outlive.
+    const later: Promise<void>[] = [];
     try {
-      const deps = readAuthDeps(readWorkerEnv(rawEnv), (close) => closers.push(close));
+      const deps = readAuthDeps(readWorkerEnv(rawEnv), (close) => closers.push(close), (work) => later.push(work()));
       return await authApp.fetch(request, { deps } satisfies RequestEnv, ctx);
     } finally {
-      ctx.waitUntil(Promise.all(closers.map(async (close) => close())));
+      ctx.waitUntil(Promise.allSettled(later).then(async () => Promise.all(closers.map(async (close) => close()))));
     }
   },
 };

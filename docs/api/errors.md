@@ -124,7 +124,7 @@ HTTP 400, `invalid_request_error`. `delivery` is `mail_with_return_envelope` and
 
 ## request_not_cancelable
 
-409, `invalid_request_error`. Only a request awaiting its signer or needing action can be canceled.
+409, `invalid_request_error`. Only a request awaiting its signer or needing action can be canceled, and a mailed request only once its letter is accepted by the printer. While the letter is being sent to the printer, retry in a few minutes.
 
 <a id="transition_invalid"></a>
 

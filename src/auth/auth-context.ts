@@ -47,6 +47,10 @@ export type AuthDeps = {
   // The built auth pages (Vite's dist-auth/), by path.
   readonly assets: (request: Request) => Promise<Response>;
   readonly secrets: AuthSecrets;
+  // Starts work the response does not wait for (the Worker keeps it alive
+  // with waitUntil), so its time cannot tell one caller's answer from
+  // another's.
+  readonly runAfterResponse: (work: () => Promise<void>) => void;
 };
 
 export async function runAuthTransaction<T>(deps: Pick<AuthDeps, 'database' | 'clock'>, work: (tx: AppTransaction) => Promise<T>): Promise<T> {

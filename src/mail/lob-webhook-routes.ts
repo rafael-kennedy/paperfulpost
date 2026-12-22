@@ -21,6 +21,7 @@ import { logEvent, METRIC_LOB_EVENT_REFUSED, type LobEventRefusal } from '@/logg
 import { parseLobEvent, recordOutboundEvent, verifyLobSignature, type LobEvent } from '@/mail/mail-contract';
 import { readLobEvent } from '@/mail/read-lob-event';
 import { bindLobRequest, type SendLetterDeps } from '@/mail/send-letter-task';
+import { ALERT_LOB_SIGNATURE_FAILED } from '@/ops-alerts/ops-alerts-shared';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { transitionSignatureRequest } from '@/requests/requests-contract';
 import { enqueueOutboxRows } from '@/webhooks/webhooks-contract';
@@ -30,7 +31,7 @@ const MAX_LOB_EVENT_BYTES = 256 * 1024;
 // provider_events rows are deleted 90 days after they arrive.
 const PROVIDER_EVENT_RETENTION_DAYS = 90;
 
-type LobEventDeps = Pick<SendLetterDeps, 'providerDatabase' | 'queue' | 'vault' | 'clock' | 'outboxMarker'> & {
+type LobEventDeps = Pick<SendLetterDeps, 'providerDatabase' | 'queue' | 'vault' | 'clock' | 'outboxMarker' | 'alertOperator'> & {
   readonly deadlines: MarkerStore;
   // Each mode's webhook secret; null where that mode has no Lob webhook.
   readonly lobWebhookSecrets: Readonly<Record<Mode, string | null>>;
@@ -87,6 +88,7 @@ async function receiveLobWebhook(deps: LobEventDeps, delivery: Delivery): Promis
   const { payload, signature, timestamp } = delivery;
   if (!await verifyLobSignature({ secret, payload, signature, timestamp, now: deps.clock.now() })) {
     refuse('signature');
+    await deps.alertOperator(ALERT_LOB_SIGNATURE_FAILED, { mode: delivery.mode });
     throw createAppError('ERR_INVALID_REQUEST');
   }
   await applyLobEvent(deps, { mode: delivery.mode, event: parseLobEvent(payload) });

@@ -35,8 +35,9 @@ create trigger ledger_entries_append_only before update or delete on ledger_entr
 -- (src/legal/legal-functions.sql); the owner arranging state in tests and
 -- the seed passes, as it passes RLS. Other kinds are never refused for
 -- either, so refunds, settles and credits always land.
--- pfp_app appends only charge, refund and settle entries of a request in
--- its own account and mode. Other callers are definer functions of the
+-- pfp_app appends only charge entries of a request in its own account and
+-- mode, and refund and settle entries only through request_charges_ledger,
+-- so no API path can credit a balance without a charge line moving. Other callers are definer functions of the
 -- provider, close and admin paths, which resolve the account themselves.
 create or replace function ledger_append(
   p_account_id text, p_mode text, p_kind text, p_cents integer,
@@ -54,7 +55,8 @@ begin
     if p_account_id is distinct from app_current_account_id() or p_mode is distinct from app_current_mode() then
       perform app_raise('ERR_NOT_FOUND');
     end if;
-    if p_kind not in ('charge', 'refund', 'settle') or p_top_up_id is not null or p_provider_object_id is not null then
+    if not (p_kind = 'charge' or (p_kind in ('refund', 'settle') and pg_trigger_depth() > 0))
+      or p_top_up_id is not null or p_provider_object_id is not null then
       perform app_raise('ERR_INTERNAL');
     end if;
   end if;

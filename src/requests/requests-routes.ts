@@ -71,7 +71,7 @@ function actionRoute(action: string, docs: { readonly operationId: string; reado
   });
 }
 
-const cancelRoute = actionRoute('cancel', { operationId: 'cancelSignatureRequest', summary: 'Cancel a signature request', description: 'Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee, which settles. Only while awaiting the signer or requiring action. A request that expires with nothing returned is refunded the same way.' });
+const cancelRoute = actionRoute('cancel', { operationId: 'cancelSignatureRequest', summary: 'Cancel a signature request', description: 'Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee, which settles. Only while awaiting the signer or requiring action; a mailed request at status_detail printing only once the printer has accepted its letter (until then cancel answers request_not_cancelable; retry in a few minutes). A request that expires with nothing returned is refunded the same way.' });
 const signerLinkRoute = actionRoute('signer_link', { operationId: 'createSignerLink', summary: 'Issue new signer links', description: 'Returns new signer_url and pdf_url and revokes the previous ones.' });
 const deleteDataRoute = actionRoute('delete_data', { operationId: 'deleteSignatureRequestData', summary: 'Delete a request\'s data', description: 'Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open, and 409 legal_hold while it is under legal hold. The custody record stays.' });
 function bodyActionRoute(action: string, docs: { readonly operationId: string; readonly summary: string; readonly description: string; readonly body: z.ZodType }) {

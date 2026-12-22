@@ -31,7 +31,11 @@ function readTurnstileSiteKey(env: WorkerEnv, production: boolean): string | nul
   return parsed.data;
 }
 
-export function readAuthDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => void): AuthDeps {
+export function readAuthDeps(
+  env: WorkerEnv,
+  onClose: (close: () => Promise<void>) => void,
+  runAfterResponse: (work: () => Promise<void>) => void,
+): AuthDeps {
   const appEnv = readAppEnvName(env['APP_ENV']);
   const production = appEnv === 'production';
   const fetcher = async (request: Request): Promise<Response> => fetch(request);
@@ -60,5 +64,6 @@ export function readAuthDeps(env: WorkerEnv, onClose: (close: () => Promise<void
       signUpLinkKey: readSealingKey(env['SIGNUP_LINK_KEY']),
       apiKeyPepper: readRequiredSecret(env['API_KEY_PEPPER']),
     },
+    runAfterResponse,
   };
 }

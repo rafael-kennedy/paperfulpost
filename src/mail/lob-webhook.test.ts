@@ -61,6 +61,7 @@ describe('Lob webhooks', () => {
   it('refuses a bad signature, another mode\'s secret and a stale timestamp, changing nothing', async () => {
     const { id } = await arrangeAccepted(7901);
     expect(await sendEvent({ eventID: 'evt_forged', type: 'letter.mailed', requestID: id, secret: 'lob_whsec_forged_0000000000000000' })).toBe(400);
+    expect(app.operatorAlerts).toEqual(['ALERT_LOB_SIGNATURE_FAILED']);
     expect(await sendEvent({ eventID: 'evt_other_mode', type: 'letter.mailed', requestID: id, secret: TEST_LOB_WEBHOOK_SECRETS.test })).toBe(400);
     expect(await sendEvent({ eventID: 'evt_stale', type: 'letter.mailed', requestID: id, signedAt: new Date(app.clock.now().getTime() - 6 * MINUTE) })).toBe(400);
     expect(await readStanding(id)).toBe('awaiting_signer/printing');

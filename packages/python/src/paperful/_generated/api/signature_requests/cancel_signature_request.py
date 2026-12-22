@@ -80,8 +80,10 @@ def sync_detailed(
     """ Cancel a signature request
 
      Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee,
-    which settles. Only while awaiting the signer or requiring action. A request that expires with
-    nothing returned is refunded the same way.
+    which settles. Only while awaiting the signer or requiring action; a mailed request at status_detail
+    printing only once the printer has accepted its letter (until then cancel answers
+    request_not_cancelable; retry in a few minutes). A request that expires with nothing returned is
+    refunded the same way.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -115,8 +117,10 @@ def sync(
     """ Cancel a signature request
 
      Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee,
-    which settles. Only while awaiting the signer or requiring action. A request that expires with
-    nothing returned is refunded the same way.
+    which settles. Only while awaiting the signer or requiring action; a mailed request at status_detail
+    printing only once the printer has accepted its letter (until then cancel answers
+    request_not_cancelable; retry in a few minutes). A request that expires with nothing returned is
+    refunded the same way.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -145,8 +149,10 @@ async def asyncio_detailed(
     """ Cancel a signature request
 
      Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee,
-    which settles. Only while awaiting the signer or requiring action. A request that expires with
-    nothing returned is refunded the same way.
+    which settles. Only while awaiting the signer or requiring action; a mailed request at status_detail
+    printing only once the printer has accepted its letter (until then cancel answers
+    request_not_cancelable; retry in a few minutes). A request that expires with nothing returned is
+    refunded the same way.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -180,8 +186,10 @@ async def asyncio(
     """ Cancel a signature request
 
      Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee,
-    which settles. Only while awaiting the signer or requiring action. A request that expires with
-    nothing returned is refunded the same way.
+    which settles. Only while awaiting the signer or requiring action; a mailed request at status_detail
+    printing only once the printer has accepted its letter (until then cancel answers
+    request_not_cancelable; retry in a few minutes). A request that expires with nothing returned is
+    refunded the same way.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.

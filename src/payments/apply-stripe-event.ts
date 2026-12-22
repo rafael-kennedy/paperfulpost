@@ -3,7 +3,8 @@
 // function for its kind (payments-functions.sql) does the work. After the
 // commit, balance.low events go to the webhooks queue and live-mode
 // alerts to the operator. A credit to a closed account leaves its
-// close_account task row to the task sweep.
+// close_account task row to the task sweep, so the event touches the
+// outbox marker that opens the sweep's gate.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
@@ -11,7 +12,7 @@ import { recordBalanceLow } from '@/billing/billing-contract';
 import { DAY } from '@/clock/clock-contract';
 import { queryRows, runInTransaction, type AppDatabase, type AppTransaction } from '@/database/database-contract';
 import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
-import type { EventDeps, MarkerStore } from '@/events/events-contract';
+import { touchOutboxMarker, type EventDeps, type MarkerStore } from '@/events/events-contract';
 import { logEvent, METRIC_STRIPE_EVENT_REFUSED, type StripeEventRefusal } from '@/logging/logging-contract';
 import type { AlertIDs } from '@/ops-alerts/ops-alerts-contract';
 import { ALERT_STRIPE_REFUND_FAILED, ALERT_STRIPE_REFUND_UNKNOWN, type AlertCode } from '@/ops-alerts/ops-alerts-shared';
@@ -146,6 +147,7 @@ export async function applyStripeEvent(deps: StripeEventDeps, mode: Mode, event:
     await putDeadlineMarker(deps.deadlines, { dueAt: new Date(now.getTime() + PROVIDER_EVENT_RETENTION_DAYS * DAY), granularity: 'day' }, now);
     return applyClaimed({ tx, deps, mode, applied }, event);
   });
+  await touchOutboxMarker(deps.outboxMarker, deps.clock.now());
   await enqueueOutboxRows(deps.queue, applied.outboxIDs);
   for (const alert of applied.alerts) await deps.alertOperator(alert.code, alert.ids);
 }

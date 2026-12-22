@@ -156,7 +156,8 @@ end
 $$;
 
 -- A staff cancel: binds the request if it may still be canceled (waiting
--- on its signer or on the account); the Worker then runs the shared
+-- on its signer or on the account, and not a letter Lob may be printing
+-- unrecorded, as caller cancel); the Worker then runs the shared
 -- transition to canceled.
 create or replace function staff_cancel_request_bind(p_request_id text) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -165,7 +166,9 @@ declare
 begin
   perform app_require_staff_role('admin');
   v_request := app_staff_admin_bind(p_request_id, 'cancel');
-  if v_request.status not in ('awaiting_signer', 'requires_action') then
+  if v_request.status not in ('awaiting_signer', 'requires_action')
+    or (v_request.status_detail = 'printing' and v_request.mail_tracking_id is null
+      and exists (select 1 from task_outbox t where t.task = 'send_letter' and t.subject_id = v_request.id)) then
     perform app_raise('ERR_REQUEST_NOT_CANCELABLE');
   end if;
 end

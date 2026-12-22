@@ -236,6 +236,14 @@ async function setupApp() {
   // The auth Worker, which the API app reaches for /auth/*, as the AUTH
   // binding does. Its email and operator alerts are kept in memory.
   const authEmail = createCapturingEmailProvider();
+  // Work the auth app starts after its response; settled before a call
+  // through the AUTH binding returns, so a test reads what it sent.
+  const authLater: Promise<void>[] = [];
+  const fetchAuth = async (request: Request): Promise<Response> => {
+    const response = await auth.fetch(request);
+    await Promise.all(authLater.splice(0));
+    return response;
+  };
   const operatorAlerts: AlertCode[] = [];
   // The API Worker's email: signer email only.
   const apiEmail = createCapturingEmailProvider();
@@ -243,6 +251,7 @@ async function setupApp() {
     resolveDeps: () => ({
       appEnv: 'test', appOrigin: TEST_ORIGINS.app, database: db, clock, vault, email: authEmail, botCheck: fakeBotCheck, turnstileSiteKey: null,
       rateLimiter, alertOperator: async (code) => operatorAlerts.push(code), assets: fetchTestAssets, secrets: TEST_AUTH_SECRETS, deadlines,
+      runAfterResponse: (work) => { authLater.push(work()); },
     }),
   });
   const receiptKeySets = await readTestReceiptKeySets();
@@ -251,7 +260,7 @@ async function setupApp() {
   const api = createAPIApp({
     resolveDeps: () => ({
       receiptKeySets,
-      auth: async (request) => auth.fetch(request), appEnv: 'test',
+      auth: fetchAuth, appEnv: 'test',
       database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
       queue, outboxMarker, secrets: TEST_API_SECRETS, mail, tasks, lobWebhookSecrets: TEST_LOB_WEBHOOK_SECRETS,
       verifyAddress: createLobAddressVerifier('live_fake', fetcher.fetch), email: apiEmail,
@@ -320,8 +329,12 @@ async function setupApp() {
   // over every due task, until none is left; a task that throws goes back
   // with the Worker's retry delay, and past its last retry to the dead
   // letter queue, which nothing consumes.
+  // Its database counts every query, so a test can show an idle sweep
+  // sends none.
+  const taskQueries = { count: 0 };
+  const taskDatabase: AppDatabase = drizzle({ client: pg, logger: { logQuery: () => { taskQueries.count += 1; } } });
   const taskDeps: TaskDeps = {
-    providerDatabase: db, vault, blobs, clock, outboxMarker, deadlines, queue, mail, tasks, alertOperator: async (code) => operatorAlerts.push(code), payments,
+    providerDatabase: taskDatabase, vault, blobs, clock, outboxMarker, deadlines, queue, mail, tasks, alertOperator: async (code) => operatorAlerts.push(code), payments,
   };
   const deadTasks: TaskMessage[] = [];
   const consumeTimedTask = async (message: TimedMessage<TaskMessage>): Promise<void> => {
@@ -392,6 +405,8 @@ async function setupApp() {
     // The auth Worker's app, its sent email and the operator alerts of it
     // and of the API.
     auth,
+    // Settles what the auth app started after a response it gave directly.
+    settleAuthLater: async () => { await Promise.all(authLater.splice(0)); },
     authEmail,
     apiEmail,
     operatorAlerts,
@@ -408,7 +423,7 @@ async function setupApp() {
     fetcher,
     // The pfp-tasks queue, its consumer run over every due task, and the
     // tasks that used their last retry.
-    tasks: { queue: tasks, deps: taskDeps, drain: drainTasks, dead: deadTasks },
+    tasks: { queue: tasks, deps: taskDeps, drain: drainTasks, dead: deadTasks, queries: taskQueries },
     // Superuser access for arranging state and asserting on it. Never used
     // to exercise behavior under test.
     sql,
@@ -472,6 +487,7 @@ async function setupApp() {
       deadLetters.length = 0;
       tasks.reset();
       deadTasks.length = 0;
+      taskQueries.count = 0;
       outboxMarker.values.clear();
       outboxMarker.counts.reads = 0;
       outboxMarker.counts.writes = 0;

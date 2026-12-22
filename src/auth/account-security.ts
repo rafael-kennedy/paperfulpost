@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { generateRandomToken, generateRecoveryCode, hashPassword, openSealedText, sealText } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import {
   buildAuthLink, callAuthFunction, callAuthWriteFunction, computeEmailTokenHMAC, computeRecoveryCodeHMAC, runAuthCall, type AuthDeps,
@@ -20,7 +21,9 @@ const CHANGE_EMAIL_PURPOSE = 'change_email';
 const RECOVERY_CODE_COUNT = 10;
 const TOTP_ISSUER = 'paperfulpost';
 
-// The same answer whether or not the email has an account.
+// The same answer, in the same time, whether or not the email has an
+// account: both run the same database call, and the email is sent after
+// the response. A failed send is logged; the user can ask again.
 export async function requestPasswordReset(deps: AuthDeps, request: { readonly ip: string; readonly body: z.infer<typeof resetRequestSchema> }): Promise<void> {
   const { ip, body } = request;
   await enforceRateLimit(deps.rateLimiter, RATE_LIMIT_RULES.RL_RESET_IP, ip);
@@ -31,7 +34,14 @@ export async function requestPasswordReset(deps: AuthDeps, request: { readonly i
     query: sql`select auth_request_password_reset(${body.email}, ${tokenHMAC}) as issued`, schema: z.object({ issued: z.boolean() }), writes: 'email_token',
   });
   if (row?.issued !== true) return;
-  await sendAuthEmail(deps, { to: body.email, ip, content: { template: 'EMAIL_RESET_PASSWORD', link: buildAuthLink(deps, 'reset-password', token) } });
+  deps.runAfterResponse(async () => {
+    try {
+      await sendAuthEmail(deps, { to: body.email, ip, content: { template: 'EMAIL_RESET_PASSWORD', link: buildAuthLink(deps, 'reset-password', token) } });
+    } catch (error) {
+      logEvent({ level: 'error', code: 'ERR_INTERNAL', path: '/auth/password-reset' });
+      logDebugCause(error);
+    }
+  });
 }
 
 export async function completePasswordReset(deps: AuthDeps, request: { readonly ip: string; readonly body: z.infer<typeof resetCompleteRequestSchema> }): Promise<void> {

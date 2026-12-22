@@ -355,6 +355,13 @@ describe('identity and account isolation', () => {
     expect((await charge(world.a.testKey.hmac, world.a.accountID, 'test', world.requestB)).code).toBe('ERR_NOT_FOUND');
     expect((await charge(world.a.testKey.hmac, world.a.accountID, 'live', world.requestA)).code).toBe('ERR_NOT_FOUND');
     expect((await charge(world.a.testKey.hmac, world.a.accountID, 'test', world.requestA)).code).toBeNull();
+    // A refund or settle comes only from a charge line moving (the
+    // request_charges trigger), never from a direct call.
+    for (const kind of ['refund', 'settle']) {
+      expect((await app.callAs({
+        role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: `select * from ledger_append($1, 'test', $2, 200, $3, null, null, null)`, params: [world.a.accountID, kind, world.requestA],
+      })).code).toBe('ERR_INTERNAL');
+    }
     const take = async (hmac: string, accountID: string) => app.callAs({
       role: 'pfp_app', apiKeyHMAC: hmac, text: `select * from spend_counter_take('signer_email', $1, 'test')`, params: [accountID],
     });

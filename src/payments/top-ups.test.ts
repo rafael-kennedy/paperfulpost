@@ -67,6 +67,7 @@ describe('top-ups', () => {
     const { topUpID, sessionID } = await openTopUp(signed, 'test', 2500);
     const completed = checkoutCompletedEvent({ mode: 'test', topUpID, sessionID, amountCents: 2500 });
     expect(await post('test', completed, { secret: 'whsec_forged_0000000000000000' })).toBe(400);
+    expect(app.operatorAlerts).toEqual(['ALERT_STRIPE_SIGNATURE_FAILED']);
     expect(await post('test', completed, { signedAt: new Date(app.clock.now().getTime() - 6 * 60_000) })).toBe(400);
     expect(await post('test', { ...completed, livemode: true })).toBe(400);
     expect(await post('live', completed)).toBe(400);

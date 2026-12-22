@@ -7,6 +7,7 @@
 import { runCloseAccountTask } from '@/account-close/run-close-account-task';
 import type { CloseTaskDeps } from '@/account-close/refund-closed-balance';
 import { runInTransaction } from '@/database/database-contract';
+import { readOutboxMarker, SWEEP_WINDOW_MS } from '@/events/events-contract';
 import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { runSendLetterTask, type SendLetterDeps } from '@/mail/send-letter-task';
 import { ALERT_CLOSE_DEAD_LETTER, ALERT_LETTER_DEAD_LETTER } from '@/ops-alerts/ops-alerts-shared';
@@ -72,9 +73,17 @@ export async function consumeTask(deps: TaskDeps, body: unknown, attempts: numbe
 }
 
 // Resends tasks whose send after commit failed (task_outbox_pending holds
-// back rows sent less than a minute ago).
-export async function sweepTasks(deps: TaskDeps): Promise<void> {
+// back rows sent less than a minute ago). Runs every minute, so it is gated
+// like sweepOutbox: every path that writes a task_outbox row also touches
+// the outbox marker (a request create or transition records an event; close
+// begin and Stripe events touch it themselves), and with no write in the
+// last 15 minutes the sweep reads one KV key and leaves Neon asleep.
+// Returns null when the gate was closed.
+export async function sweepTasks(deps: TaskDeps): Promise<number | null> {
+  const last = await readOutboxMarker(deps.outboxMarker);
+  if (last === null || deps.clock.now().getTime() - last.getTime() > SWEEP_WINDOW_MS) return null;
   const pending = await runInTransaction(deps.providerDatabase, { role: 'pfp_provider', apiKeyHMAC: null, clockOverride: deps.clock.override() },
     async (tx) => readPendingTasks(tx, SWEEP_LIMIT));
   await enqueueTasks(deps.tasks, pending);
+  return pending.length;
 }

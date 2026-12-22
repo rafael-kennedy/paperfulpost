@@ -10,6 +10,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { readAccountScope, runAccountTransaction, type APIHonoEnv } from '@/api-kit/api-context';
 import { queryRows } from '@/database/database-contract';
+import { touchOutboxMarker } from '@/events/events-contract';
 import { clearSessionToken } from '@/http/http-contract';
 import { enqueueTasks, taskMessageSchema } from '@/tasks/tasks-contract';
 
@@ -33,6 +34,7 @@ export function createAccountCloseRoutes() {
       const [row] = await queryRows(tx, sql`select account_close_begin() as task_id`);
       return taskSchema.parse(row).task_id;
     });
+    await touchOutboxMarker(scope.deps.outboxMarker, scope.deps.clock.now());
     await enqueueTasks(scope.deps.tasks, [taskMessageSchema.parse({ task: 'close_account', taskID, accountID: scope.principal.accountID })]);
     clearSessionToken(c, scope.deps.appEnv);
     return c.json({ object: 'account_close', id: scope.principal.accountID, close_state: 'closing' }, 202);

@@ -3,7 +3,7 @@
 // together, Turnstile, the connection limit and the Origin check.
 import { describe, expect, it } from 'vitest';
 import { LOCAL_BOT_FAIL_TOKEN, LOCAL_BOT_PASS_TOKEN } from '@/bot-check/bot-check-shared';
-import { useTestApp } from '@/test-utils/setup-app';
+import { TEST_ORIGINS, useTestApp } from '@/test-utils/setup-app';
 import {
   createAuthTestClient, publishLegalDocuments, readEmailedToken, signIn, signUpThroughLink, TEST_PASSWORD,
 } from '@/test-utils/auth-client';
@@ -49,6 +49,21 @@ describe('sign up', () => {
       ['known@example.com', 'EMAIL_ACCOUNT_EXISTS'], ['known@example.com', 'EMAIL_RESET_PASSWORD'], ['unknown@example.com', 'EMAIL_SIGN_UP_LINK'],
     ]);
     expect(await app.sql(`select 1 from audit_events where action = 'AUDIT_SIGN_UP_EXISTING_EMAIL'`)).toHaveLength(1);
+  });
+
+  it('answers a reset for a registered email before its email is sent, so the time tells nothing', async () => {
+    await publishLegalDocuments(app);
+    await signUpThroughLink(app, createAuthTestClient(app, '192.0.2.20'), 'timed@example.com');
+    app.authEmail.sent.length = 0;
+    const response = await app.auth.request(`${TEST_ORIGINS.app}/auth/api/password-reset`, {
+      method: 'POST',
+      headers: { origin: TEST_ORIGINS.app, 'cf-connecting-ip': '192.0.2.21', 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'timed@example.com', botToken: LOCAL_BOT_PASS_TOKEN }),
+    });
+    expect(response.status).toBe(200);
+    expect(app.authEmail.sent).toEqual([]);
+    await app.settleAuthLater();
+    expect(app.authEmail.sent.map((email) => email.template)).toEqual(['EMAIL_RESET_PASSWORD']);
   });
 
   it('lets only the owner of an address set its password, and uses each link once', async () => {

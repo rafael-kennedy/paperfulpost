@@ -178,7 +178,9 @@ const apiWorker: ExportedHandler = {
       }
     }
   }),
-  scheduled: async (_controller, rawEnv, ctx) => withAPIDeps(rawEnv, ctx, async (deps) => sweepTasks(deps)),
+  scheduled: async (_controller, rawEnv, ctx) => withAPIDeps(rawEnv, ctx, async (deps) => {
+    await sweepTasks(deps);
+  }),
 };
 
 // Workers require a default export (rule 5 waiver).
