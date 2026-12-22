@@ -53,6 +53,9 @@ export type AccessApplication = z.infer<typeof accessApplicationSchema>;
 const identityProviderSchema = z.object({ id: z.string(), type: z.string(), name: z.string() });
 export type IdentityProvider = z.infer<typeof identityProviderSchema>;
 
+const logpushJobSchema = z.object({ id: z.number(), name: z.string().nullish(), dataset: z.string(), enabled: z.boolean().optional() });
+export type LogpushJob = z.infer<typeof logpushJobSchema>;
+
 type CloudflareCall = { readonly method: string; readonly path: string; readonly body?: unknown };
 
 export function createCloudflareAPI(options: { readonly accountID: string; readonly token: string; readonly fetcher: Fetcher }) {
@@ -93,6 +96,9 @@ export function createCloudflareAPI(options: { readonly accountID: string; reado
       await call({ method: 'PATCH', path: `/hyperdrive/configs/${configID}`, body }, z.unknown());
     },
     listAccessApplications: async () => call({ method: 'GET', path: '/access/apps' }, z.array(accessApplicationSchema)),
+    // Workers trace events are an account dataset. An account with no job
+    // answers null.
+    listLogpushJobs: async () => (await call({ method: 'GET', path: '/logpush/jobs' }, z.array(logpushJobSchema).nullable())) ?? [],
     listIdentityProviders: async () => call({ method: 'GET', path: '/access/identity_providers' }, z.array(identityProviderSchema)),
   };
 }
