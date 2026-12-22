@@ -1761,3 +1761,19 @@ C9 (SPA shell and brand):
   the Checkout return address.
 - The overview and the other screens are titles only until C10 and C11.
 
+
+C11 (balance, settings, close and release screens):
+
+- Added dashboard-only routes the screens needed and no earlier unit
+  built, per mode under `/dashboard/api/{mode}`: `GET` and `POST
+  /embed_origins`, `POST /embed_origins/remove`, `GET` and `POST
+  /low_balance` (`{low_balance_cents}`, null turns `balance.low` off,
+  one value for both modes), over new session-only definer functions
+  `account_add_embed_origin`, `account_remove_embed_origin` and
+  `account_set_low_balance`.
+- The release confirmation sits on the request's detail page, not a
+  screen of its own. No route serves the sealed release address, so the
+  user confirms without seeing it; the screen says so. Showing it needs
+  a new session-only read of that address.
+- The close button appears once an export was tried or the user ticks
+  that they need none, so an export never blocks close.

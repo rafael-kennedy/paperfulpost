@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { goLiveStatusSchema } from '@/legal/legal-shared';
 import { dashboardAPI } from '@/web/api-client';
 
-const GO_LIVE_QUERY_KEY = ['go_live'] as const;
+export const GO_LIVE_QUERY_KEY = ['go_live'] as const;
 
 export function useGoLive() {
   return useQuery({ queryKey: GO_LIVE_QUERY_KEY, queryFn: async () => dashboardAPI.get({ mode: 'test', path: '/go_live' }, goLiveStatusSchema) });

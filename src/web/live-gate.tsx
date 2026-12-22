@@ -24,7 +24,7 @@ function listChecklist(status: GoLiveStatus): readonly ChecklistItem[] {
   ];
 }
 
-function GoLiveChecklist({ status }: { status: GoLiveStatus }) {
+export function GoLiveChecklist({ status }: { status: GoLiveStatus }) {
   return (
     <Notice title={readCopy('COPY_DASH_GO_LIVE_TITLE')}>
       <p>{readCopy(status.live_mode_enabled ? 'COPY_DASH_GO_LIVE_INTRO' : 'COPY_DASH_GO_LIVE_CLOSED')}</p>

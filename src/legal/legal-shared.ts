@@ -9,3 +9,8 @@ export const goLiveStatusSchema = z.object({
   checklist: z.object({ legal_documents: z.boolean(), business_profile: z.boolean(), live_top_up: z.boolean() }),
 });
 export type GoLiveStatus = z.infer<typeof goLiveStatusSchema>;
+
+export const legalDocumentListSchema = z.object({
+  data: z.array(z.object({ id: z.string(), kind: z.enum(['terms', 'dpa', 'aup']), version: z.string(), url: z.url(), accepted: z.boolean() })),
+});
+export type LegalDocumentList = z.infer<typeof legalDocumentListSchema>;

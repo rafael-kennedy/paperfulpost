@@ -14,6 +14,14 @@ const ERROR_COPY: Readonly<Record<string, CopyKey>> = {
   ERR_SIGN_IN_FAILED: 'COPY_DASH_ERROR_STEP_UP_WRONG',
   ERR_SECOND_FACTOR_INVALID: 'COPY_DASH_ERROR_STEP_UP_WRONG',
   ERR_RATE_LIMITED: 'COPY_DASH_ERROR_RATE_LIMITED',
+  ERR_STEP_UP_REQUIRED: 'COPY_DASH_ERROR_STEP_UP_REQUIRED',
+  ERR_MFA_STATE_INVALID: 'COPY_DASH_ERROR_MFA_STATE',
+  setting_invalid: 'COPY_DASH_ERROR_PARAMETER_INVALID',
+  embed_origin_limit_reached: 'COPY_DASH_ERROR_EMBED_LIMIT',
+  insufficient_balance: 'COPY_DASH_ERROR_INSUFFICIENT_BALANCE',
+  service_misconfigured: 'COPY_DASH_ERROR_PAYMENTS_UNAVAILABLE',
+  export_too_large: 'COPY_DASH_ERROR_EXPORT_TOO_LARGE',
+  export_failed: 'COPY_DASH_ERROR_EXPORT_FAILED',
 };
 
 export function ErrorNotice({ code }: { code: string | null }) {

@@ -14,6 +14,7 @@ import { generatePriceLine } from '@/billing/generate-price-line';
 import { DAY, HOUR } from '@/clock/clock-contract';
 import { generateRandomToken } from '@/crypto/crypto-contract';
 import { computeSessionHMAC } from '@/http/http-contract';
+import { requestViewSchema } from '@/requests/requests-shared';
 import { createRng } from '@/seed/create-rng';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { createIntakeFixtures, STAFF, type Stamped } from '@/test-utils/create-intake-fixtures';
@@ -169,6 +170,8 @@ describe('a release', () => {
     expect(asked.status, JSON.stringify(asked.body)).toBe(200);
     const release = (await readOriginal(live, stamped.id)).release;
     expect(release).toMatchObject({ status: 'pending', tracking_number: null });
+    // The dashboard's confirm button takes the release ID from this view.
+    expect(requestViewSchema.parse(await readRequest(live, stamped.id)).result?.original.release?.id).toBe(release?.id);
     expect((await callStaff(STAFF.custodian, '/originals/releases')).body).toEqual({ data: [] });
 
     const confirmPath = { method: 'POST', path: `/live/original_releases/${release?.id ?? ''}/confirm` };

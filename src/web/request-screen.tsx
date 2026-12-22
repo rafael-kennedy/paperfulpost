@@ -1,7 +1,6 @@
 // One signature request: its options, price lines, result (the returned
 // scan by a short-lived link), postal tracking, metadata and custody record.
 import { useQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import type { Mode } from '@/accounts/accounts-shared';
 import { readCopy, type CopyKey } from '@/copy/copy-shared';
@@ -14,6 +13,8 @@ import { CustodyTimeline } from '@/web/custody-timeline';
 import { DASHBOARD_PATHS } from '@/web/dashboard-paths-shared';
 import { ErrorNotice } from '@/web/error-notice';
 import { formatCents, formatTime } from '@/web/format-values';
+import { PageSection } from '@/web/page-section';
+import { ReleaseConfirm } from '@/web/release-confirm';
 import { REQUEST_STATUS_COPY } from '@/web/request-labels';
 import { useAction } from '@/web/use-action';
 import { buildModeHref, useMode } from '@/web/use-mode';
@@ -25,15 +26,6 @@ const LINE_STATES: Record<LineState, CopyKey> = {
   refundable: 'COPY_DASH_LINE_REFUNDABLE', settled: 'COPY_DASH_LINE_SETTLED', refunded: 'COPY_DASH_LINE_REFUNDED',
 };
 const PRICE_COLUMNS: readonly CopyKey[] = ['COPY_DASH_PRICE_LINE', 'COPY_DASH_PRICE_QUANTITY', 'COPY_DASH_PRICE_AMOUNT', 'COPY_DASH_STATUS', 'COPY_DASH_PRICE_SETTLES_ON'];
-
-function Section({ title, children }: { title: CopyKey; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-3">
-      <h2 className="text-xl">{readCopy(title)}</h2>
-      {children}
-    </section>
-  );
-}
 
 // Label and value pairs; an empty value is left out.
 function Facts({ facts }: { facts: readonly (readonly [CopyKey, string | null])[] }) {
@@ -110,6 +102,7 @@ function ResultDetails({ mode, request, result }: { mode: Mode; request: Request
           ['COPY_DASH_RESULT_RELEASE', original.release?.status ?? null],
         ]}
       />
+      {original.release?.status === 'pending' ? <ReleaseConfirm mode={mode} requestID={request.id} releaseID={original.release.id} /> : null}
       {result.scan === null || request.data_deleted ? null : <ScanDownload mode={mode} requestID={request.id} />}
     </>
   );
@@ -140,13 +133,13 @@ function RequestDetail({ mode, request }: { mode: Mode; request: RequestView }) 
     <div className="flex flex-col gap-8">
       {request.data_deleted ? <p>{readCopy('COPY_DASH_REQUESTS_DATA_DELETED')}</p> : null}
       <Summary request={request} />
-      <Section title="COPY_DASH_REQUESTS_PRICE"><Price price={request.price} /></Section>
-      {request.result === null ? null : <Section title="COPY_DASH_RESULT_TITLE"><ResultDetails mode={mode} request={request} result={request.result} /></Section>}
-      <Section title="COPY_DASH_POSTAL_TITLE"><Postal request={request} /></Section>
+      <PageSection title="COPY_DASH_REQUESTS_PRICE"><Price price={request.price} /></PageSection>
+      {request.result === null ? null : <PageSection title="COPY_DASH_RESULT_TITLE"><ResultDetails mode={mode} request={request} result={request.result} /></PageSection>}
+      <PageSection title="COPY_DASH_POSTAL_TITLE"><Postal request={request} /></PageSection>
       {Object.keys(request.metadata).length === 0 ? null : (
-        <Section title="COPY_DASH_REQUESTS_METADATA"><pre className="overflow-x-auto text-sm">{JSON.stringify(request.metadata, null, 2)}</pre></Section>
+        <PageSection title="COPY_DASH_REQUESTS_METADATA"><pre className="overflow-x-auto text-sm">{JSON.stringify(request.metadata, null, 2)}</pre></PageSection>
       )}
-      <Section title="COPY_DASH_CUSTODY_TITLE"><CustodyTimeline mode={mode} requestID={request.id} /></Section>
+      <PageSection title="COPY_DASH_CUSTODY_TITLE"><CustodyTimeline mode={mode} requestID={request.id} /></PageSection>
     </div>
   );
 }

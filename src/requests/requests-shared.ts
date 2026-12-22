@@ -58,7 +58,7 @@ export const requestViewSchema = z.object({
     scan: z.string().nullable(),
     receipt: z.string().nullable(),
     attestation: z.enum(ATTESTATION_OUTCOMES).nullable(),
-    original: z.object({ state: z.string(), held_until: z.string().nullable(), release: z.object({ status: z.string(), tracking_number: z.string().nullable() }).nullable() }),
+    original: z.object({ state: z.string(), held_until: z.string().nullable(), release: z.object({ id: z.string(), status: z.string(), tracking_number: z.string().nullable() }).nullable() }),
   }).nullable(),
   expires_at: z.string(),
   data_deleted: z.boolean(),
@@ -68,3 +68,5 @@ export type RequestView = z.infer<typeof requestViewSchema>;
 
 // The short-lived link to a returned scan on the files origin.
 export const scanLinkSchema = z.object({ url: z.url(), expires_at: z.string() });
+
+export const releaseConfirmedSchema = z.object({ id: z.string(), status: z.literal('confirmed') });
