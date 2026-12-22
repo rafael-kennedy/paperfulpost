@@ -729,6 +729,36 @@ Unit 4 (`sdk-repo/` scaffolding):
   Regenerated `_generated`; pip-audit, pytest and the wheel import test on
   the floor Python pass.
 
+Unit 5 (`pnpm sdks:sync`):
+
+- Built on the recommended option of open decision 1, as units 2 and 4.
+- The public `pnpm-lock.yaml` is this repository's lockfile filtered, not
+  `pnpm deploy` output: the `packages/paperful` and `packages/paperful-mcp`
+  importers and every package and snapshot they or the public root reach,
+  copied byte for byte. The root importer takes `sdk-repo/package.json`'s
+  exact versions and the sync stops unless they are the versions this root
+  locks. No `overrides`.
+- "Test fixtures that read `tmp/`" read as
+  `packages/rust/examples/devtools_end_to_end.rs`, which only this
+  repository's end-to-end test runs; it stays here with `codegen`. No synced
+  file reads `tmp/`.
+- gitleaks runs with its default rules plus a config that allows only the
+  Standard Webhooks test vector the packages' tests use, not
+  `.gitleaksignore` fingerprints, which carry commit IDs and line numbers.
+  Inline `gitleaks:allow` comments are not honored.
+- The tool check names git, gitleaks and tar; the sync calls no `gh`
+  (R3-1), so it does not check for it. Like the production scripts, it
+  refuses to run in CI or an agent session.
+- `CommandOptions` in `scripts/production-terminal.ts` gains `env`, which
+  carries the token to `git push` through a one-push credential helper
+  (configured helpers are cleared first, so no keychain stores it).
+- This repository's `packages` CI job installs gitleaks (the version its
+  `checks` job uses) and its timeout goes from 15 to 30 minutes.
+- Synced comments still name private paths such as `src/devtools` (no
+  content). `sdk-repo/` has no root `.gitignore`, so `node_modules` shows as
+  untracked in a public clone after an install; unit 6's clean-tree check
+  must run before its install.
+
 ## Token actuals
 
 _Appended after completion._

@@ -45,14 +45,16 @@ export function readRequiredEnv(name: string, why: string): string {
 
 export type CommandResult = { readonly code: number; readonly stdout: string; readonly stderr: string };
 
-export type CommandOptions = { readonly cwd?: string; readonly input?: string };
+// `env` adds variables to this shell's environment for the one command.
+export type CommandOptions = { readonly cwd?: string; readonly input?: string; readonly env?: Readonly<Record<string, string>> };
 
 // Runs a command with its output captured. A secret goes in as `input`
 // (stdin), never as an argument, so it stays out of the process list.
 export type CommandRunner = (command: string, args: readonly string[], options?: CommandOptions) => Promise<CommandResult>;
 
 export const runCommand: CommandRunner = async (command, args, options = {}) => new Promise((resolve, reject) => {
-  const child = spawn(command, [...args], { cwd: options.cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  const env = options.env === undefined ? process.env : { ...process.env, ...options.env };
+  const child = spawn(command, [...args], { cwd: options.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
