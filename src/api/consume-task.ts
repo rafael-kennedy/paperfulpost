@@ -74,10 +74,13 @@ export async function consumeTask(deps: TaskDeps, body: unknown, attempts: numbe
 
 // Resends tasks whose send after commit failed (task_outbox_pending holds
 // back rows sent less than a minute ago). Runs every minute, so it is gated
-// like sweepOutbox: every path that writes a task_outbox row also touches
-// the outbox marker (a request create or transition records an event; close
-// begin and Stripe events touch it themselves), and with no write in the
-// last 15 minutes the sweep reads one KV key and leaves Neon asleep.
+// like sweepOutbox: with no outbox marker write in the last 15 minutes it
+// reads one KV key and leaves Neon asleep. Every Worker path that writes a
+// task_outbox row touches the marker (a request create or transition
+// records an event; close begin and Stripe events touch it themselves);
+// pnpm admin writes it for the rows it makes (scripts/open-task-sweep.ts).
+// Rows left by a pfp-tasks outage longer than the window wait for the next
+// write or pnpm admin tasks:sweep (docs/runbooks/task-outbox.md).
 // Returns null when the gate was closed.
 export async function sweepTasks(deps: TaskDeps): Promise<number | null> {
   const last = await readOutboxMarker(deps.outboxMarker);

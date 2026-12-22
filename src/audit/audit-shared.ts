@@ -71,7 +71,8 @@ export const AUDIT_REFUND_FAILED = 'AUDIT_REFUND_FAILED';
 // Admin work (src/admin/admin-functions.sql): staff roles, suspension, a
 // request bound to an admin's transaction (cancel, legal hold), legal
 // holds, the unmatched-mail search, test accounts made in the console,
-// and the production admin command's ledger adjustments.
+// and the production admin command's ledger adjustments and task
+// re-drives.
 export const AUDIT_STAFF_ROLE_GRANTED = 'AUDIT_STAFF_ROLE_GRANTED';
 export const AUDIT_STAFF_ROLE_REVOKED = 'AUDIT_STAFF_ROLE_REVOKED';
 export const AUDIT_STAFF_SUBJECT_CLEARED = 'AUDIT_STAFF_SUBJECT_CLEARED';
@@ -84,6 +85,7 @@ export const AUDIT_STAFF_UNMATCHED_SEARCHED = 'AUDIT_STAFF_UNMATCHED_SEARCHED';
 export const AUDIT_STAFF_UNMATCHED_REOPENED = 'AUDIT_STAFF_UNMATCHED_REOPENED';
 export const AUDIT_STAFF_TEST_ACCOUNT_CREATED = 'AUDIT_STAFF_TEST_ACCOUNT_CREATED';
 export const AUDIT_LEDGER_ADJUSTED = 'AUDIT_LEDGER_ADJUSTED';
+export const AUDIT_TASK_REDRIVEN = 'AUDIT_TASK_REDRIVEN';
 
 // Retention (src/deadlines/retention-functions.sql): a closed account's
 // users and profile deleted 30 days after the close, and its own row 7

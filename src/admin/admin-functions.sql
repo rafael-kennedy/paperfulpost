@@ -396,11 +396,12 @@ $$;
 
 -- A manual correction of an account's balance, plus or minus, through
 -- ledger_append with kind adjustment and a reason code (no free text).
--- At most $10,000 either way per entry. Answers the entry's ID.
-create or replace function admin_ledger_adjustment(p_account_id text, p_mode text, p_cents integer, p_reason_code text) returns text
+-- At most $10,000 either way per entry. Answers the entry's ID, and the
+-- close_account task that money reaching a closed account asks for: no
+-- Worker sends it, so pnpm admin opens the task sweep for it.
+create or replace function admin_ledger_adjustment(p_account_id text, p_mode text, p_cents integer, p_reason_code text)
+returns table (entry_id text, close_task_id uuid)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare
-  v_entry text;
 begin
   if p_mode is null or p_mode not in ('test', 'live') or p_cents is null or p_cents = 0 or abs(p_cents) > 1000000
     or p_reason_code is null or p_reason_code not in ('billing_error', 'goodwill', 'processor_fee', 'other') then
@@ -409,10 +410,35 @@ begin
   if not exists (select 1 from accounts a where a.id = p_account_id) then
     perform app_raise('ERR_NOT_FOUND');
   end if;
-  select l.entry_id into v_entry from ledger_append(p_account_id, p_mode, 'adjustment', p_cents, null, null, null, p_reason_code) l;
-  perform app_audit('AUDIT_LEDGER_ADJUSTED', 'ledger_entry', v_entry, p_account_id, p_mode, jsonb_build_object('reason_code', p_reason_code));
-  return v_entry;
+  select l.entry_id, l.close_task_id into entry_id, close_task_id
+  from ledger_append(p_account_id, p_mode, 'adjustment', p_cents, null, null, null, p_reason_code) l;
+  perform app_audit('AUDIT_LEDGER_ADJUSTED', 'ledger_entry', entry_id, p_account_id, p_mode, jsonb_build_object('reason_code', p_reason_code));
+  return next;
 end
 $$;
 
-grant execute on function admin_set_account_feature(text, text, boolean), admin_ledger_adjustment(text, text, integer, text) to pfp_admin, pfp_admin_dev;
+-- Sends a subject's latest task again (docs/runbooks/task-outbox.md):
+-- after it dead-lettered, it is marked undispatched and due, so the task
+-- sweep sends it once pnpm admin opens it. Both tasks are safe to repeat.
+-- Answers the task's ID, or null when the subject has none.
+create or replace function admin_task_redrive(p_task text, p_subject_id text) returns uuid
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare
+  v_task task_outbox;
+begin
+  if p_task is null or p_task not in ('send_letter', 'close_account') then
+    perform app_raise('ERR_SETTING_INVALID');
+  end if;
+  select * into v_task from task_outbox o where o.task = p_task and o.subject_id = p_subject_id
+  order by o.created_at desc, o.id limit 1 for update;
+  if v_task.id is null then
+    return null;
+  end if;
+  update task_outbox set dispatched_at = null, enqueued_at = app_now() - interval '1 minute' where id = v_task.id;
+  perform app_audit('AUDIT_TASK_REDRIVEN', 'task', v_task.id::text, v_task.account_id, v_task.mode, jsonb_build_object('task', p_task));
+  return v_task.id;
+end
+$$;
+
+grant execute on function admin_set_account_feature(text, text, boolean), admin_ledger_adjustment(text, text, integer, text),
+  admin_task_redrive(text, text) to pfp_admin, pfp_admin_dev;

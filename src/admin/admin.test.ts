@@ -11,7 +11,7 @@ import { z } from 'zod';
 import {
   AUDIT_ACCOUNT_SETTING_CHANGED, AUDIT_LEDGER_ADJUSTED, AUDIT_STAFF_ACCOUNT_SUSPENDED, AUDIT_STAFF_ACCOUNT_UNSUSPENDED, AUDIT_STAFF_LEGAL_HOLD_RELEASED,
   AUDIT_STAFF_LEGAL_HOLD_SET, AUDIT_STAFF_REQUEST_BOUND, AUDIT_STAFF_ROLE_GRANTED, AUDIT_STAFF_ROLE_REVOKED, AUDIT_STAFF_SUBJECT_CLEARED,
-  AUDIT_STAFF_TEST_ACCOUNT_CREATED, AUDIT_STAFF_UNMATCHED_REOPENED, AUDIT_STAFF_UNMATCHED_SEARCHED,
+  AUDIT_STAFF_TEST_ACCOUNT_CREATED, AUDIT_STAFF_UNMATCHED_REOPENED, AUDIT_STAFF_UNMATCHED_SEARCHED, AUDIT_TASK_REDRIVEN,
 } from '@/audit/audit-shared';
 import { createIntakeFixtures, STAFF } from '@/test-utils/create-intake-fixtures';
 import { makePlainPDF } from '@/test-utils/make-documents';
@@ -216,9 +216,10 @@ describe('admin', () => {
     expect((await auditRows(AUDIT_ACCOUNT_SETTING_CHANGED)).filter((row) => row.actor_kind === 'admin')).toHaveLength(1);
 
     const before = await app.sql<{ entries: number }>(`select count(*)::int as entries from ledger_entries where account_id = $1`, [account.accountID]);
-    const adjusted = await app.callAs({ role: 'pfp_admin', commit: true, text: `select admin_ledger_adjustment($1, 'live', -300, 'billing_error') as id`, params: [account.accountID] });
+    const adjusted = await app.callAs({ role: 'pfp_admin', commit: true, text: `select * from admin_ledger_adjustment($1, 'live', -300, 'billing_error')`, params: [account.accountID] });
     expect(adjusted.code).toBeNull();
-    expect(await app.sql(`select kind, cents, reason from ledger_entries where id = $1`, [adjusted.rows[0]?.['id']]))
+    expect(adjusted.rows[0]?.['close_task_id']).toBeNull();
+    expect(await app.sql(`select kind, cents, reason from ledger_entries where id = $1`, [adjusted.rows[0]?.['entry_id']]))
       .toEqual([{ kind: 'adjustment', cents: -300, reason: 'billing_error' }]);
     expect(await app.sql<{ entries: number }>(`select count(*)::int as entries from ledger_entries where account_id = $1`, [account.accountID]))
       .toEqual([{ entries: (before[0]?.entries ?? 0) + 1 }]);
@@ -229,6 +230,26 @@ describe('admin', () => {
       expect(await app.sql(`select has_function_privilege($1, 'admin_set_account_feature(text, text, boolean)', 'execute') as feature,
         has_function_privilege($1, 'admin_ledger_adjustment(text, text, integer, text)', 'execute') as ledger`, [role])).toEqual([{ feature: false, ledger: false }]);
     }
+  });
+
+  it('answers the close task an adjustment to a closed account asks for, and re-drives a dispatched task for the sweep', async () => {
+    const { account } = await arrange(810);
+    await app.sql(`update accounts set close_state = 'closed', closing_at = now(), closed_at = now() where id = $1`, [account.accountID]);
+    const adjusted = await app.callAs({ role: 'pfp_admin', commit: true, text: `select * from admin_ledger_adjustment($1, 'live', 500, 'goodwill')`, params: [account.accountID] });
+    expect(adjusted.code).toBeNull();
+    const taskID = adjusted.rows[0]?.['close_task_id'];
+    expect(await app.sql('select task, subject_id from task_outbox where id = $1', [taskID])).toEqual([{ task: 'close_account', subject_id: account.accountID }]);
+
+    // Received, then dead-lettered: the sweep no longer sends it, until a re-drive.
+    await app.sql('update task_outbox set dispatched_at = now() where id = $1', [taskID]);
+    const pending = async () => (await app.callAs({ role: 'pfp_provider', commit: true, text: 'select task_id from task_outbox_pending(10)' })).rows.map((row) => row['task_id']);
+    expect(await pending()).toEqual([]);
+    const redriven = await app.callAs({ role: 'pfp_admin', commit: true, text: `select admin_task_redrive('close_account', $1) as id`, params: [account.accountID] });
+    expect(redriven.rows).toEqual([{ id: taskID }]);
+    expect(await pending()).toEqual([taskID]);
+    expect((await auditRows(AUDIT_TASK_REDRIVEN)).map((row) => [row.actor_kind, row.subject_id])).toEqual([['admin', taskID]]);
+    expect((await app.callAs({ role: 'pfp_admin', text: `select admin_task_redrive('send_letter', 'sr_none') as id` })).rows).toEqual([{ id: null }]);
+    expect((await app.callAs({ role: 'pfp_admin', text: `select admin_task_redrive('other', $1)`, params: [account.accountID] })).code).toBe('ERR_SETTING_INVALID');
   });
 
   it('refuses account and key creation with --production before connecting, and a non-local host without it', async () => {

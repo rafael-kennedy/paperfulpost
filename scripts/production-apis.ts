@@ -56,15 +56,16 @@ export type IdentityProvider = z.infer<typeof identityProviderSchema>;
 const logpushJobSchema = z.object({ id: z.number(), name: z.string().nullish(), dataset: z.string(), enabled: z.boolean().optional() });
 export type LogpushJob = z.infer<typeof logpushJobSchema>;
 
-type CloudflareCall = { readonly method: string; readonly path: string; readonly body?: unknown };
+type CloudflareCall = { readonly method: string; readonly path: string; readonly body?: unknown; readonly text?: string };
 
 export function createCloudflareAPI(options: { readonly accountID: string; readonly token: string; readonly fetcher: Fetcher }) {
   const account = `${CLOUDFLARE_API}/accounts/${options.accountID}`;
   const call = async <T>(request: CloudflareCall, schema: z.ZodType<T>): Promise<T> => {
     const response = await options.fetcher(`${account}${request.path}`, {
       method: request.method,
-      headers: { authorization: `Bearer ${options.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${options.token}`, 'content-type': request.text === undefined ? 'application/json' : 'text/plain' },
       ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
+      ...(request.text === undefined ? {} : { body: request.text }),
     });
     const parsed = cloudflareEnvelopeSchema.safeParse(await response.json().catch(() => null));
     const label = `Cloudflare ${request.method} ${request.path.replace(/\?.*$/u, '')}`;
@@ -79,6 +80,9 @@ export function createCloudflareAPI(options: { readonly accountID: string; reado
     },
     listKVNamespaces: async () => call({ method: 'GET', path: '/storage/kv/namespaces?per_page=100' }, z.array(kvNamespaceSchema)),
     createKVNamespace: async (title: string) => call({ method: 'POST', path: '/storage/kv/namespaces', body: { title } }, kvNamespaceSchema),
+    putKVValue: async (namespaceID: string, key: string, value: string) => {
+      await call({ method: 'PUT', path: `/storage/kv/namespaces/${namespaceID}/values/${encodeURIComponent(key)}`, text: value }, z.unknown());
+    },
     listQueues: async () => call({ method: 'GET', path: '/queues?per_page=100' }, z.array(queueSchema)),
     createQueue: async (name: string) => call({ method: 'POST', path: '/queues', body: { queue_name: name } }, queueSchema),
     setQueueRetention: async (queueID: string, seconds: number) => {

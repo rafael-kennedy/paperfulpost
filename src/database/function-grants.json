@@ -15,6 +15,7 @@
   "admin_revoke_api_key": "pfp_admin,pfp_admin_dev",
   "admin_set_account_feature": "pfp_admin,pfp_admin_dev",
   "admin_set_support_contact": "pfp_admin,pfp_admin_dev",
+  "admin_task_redrive": "pfp_admin,pfp_admin_dev",
   "api_key_create": "pfp_app",
   "api_key_revoke": "pfp_app",
   "auth_begin_mfa": "pfp_auth",

@@ -1818,6 +1818,18 @@ Verification round 2 fixes (`verify-02.md`):
   temporary objects. It runs as the database owner on every apply,
   production included; a catalog test checks no request role or login
   has the privilege.
+- V2-2: `admin_ledger_adjustment` now answers the `close_account` task it
+  made along with the entry, and `pnpm admin ledger:adjust --production`
+  then writes `outbox:last_write` through the Cloudflare API
+  (`scripts/open-task-sweep.ts`, `putKVValue`), so the sweep sends it
+  within a minute. This needs `CLOUDFLARE_ACCOUNT_ID` and
+  `PFP_CLOUDFLARE_API_TOKEN` (KV Edit, already in the runbook's token) in
+  the admin shell. New: `pnpm admin task:redrive <task> <subject>` (the
+  audited `admin_task_redrive`, `AUDIT_TASK_REDRIVEN`, marks the
+  subject's latest task unsent and opens the sweep) and `pnpm admin
+  tasks:sweep` for rows left by a queue outage. Steps in
+  `docs/runbooks/task-outbox.md`. Locally `pnpm dev` fires no api cron,
+  so the command says the task is not sent there.
 
 ## Token actuals
 

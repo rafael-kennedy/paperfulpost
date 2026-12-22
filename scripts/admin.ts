@@ -15,6 +15,13 @@
 //   pnpm admin support:set <account_id> <mailto:...|https://...|none>
 //   pnpm admin feature:set <account_id> <traceability|email_delivery> <on|off>
 //   pnpm admin ledger:adjust <account_id> <test|live> <cents> <billing_error|goodwill|processor_fee|other>
+//   pnpm admin task:redrive <send_letter|close_account> <request_id|account_id>
+//   pnpm admin tasks:sweep
+//
+// ledger:adjust (when it reaches a closed account), task:redrive and
+// tasks:sweep with --production also need CLOUDFLARE_ACCOUNT_ID and
+// PFP_CLOUDFLARE_API_TOKEN, to open the task sweep
+// (docs/runbooks/task-outbox.md).
 //
 // Add --production anywhere to run against production.
 import pg from 'pg';
@@ -25,6 +32,8 @@ import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 import { importAESKey } from '@/vault/vault-crypto';
 import { LOCAL_DATABASE_NAME, readDevVars, readSuperuserURL } from './open-local-database.ts';
+import { openTaskSweep } from './open-task-sweep.ts';
+import { readOwnerCloudflare } from './production-owner-deps.ts';
 import { refuseOutsideOwnerMachine } from './production-terminal.ts';
 
 function fail(message: string): never {
@@ -105,8 +114,34 @@ async function adjustLedger(): Promise<void> {
   const cents = Number(argument(3, 'cents'));
   if (!Number.isSafeInteger(cents) || cents === 0) fail('Cents must be a whole number other than 0, negative to take money away.');
   const reason = readChoice(argument(4, 'reason_code'), ADJUSTMENT_REASON_CODES, 'The reason code');
-  const row = await call('select admin_ledger_adjustment($1, $2, $3, $4) as id', [argument(1, 'account_id'), mode, cents, reason]);
-  console.log(`Wrote ledger entry ${String(row?.['id'])} (${mode}).`);
+  const row = await call('select * from admin_ledger_adjustment($1, $2, $3, $4)', [argument(1, 'account_id'), mode, cents, reason]);
+  console.log(`Wrote ledger entry ${String(row?.['entry_id'])} (${mode}).`);
+  const closeTask = row?.['close_task_id'];
+  if (typeof closeTask === 'string') {
+    console.log(`The account is closed: close_account task ${closeTask} will refund the money.`);
+    await openSweep();
+  }
+}
+
+// No Worker sends a task row this command writes, so in production it
+// opens the task sweep (docs/runbooks/task-outbox.md). pnpm dev fires no
+// api Worker cron, so locally no sweep sends it.
+async function openSweep(): Promise<void> {
+  if (!production) {
+    console.log('Local: pnpm dev runs no task sweep, so the task is not sent.');
+    return;
+  }
+  await openTaskSweep(await readOwnerCloudflare(), new Date());
+  console.log('Opened the task sweep; the task is sent within a minute.');
+}
+
+async function redriveTask(): Promise<void> {
+  const task = readChoice(argument(1, 'task'), ['send_letter', 'close_account'], 'The task');
+  const row = await call('select admin_task_redrive($1, $2) as id', [task, argument(2, 'subject_id')]);
+  const taskID = row?.['id'];
+  if (typeof taskID !== 'string') fail(`No ${task} task for that subject.`);
+  console.log(`Marked task ${taskID} to be sent again.`);
+  await openSweep();
 }
 
 async function changeOrigin(add: boolean): Promise<void> {
@@ -135,6 +170,8 @@ const commands: Record<string, () => Promise<void>> = {
   'support:set': setSupportContact,
   'feature:set': setFeature,
   'ledger:adjust': adjustLedger,
+  'task:redrive': redriveTask,
+  'tasks:sweep': openSweep,
 };
 
 // These hold a KEK or a pepper in this process, which production never does.
