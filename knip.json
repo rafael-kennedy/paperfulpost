@@ -25,12 +25,14 @@
         "src/signer/signer-main.tsx",
         "src/web/start-web-app.tsx",
         "scripts/*.{ts,mjs}",
+        "packages/tools/*.mjs",
         "src/**/*.test.{ts,tsx}",
         "e2e/**/*.ts"
       ],
       "project": [
         "src/**/*.{ts,tsx}",
         "scripts/**/*.{ts,mjs}",
+        "packages/tools/*.mjs",
         "e2e/**/*.ts"
       ]
     },

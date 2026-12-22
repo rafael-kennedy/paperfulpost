@@ -1,5 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import path from 'node:path';
+// eslint-disable-next-line no-restricted-imports -- tool configs sit outside the @/ alias
+import { PACK_TESTS } from './vitest.packages.config.ts';
 
 export default defineConfig({
   resolve: {
@@ -16,7 +18,7 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'packages/*/src/**/*.test.ts'],
-    exclude: ['src/**/*.concurrency.test.ts', 'node_modules/**'],
+    exclude: ['src/**/*.concurrency.test.ts', 'node_modules/**', ...PACK_TESTS],
     setupFiles: ['src/test-utils/block-network.ts'],
     globalSetup: ['src/test-utils/global-setup.ts'],
     testTimeout: 20000,

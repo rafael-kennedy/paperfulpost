@@ -31,6 +31,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p packages/paperful && tsc --noEmit -p packages/paperful-mcp",
     "lint": "eslint . && depcruise src --config .dependency-cruiser.cjs && depcruise src --config .dependency-cruiser.runtime.cjs && node scripts/check-codes.mjs && node scripts/check-em-dashes.mjs && node scripts/check-comment-ids.mjs && pnpm -s check:copy && pnpm -s check:glossary && knip",
     "test": "vitest run",
+    "test:packages": "vitest run --config vitest.packages.config.ts",
     "test:concurrency": "vitest run --config vitest.concurrency.config.ts",
     "test:e2e": "playwright test --trace off",
     "test:python": "uv run --frozen --project packages/python pytest",

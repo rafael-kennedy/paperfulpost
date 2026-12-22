@@ -674,6 +674,22 @@ Unit 2 (publishable manifests):
 - `server.json` is at `packages/paperful-mcp/server.json`, outside the npm
   tarball.
 
+Unit 3 (pack checks):
+
+- The pack check found that the Python wheel could not be imported after a
+  clean install: openapi-python-client 0.30 generates `import httpx2` and
+  `typing.Self`, and the package depends on `httpx` and claims Python 3.10.
+  The development venv hid it. The generator is pinned to 0.28, which emits
+  neither, and `_generated` is regenerated.
+- The npm install smoke test runs `pnpm install --offline --frozen-lockfile`
+  on a lockfile cut from `pnpm-lock.yaml`, not `pnpm add --offline`: `add`
+  needs registry metadata, which a frozen install never downloads.
+- `check-packages.mjs` writes `npm/`, `python/` and `rust/` under the given
+  directory, which must be empty. `--allow-dirty` is for tests on a working
+  tree; releases run without it.
+- `pnpm test:packages` runs the files listed in `vitest.packages.config.ts`,
+  which `pnpm test` excludes.
+
 ## Token actuals
 
 _Appended after completion._
