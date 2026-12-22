@@ -1597,6 +1597,22 @@ _Filled during execution._ Recorded at plan time:
 - B10b: no loader exists for production `price_list` and
   `legal_documents` rows; the runbook has Rafael ask an agent for a
   reviewed SQL file once he approves them.
+- B11: the docs build writes `dist/docs/` (not `dist-docs/`), inside the
+  API Worker's assets, so `pnpm docs:build` runs after `pnpm build`. The
+  site's inline scripts are moved to files at build time, and `/docs/*`
+  alone allows inline styles (highlighted code).
+- B11: the smoke test checks our security headers on the app and files
+  hosts only. Access answers for the whole staff host before the Worker
+  runs, so there the check is the redirect to Access.
+- B11: the smoke test's expensive PDF (300,000 text runs) must be refused
+  as `pdf_unprocessable`; it cannot choose whether the pdf Worker's caps
+  or the platform CPU limit stops it.
+- B11: without `PFP_SMOKE_TEST_KEY` the deploy (B10b's script) says the
+  smoke test did not run and keeps the restore point, since the first
+  deploy has no smoke account.
+- B11: `ALERT_DEADLINES_PASS_FAILED` is sent both when the pass throws and
+  when it finishes with subjects it could not expire or delete. The
+  admin-bind alert was already wired before this unit.
 
 ## Token actuals
 

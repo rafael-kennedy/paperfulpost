@@ -35,7 +35,7 @@ terminal closed:
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID (not secret) | R2 | provision, deploy, `check:access` |
 | `PFP_CLOUDFLARE_API_TOKEN` | Scoped Cloudflare API token | R4 | provision, deploy, `check:access` |
 | `PFP_ADMIN_URL` | The `pfp_admin_login` URL | R7 (shown once) | `pnpm admin --production` |
-| `PFP_SMOKE_TEST_KEY` | Test key of the smoke account | R10 | deploy (smoke test, once it exists) |
+| `PFP_SMOKE_TEST_KEY` | Test key of the smoke account | R10 | deploy (smoke test) |
 
 The production scripts refuse to run when `CI`, `GITHUB_ACTIONS` or
 `CLAUDECODE` is set, so they cannot run in CI or inside an agent session.
@@ -331,14 +331,22 @@ On the staff console, **Create test account** (or sign up at
 pnpm admin --production feature:set <account id> traceability on
 ```
 
-No KEK or pepper is pasted anywhere for this.
+No KEK or pepper is pasted anywhere for this. The smoke test needs the
+feature (it checks a receipt) and the production price rows. To run it
+without deploying, with `PFP_SMOKE_TEST_KEY` in the shell:
+
+```
+pnpm exec playwright test e2e/production-smoke.e2e.ts --trace off
+```
 
 ## R10b: deploy
 
 After each merge you want live, from a clean `main` that has passed the
 `ci` workflow on GitHub, with `NEON_OWNER_URL`, `NEON_API_KEY`,
 `NEON_PROJECT_ID`, `CLOUDFLARE_ACCOUNT_ID` and `PFP_CLOUDFLARE_API_TOKEN`
-in the shell (and `PFP_SMOKE_TEST_KEY` once the smoke test exists):
+in the shell, and `PFP_SMOKE_TEST_KEY` from R10 on (without it the
+smoke test does not run and the deploy says so). The smoke test drives a
+browser, so run `pnpm exec playwright install chromium` once:
 
 ```
 pnpm deploy:production
@@ -352,8 +360,9 @@ In order, it:
    skips a Worker whose code is not written yet, and refuses if a
    deployed Worker binds a skipped one.
 3. Deletes `pre-migrate-` Neon branches older than 7 days.
-4. Builds the apps and the docs; runs the Logpush check (once it exists)
-   and the Access check.
+4. Builds the apps and the docs (served at
+   `app.paperfulpost.com/docs`); runs the Logpush check (no job may export
+   Workers trace events) and the Access check.
 5. Creates the restore point: Neon branch `pre-migrate-<commit>`, no
    compute, expiring in 7 days.
 6. Applies migrations and definitions as the owner, printing migration
@@ -361,8 +370,8 @@ In order, it:
 7. Deploys vault, pdf, auth, webhooks, deadlines, files, staff, api, in
    that order.
 8. Runs the smoke test and, if it passes, deletes the restore point.
-   Until the smoke test exists (the first deploy), the restore point
-   stays and Neon removes it after 7 days.
+   Without `PFP_SMOKE_TEST_KEY` (the first deploy, before R10) it does not
+   run, the restore point stays and Neon removes it after 7 days.
 
 `pnpm production:migrate` runs steps 3, 5 and 6 alone, for a migration
 that must land before code.

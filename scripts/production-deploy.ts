@@ -24,6 +24,9 @@ export type DeployDeps = {
   readonly repoRoot: URL;
   readonly now: () => Date;
   readonly sleep: (ms: number) => Promise<void>;
+  // Whether PFP_SMOKE_TEST_KEY is in the shell. The first deploy has no
+  // smoke account yet.
+  readonly hasSmokeTestKey: boolean;
   readonly print: Printer;
 };
 
@@ -115,6 +118,10 @@ export async function deployProduction(deps: DeployDeps): Promise<void> {
   }
   if (!existsSync(new URL(SMOKE_TEST, deps.repoRoot))) {
     deps.print(`Deployed ${commit.slice(0, 7)}. No smoke test yet, so ${snapshot.name} stays until Neon removes it in 7 days.`);
+    return;
+  }
+  if (!deps.hasSmokeTestKey) {
+    deps.print(`Deployed ${commit.slice(0, 7)}. PFP_SMOKE_TEST_KEY is not set, so the smoke test did NOT run (docs/runbooks/first-deploy.md, R10). ${snapshot.name} stays until Neon removes it in 7 days.`);
     return;
   }
   deps.print('\n== Smoke test');

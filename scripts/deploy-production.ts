@@ -17,6 +17,7 @@ try {
     openDatabase: openOwnerDatabase,
     repoRoot: new URL('../', import.meta.url),
     now: () => new Date(),
+    hasSmokeTestKey: (process.env['PFP_SMOKE_TEST_KEY'] ?? '') !== '',
     sleep: async (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     print: (line) => { console.log(line); },
   });

@@ -46,7 +46,7 @@ async function makeRepoRoot(options: { smoke: boolean }): Promise<URL> {
 
 type Fakes = { readonly events: string[]; readonly deps: DeployDeps };
 
-function createFakes(pg: PGlite, options: { repoRoot: URL; ciConclusion?: string; failStep?: string }): Fakes {
+function createFakes(pg: PGlite, options: { repoRoot: URL; ciConclusion?: string; failStep?: string; withoutSmokeKey?: boolean }): Fakes {
   const events: string[] = [];
   const git: Record<string, string> = {
     'git rev-parse --abbrev-ref HEAD': 'main', 'git status --porcelain': '', 'git fetch origin main': '',
@@ -106,6 +106,7 @@ function createFakes(pg: PGlite, options: { repoRoot: URL; ciConclusion?: string
     now: () => NOW,
     sleep: async () => undefined,
     print: () => undefined,
+    hasSmokeTestKey: options.withoutSmokeKey !== true,
   };
   return { events, deps };
 }
@@ -149,6 +150,12 @@ describe('deployProduction', () => {
     const fakes = createFakes(pg, { repoRoot: await makeRepoRoot({ smoke: false }) });
     await deployProduction(fakes.deps);
     expect(fakes.events.at(-1)).toBe('pnpm exec wrangler deploy --env production --config workers/api/wrangler.jsonc');
+  });
+
+  it('keeps the restore point, and runs no smoke test, without the smoke key', async () => {
+    const fakes = createFakes(pg, { repoRoot: await makeRepoRoot({ smoke: true }), withoutSmokeKey: true });
+    await deployProduction(fakes.deps);
+    expect(fakes.events.filter((event) => event.includes('playwright') || event.includes('br-new'))).toEqual([]);
   });
 
   it('stops before building, migrating or deploying when the commit has not passed CI', async () => {
