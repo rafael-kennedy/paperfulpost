@@ -163,7 +163,7 @@ export default tseslint.config(
   },
   {
     // Worker and Vite entries and tool configs need a default export.
-    files: ['src/**/*-worker.ts', '*.config.ts'],
+    files: ['src/**/*-worker.ts', '*.config.ts', 'sdk-repo/*.config.ts'],
     rules: { 'import-x/no-default-export': 'off' },
   },
   {

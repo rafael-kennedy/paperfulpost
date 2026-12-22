@@ -690,6 +690,37 @@ Unit 3 (pack checks):
 - `pnpm test:packages` runs the files listed in `vitest.packages.config.ts`,
   which `pnpm test` excludes.
 
+Unit 4 (`sdk-repo/` scaffolding):
+
+- Built on the recommended options of open decisions 1 and 2, as unit 2.
+- The audit fix for `pip-audit`: uv 0.11 has no `uv run --no-install-project`,
+  so both workflows run `uv sync --frozen --no-install-project --no-build`
+  and then `uv run --frozen --no-sync pip-audit`. Public CI runs pytest the
+  same way (pytest reads `src/`), so the project is never built outside
+  `build-constraints.txt`. The workflow test requires `--no-install-project`
+  on every `uv sync` and `--no-sync` on every `uv run`.
+- `pip-audit` reports advisories today in two locked development
+  dependencies of the Python package (`filelock` 4.1.0, fixed in 4.3.0;
+  `openapi-python-client` 0.28.4, fixed in 0.29.1, which unit 3 could not
+  take). Public CI and the release `build` job fail until the lock moves.
+  This repository's own CI runs the same audit.
+- Pinned: Node 24.24.0 (npm 11.21.3) in every job, uv 0.11.32, Rust 1.97.0,
+  cargo-audit 0.23.0 (musl build, SHA-256 in both workflows), pnpm 10.28.0
+  by its corepack hash. `dtolnay/rust-toolchain` has no release tags, so it
+  is pinned to a commit of its `master` branch with an explicit toolchain.
+- Setup actions turn their default caches off (`enable-cache: false`,
+  `package-manager-cache: false`); the test allows a key naming a cache only
+  when its value is `false`.
+- `sdk-repo/package.json` pins `typescript`, `vitest` and `@types/node` to
+  exact versions, and `sdk-repo/pnpm-workspace.yaml` has no `overrides`, so
+  unit 5's public lockfile needs root importer specifiers equal to those
+  versions and no `overrides` section. Unit 6 adds the `release:first` and
+  `release:mcp-listing` scripts to that `package.json` and the "Releasing"
+  section to `sdk-repo/README.md`.
+- `tsconfig.json` includes `sdk-repo/*.ts` and ESLint allows the default
+  export of `sdk-repo/*.config.ts`, so the public `vitest.config.ts` is
+  typechecked and linted here.
+
 ## Token actuals
 
 _Appended after completion._
