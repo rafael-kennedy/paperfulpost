@@ -24,6 +24,16 @@ export const ALERT_CLOSE_DEAD_LETTER = 'ALERT_CLOSE_DEAD_LETTER';
 // refused: the signer got nothing and the caller does not know.
 export const ALERT_SIGNER_EMAIL_FAILED = 'ALERT_SIGNER_EMAIL_FAILED';
 
+// A webhook message used every retry and reached pfp-webhooks-dlq.
+export const ALERT_WEBHOOK_DEAD_LETTER = 'ALERT_WEBHOOK_DEAD_LETTER';
+// The hourly deadlines pass failed, or some of what was due could not be
+// expired or deleted and waits for the next pass.
+export const ALERT_DEADLINES_PASS_FAILED = 'ALERT_DEADLINES_PASS_FAILED';
+// An event has waited over a minute behind an open transaction, so no
+// account's event list can pass it.
+export const ALERT_EVENTS_HORIZON_HELD = 'ALERT_EVENTS_HORIZON_HELD';
+
 export type AlertCode = typeof ALERT_LETTER_BUDGET | typeof ALERT_VERIFICATION_BUDGET | typeof ALERT_AUTH_EMAIL_BUDGET | typeof ALERT_SIGNER_EMAIL_BUDGET | typeof ALERT_STAFF_ADMIN_BOUND
   | typeof ALERT_STRIPE_REFUND_FAILED | typeof ALERT_STRIPE_REFUND_UNKNOWN | typeof ALERT_LOB_CREDENTIALS | typeof ALERT_LETTER_DEAD_LETTER
-  | typeof ALERT_CLOSE_REFUND_OWED | typeof ALERT_CLOSE_DEAD_LETTER | typeof ALERT_SIGNER_EMAIL_FAILED;
+  | typeof ALERT_CLOSE_REFUND_OWED | typeof ALERT_CLOSE_DEAD_LETTER | typeof ALERT_SIGNER_EMAIL_FAILED
+  | typeof ALERT_WEBHOOK_DEAD_LETTER | typeof ALERT_DEADLINES_PASS_FAILED | typeof ALERT_EVENTS_HORIZON_HELD;

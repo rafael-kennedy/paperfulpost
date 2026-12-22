@@ -59,7 +59,7 @@ describe('duplicate outbox and attempt messages, concurrently', () => {
         return new Response('ok');
       },
       ownHosts: ['app.paperfulpost.test'],
-      relay: null,
+      alertOperator: async () => false, relay: null,
     };
 
     const outboxMessage = { kind: 'outbox', outboxID: outbox.id };

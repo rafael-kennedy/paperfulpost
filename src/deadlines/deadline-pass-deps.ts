@@ -3,6 +3,8 @@
 import { runInTransaction, type AppDatabase, type AppTransaction } from '@/database/database-contract';
 import type { BlobStore } from '@/blobs/blobs-contract';
 import type { EventDeps } from '@/events/events-contract';
+import type { AlertIDs } from '@/ops-alerts/ops-alerts-contract';
+import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
 import type { WebhookQueue } from '@/webhooks/webhooks-contract';
 import type { DeadlineStore } from '@/deadlines/deadline-store';
 
@@ -16,6 +18,7 @@ export type DeadlinePassDeps = EventDeps & {
   readonly queue: WebhookQueue;
   // The documents bucket, for the objects retention deletes.
   readonly blobs: BlobStore;
+  readonly alertOperator: (code: AlertCode, ids: AlertIDs) => Promise<unknown>;
 };
 
 export async function runAsDeadlines<T>(deps: DeadlinePassDeps, work: (tx: AppTransaction) => Promise<T>): Promise<T> {

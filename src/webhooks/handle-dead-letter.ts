@@ -6,11 +6,13 @@
 // event. A body that is neither shape is logged and dropped.
 import { sql } from 'drizzle-orm';
 import { logEvent } from '@/logging/logging-contract';
+import { ALERT_WEBHOOK_DEAD_LETTER } from '@/ops-alerts/ops-alerts-shared';
 import { WEBHOOK_DEAD_LETTER_QUEUE_NAME, webhookMessageSchema } from '@/webhooks/webhooks-contract';
 import { runAsQueue, type WebhookDeps } from '@/webhooks/webhook-deps';
 
 export async function handleDeadLetter(deps: WebhookDeps, body: unknown): Promise<void> {
   const parsed = webhookMessageSchema.safeParse(body);
+  await deps.alertOperator(ALERT_WEBHOOK_DEAD_LETTER, parsed.success && parsed.data.kind !== 'outbox' ? { delivery: parsed.data.deliveryID } : {});
   if (!parsed.success) {
     logEvent({ level: 'error', code: 'ERR_INVALID_REQUEST', queue: WEBHOOK_DEAD_LETTER_QUEUE_NAME });
     return;

@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { queryRows } from '@/database/database-contract';
 import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
 import { logEvent, METRIC_DEADLINE_CLASS_RUN } from '@/logging/logging-contract';
+import { ALERT_DEADLINES_PASS_FAILED } from '@/ops-alerts/ops-alerts-shared';
 import { DEADLINE_CLASS_NAMES, DEADLINE_CLASSES, type DeadlineClassName } from '@/deadlines/deadline-classes';
 import type { DeadlineClassRun } from '@/deadlines/run-due-subjects';
 import { runAsDeadlines, type DeadlinePassDeps } from '@/deadlines/deadline-pass-deps';
@@ -52,5 +53,7 @@ export async function runDeadlinePass(deps: DeadlinePassDeps): Promise<DeadlineP
   for (const key of due) {
     if (key < currentHour) await deps.markers.delete(key);
   }
+  const failed = classes.reduce((total, run) => total + run.failed, 0);
+  if (failed > 0) await deps.alertOperator(ALERT_DEADLINES_PASS_FAILED, { failed });
   return { dueMarkers: due.length, classes };
 }

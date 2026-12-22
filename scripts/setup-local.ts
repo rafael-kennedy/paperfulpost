@@ -81,10 +81,10 @@ const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
 // staff Worker signs every local request in as the seeded staff member
 // instead of checking an Access JWT.
 const extra: Record<WorkerName, Record<string, string>> = {
-  api: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com', RECEIPT_PUBLIC_KEYS: publicReceiptKeys }, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' },
+  api: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com', RECEIPT_PUBLIC_KEYS: publicReceiptKeys }, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790', DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
   staff: { DEV_STAFF_EMAIL: LOCAL_STAFF_EMAIL, DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
   auth: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
-  deadlines: {},
+  deadlines: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
 };
 for (const worker of WORKER_NAMES) {
   await mkdir(new URL(`../workers/${worker}/`, import.meta.url), { recursive: true });

@@ -111,11 +111,16 @@ const TEST_SIGNER_HTML = '<!doctype html><title>signer page</title><div id="root
 const TEST_DASHBOARD_HTML = '<!doctype html><title>dashboard page</title><div id="root"></div>';
 const TEST_AUTH_HTML = '<!doctype html><title>auth page</title><div id="root"></div>';
 
+// Stand-ins for the built docs site.
+const TEST_DOCS_FILES = new Map([['/docs/index.html', 'docs home'], ['/docs/quickstart.html', 'docs quickstart'], ['/docs/404.html', 'docs not found'], ['/docs/llms.txt', 'docs index']]);
+
 export async function fetchTestAssets(request: Request): Promise<Response> {
   const path = new URL(request.url).pathname;
   if (path === '/signer.html') return new Response(TEST_SIGNER_HTML, { headers: { 'content-type': 'text/html' } });
   if (path === '/auth.html') return new Response(TEST_AUTH_HTML, { headers: { 'content-type': 'text/html' } });
   if (path === '/dashboard.html') return new Response(TEST_DASHBOARD_HTML, { headers: { 'content-type': 'text/html' } });
+  const doc = TEST_DOCS_FILES.get(path);
+  if (doc !== undefined) return new Response(doc);
   return new Response('not found', { status: 404 });
 }
 
@@ -256,6 +261,7 @@ async function setupApp() {
   const webhookQueries = { count: 0 };
   const webhookDatabase: AppDatabase = drizzle({ client: pg, logger: { logQuery: () => { webhookQueries.count += 1; } } });
   const webhookDeps: WebhookDeps = {
+    alertOperator: async (code) => operatorAlerts.push(code),
     openDatabase: () => webhookDatabase, vault, queue, outboxMarker, clock, fetcher: fetcher.fetch,
     ownHosts: [new URL(TEST_ORIGINS.app).hostname, new URL(TEST_ORIGINS.files).hostname], relay: null,
   };
@@ -272,6 +278,7 @@ async function setupApp() {
     },
   };
   const deadlinePassDeps: DeadlinePassDeps = {
+    alertOperator: async (code) => operatorAlerts.push(code),
     openDatabase: () => {
       deadlineOpens.count += 1;
       return db;

@@ -206,6 +206,7 @@ describe('crash retries and lost sends', () => {
       { status: 'failed', attempts: 1, claimed_at: null, next_attempt_at: null },
     ]);
     expect(app.webhooks.queue.pending).toEqual([]);
+    expect(app.operatorAlerts).toEqual(['ALERT_WEBHOOK_DEAD_LETTER']);
   });
 
   it('sends a resend whose queue send failed through the sweeper', async () => {

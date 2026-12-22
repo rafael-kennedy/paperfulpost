@@ -121,6 +121,7 @@ describe('deadlines pass', () => {
     expect(expiryRun(await app.deadlinePass.run())).toEqual([{ deadlineClass: 'request_expiry', processed: 1, failed: 1, bounded: false }]);
     expect(await readStatus(id)).toBe('awaiting_signer');
     expect(markers()).toEqual(['due:2026-01-12T17']);
+    expect(app.operatorAlerts).toContain('ALERT_DEADLINES_PASS_FAILED');
     app.setVaultInterceptor(null);
     app.clock.set(new Date('2026-01-12T17:00:00Z'));
     await app.deadlinePass.run();

@@ -3,12 +3,12 @@
 // one email an hour, so a failure that repeats cannot flood the inbox. It
 // takes no caller's email budget, so exhausted budgets cannot silence it.
 import { z } from 'zod';
-import { HOUR, type Clock } from '@/clock/clock-contract';
+import { HOUR, systemClock, type Clock } from '@/clock/clock-contract';
 import { readEmailProvider, renderEmail, type EmailProvider } from '@/email/email-contract';
 import { hasMethods, readBinding, type WorkerEnv } from '@/env/env-contract';
 import { createAppError } from '@/errors/app-error';
 import { createKVMarkerStore, type MarkerStore } from '@/events/events-contract';
-import { logEvent, METRIC_OPERATOR_ALERT } from '@/logging/logging-contract';
+import { logDebugCause, logEvent, METRIC_OPERATOR_ALERT } from '@/logging/logging-contract';
 import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
 
 export type OperatorAlertDeps = {
@@ -64,5 +64,20 @@ export function readOperatorAlertDeps(env: WorkerEnv, options: { readonly fetche
     store: createKVMarkerStore(readBinding(env, 'OPS_ALERTS', hasMethods('get', 'put'))),
     to: to.data,
     clock: options.clock,
+  };
+}
+
+// A deployed Worker's alert sender. The settings are read when an alert is
+// sent, so a Worker without them still does its work; a missing one is
+// logged.
+export function createWorkerAlertSender(env: WorkerEnv): (code: AlertCode, ids: AlertIDs) => Promise<boolean> {
+  return async (code, ids) => {
+    try {
+      return await sendOperatorAlert(readOperatorAlertDeps(env, { fetcher: async (request) => fetch(request), clock: systemClock }), code, ids);
+    } catch (error) {
+      logEvent({ level: 'error', code: 'ERR_CONFIG_INVALID', path: 'operator_alert' });
+      logDebugCause(error);
+      return false;
+    }
   };
 }

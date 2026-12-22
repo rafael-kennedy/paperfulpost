@@ -15,6 +15,8 @@ import { toAppError } from '@/errors/app-error';
 import { createKVMarkerStore } from '@/events/events-contract';
 import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { createBindingQueue } from '@/queues/queues-contract';
+import { createWorkerAlertSender } from '@/ops-alerts/ops-alerts-contract';
+import { ALERT_DEADLINES_PASS_FAILED } from '@/ops-alerts/ops-alerts-shared';
 import { createVaultClient } from '@/vault/vault-contract';
 import type { WebhookMessage } from '@/webhooks/webhooks-contract';
 import type { DeadlinePassDeps } from '@/deadlines/deadline-pass-deps';
@@ -35,7 +37,7 @@ function openOnce(databaseURL: string, onClose: (close: () => Promise<void>) => 
   };
 }
 
-function readDeadlinePassDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => void): DeadlinePassDeps {
+function readDeadlinePassDeps(env: WorkerEnv, alertOperator: DeadlinePassDeps['alertOperator'], onClose: (close: () => Promise<void>) => void): DeadlinePassDeps {
   readAppEnvName(env['APP_ENV']);
   const vault = readBinding<Fetcher>(env, 'VAULT', hasMethods('fetch'));
   const markers = readIsolateDeadlineStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put', 'list', 'delete')));
@@ -49,17 +51,21 @@ function readDeadlinePassDeps(env: WorkerEnv, onClose: (close: () => Promise<voi
     outboxMarker: createKVMarkerStore(readBinding(env, 'OUTBOX_STATE', hasMethods('get', 'put'))),
     blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'createMultipartUpload'))),
     clock: systemClock,
+    alertOperator,
   };
 }
 
 const deadlinesWorker: ExportedHandler = {
   scheduled: async (_controller, rawEnv, ctx) => {
     const closers: (() => Promise<void>)[] = [];
+    const env = readWorkerEnv(rawEnv);
+    const alertOperator = createWorkerAlertSender(env);
     try {
-      await runDeadlinePass(readDeadlinePassDeps(readWorkerEnv(rawEnv), (close) => closers.push(close)));
+      await runDeadlinePass(readDeadlinePassDeps(env, alertOperator, (close) => closers.push(close)));
     } catch (error) {
       logEvent({ level: 'error', code: toAppError(error).code, queue: 'deadlines' });
       logDebugCause(error);
+      await alertOperator(ALERT_DEADLINES_PASS_FAILED, {});
       throw error;
     } finally {
       ctx.waitUntil(Promise.all(closers.map(async (close) => close())));

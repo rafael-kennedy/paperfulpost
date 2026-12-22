@@ -12,9 +12,7 @@ import {
   hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readOptionalSecret, readRequiredSecret, readRequiredURL, readWorkerEnv, type AppEnvName,
   type WorkerEnv,
 } from '@/env/env-contract';
-import { logDebugCause, logEvent } from '@/logging/logging-contract';
-import { readOperatorAlertDeps, sendOperatorAlert, type AlertIDs } from '@/ops-alerts/ops-alerts-contract';
-import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
+import { createWorkerAlertSender } from '@/ops-alerts/ops-alerts-contract';
 import { createFakePaymentProvider, createStripePaymentProvider, type PaymentsConfig } from '@/payments/payments-contract';
 import { readRateLimitBindings } from '@/rate-limits/rate-limits-contract';
 import type { APIDeps } from '@/api-kit/api-context';
@@ -85,20 +83,6 @@ function readAddressVerifier(lob: LobSettings, appEnv: AppEnvName): AddressVerif
   return lob.liveKey === null ? null : createLobAddressVerifier(lob.liveKey, fetchLob);
 }
 
-// Read when an alert is sent, so a Worker without the alert settings still
-// serves every request; a missing setting is logged.
-function createAlertSender(env: WorkerEnv): (code: AlertCode, ids: AlertIDs) => Promise<boolean> {
-  return async (code, ids) => {
-    try {
-      return await sendOperatorAlert(readOperatorAlertDeps(env, { fetcher: async (request) => fetch(request), clock: systemClock }), code, ids);
-    } catch (error) {
-      logEvent({ level: 'error', code: 'ERR_CONFIG_INVALID', path: 'operator_alert' });
-      logDebugCause(error);
-      return false;
-    }
-  };
-}
-
 // Deploys publish the committed key sets; local runs publish the local
 // vault's public halves, which pnpm setup:local writes to .dev.vars as
 // RECEIPT_PUBLIC_KEYS.
@@ -132,7 +116,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     providerDatabase: providerDatabase.database,
     payments: readPaymentsConfig(env, appEnv, appOrigin),
     deadlines: readDeadlineMarkerStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put'))),
-    alertOperator: createAlertSender(env),
+    alertOperator: createWorkerAlertSender(env),
     receiptKeySets: readReceiptKeySets(env, appEnv),
     assets: async (request) => assets.fetch(request),
     vault: vaultClient,
