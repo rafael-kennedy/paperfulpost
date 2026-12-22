@@ -61,6 +61,8 @@ export const runCommand: CommandRunner = async (command, args, options = {}) => 
   child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
   child.on('error', reject);
   child.on('close', (code) => { resolve({ code: code ?? 1, stdout, stderr }); });
+  // A command may exit without reading its input; its exit code reports that.
+  child.stdin.on('error', () => undefined);
   child.stdin.end(options.input ?? '');
 });
 
