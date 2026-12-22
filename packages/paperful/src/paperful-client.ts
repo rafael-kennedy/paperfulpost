@@ -77,7 +77,7 @@ function createSignatureRequests(send: Send) {
     send<T>({ method: 'POST', path, ...(json === undefined ? {} : { json }), ...keyOf(options) });
   return {
     // file: a file_ ID, an https URL, or the PDF itself (Blob, bytes,
-    // stream, or uploadFromPath from paperful/node), streamed to the API.
+    // stream, or uploadFromPath from paperfulpost/node), streamed to the API.
     create: async (params: CreateSignatureRequestParams, options?: RequestOptions): Promise<SignatureRequest> => sendWithFile(send, { path: '/v1/signature_requests', params, options }),
     retrieve: async (id: string): Promise<SignatureRequest> => send<SignatureRequest>({ method: 'GET', path: `/v1/signature_requests/${idSegment(id)}` }),
     list: (params: ListSignatureRequestsParams = {}): PagedList<SignatureRequest> => listAt<SignatureRequest>(send, '/v1/signature_requests', params),

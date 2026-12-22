@@ -1,11 +1,7 @@
-# The Rust SDK `paperful`. Not
+# The Rust SDK `paperfulpost`. Not
 # published; publishing waits for Rafael's approval.
-[workspace]
-members = [".", "codegen"]
-resolver = "3"
-
 [package]
-name = "paperful"
+name = "paperfulpost"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"

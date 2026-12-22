@@ -1,12 +1,25 @@
 {
-  "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "types": ["node"],
+    "target": "ES2023",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "verbatimModuleSyntax": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "types": ["node"],
     "paths": {
-      "paperful": ["../paperful/src/paperful-client.ts"],
-      "paperful/errors": ["../paperful/src/paperful-error.ts"],
-      "paperful/node": ["../paperful/src/upload-from-path.ts"]
+      "paperfulpost": ["../paperful/src/paperful-client.ts"],
+      "paperfulpost/errors": ["../paperful/src/paperful-error.ts"],
+      "paperfulpost/node": ["../paperful/src/upload-from-path.ts"]
     }
   },
   "include": ["src"]

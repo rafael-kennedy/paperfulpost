@@ -1,7 +1,11 @@
 # Renders src/generated/api_types.rs from openapi.json with typify
 # (pnpm sdks:generate). A tool, never shipped.
+# Its own workspace, with its own lockfile, so the SDK crate stands alone
+# and this private tool stays out of what is published.
+[workspace]
+
 [package]
-name = "paperful-codegen"
+name = "paperfulpost-codegen"
 version = "0.1.0"
 edition = "2024"
 license = "UNLICENSED"

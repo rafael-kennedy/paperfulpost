@@ -52,7 +52,7 @@ describe('the TypeScript package as published', () => {
     const build = spawnSync('pnpm', ['exec', 'tsc', '-p', 'packages/paperful/tsconfig.build.json', '--outDir', out], { encoding: 'utf8' });
     expect(build.status, build.stdout + build.stderr).toBe(0);
     const run = spawnSync(process.execPath, [join(out, 'cli-main.js'), '--help'], { encoding: 'utf8' });
-    expect([run.status, run.stdout.startsWith('paperful: the paperfulpost command line')]).toEqual([0, true]);
+    expect([run.status, run.stdout.startsWith('paperfulpost: the command line')]).toEqual([0, true]);
     expect(readFileSync(join(out, 'cli-main.js'), 'utf8').startsWith('#!/usr/bin/env node')).toBe(true);
   }, 60_000);
 });

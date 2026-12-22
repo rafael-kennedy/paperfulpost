@@ -1,4 +1,4 @@
-// paperful listen over a fake /v1/events (the network boundary): which
+// paperfulpost listen over a fake /v1/events (the network boundary): which
 // events reach the developer's handler. Breaks when listen compares the
 // server's `created` with the local clock again, when an
 // event from before the command started is replayed, or when a redirect
@@ -60,7 +60,7 @@ function recordForwards(): { readonly ids: string[]; readonly forwardFetch: type
 
 const SERVER_START = Date.parse('2027-01-15T12:00:00Z');
 
-describe('paperful listen', () => {
+describe('paperfulpost listen', () => {
   it.each([
     { name: 'local clock 1 s ahead of the server', skew: 1000 },
     { name: 'clocks agree', skew: 0 },

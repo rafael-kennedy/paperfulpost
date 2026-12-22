@@ -1,4 +1,4 @@
-// paperful events resend evt_...: sends an event again to every endpoint
+// paperfulpost events resend evt_...: sends an event again to every endpoint
 // that would receive it now (POST /v1/events/{id}/resend).
 import { parseArgs } from 'node:util';
 import { CONNECTION_OPTIONS, guardAPI, isFailure, resolveClient } from './cli-client.ts';

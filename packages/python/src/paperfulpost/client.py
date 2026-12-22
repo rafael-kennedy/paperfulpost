@@ -1,5 +1,5 @@
 """The paperfulpost client: Paperful(api_key). A thin layer over the
-generated package (paperful._generated, from openapi.json): resource methods
+generated package (paperfulpost._generated, from openapi.json): resource methods
 named as api.md names them, auto-pagination, automatic idempotency keys,
 streamed uploads, webhook verification and test helpers. Responses are the
 generated model classes."""

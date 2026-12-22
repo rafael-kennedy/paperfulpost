@@ -40,7 +40,7 @@ async function run(argv: string[], setup: Setup = {}): Promise<Run> {
   return { ...result, code: await runCLI(argv, environment) };
 }
 
-describe('paperful CLI', () => {
+describe('paperfulpost CLI', () => {
   it('exits 1, not the usage code, when the API does not answer', async () => {
     for (const argv of [['logs', 'tail'], ['events', 'resend', 'evt_abc'], ['trigger', 'signature_request.created'], ['login', '--key', KEY]]) {
       const result = await run(argv);

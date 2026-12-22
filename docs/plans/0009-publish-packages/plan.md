@@ -646,7 +646,18 @@ _None yet._
 
 ## Deviations
 
-_Filled during execution._
+Unit 1 (rename):
+
+- The private root `package.json` is renamed `paperfulpost-repo`: the SDK
+  takes the name `paperfulpost`, and one pnpm workspace cannot hold both.
+- The root script is now `pnpm paperfulpost` (was `pnpm paperful`), and the
+  MCP server reports its name as `paperfulpost-mcp`.
+- Docs pages, the root README and `docs/lessons` follow the new names here,
+  because the Rust examples in `docs-site` must compile against the renamed
+  crate. Unit 7 still owns install lines and the "not published" wording.
+- Unchanged, as not registry names: `~/.config/paperful`, the
+  `Paperful-Version` and signer link headers, and the `paperful:` signer
+  page messages.
 
 ## Token actuals
 

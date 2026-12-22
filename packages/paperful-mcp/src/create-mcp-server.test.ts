@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
-import { createPaperful } from 'paperful';
+import { createPaperful } from 'paperfulpost';
 import { createMCPServer, readFilesDirectory } from './create-mcp-server.ts';
 
 const SECRET = 'SECRET_VALUE=not-for-upload';

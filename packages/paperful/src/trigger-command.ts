@@ -1,4 +1,4 @@
-// paperful trigger EVENT: makes a test signature request (or uses
+// paperfulpost trigger EVENT: makes a test signature request (or uses
 // --request sr_...) and moves it so that the API fires EVENT, with the
 // same test helper a test suite would call. Events with no test helper
 // (original.disposed, balance.low, account.suspended,

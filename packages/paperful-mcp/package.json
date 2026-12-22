@@ -1,5 +1,5 @@
 {
-  "name": "@paperful/mcp",
+  "name": "paperfulpost-mcp",
   "version": "0.1.0",
   "private": true,
   "description": "MCP server (stdio) for the paperfulpost API. Not published; publishing waits for Rafael's approval.",
@@ -7,10 +7,10 @@
   "license": "UNLICENSED",
   "engines": { "node": ">=22" },
   "files": ["dist"],
-  "bin": { "paperful-mcp": "dist/mcp-main.js" },
+  "bin": { "paperfulpost-mcp": "dist/mcp-main.js" },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "paperful": "workspace:*",
+    "paperfulpost": "workspace:*",
     "zod": "^4.6.7"
   },
   "scripts": {

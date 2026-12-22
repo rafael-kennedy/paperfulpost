@@ -1,4 +1,4 @@
-// paperful logs tail: the account's recent API calls from
+// paperfulpost logs tail: the account's recent API calls from
 // /v1/request_logs (method, path, status, request ID; no bodies). With
 // --follow it keeps polling and prints each new call once, on listen's
 // schedule (poll-schedule.ts): every 2 seconds, every 30 seconds
@@ -42,7 +42,7 @@ export async function runLogsTail(args: readonly string[], environment: CLIEnvir
     while (values.follow === true && !environment.signal.aborted) {
       const decision = decidePoll(environment.nowMilliseconds() - lastActivityAt);
       if (decision.stop) {
-        environment.out('No API calls for 8 hours; stopping. Run `paperful logs tail --follow` again to resume.');
+        environment.out('No API calls for 8 hours; stopping. Run `paperfulpost logs tail --follow` again to resume.');
         return;
       }
       await environment.sleep(decision.waitMilliseconds, environment.signal);

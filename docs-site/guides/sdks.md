@@ -4,23 +4,23 @@ Each SDK is generated from the API's OpenAPI spec (`openapi.json`, emitted from 
 
 **IDs.** Every SDK refuses an ID that is empty, `.` or `..`, or holds `/`, `?`, `#`, `%` or whitespace, before anything is sent (TypeScript throws a `TypeError`, Python raises `ValueError`, Rust returns `Error::InvalidParams`), and percent-encodes any other ID as one path segment, so an ID from user input cannot reach another route.
 
-## TypeScript: `paperful`
+## TypeScript: `paperfulpost`
 
 Zero runtime dependencies; uses `fetch` and WebCrypto. It runs on Node 22, Workers and Deno. Uploads send a streamed request body (`duplex: 'half'`), which Firefox and Safari do not send and Chrome sends only over HTTP/2, so in a browser pass a `file_` ID or an `https` URL instead of the file. Calls without a file and `webhooks.verify` work in browsers, but an API key does not belong in browser code.
 
 ```ts
-import { createPaperful } from 'paperful';
+import { createPaperful } from 'paperfulpost';
 const pf = createPaperful(process.env.PAPERFUL_KEY!);
 ```
 
 | Import | Contents |
 | --- | --- |
-| `paperful` | `createPaperful(apiKey, options)` and the resources |
-| `paperful/errors` | `PaperfulError`, `PaperfulConnectionError`, `PaperfulWebhookError` |
-| `paperful/webhooks` | `verifyWebhook`, `signWebhook`, `createWebhookHeaders` |
-| `paperful/node` | `uploadFromPath(path)` |
-| `paperful/embed` | `embedSigner({ signerURL, container, onLoaded, onDownloaded })` (browser) |
-| `paperful/api-types` | the generated `paths`, `components` and `operations` types |
+| `paperfulpost` | `createPaperful(apiKey, options)` and the resources |
+| `paperfulpost/errors` | `PaperfulError`, `PaperfulConnectionError`, `PaperfulWebhookError` |
+| `paperfulpost/webhooks` | `verifyWebhook`, `signWebhook`, `createWebhookHeaders` |
+| `paperfulpost/node` | `uploadFromPath(path)` |
+| `paperfulpost/embed` | `embedSigner({ signerURL, container, onLoaded, onDownloaded })` (browser) |
+| `paperfulpost/api-types` | the generated `paths`, `components` and `operations` types |
 
 Options: `baseURL`, `apiVersion`, `maxRetries` (default 2), `timeoutMs` (60 s), `uploadTimeoutMs` (10 min), `webhookSecret`, `fetch`.
 
@@ -32,15 +32,15 @@ Options: `baseURL`, `apiVersion`, `maxRetries` (default 2), `timeoutMs` (60 s), 
 
 **Embedding the signer page.** `embedSigner` frames `signer_url` and adds your origin as `#origin=`. The signer page honors it only for an origin registered for your account, then posts `paperful:loaded` and `paperful:downloaded` to that origin alone, which `embedSigner` passes to your callbacks.
 
-## Python: `paperful`
+## Python: `paperfulpost`
 
-Managed with `uv`; depends on `httpx` and `attrs`. The generated package is `paperful._generated` (models and low-level endpoint functions); the client returns its model classes.
+Managed with `uv`; depends on `httpx` and `attrs`. The generated package is `paperfulpost._generated` (models and low-level endpoint functions); the client returns its model classes.
 
 ```python
 import os
 from pathlib import Path
 
-from paperful import Paperful
+from paperfulpost import Paperful
 
 pf = Paperful(os.environ["PAPERFUL_KEY"], webhook_secret=os.environ.get("PAPERFUL_WEBHOOK_SECRET"))
 request = pf.signature_requests.create(file=Path("agreement.pdf"), signer={"name": "Example Holdings Test Co"})
@@ -50,12 +50,12 @@ for item in pf.signature_requests.list(status="completed"):
 
 `file` takes a `file_` ID or an `https` URL as a `str`, or the PDF itself as bytes, a `pathlib.Path` (any `os.PathLike`), an open binary file or an iterator of bytes; everything but a `str` is streamed in 1 MB chunks. A `str` is always sent to the API as an ID or URL and never opened as a local path, so text from a user cannot name a file on your server. Retries, idempotency keys and pagination behave as in TypeScript. Methods are synchronous. Errors: `PaperfulError`, `PaperfulConnectionError`, `PaperfulWebhookError`.
 
-## Rust: `paperful`
+## Rust: `paperfulpost`
 
-Crate `paperful` in `packages/rust/`, not published to crates.io; depend on it by path (`paperful = { path = "packages/rust" }`). Async on tokio, HTTP by `reqwest` with rustls (no OpenSSL). The request and response types are in `paperful::types`, generated from the spec by typify; each has a `builder()`. Methods take the type or its builder.
+Crate `paperfulpost` in `packages/rust/`, not published to crates.io; depend on it by path (`paperfulpost = { path = "packages/rust" }`). Async on tokio, HTTP by `reqwest` with rustls (no OpenSSL). The request and response types are in `paperfulpost::types`, generated from the spec by typify; each has a `builder()`. Methods take the type or its builder.
 
 ```rust
-use paperful::{ListSignatureRequests, Paperful, TryStreamExt, Upload, metadata, types};
+use paperfulpost::{ListSignatureRequests, Paperful, TryStreamExt, Upload, metadata, types};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -91,8 +91,8 @@ Builder options: `base_url`, `api_version`, `max_retries` (default 2), `timeout`
 
 **Lists in params.** A list you leave unset is not sent, so the API applies its default; a list you set is sent as written, so an empty `enabled_events` reaches the API as `[]` and is refused, as from TypeScript and Python. The `"*"` event type (every event type) is the variant `All`: `types::WebhookEndpointCreateEnabledEventsItem::All`.
 
-**Errors.** `paperful::Error`: `Api` (the API's error body, `code` as `ApiErrorCode::Known(types::ErrorErrorCode::...)`), `Connection`, `Upload`, `InvalidParams`, `Decode`, `Webhook`.
+**Errors.** `paperfulpost::Error`: `Api` (the API's error body, `code` as `ApiErrorCode::Known(types::ErrorErrorCode::...)`), `Connection`, `Upload`, `InvalidParams`, `Decode`, `Webhook`.
 
-**Webhooks.** `pf.webhooks().verify(&raw_body, &headers)` checks the delivery against the client's secrets and returns `WebhookDelivery::Event`, `Doorbell` or, for a shape this version does not know, `Other`. `headers` is an `http::HeaderMap` (axum, hyper, reqwest), a map or a list of pairs. `paperful::webhooks` also has `verify_webhook`, `sign_webhook` and `create_webhook_headers`. A refusal is a `WebhookError`.
+**Webhooks.** `pf.webhooks().verify(&raw_body, &headers)` checks the delivery against the client's secrets and returns `WebhookDelivery::Event`, `Doorbell` or, for a shape this version does not know, `Other`. `headers` is an `http::HeaderMap` (axum, hyper, reqwest), a map or a list of pairs. `paperfulpost::webhooks` also has `verify_webhook`, `sign_webhook` and `create_webhook_headers`. A refusal is a `WebhookError`.
 
 **Keys and secrets.** The API key, webhook secrets and the `signer_url`, `pdf_url` and `secret` fields of responses are `SecretText`, whose `Debug` output is redacted; read one with `expose_secret()`.

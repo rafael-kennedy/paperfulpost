@@ -123,7 +123,7 @@ module.exports = {
     },
     {
       name: 'packages-and-scripts-stay-out-of-src',
-      comment: 'The SDK, CLI, MCP server (packages/) and local tooling (scripts/) are Node code that never runs in a Worker. Only the devtools tests in src/devtools/ and test files may import them, through the @sdk, @mcp, @scripts and paperful aliases.',
+      comment: 'The SDK, CLI, MCP server (packages/) and local tooling (scripts/) are Node code that never runs in a Worker. Only the devtools tests in src/devtools/ and test files may import them, through the @sdk, @mcp, @scripts and paperfulpost aliases.',
       severity: 'error',
       from: { path: '^src/', pathNot: ['^src/devtools/', '\\.test\\.tsx?$'] },
       to: { path: ['^packages/', '^scripts/'] },

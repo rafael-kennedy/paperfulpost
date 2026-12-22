@@ -1,11 +1,11 @@
 # MCP server
 
-`@paperful/mcp` is an MCP server on stdio for agents that need to hand a document to a human signer and follow it. It takes a test key only.
+`paperfulpost-mcp` is an MCP server on stdio for agents that need to hand a document to a human signer and follow it. It takes a test key only.
 
 ```json
 {
   "mcpServers": {
-    "paperful": {
+    "paperfulpost": {
       "command": "node",
       "args": ["packages/paperful-mcp/dist/mcp-main.js"],
       "env": {
@@ -18,7 +18,7 @@
 }
 ```
 
-Build it first with `pnpm --filter paperful build && pnpm --filter @paperful/mcp build`.
+Build it first with `pnpm --filter paperfulpost build && pnpm --filter paperfulpost-mcp build`.
 
 | Tool | Input | Output |
 | --- | --- | --- |

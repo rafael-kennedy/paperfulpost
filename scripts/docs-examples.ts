@@ -21,9 +21,9 @@ function post(path: string, body?: string): string {
 export const DOCS_EXAMPLES: Readonly<Record<string, DocsExample>> = {
   createSignatureRequest: {
     curl: `curl ${URL_BASE}/v1/signature_requests ${AUTH} \\\n  ${KEY_HEADER} \\\n  -F file=@agreement.pdf \\\n  -F "signer[name]=Example Holdings Test Co" \\\n  -F "metadata[ref]=agreement-1"`,
-    typescript: `import { createPaperful } from 'paperful';\nimport { uploadFromPath } from 'paperful/node';\n\nconst pf = createPaperful(process.env.PAPERFUL_KEY!);\nconst request = await pf.signatureRequests.create({\n  file: uploadFromPath('agreement.pdf'), // streamed, never read whole\n  signer: { name: 'Example Holdings Test Co' },\n  metadata: { ref: 'agreement-1' },\n});`,
-    python: `import os\nfrom pathlib import Path\n\nfrom paperful import Paperful\n\npf = Paperful(os.environ["PAPERFUL_KEY"])\nrequest = pf.signature_requests.create(\n    file=Path("agreement.pdf"),  # streamed, never read whole\n    signer={"name": "Example Holdings Test Co"},\n    metadata={"ref": "agreement-1"},\n)`,
-    rust: `use paperful::{Paperful, Upload, metadata, types};
+    typescript: `import { createPaperful } from 'paperfulpost';\nimport { uploadFromPath } from 'paperfulpost/node';\n\nconst pf = createPaperful(process.env.PAPERFUL_KEY!);\nconst request = await pf.signatureRequests.create({\n  file: uploadFromPath('agreement.pdf'), // streamed, never read whole\n  signer: { name: 'Example Holdings Test Co' },\n  metadata: { ref: 'agreement-1' },\n});`,
+    python: `import os\nfrom pathlib import Path\n\nfrom paperfulpost import Paperful\n\npf = Paperful(os.environ["PAPERFUL_KEY"])\nrequest = pf.signature_requests.create(\n    file=Path("agreement.pdf"),  # streamed, never read whole\n    signer={"name": "Example Holdings Test Co"},\n    metadata={"ref": "agreement-1"},\n)`,
+    rust: `use paperfulpost::{Paperful, Upload, metadata, types};
 
 let pf = Paperful::new(std::env::var("PAPERFUL_KEY")?)?;
 let request = pf
@@ -40,7 +40,7 @@ let request = pf
     curl: get('/v1/signature_requests?status=completed&limit=20'),
     typescript: `for await (const request of pf.signatureRequests.list({ status: 'completed' })) {\n  console.log(request.id);\n}`,
     python: `for request in pf.signature_requests.list(status="completed"):\n    print(request.id)`,
-    rust: `use paperful::{ListSignatureRequests, TryStreamExt, types::SignatureRequestStatus};
+    rust: `use paperfulpost::{ListSignatureRequests, TryStreamExt, types::SignatureRequestStatus};
 
 let params = ListSignatureRequests { status: Some(SignatureRequestStatus::Completed), ..Default::default() };
 let mut requests = pf.signature_requests().list(params).stream();
@@ -76,7 +76,7 @@ while let Some(request) = requests.try_next().await? {
     curl: post('/v1/signature_requests/sr_2MqT8wY4hFz/metadata', '{"metadata":{"stage":"filed"}}'),
     typescript: `await pf.signatureRequests.updateMetadata('sr_2MqT8wY4hFz', { stage: 'filed' });`,
     python: `pf.signature_requests.update_metadata("sr_2MqT8wY4hFz", {"stage": "filed"})`,
-    rust: `pf.signature_requests().update_metadata("sr_2MqT8wY4hFz", paperful::metadata([("stage", "filed")])).await?;`,
+    rust: `pf.signature_requests().update_metadata("sr_2MqT8wY4hFz", paperfulpost::metadata([("stage", "filed")])).await?;`,
   },
   retrieveCustodyTimeline: {
     curl: get('/v1/signature_requests/sr_2MqT8wY4hFz/custody_events'),
@@ -88,7 +88,7 @@ while let Some(request) = requests.try_next().await? {
     curl: post('/v1/signature_requests/sr_2MqT8wY4hFz/extend_original', '{"hold_days":365}'),
     typescript: `await pf.signatureRequests.extendOriginal('sr_2MqT8wY4hFz', { hold_days: 365 });`,
     python: `pf.signature_requests.extend_original("sr_2MqT8wY4hFz", hold_days=365)`,
-    rust: `use paperful::types::OriginalExtend;
+    rust: `use paperfulpost::types::OriginalExtend;
 
 pf.signature_requests()
     .extend_original("sr_2MqT8wY4hFz", OriginalExtend::builder().hold_days(365))
@@ -103,7 +103,7 @@ pf.signature_requests()
     "sr_2MqT8wY4hFz",
     to={"name": "Avery Quinn", "line1": "100 Example St", "city": "Springfield", "state": "IL", "postal_code": "62701"},
 )`,
-    rust: `use paperful::types::{OriginalRelease, OriginalReleaseTo};
+    rust: `use paperfulpost::types::{OriginalRelease, OriginalReleaseTo};
 
 let to = OriginalReleaseTo::builder()
     .name("Avery Quinn")
@@ -119,7 +119,7 @@ pf.signature_requests()
     curl: post('/v1/test_helpers/signature_requests/sr_2MqT8wY4hFz/advance', '{"status":"completed","outcome":"signed"}'),
     typescript: `await pf.testHelpers.signatureRequests.advance('sr_2MqT8wY4hFz', { status: 'completed', outcome: 'signed' });`,
     python: `pf.test_helpers.signature_requests.advance("sr_2MqT8wY4hFz", status="completed", outcome="signed")`,
-    rust: `use paperful::types::{SignatureRequestAdvance, SignatureRequestAdvanceOutcome, SignatureRequestAdvanceStatus};
+    rust: `use paperfulpost::types::{SignatureRequestAdvance, SignatureRequestAdvanceOutcome, SignatureRequestAdvanceStatus};
 
 pf.test_helpers()
     .signature_requests()
@@ -135,7 +135,7 @@ pf.test_helpers()
     curl: post('/v1/quotes', '{"page_count":3,"signer":{"name":"Example Holdings Test Co"}}'),
     typescript: `const quote = await pf.quotes.create({ page_count: 3, signer: { name: 'Example Holdings Test Co' } });`,
     python: `quote = pf.quotes.create(page_count=3, signer={"name": "Example Holdings Test Co"})`,
-    rust: `use paperful::types::{QuoteCreate, QuoteCreatePageCount, QuoteCreateSigner};
+    rust: `use paperfulpost::types::{QuoteCreate, QuoteCreatePageCount, QuoteCreateSigner};
 
 let quote = pf
     .quotes()
@@ -150,7 +150,7 @@ let quote = pf
     curl: `curl ${URL_BASE}/v1/files ${AUTH} \\\n  ${KEY_HEADER} \\\n  -F file=@agreement.pdf`,
     typescript: `const file = await pf.files.create({ file: uploadFromPath('agreement.pdf') });`,
     python: `file = pf.files.create(file=Path("agreement.pdf"))`,
-    rust: `let file = pf.files().create_with_upload(Default::default(), paperful::Upload::from_path("agreement.pdf")).await?;`,
+    rust: `let file = pf.files().create_with_upload(Default::default(), paperfulpost::Upload::from_path("agreement.pdf")).await?;`,
   },
   retrieveFile: {
     curl: get('/v1/files/file_9xKc2Lp'),
@@ -162,7 +162,7 @@ let quote = pf
     curl: post('/v1/webhook_endpoints', '{"url":"https://hooks.example-receiver.net/paperful","enabled_events":["signature_request.completed"]}'),
     typescript: `const endpoint = await pf.webhookEndpoints.create({\n  url: 'https://hooks.example-receiver.net/paperful',\n  enabled_events: ['signature_request.completed'],\n});\n// endpoint.secret is shown once.`,
     python: `endpoint = pf.webhook_endpoints.create(\n    url="https://hooks.example-receiver.net/paperful",\n    enabled_events=["signature_request.completed"],\n)\n# endpoint.secret is shown once.`,
-    rust: `use paperful::types::WebhookEndpointCreate;
+    rust: `use paperfulpost::types::WebhookEndpointCreate;
 
 let endpoint = pf
     .webhook_endpoints()
@@ -178,7 +178,7 @@ let endpoint = pf
     curl: get('/v1/webhook_endpoints'),
     typescript: `for await (const endpoint of pf.webhookEndpoints.list()) console.log(endpoint.id);`,
     python: `for endpoint in pf.webhook_endpoints.list():\n    print(endpoint.id)`,
-    rust: `use paperful::TryStreamExt;
+    rust: `use paperfulpost::TryStreamExt;
 
 let mut endpoints = pf.webhook_endpoints().list(Default::default()).stream();
 while let Some(endpoint) = endpoints.try_next().await? {
@@ -195,7 +195,7 @@ while let Some(endpoint) = endpoints.try_next().await? {
     curl: post('/v1/webhook_endpoints/we_2MqT8wY4hFz', '{"enabled_events":["*"]}'),
     typescript: `await pf.webhookEndpoints.update('we_2MqT8wY4hFz', { enabled_events: ['*'] });`,
     python: `pf.webhook_endpoints.update("we_2MqT8wY4hFz", enabled_events=["*"])`,
-    rust: `use paperful::types::{WebhookEndpointUpdate, WebhookEndpointUpdateEnabledEventsItem};
+    rust: `use paperfulpost::types::{WebhookEndpointUpdate, WebhookEndpointUpdateEnabledEventsItem};
 
 // All is "*", every event type.
 let params = WebhookEndpointUpdate::builder().enabled_events(vec![WebhookEndpointUpdateEnabledEventsItem::All]);
@@ -211,9 +211,9 @@ pf.webhook_endpoints().update("we_2MqT8wY4hFz", params).await?;`,
     curl: get('/v1/events?starting_after=evt_2MqT8wY4hFz'),
     typescript: `for await (const event of pf.events.list({ starting_after: lastSeen })) {\n  console.log(event.type);\n}`,
     python: `for event in pf.events.list(starting_after=last_seen):\n    print(event.type_)`,
-    rust: `use paperful::TryStreamExt;
+    rust: `use paperfulpost::TryStreamExt;
 
-let params = paperful::ListParams { starting_after: Some(last_seen), ..Default::default() };
+let params = paperfulpost::ListParams { starting_after: Some(last_seen), ..Default::default() };
 let mut events = pf.events().list(params).stream();
 while let Some(event) = events.try_next().await? {
     println!("{}", event.type_);
@@ -241,7 +241,7 @@ while let Some(event) = events.try_next().await? {
     curl: get('/v1/request_logs?limit=20'),
     typescript: `for await (const log of pf.requestLogs.list()) console.log(log.method, log.path, log.status);`,
     python: `for log in pf.request_logs.list():\n    print(log.method, log.path, log.status)`,
-    rust: `use paperful::TryStreamExt;
+    rust: `use paperfulpost::TryStreamExt;
 
 let mut logs = pf.request_logs().list(Default::default()).stream();
 while let Some(log) = logs.try_next().await? {

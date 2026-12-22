@@ -11,13 +11,13 @@
 //! It creates a request from the file (streamed), polls it, advances it,
 //! verifies the webhook deliveries, and prints a JSON summary the test
 //! checks. Synthetic names only.
-use paperful::types::{
+use paperfulpost::types::{
     SignatureRequestAdvance, SignatureRequestAdvanceOutcome, SignatureRequestAdvanceStatus, SignatureRequestCreate,
     SignatureRequestCreateSigner, WebhookEndpoint, WebhookEndpointCreate, WebhookEndpointCreateEnabledEventsItem,
     WebhookEndpointUpdate,
 };
-use paperful::webhooks::{VerifyOptions, sign_webhook, verify_webhook};
-use paperful::{
+use paperfulpost::webhooks::{VerifyOptions, sign_webhook, verify_webhook};
+use paperfulpost::{
     ApiErrorCode, Error, ListParams, ListSignatureRequests, Paperful, TryStreamExt, Upload, WebhookDelivery, metadata,
 };
 use serde_json::{Value, json};

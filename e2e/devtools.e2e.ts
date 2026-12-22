@@ -15,8 +15,8 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { z } from 'zod';
-import { createPaperful } from 'paperful';
-import { uploadFromPath } from 'paperful/node';
+import { createPaperful } from 'paperfulpost';
+import { uploadFromPath } from 'paperfulpost/node';
 
 const API = 'http://localhost:8787';
 const RECEIVER = 'http://localhost:8790/received';

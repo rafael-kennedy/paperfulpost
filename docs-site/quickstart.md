@@ -28,8 +28,8 @@ The response has `status: "awaiting_signer"`, the `price`, and `signer_url` and 
 TypeScript:
 
 ```ts
-import { createPaperful } from 'paperful';
-import { uploadFromPath } from 'paperful/node';
+import { createPaperful } from 'paperfulpost';
+import { uploadFromPath } from 'paperfulpost/node';
 
 const pf = createPaperful(process.env.PAPERFUL_KEY!, { baseURL: process.env.PAPERFUL_API_URL });
 const request = await pf.signatureRequests.create({
@@ -45,7 +45,7 @@ Python:
 import os
 from pathlib import Path
 
-from paperful import Paperful
+from paperfulpost import Paperful
 
 pf = Paperful(os.environ["PAPERFUL_KEY"], base_url=os.environ["PAPERFUL_API_URL"])
 request = pf.signature_requests.create(
@@ -58,7 +58,7 @@ request = pf.signature_requests.create(
 Rust (inside an async function returning a `Result`):
 
 ```rust
-use paperful::{Paperful, Upload, metadata, types};
+use paperfulpost::{Paperful, Upload, metadata, types};
 
 let pf = Paperful::builder(std::env::var("PAPERFUL_KEY")?).base_url(std::env::var("PAPERFUL_API_URL")?).build()?;
 let request = pf
@@ -85,8 +85,8 @@ Every status and outcome is reachable this way, firing the same events a real re
 Webhooks need a public URL. Without one, listen from your machine. From the repository root (the CLI is not published yet):
 
 ```bash
-pnpm -s paperful login
-pnpm -s paperful listen --forward-to http://localhost:3000/webhooks/paperful
+pnpm -s paperfulpost login
+pnpm -s paperfulpost listen --forward-to http://localhost:3000/webhooks/paperful
 ```
 
 `listen` prints a local signing secret. Put it in your handler (here as `PAPERFUL_LOCAL_SECRET`), which verifies each delivery. If the variable is unset, the client's `webhookSecret` is used, and with neither the delivery is refused:
@@ -96,4 +96,4 @@ const event = await pf.webhooks.verify(rawBody, headers, { secret: process.env.P
 if (event.type === 'signature_request.completed') { /* event.data.object.result */ }
 ```
 
-Fire events on demand with `pnpm -s paperful trigger signature_request.completed`. See [webhooks](/guides/webhooks) and [CLI](/guides/cli).
+Fire events on demand with `pnpm -s paperfulpost trigger signature_request.completed`. See [webhooks](/guides/webhooks) and [CLI](/guides/cli).
