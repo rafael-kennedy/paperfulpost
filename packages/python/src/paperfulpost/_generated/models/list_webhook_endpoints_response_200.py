@@ -41,7 +41,7 @@ class ListWebhookEndpointsResponse200:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.webhook_endpoint import WebhookEndpoint # noqa: PLC0415
+        from ..models.webhook_endpoint import WebhookEndpoint
         object_ = self.object_.value
 
         data = []
@@ -68,7 +68,7 @@ class ListWebhookEndpointsResponse200:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.webhook_endpoint import WebhookEndpoint # noqa: PLC0415
+        from ..models.webhook_endpoint import WebhookEndpoint
         d = dict(src_dict)
         object_ = ListWebhookEndpointsResponse200Object(d.pop("object"))
 

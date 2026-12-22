@@ -57,7 +57,7 @@ class SignatureRequestResultType0:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.signature_request_result_type_0_original import SignatureRequestResultType0Original # noqa: PLC0415
+        from ..models.signature_request_result_type_0_original import SignatureRequestResultType0Original
         outcome = self.outcome.value
 
         received_at: None | str
@@ -102,7 +102,7 @@ class SignatureRequestResultType0:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.signature_request_result_type_0_original import SignatureRequestResultType0Original # noqa: PLC0415
+        from ..models.signature_request_result_type_0_original import SignatureRequestResultType0Original
         d = dict(src_dict)
         outcome = SignatureRequestResultType0Outcome(d.pop("outcome"))
 

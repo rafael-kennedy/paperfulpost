@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class SignatureRequestResultType0OriginalReleaseType0Status(StrEnum):
+class SignatureRequestResultType0OriginalReleaseType0Status(str, Enum):
     CONFIRMED = "confirmed"
     MAILED = "mailed"
     PENDING = "pending"

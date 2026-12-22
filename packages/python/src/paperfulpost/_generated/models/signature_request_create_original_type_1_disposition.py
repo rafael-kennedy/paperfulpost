@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class SignatureRequestCreateOriginalType1Disposition(StrEnum):
+class SignatureRequestCreateOriginalType1Disposition(str, Enum):
     HOLD = "hold"
 
     def __str__(self) -> str:

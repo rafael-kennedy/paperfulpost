@@ -81,12 +81,12 @@ class QuoteCreate:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.metadata import Metadata # noqa: PLC0415
-        from ..models.quote_create_original_type_0 import QuoteCreateOriginalType0 # noqa: PLC0415
-        from ..models.quote_create_original_type_1 import QuoteCreateOriginalType1 # noqa: PLC0415
-        from ..models.quote_create_signer import QuoteCreateSigner # noqa: PLC0415
-        from ..models.signature_field_anchor import SignatureFieldAnchor # noqa: PLC0415
-        from ..models.signature_field_rect import SignatureFieldRect # noqa: PLC0415
+        from ..models.metadata import Metadata
+        from ..models.quote_create_original_type_0 import QuoteCreateOriginalType0
+        from ..models.quote_create_original_type_1 import QuoteCreateOriginalType1
+        from ..models.quote_create_signer import QuoteCreateSigner
+        from ..models.signature_field_anchor import SignatureFieldAnchor
+        from ..models.signature_field_rect import SignatureFieldRect
         signer = self.signer.to_dict()
 
         file = self.file
@@ -199,12 +199,12 @@ class QuoteCreate:
 
 
     def to_multipart(self) -> types.RequestFiles:
-        from ..models.metadata import Metadata # noqa: PLC0415
-        from ..models.quote_create_original_type_0 import QuoteCreateOriginalType0 # noqa: PLC0415
-        from ..models.quote_create_original_type_1 import QuoteCreateOriginalType1 # noqa: PLC0415
-        from ..models.quote_create_signer import QuoteCreateSigner # noqa: PLC0415
-        from ..models.signature_field_anchor import SignatureFieldAnchor # noqa: PLC0415
-        from ..models.signature_field_rect import SignatureFieldRect # noqa: PLC0415
+        from ..models.metadata import Metadata
+        from ..models.quote_create_original_type_0 import QuoteCreateOriginalType0
+        from ..models.quote_create_original_type_1 import QuoteCreateOriginalType1
+        from ..models.quote_create_signer import QuoteCreateSigner
+        from ..models.signature_field_anchor import SignatureFieldAnchor
+        from ..models.signature_field_rect import SignatureFieldRect
         files: types.RequestFiles = []
 
         files.append(("signer", (None, json.dumps( self.signer.to_dict()).encode(), "application/json")))
@@ -305,12 +305,12 @@ class QuoteCreate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.metadata import Metadata # noqa: PLC0415
-        from ..models.quote_create_original_type_0 import QuoteCreateOriginalType0 # noqa: PLC0415
-        from ..models.quote_create_original_type_1 import QuoteCreateOriginalType1 # noqa: PLC0415
-        from ..models.quote_create_signer import QuoteCreateSigner # noqa: PLC0415
-        from ..models.signature_field_anchor import SignatureFieldAnchor # noqa: PLC0415
-        from ..models.signature_field_rect import SignatureFieldRect # noqa: PLC0415
+        from ..models.metadata import Metadata
+        from ..models.quote_create_original_type_0 import QuoteCreateOriginalType0
+        from ..models.quote_create_original_type_1 import QuoteCreateOriginalType1
+        from ..models.quote_create_signer import QuoteCreateSigner
+        from ..models.signature_field_anchor import SignatureFieldAnchor
+        from ..models.signature_field_rect import SignatureFieldRect
         d = dict(src_dict)
         signer = QuoteCreateSigner.from_dict(d.pop("signer"))
 

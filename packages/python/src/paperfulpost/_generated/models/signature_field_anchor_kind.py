@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class SignatureFieldAnchorKind(StrEnum):
+class SignatureFieldAnchorKind(str, Enum):
     DATE = "date"
     SIGN = "sign"
 

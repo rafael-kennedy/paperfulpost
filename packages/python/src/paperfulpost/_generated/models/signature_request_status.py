@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class SignatureRequestStatus(StrEnum):
+class SignatureRequestStatus(str, Enum):
     AWAITING_SIGNER = "awaiting_signer"
     CANCELED = "canceled"
     COMPLETED = "completed"

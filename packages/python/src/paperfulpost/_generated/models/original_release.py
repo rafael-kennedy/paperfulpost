@@ -37,7 +37,7 @@ class OriginalRelease:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.original_release_to import OriginalReleaseTo # noqa: PLC0415
+        from ..models.original_release_to import OriginalReleaseTo
         to = self.to.to_dict()
 
 
@@ -53,7 +53,7 @@ class OriginalRelease:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.original_release_to import OriginalReleaseTo # noqa: PLC0415
+        from ..models.original_release_to import OriginalReleaseTo
         d = dict(src_dict)
         to = OriginalReleaseTo.from_dict(d.pop("to"))
 

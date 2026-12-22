@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class SignatureRequestCreateAttestationType1(StrEnum):
+class SignatureRequestCreateAttestationType1(str, Enum):
     FALSE = "false"
     TRUE = "true"
 

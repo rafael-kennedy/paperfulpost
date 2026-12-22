@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class WebhookEndpointUpdateEnabledEventsItem(StrEnum):
+class WebhookEndpointUpdateEnabledEventsItem(str, Enum):
     ACCOUNT_SUSPENDED = "account.suspended"
     BALANCE_LOW = "balance.low"
     ORIGINAL_DISPOSED = "original.disposed"

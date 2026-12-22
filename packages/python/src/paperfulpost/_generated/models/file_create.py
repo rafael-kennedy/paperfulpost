@@ -45,7 +45,7 @@ class FileCreate:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.metadata import Metadata # noqa: PLC0415
+        from ..models.metadata import Metadata
         file = self.file
 
         purpose: str | Unset = UNSET
@@ -73,7 +73,7 @@ class FileCreate:
 
 
     def to_multipart(self) -> types.RequestFiles:
-        from ..models.metadata import Metadata # noqa: PLC0415
+        from ..models.metadata import Metadata
         files: types.RequestFiles = []
 
         if not isinstance(self.file, Unset):
@@ -102,7 +102,7 @@ class FileCreate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.metadata import Metadata # noqa: PLC0415
+        from ..models.metadata import Metadata
         d = dict(src_dict)
         file = d.pop("file", UNSET)
 

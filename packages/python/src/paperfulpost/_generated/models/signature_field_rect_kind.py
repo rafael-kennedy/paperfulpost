@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class SignatureFieldRectKind(StrEnum):
+class SignatureFieldRectKind(str, Enum):
     DATE = "date"
     SIGN = "sign"
 

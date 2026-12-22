@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class ListSignatureRequestsResponse200Object(StrEnum):
+class ListSignatureRequestsResponse200Object(str, Enum):
     LIST = "list"
 
     def __str__(self) -> str:

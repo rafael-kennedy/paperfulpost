@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class SignatureRequestResultType0OriginalDisposition(StrEnum):
+class SignatureRequestResultType0OriginalDisposition(str, Enum):
     DESTROY = "destroy"
     HOLD = "hold"
 

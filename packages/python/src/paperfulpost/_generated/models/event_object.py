@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class EventObject(StrEnum):
+class EventObject(str, Enum):
     EVENT = "event"
 
     def __str__(self) -> str:

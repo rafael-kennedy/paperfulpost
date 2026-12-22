@@ -46,7 +46,7 @@ class WebhookEndpointUpdate:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.webhook_endpoint_update_metadata import WebhookEndpointUpdateMetadata # noqa: PLC0415
+        from ..models.webhook_endpoint_update_metadata import WebhookEndpointUpdateMetadata
         url = self.url
 
         enabled_events: list[str] | Unset = UNSET
@@ -87,7 +87,7 @@ class WebhookEndpointUpdate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.webhook_endpoint_update_metadata import WebhookEndpointUpdateMetadata # noqa: PLC0415
+        from ..models.webhook_endpoint_update_metadata import WebhookEndpointUpdateMetadata
         d = dict(src_dict)
         url = d.pop("url", UNSET)
 

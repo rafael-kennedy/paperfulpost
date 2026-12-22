@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class SignatureRequestSignatureFieldsItemResultType2Type1(StrEnum):
+class SignatureRequestSignatureFieldsItemResultType2Type1(str, Enum):
     ALTERNATIVE_METHOD = "alternative_method"
     BLANK = "blank"
     SIGNED = "signed"

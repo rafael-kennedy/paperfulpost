@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class FileCreatePurpose(StrEnum):
+class FileCreatePurpose(str, Enum):
     DOCUMENT = "document"
 
     def __str__(self) -> str:

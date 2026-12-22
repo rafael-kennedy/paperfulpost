@@ -19,7 +19,9 @@ Repository = "https://github.com/rafael-kennedy/paperfulpost-sdks"
 
 [dependency-groups]
 dev = [
-  "openapi-python-client>=0.26",
+  # 0.29 and later generate code that imports httpx2 and typing.Self: neither
+  # is in this package's dependencies or on its oldest Python.
+  "openapi-python-client>=0.28,<0.29",
   "pytest>=8",
   "pip-audit>=2.7",
 ]

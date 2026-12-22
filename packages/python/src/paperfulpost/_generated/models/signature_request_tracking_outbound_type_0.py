@@ -41,7 +41,7 @@ class SignatureRequestTrackingOutboundType0:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.signature_request_tracking_outbound_type_0_events_item import SignatureRequestTrackingOutboundType0EventsItem # noqa: PLC0415
+        from ..models.signature_request_tracking_outbound_type_0_events_item import SignatureRequestTrackingOutboundType0EventsItem
         carrier = self.carrier.value
 
         events = []
@@ -65,7 +65,7 @@ class SignatureRequestTrackingOutboundType0:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.signature_request_tracking_outbound_type_0_events_item import SignatureRequestTrackingOutboundType0EventsItem # noqa: PLC0415
+        from ..models.signature_request_tracking_outbound_type_0_events_item import SignatureRequestTrackingOutboundType0EventsItem
         d = dict(src_dict)
         carrier = SignatureRequestTrackingOutboundType0Carrier(d.pop("carrier"))
 

@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class SignatureRequestSignatureFieldsItemKind(StrEnum):
+class SignatureRequestSignatureFieldsItemKind(str, Enum):
     DATE = "date"
     SIGN = "sign"
 

@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class QuoteCreateDelivery(StrEnum):
+class QuoteCreateDelivery(str, Enum):
     EMAIL = "email"
     LINK = "link"
     MAIL = "mail"

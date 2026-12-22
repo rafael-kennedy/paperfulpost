@@ -47,7 +47,7 @@ class SignatureRequestResultType0Original:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.signature_request_result_type_0_original_release_type_0 import SignatureRequestResultType0OriginalReleaseType0 # noqa: PLC0415
+        from ..models.signature_request_result_type_0_original_release_type_0 import SignatureRequestResultType0OriginalReleaseType0
         disposition = self.disposition.value
 
         state = self.state.value
@@ -77,7 +77,7 @@ class SignatureRequestResultType0Original:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.signature_request_result_type_0_original_release_type_0 import SignatureRequestResultType0OriginalReleaseType0 # noqa: PLC0415
+        from ..models.signature_request_result_type_0_original_release_type_0 import SignatureRequestResultType0OriginalReleaseType0
         d = dict(src_dict)
         disposition = SignatureRequestResultType0OriginalDisposition(d.pop("disposition"))
 

@@ -41,7 +41,7 @@ class ListEventsResponse200:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.event import Event # noqa: PLC0415
+        from ..models.event import Event
         object_ = self.object_.value
 
         data = []
@@ -68,7 +68,7 @@ class ListEventsResponse200:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.event import Event # noqa: PLC0415
+        from ..models.event import Event
         d = dict(src_dict)
         object_ = ListEventsResponse200Object(d.pop("object"))
 

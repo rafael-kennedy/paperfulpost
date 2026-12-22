@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class ListRequestLogsResponse200Object(StrEnum):
+class ListRequestLogsResponse200Object(str, Enum):
     LIST = "list"
 
     def __str__(self) -> str:

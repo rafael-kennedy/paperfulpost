@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class QuoteCreateAttestationType1(StrEnum):
+class QuoteCreateAttestationType1(str, Enum):
     FALSE = "false"
     TRUE = "true"
 

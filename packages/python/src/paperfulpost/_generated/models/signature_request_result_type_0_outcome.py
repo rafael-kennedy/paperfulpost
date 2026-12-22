@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class SignatureRequestResultType0Outcome(StrEnum):
+class SignatureRequestResultType0Outcome(str, Enum):
     REFUSED = "refused"
     REJECTED = "rejected"
     SIGNED = "signed"

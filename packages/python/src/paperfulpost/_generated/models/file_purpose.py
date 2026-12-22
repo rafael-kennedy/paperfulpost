@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class FilePurpose(StrEnum):
+class FilePurpose(str, Enum):
     DOCUMENT = "document"
     SCAN = "scan"
 

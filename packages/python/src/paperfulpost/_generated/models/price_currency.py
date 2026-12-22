@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class PriceCurrency(StrEnum):
+class PriceCurrency(str, Enum):
     USD = "usd"
 
     def __str__(self) -> str:

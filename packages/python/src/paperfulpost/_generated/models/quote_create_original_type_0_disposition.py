@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class QuoteCreateOriginalType0Disposition(StrEnum):
+class QuoteCreateOriginalType0Disposition(str, Enum):
     DESTROY = "destroy"
 
     def __str__(self) -> str:

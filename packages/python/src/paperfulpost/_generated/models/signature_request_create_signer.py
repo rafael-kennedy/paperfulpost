@@ -45,8 +45,8 @@ class SignatureRequestCreateSigner:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.signature_request_create_signer_address import SignatureRequestCreateSignerAddress # noqa: PLC0415
-        from ..models.signer_coordinates import SignerCoordinates # noqa: PLC0415
+        from ..models.signature_request_create_signer_address import SignatureRequestCreateSignerAddress
+        from ..models.signer_coordinates import SignerCoordinates
         name = self.name
 
         address: dict[str, Any] | Unset = UNSET
@@ -78,8 +78,8 @@ class SignatureRequestCreateSigner:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.signature_request_create_signer_address import SignatureRequestCreateSignerAddress # noqa: PLC0415
-        from ..models.signer_coordinates import SignerCoordinates # noqa: PLC0415
+        from ..models.signature_request_create_signer_address import SignatureRequestCreateSignerAddress
+        from ..models.signer_coordinates import SignerCoordinates
         d = dict(src_dict)
         name = d.pop("name")
 

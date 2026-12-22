@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class WebhookEndpointUpdatePayloadStyle(StrEnum):
+class WebhookEndpointUpdatePayloadStyle(str, Enum):
     DOORBELL = "doorbell"
     RICH = "rich"
 

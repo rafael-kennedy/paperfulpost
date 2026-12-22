@@ -1,6 +1,6 @@
-from enum import StrEnum
+from enum import Enum
 
-class ListEventsResponse200Object(StrEnum):
+class ListEventsResponse200Object(str, Enum):
     LIST = "list"
 
     def __str__(self) -> str:
