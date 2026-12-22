@@ -1,7 +1,5 @@
 // Rules 11, 12 and 31 of docs/architecture/conventions.md. Config files use
 // the tool's required CommonJS shape.
-const path = require('node:path');
-const { listDeployedWorkerPattern } = require('./scripts/list-deployed-workers.cjs');
 
 const FEATURE = '^src/([^/]+)/';
 // Not features (no contract): the browser shell, the API Worker's shell
@@ -15,8 +13,8 @@ const SHARED_INFRASTRUCTURE = ['^src/errors/app-error\\.ts$', '^src/database/cla
 const PDF_PARSERS = 'node_modules/(pdf-lib|@pdf-lib|unpdf|pdfjs-dist|pako)/';
 // The signer page's one fetch boundary: browser code, held to the same rule as .tsx files.
 const SIGNER_API_CLIENT = '^src/signer/signer-api-client\\.ts$';
-// The dev intake page's fetch boundary, the
-// second recorded rule 29 exception, held to the same rule.
+// The intake page's fetch boundary, the second recorded rule 29
+// exception, held to the same rule.
 const INTAKE_API_CLIENT = '^src/intake/intake-api-client\\.ts$';
 // The staff console page's fetch boundary, the third recorded rule 29
 // exception, held to the same rule.
@@ -24,13 +22,9 @@ const STAFF_API_CLIENT = '^src/staff/staff-api-client\\.ts$';
 // The auth pages' fetch boundary, the fourth recorded rule 29 exception,
 // held to the same rule.
 const AUTH_API_CLIENT = '^src/auth/auth-api-client\\.ts$';
-// The dev intake's sandboxed renderer: browser code that
-// runs pdfjs-dist on a scan inside a sandboxed frame, never in a Worker.
+// The intake's sandboxed renderer: browser code that runs pdfjs-dist on a
+// scan inside a sandboxed frame, never in a Worker.
 const INTAKE_RENDERER = '^src/intake/render-scan-browser\\.ts$';
-// Every deployable Worker entry: the main of each workers/*/wrangler.jsonc
-// but the dev intake's, read from the configs so a new Worker is covered
-// as soon as it has a config.
-const DEPLOYED_WORKERS = listDeployedWorkerPattern(path.join(__dirname, 'workers'), __dirname);
 const PDF_WORKER_CONTRACT = '^src/pdf-worker/pdf-worker-contract\\.ts$';
 
 module.exports = {
@@ -112,13 +106,6 @@ module.exports = {
       severity: 'error',
       from: { path: INTAKE_RENDERER },
       to: { path: ['node_modules/(pdf-lib|@pdf-lib|unpdf|pako)/', '^src/pdf-worker/'] },
-    },
-    {
-      name: 'dev-intake-never-deployed',
-      comment: 'No module a deployable Worker bundles reaches src/intake/, the local-only dev intake.',
-      severity: 'error',
-      from: { path: DEPLOYED_WORKERS },
-      to: { path: '^src/intake/', reachable: true },
     },
     {
       name: 'pdf-worker-contract-stays-api-code',

@@ -1,8 +1,9 @@
-// The files origin: GET /p/{token}.pdf and the signer
-// page's 5-minute /d/ links, nothing else. APP_ORIGIN is the one origin
-// that may read a /d/ answer (the signer page fetches it). Invocation logs are off because
-// they record the URL, and the URL holds the token; the app logs only a
-// redacted path. Top-level values are local only:
+// The files origin: GET /p/{token}.pdf, the signer page's 5-minute /d/
+// links and the staff intake's 5-minute /s/ links, nothing else.
+// APP_ORIGIN is the one origin that may read a /d/ answer (the signer page
+// fetches it), STAFF_ORIGIN the one that may read an /s/ answer.
+// Invocation logs are off because they record the URL, and the URL holds
+// the token; the app logs only a redacted path. Top-level values are local only:
 // APP_ENV is set by .dev.vars locally and env.production at deploy.
 // nodejs_compat is for pg.
 {
@@ -28,7 +29,8 @@
     "cpu_ms": 30000
   },
   "vars": {
-    "APP_ORIGIN": "http://localhost:8787"
+    "APP_ORIGIN": "http://localhost:8787",
+    "STAFF_ORIGIN": "http://localhost:8792"
   },
   "hyperdrive": [
     {

@@ -1,10 +1,11 @@
-// pnpm dev: builds the signer page into dist/ and the dev intake page
-// into dist-intake/, then wrangler dev runs the API Workers (api, vault
-// and pdf) in one local workerd session on port 8787 (the app origin,
-// which serves the built page); a second wrangler dev runs the files
-// Worker on 8789 (the files origin), sharing the first one's local R2
-// state; the local-only intake-dev Worker runs on 8788 in its
-// own session with its own vault and pdf copies, sharing the same state.
+// pnpm dev: builds the signer page into dist/, the staff console and
+// intake pages into dist-staff/ and the auth pages, then wrangler dev runs
+// the API Workers (api, auth, vault and pdf) in one local workerd session
+// on port 8787 (the app origin, which serves the built page); a second
+// wrangler dev runs the files Worker on 8789 (the files origin), sharing
+// the first one's local R2 state; the staff Worker (the console and the
+// intake, signed in as the seeded staff member) runs on 8792 in its own
+// session with its own vault and pdf copies, sharing the same state.
 // Vite serves the stand-in embedder (e2e/embed-example.html) on 5173.
 // Ctrl-C stops them all. Restart after changing either page.
 //
@@ -46,7 +47,7 @@ if (manual) {
     if (run.status !== 0) process.exit(run.status ?? 1);
   }
 }
-for (const config of ['vite.config.ts', 'vite.intake.config.ts', 'vite.auth.config.ts']) {
+for (const config of ['vite.config.ts', 'vite.staff.config.ts', 'vite.auth.config.ts']) {
   const build = spawnSync('pnpm', ['exec', 'vite', 'build', '-c', config, '--logLevel', 'warn'], { stdio: 'inherit', env });
   if (build.status !== 0) process.exit(build.status ?? 1);
 }
@@ -100,7 +101,7 @@ const SESSIONS = [
   { args: wrangler(['files', 'vault'], ['--inspector-port', '9231']), ready: 'http://localhost:8789/' },
   { args: ['-s', 'webhooks:receive'], ready: 'http://localhost:8790/received' },
   { args: wrangler(['webhooks', 'vault'], ['--port', '8791', '--inspector-port', '9232']), ready: 'http://localhost:8791/', cron: true },
-  { args: wrangler(['intake-dev', 'vault', 'pdf'], ['--inspector-port', '9230']), ready: 'http://localhost:8788/' },
+  { args: wrangler(['staff', 'vault', 'pdf'], ['--inspector-port', '9230']), ready: 'http://localhost:8792/' },
   { args: ['exec', 'vite'], ready: null },
 ];
 

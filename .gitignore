@@ -163,7 +163,6 @@ vite.config.ts.timestamp-*
 playwright-report/
 test-results/
 tmp/
-dist-intake/
 dist-staff/
 dist-auth/
 

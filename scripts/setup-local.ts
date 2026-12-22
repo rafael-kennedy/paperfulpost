@@ -34,6 +34,7 @@ const secrets = {
   SIGNER_SESSION_KEY: secret('SIGNER_SESSION_KEY', () => generateRandomToken()),
   FILES_LINK_SIGNING_KEY: secret('FILES_LINK_SIGNING_KEY', () => generateRandomToken()),
   PAGE_CODE_PEPPER: secret('PAGE_CODE_PEPPER', () => generateRandomToken()),
+  STAFF_FILES_LINK_KEY: secret('STAFF_FILES_LINK_KEY', () => generateRandomToken()),
   DOCUMENT_KEK: secret('DOCUMENT_KEK', aesKey),
   ACCOUNT_KEY_KEK: secret('ACCOUNT_KEY_KEK', aesKey),
   WEBHOOK_SECRET_KEK: secret('WEBHOOK_SECRET_KEK', aesKey),
@@ -47,10 +48,9 @@ const secrets = {
 const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
   api: ['API_KEY_PEPPER', 'SIGNER_LINK_PEPPER', 'SIGNER_SESSION_KEY', 'FILES_LINK_SIGNING_KEY', 'PAGE_CODE_PEPPER', 'SESSION_PEPPER', 'STRIPE_WEBHOOK_SECRET_TEST'],
   vault: ['DOCUMENT_KEK', 'ACCOUNT_KEY_KEK', 'WEBHOOK_SECRET_KEK', 'ACCOUNT_SECRET_KEK'],
-  files: ['SIGNER_LINK_PEPPER', 'FILES_LINK_SIGNING_KEY'],
+  files: ['SIGNER_LINK_PEPPER', 'FILES_LINK_SIGNING_KEY', 'STAFF_FILES_LINK_KEY'],
   webhooks: [],
-  'intake-dev': ['PAGE_CODE_PEPPER'],
-  staff: [],
+  staff: ['PAGE_CODE_PEPPER', 'STAFF_FILES_LINK_KEY'],
   auth: ['PASSWORD_PEPPER', 'SESSION_PEPPER', 'EMAIL_TOKEN_PEPPER', 'SIGNUP_LINK_KEY', 'API_KEY_PEPPER'],
   deadlines: [],
 };
@@ -60,7 +60,7 @@ const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
 // staff Worker signs every local request in as the seeded staff member
 // instead of checking an Access JWT.
 const extra: Record<WorkerName, Record<string, string>> = {
-  api: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' }, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' }, 'intake-dev': {},
+  api: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' }, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' },
   staff: { DEV_STAFF_EMAIL: LOCAL_STAFF_EMAIL, DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
   auth: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
   deadlines: {},

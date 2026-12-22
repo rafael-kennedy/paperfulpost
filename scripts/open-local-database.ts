@@ -18,10 +18,11 @@ export function readLocalDatabaseName(): string {
 // The Workers with a .dev.vars. The api Worker's .dev.vars lets the seed
 // hash its test key.
 // The webhooks Worker's holds no secret, only the local receiver origin.
-// intake-dev is the local-only dev intake. The staff Worker's holds the
-// local stand-in for the Access login, DEV_STAFF_EMAIL. The auth Worker's
+// The staff Worker's holds the local stand-in for the Access login,
+// DEV_STAFF_EMAIL, and the intake's page code pepper and staff link key.
+// The auth Worker's
 // holds the sign in peppers and the sign up link key.
-export const WORKER_NAMES = ['api', 'vault', 'files', 'webhooks', 'intake-dev', 'staff', 'auth', 'deadlines'] as const;
+export const WORKER_NAMES = ['api', 'vault', 'files', 'webhooks', 'staff', 'auth', 'deadlines'] as const;
 export type WorkerName = (typeof WORKER_NAMES)[number];
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

@@ -32,22 +32,23 @@ git blame -C -C --ignore-revs-file .git-blame-ignore-revs <commit>^ -- <file>
 ```sh
 pnpm install --frozen-lockfile
 pnpm setup:local   # local database, roles and .dev.vars
-pnpm db:seed       # developer account; its test key is in tmp/local-seed.json
-pnpm dev           # API 8787, dev intake 8788, files 8789, webhook receiver 8790
+pnpm db:seed       # developer account; its test and live keys are in tmp/local-seed.json
+pnpm dev           # API 8787, files 8789, webhook receiver 8790, staff and intake 8792
 ```
 
-## The prototype loop (plan 0002, unit 5p)
+## The prototype loop
 
-Everything here is local and test mode only; the dev intake Worker never
-deploys.
+Everything here is local. Live mode is on locally because the intake takes
+only live pages; a link request mails nothing.
 
-1. Create a test request with `POST http://localhost:8787/v1/signature_requests`
-   and the seed's test key. A `delivery: mail` request goes to the fake mail
-   provider; its letter is listed at `http://localhost:8788/dev/intake`.
+1. Create a live link request with `POST http://localhost:8787/v1/signature_requests`
+   and the seed's live key.
 2. Download the stamped PDF from the request's `pdf_url` or signer page.
 3. `pnpm simulate:scan stamped.pdf scan.pdf sr_... [seed]` prints, signs and
    scans it (Playwright's Chromium; set `PLAYWRIGHT_CHROMIUM_PATH` if needed).
-4. Open `http://localhost:8788/dev/intake`, upload `scan.pdf`, and accept.
+4. Open `http://localhost:8792/intake` (signed in as the seeded staff member
+   with every role), log a pickup, choose an envelope image, then upload
+   `scan.pdf`. Finish the scan, claim the intake for its check, and accept.
    Webhooks arrive at `http://localhost:8790/received`.
 
 `pnpm test:e2e` runs the same loop (`e2e/prototype-loop.e2e.ts`).

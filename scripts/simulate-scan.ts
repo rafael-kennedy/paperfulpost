@@ -9,7 +9,7 @@
 //   pnpm simulate:scan <stamped.pdf> <scan.pdf> [sr_ID] [seed]
 //
 // With a request ID, its signature fields are read from the local API
-// with the seed's test key (tmp/local-seed.json). Fields are drawn at
+// with the seed's test or live key (tmp/local-seed.json). Fields are drawn at
 // their displayed-page coordinates on the stamped page after the cover
 // sheet; a page shrunk to 96% for its stamp moves them slightly, which
 // is harmless here (a real intake would undo the transform).
@@ -174,9 +174,13 @@ const fieldsAnswerSchema = z.object({ signature_fields: z.array(z.object({ page:
 
 async function readFields(requestID: string | undefined): Promise<ScanField[]> {
   if (requestID === undefined) return [];
-  const { testKey } = z.object({ testKey: z.string() }).parse(JSON.parse(readFileSync('tmp/local-seed.json', 'utf8')));
-  const response = await fetch(`http://localhost:8787/v1/signature_requests/${requestID}`, { headers: { authorization: `Bearer ${testKey}` } });
-  return fieldsAnswerSchema.parse(await response.json()).signature_fields;
+  const keys = z.object({ testKey: z.string(), liveKey: z.string() }).parse(JSON.parse(readFileSync('tmp/local-seed.json', 'utf8')));
+  // A request is found only with a key of its own mode.
+  for (const key of [keys.testKey, keys.liveKey]) {
+    const response = await fetch(`http://localhost:8787/v1/signature_requests/${requestID}`, { headers: { authorization: `Bearer ${key}` } });
+    if (response.ok) return fieldsAnswerSchema.parse(await response.json()).signature_fields;
+  }
+  throw new TypeError(`simulate-scan: request ${requestID} not found with the seed's keys`);
 }
 
 async function main(args: readonly string[]): Promise<void> {

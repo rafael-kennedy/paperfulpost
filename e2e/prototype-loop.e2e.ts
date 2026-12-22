@@ -1,14 +1,16 @@
 // @critical @loop: the prototype loop end to end against the full local
-// stack (pnpm dev). A test
-// request with metadata and its own webhook endpoint is created through
-// the API; its stamped PDF is downloaded from the signer page, embedded
-// in the stand-in embedder as an account's site frames it; the scan
-// simulator prints, signs and scans it; the dev intake page uploads the
-// scan, matches every page by its QR code and accepts it. The local
-// receiver then holds updated (received) and completed, signed with the
-// endpoint's secret and carrying the metadata; the request is completed
-// and signed with a result file; and the old signer link is gone. Each
-// run makes its own request and endpoint and deletes the endpoint after.
+// stack (pnpm dev). A live link request (nothing is mailed; the intake
+// takes only live pages) with metadata and its own webhook endpoint is
+// created through the API; its stamped PDF is downloaded from the signer
+// page; the scan simulator prints, signs and scans it; on the staff Worker's
+// intake page, signed in as the seeded staff member, a pickup is logged,
+// the envelope opened with the scan, every page matched by its QR code and
+// the scan finished (split); the intake is claimed for its check and
+// accepted. The local receiver then holds updated (received) and
+// completed, signed with the endpoint's secret and carrying the metadata;
+// the request is completed and signed with its derived scan as the result
+// file; and the old signer link is gone. Each run makes its own request
+// and endpoint and deletes the endpoint after.
 import { createHmac } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -17,14 +19,17 @@ import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { z } from 'zod';
 
 const API = 'http://localhost:8787';
-const INTAKE = 'http://localhost:8788/dev/intake';
-// The stand-in embedder (Vite, a stored test-mode embed origin in the seed).
-const EMBEDDER = 'http://localhost:5173/e2e/embed-example.html';
+const INTAKE = 'http://localhost:8792/intake';
 const RECEIVER = 'http://localhost:8790/received';
 const DOWNLOAD = '[Placeholder: download button]';
+const BOX = '[Placeholder: mailbox]';
+const LOG_PICKUP = '[Placeholder: log the pickup]';
+const ENVELOPE = '[Placeholder: choose the envelope image (PDF, JPEG or PNG)]';
 const UPLOAD = '[Placeholder: choose the scan files (PDF, JPEG or PNG)]';
+const FINISH_SCAN = '[Placeholder: finish the scan]';
+const CLAIM = '[Placeholder: claim for the next step]';
 const ACCEPT = '[Placeholder: Accept and complete]';
-const RESULT = '[Placeholder: download the result file]';
+const SUBMIT = '[Placeholder: submit this step]';
 const UNAVAILABLE = '[Placeholder: this link is not available]';
 
 // One synthetic page with a {{sign}} tag.
@@ -65,10 +70,10 @@ async function readDeliveries(requestID: string) {
   });
 }
 
-test('@critical @loop a request goes from create to completed through the signer page, a simulated scan and the dev intake', async ({ page }) => {
+test('@critical @loop a request goes from create to completed through the signer page, a simulated scan and the staff intake', async ({ page }) => {
   test.setTimeout(180_000);
-  const { testKey } = z.object({ testKey: z.string() }).parse(JSON.parse(readFileSync('tmp/local-seed.json', 'utf8')));
-  const endpoint = await callAPI(testKey, '/v1/webhook_endpoints', {
+  const { liveKey } = z.object({ liveKey: z.string() }).parse(JSON.parse(readFileSync('tmp/local-seed.json', 'utf8')));
+  const endpoint = await callAPI(liveKey, '/v1/webhook_endpoints', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'https://hooks.example-receiver.net/loop' }),
   });
   expect(endpoint.status, JSON.stringify(endpoint.body)).toBe(201);
@@ -79,15 +84,17 @@ test('@critical @loop a request goes from create to completed through the signer
     form.set('signer[name]', 'Test Signer');
     form.set('metadata[ref]', 'loop-e2e');
     form.set('webhook_endpoint', endpointID);
-    const created = await callAPI(testKey, '/v1/signature_requests', { method: 'POST', body: form });
+    const created = await callAPI(liveKey, '/v1/signature_requests', { method: 'POST', body: form });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     const { id, signer_url: signerURL } = z.object({ id: z.string(), signer_url: z.string() }).parse(created.body);
 
-    // The signer downloads the stamped PDF from the embedded signer page;
-    // the simulator signs and scans it.
-    await page.goto(`${EMBEDDER}#signer=${encodeURIComponent(signerURL)}`);
+    // The signer downloads the stamped PDF from the signer page (a live
+    // embed origin must be https, so the local embedder frames only test
+    // requests; e2e/signer-page.e2e.ts covers embedding); the simulator
+    // signs and scans it.
+    await page.goto(signerURL);
     const downloading = page.waitForEvent('download');
-    await page.frameLocator('#signer').getByRole('button', { name: DOWNLOAD }).click();
+    await page.getByRole('button', { name: DOWNLOAD }).click();
     writeFileSync('tmp/loop-stamped.pdf', readFileSync(await (await downloading).path()));
     // The script behind pnpm simulate:scan; it reads the request's fields
     // from the API.
@@ -95,12 +102,21 @@ test('@critical @loop a request goes from create to completed through the signer
     expect(simulated.status, simulated.stderr).toBe(0);
     const scan = readFileSync('tmp/loop-scan.pdf');
 
-    // The dev intake matches every page and accepts the scan.
+    // The staff intake: pickup, open the envelope with the scan, match
+    // every page, finish the scan (split), then claim and accept.
     await page.goto(INTAKE);
+    await page.getByLabel(BOX).fill('PO Box 100');
+    await page.getByRole('button', { name: LOG_PICKUP }).click();
+    writeFileSync('tmp/loop-envelope.pdf', await makeSamplePDF());
+    await page.getByLabel(ENVELOPE).setInputFiles('tmp/loop-envelope.pdf');
+    await expect(page.getByLabel(UPLOAD)).toBeEnabled();
     await page.getByLabel(UPLOAD).setInputFiles({ name: 'scan.pdf', mimeType: 'application/pdf', buffer: scan });
     await expect(page.getByText(`request ${id}, 0 pages not matched`)).toBeVisible({ timeout: 60_000 });
+    await page.getByRole('button', { name: FINISH_SCAN }).click();
+    await page.getByRole('button', { name: CLAIM }).click();
     await page.getByRole('button', { name: ACCEPT }).click();
-    await expect(page.getByRole('link', { name: RESULT })).toBeVisible();
+    await page.getByRole('button', { name: SUBMIT }).click();
+    await expect(page.getByRole('status')).toBeVisible();
 
     // updated (received), then completed, as advance fires them.
     await expect.poll(async () => (await readDeliveries(id)).map((delivery) => delivery.event.type), { timeout: 90_000 })
@@ -112,11 +128,9 @@ test('@critical @loop a request goes from create to completed through the signer
     for (const delivery of deliveries) expect(delivery.headers['webhook-signature']?.split(' ')).toContain(sign(secret, delivery));
 
     const request = z.object({ status: z.string(), result: z.object({ outcome: z.string(), scan: z.string() }) })
-      .parse((await callAPI(testKey, `/v1/signature_requests/${id}`)).body);
+      .parse((await callAPI(liveKey, `/v1/signature_requests/${id}`)).body);
     expect([request.status, request.result.outcome]).toEqual(['completed', 'signed']);
-    expect((await callAPI(testKey, `/v1/files/${request.result.scan}`)).body).toMatchObject({ id: request.result.scan, purpose: 'scan' });
-    const result = await page.request.get(new URL(String(await page.getByRole('link', { name: RESULT }).getAttribute('href')), page.url()).href);
-    expect([result.status(), (await result.body()).subarray(0, 5).toString('latin1')]).toEqual([200, '%PDF-']);
+    expect((await callAPI(liveKey, `/v1/files/${request.result.scan}`)).body).toMatchObject({ id: request.result.scan, purpose: 'scan' });
     // The old signer link is revoked: its token is refused with 404 and
     // the page says the link is not available.
     const session = page.waitForResponse((response) => response.url().endsWith('/signer/session'));
@@ -124,6 +138,6 @@ test('@critical @loop a request goes from create to completed through the signer
     expect((await session).status()).toBe(404);
     await expect(page.getByText(UNAVAILABLE)).toBeVisible();
   } finally {
-    await callAPI(testKey, `/v1/webhook_endpoints/${endpointID}`, { method: 'DELETE' });
+    await callAPI(liveKey, `/v1/webhook_endpoints/${endpointID}`, { method: 'DELETE' });
   }
 });
