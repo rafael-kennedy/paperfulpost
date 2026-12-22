@@ -3,7 +3,7 @@
 // and /scan/result refuses an image too large to decode and a body past
 // the upload cap before holding it, including a size hidden in a
 // later IHDR or an APNG frame, which pdf-lib's decoder would use. Called on the pdf app in
-// process, as the intake-dev Worker calls it through its binding.
+// process, as the staff Worker calls it through its binding.
 import { deflate } from 'pako';
 import { describe, expect, it } from 'vitest';
 import { MAX_SCAN_BYTES } from '@/files/files-shared';

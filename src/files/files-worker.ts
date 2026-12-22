@@ -28,8 +28,10 @@ function readFilesDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => 
     secrets: {
       signerLinkPepper: readRequiredSecret(env['SIGNER_LINK_PEPPER']),
       filesLinkSigningKey: readRequiredSecret(env['FILES_LINK_SIGNING_KEY']),
+      staffFilesLinkKey: readRequiredSecret(env['STAFF_FILES_LINK_KEY']),
     },
     appOrigin: readRequiredURL(env['APP_ORIGIN']),
+    staffOrigin: readRequiredURL(env['STAFF_ORIGIN']),
   };
 }
 

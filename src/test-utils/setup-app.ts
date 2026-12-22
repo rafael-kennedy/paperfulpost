@@ -1,6 +1,7 @@
 // The integration harness (testing.md): a real database with every role,
 // policy and function, the real vault and pdf apps, the API app
-// with the signer routes, the files app, and the webhooks
+// with the signer routes, the files app, the staff app with the intake,
+// and the webhooks
 // Worker's queue consumer and sweeper over a timed queue and an
 // in-memory KV.
 import { afterAll, beforeAll, beforeEach, inject } from 'vitest';
@@ -32,8 +33,8 @@ import { createStripePaymentProvider } from '@/payments/payments-contract';
 import { createFakeMailProvider, createLobAddressVerifier, createLobMailProvider, routeMailByMode } from '@/mail/mail-contract';
 import { consumeTask, TASK_MAX_RETRIES, readTaskRetryDelaySeconds, type TaskDeps } from '@/api/consume-task';
 import type { TaskMessage } from '@/tasks/tasks-contract';
-import { createIntakeDevApp } from '@/intake/create-intake-dev-app';
-import { createQRDecoder } from '@/intake/decode-qr-crop';
+import { createQRDecoder } from '@/intake/intake-contract';
+import { createStaffApp } from '@/staff/create-staff-app';
 import { readReaderWasm } from '@/test-utils/read-stamped-pdf';
 import { createTimedQueue, type TimedMessage } from '@/test-utils/timed-queue';
 import { handleDeadLetter } from '@/webhooks/handle-dead-letter';
@@ -59,6 +60,7 @@ export const TEST_SECRETS = {
   signerSessionKey: `test-signer-session-key-${'0'.repeat(16)}`,
   filesLinkSigningKey: `test-files-link-signing-key-${'0'.repeat(16)}`,
   pageCodePepper: `test-page-code-pepper-${'0'.repeat(16)}`,
+  staffFilesLinkKey: `test-staff-files-link-key-${'0'.repeat(16)}`,
 } as const;
 
 // The secrets the auth Worker reads.
@@ -123,8 +125,8 @@ export async function importTestVaultKeys(fills: { document: number; account: nu
 // The API's own origins in tests. Caller file URLs and endpoints in tests
 // use other hosts, answered by the fake fetcher below.
 export const TEST_ORIGINS = { app: 'https://app.paperfulpost.test', files: 'https://files.paperfulpost.test' } as const;
-// The intake-dev Worker's own origin, local only.
-export const TEST_INTAKE_ORIGIN = 'http://localhost:8788';
+// The staff host's origin in tests.
+export const TEST_STAFF_ORIGIN = 'https://staff.paperfulpost.test';
 
 // Outbound fetches for caller URLs: a handler per URL, set by each test.
 // An unregistered URL fails as an unreachable host would.
@@ -290,16 +292,32 @@ async function setupApp() {
     throw new TypeError('drainTasks: the queue never emptied');
   };
   const files = createFilesApp({
-    resolveDeps: () => ({ database: db, vault, blobs, clock, rateLimiter, secrets: { signerLinkPepper: TEST_SECRETS.signerLinkPepper, filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey },
-      appOrigin: TEST_ORIGINS.app }),
-  });
-  // The dev intake on its own origin, with the real decoder.
-  const intake = createIntakeDevApp({
     resolveDeps: () => ({
-      origin: TEST_INTAKE_ORIGIN, database: db, vault, pdf, blobs, clock, queue, outboxMarker, decodeQR: createQRDecoder({ wasmBinary: readReaderWasm() }),
-      secrets: { pageCodePepper: TEST_SECRETS.pageCodePepper }, assets: fetchTestAssets,
+      database: db, vault, blobs, clock, rateLimiter, appOrigin: TEST_ORIGINS.app, staffOrigin: TEST_STAFF_ORIGIN,
+      secrets: { signerLinkPepper: TEST_SECRETS.signerLinkPepper, filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey, staffFilesLinkKey: TEST_SECRETS.staffFilesLinkKey },
     }),
   });
+  // The staff app with the intake, signed in locally as the staff member
+  // with the given email (the local dev identity), with the real decoder.
+  const decodeQR = createQRDecoder({ wasmBinary: readReaderWasm() });
+  // What the staff Worker reaches for the intake beyond its database.
+  const staffIntakeDeps = {
+    vault, pdf, blobs, queue, outboxMarker, decodeQR, filesOrigin: TEST_ORIGINS.files,
+    secrets: { pageCodePepper: TEST_SECRETS.pageCodePepper, staffFilesLinkKey: TEST_SECRETS.staffFilesLinkKey },
+  };
+  const staffApps = new Map<string, ReturnType<typeof createStaffApp>>();
+  const staffAs = (email: string): ReturnType<typeof createStaffApp> => {
+    const known = staffApps.get(email);
+    if (known !== undefined) return known;
+    const created = createStaffApp({
+      resolveDeps: () => ({
+        origin: TEST_STAFF_ORIGIN, database: db, clock, rateLimiter, identity: { kind: 'local_dev', email }, alertOperator: async (code) => operatorAlerts.push(code),
+        assets: fetchTestAssets, ...staffIntakeDeps,
+      }),
+    });
+    staffApps.set(email, created);
+    return created;
+  };
   const sql = async <Row,>(text: string, params: unknown[] = []): Promise<Row[]> => (await pg.query<Row>(text, params)).rows;
   const hashAPIKey = async (rawKey: string): Promise<string> => computeHMAC(TEST_SECRETS.apiKeyPepper, rawKey);
   const hashLinkToken = async (token: string): Promise<string> => computeHMAC(TEST_SECRETS.signerLinkPepper, token);
@@ -327,7 +345,8 @@ async function setupApp() {
     authEmail,
     operatorAlerts,
     files,
-    intake,
+    staffAs,
+    staffIntakeDeps,
     blobs,
     // The DEADLINES KV namespace the API and auth Workers write deadline
     // markers to, and the deadlines Worker's hourly pass over it.
@@ -364,18 +383,18 @@ async function setupApp() {
       runInTransaction(db, { ...options, clockOverride: clock.now() }, work),
     // Raw SQL as a role with pfp.api_key set to any value (a real HMAC, a
     // forged one or a signer token's), pfp.session and pfp.session_mode to
-    // any session token HMAC and mode, pfp.intake_id to any intake ID and
-    // pfp.staff_subject to any Access subject, rolled back unless told to
+    // any session token HMAC and mode, pfp.staff_request to any request ID
+    // and pfp.staff_subject to any Access subject, rolled back unless told to
     // commit.
     // Returns the ERR code the database raised, or the rows. The admin
     // login role is accepted too, as the local admin command connects.
     callAs: async (call: {
-      role: DBRole | 'pfp_admin_dev_login'; apiKeyHMAC?: string | null; session?: { tokenHMAC: string; mode: string }; intakeID?: string; staffSubject?: string;
+      role: DBRole | 'pfp_admin_dev_login'; apiKeyHMAC?: string | null; session?: { tokenHMAC: string; mode: string }; staffRequest?: string; staffSubject?: string;
       commit?: boolean; text: string; params?: unknown[];
     }): Promise<CallOutcome> => {
       await pg.exec('begin');
       try {
-        await pg.query(`select set_config('pfp.api_key', $1, true), set_config('pfp.now', $2, true), set_config('pfp.intake_id', $3, true),
+        await pg.query(`select set_config('pfp.api_key', $1, true), set_config('pfp.now', $2, true), set_config('pfp.staff_request', $3, true),
           set_config('pfp.staff_subject', $4, true), set_config('pfp.session', $5, true), set_config('pfp.session_mode', $6, true)`, listCallSettings(call, clock.now()));
         await pg.exec(`set local role ${call.role}`);
         const rows = (await pg.query<Record<string, unknown>>(call.text, call.params ?? [])).rows;
@@ -421,10 +440,10 @@ async function setupApp() {
   };
 }
 
-type CallSettings = { apiKeyHMAC?: string | null; session?: { tokenHMAC: string; mode: string }; intakeID?: string; staffSubject?: string };
+type CallSettings = { apiKeyHMAC?: string | null; session?: { tokenHMAC: string; mode: string }; staffRequest?: string; staffSubject?: string };
 
 function listCallSettings(call: CallSettings, now: Date): string[] {
-  return [call.apiKeyHMAC ?? '', now.toISOString(), call.intakeID ?? '', call.staffSubject ?? '', call.session?.tokenHMAC ?? '', call.session?.mode ?? ''];
+  return [call.apiKeyHMAC ?? '', now.toISOString(), call.staffRequest ?? '', call.staffSubject ?? '', call.session?.tokenHMAC ?? '', call.session?.mode ?? ''];
 }
 
 async function listTables(pg: PGlite): Promise<string[]> {

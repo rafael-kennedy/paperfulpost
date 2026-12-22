@@ -112,8 +112,8 @@ export function createFakeMailProvider(deps: MailDeps): MailProvider {
   };
 }
 
-// A stored letter's PDF, opened through the vault (the dev intake's
-// letters page). The vault refuses one sealed for another request or key.
+// A stored letter's PDF, opened through the vault. The vault refuses one
+// sealed for another request or key.
 export async function openLetter(deps: MailDeps, sealing: SealingContext, objectKey: string): Promise<Uint8Array> {
   const stored = await deps.blobs.get(objectKey);
   if (stored === null) throw createAppError('ERR_NOT_FOUND');

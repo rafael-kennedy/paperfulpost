@@ -1335,6 +1335,49 @@ _Filled during execution._ Recorded at plan time:
   in B9. The failed-pass operator alert is B11's, with the other alert
   calls. The deadlines Worker is not in `pnpm dev`; locally it runs with
   `wrangler dev --test-scheduled`.
+- B2: `pfp_staff` gets the shared transition's column grants and
+  `staff_request` policies on requests, signature_fields,
+  outbound_events, request_charges, events and event_outbox, scoped by
+  `staff_request_bind` and `app_current_staff_request_id()`, which
+  re-checks that the acting staff member holds an open intake with a
+  page of the request (the `pfp_deadlines` pattern). The catalog test's
+  "no table" check for `pfp_staff` now lists exactly those tables and
+  helpers. `custody_append` is granted to `pfp_staff` for the bound
+  request only; staff_* functions append through a new internal
+  `app_custody_append_request` (the old "any request for any staff
+  member" clause is gone).
+- B2: `intakes.request_id` and `intakes.mode` are dropped (one envelope
+  holds pages of several requests; `intake_pages` links them).
+  `intakes.scanned_at` is added (not in the plan's list) to tell the
+  scan step from split review. `content_result` is left to B3.
+- B2: a request moves to `processing` / `received` at the split, not at
+  the first match, one transition per request; test pages and requests
+  whose pages are all duplicates do not move. Split review is triggered
+  only by pages of more than one account or mode, test pages excluded.
+  An envelope count above the pickup's is not refused.
+- B2: derived scans are sealed under a file key of their own (a `files`
+  row, purpose `scan`, of the request's account and mode), not under the
+  request's key. The upload is removed right after the split; the
+  envelope image stays (its 90-day deletion is B9's).
+- B2: an interim outcome step (`staff_intake_outcome`, verifier, at the
+  check step, refusing a frozen account) lets the e2e loop complete; B3
+  puts its content and field checks before it.
+- B2: the files staff door answers a link minted for /s/ on /d/ with
+  403 `file_link_invalid` (the existing door's answer), and an /s/ link
+  whose re-check fails with 404.
+- B2: `pfp_intake_dev` keeps no grant and no local login (the role stays
+  in `create-roles.sql`, as planned). The fake mail provider's letter
+  listing went with intake-dev; its letter test moved to
+  `src/mail/fake-mail-letter.test.ts`.
+- B2: the e2e loop and the local seed run in live mode (live mode is
+  enabled locally, the developer account gets a live key and live
+  readiness), since test-mode pages are now logged and shredded. A live
+  embed origin must be https, so the loop downloads the stamped PDF from
+  the top-level signer page, not the local embedder. The e2e loop was
+  not run here (no local Postgres server or Playwright browser).
+- B2: the intake routes live in `src/intake/intake-routes.ts` and reach
+  the staff app through `createStaffIntakeRoutes()` in the intake
+  contract, since only route files may import Hono.
 
 ## Token actuals
 

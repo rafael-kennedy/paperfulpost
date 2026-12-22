@@ -17,6 +17,17 @@ export const AUDIT_STAFF_SUBJECT_BOUND = 'AUDIT_STAFF_SUBJECT_BOUND';
 export const AUDIT_STAFF_SIGNED_IN = 'AUDIT_STAFF_SIGNED_IN';
 export const AUDIT_STAFF_ACCESS_REFUSED = 'AUDIT_STAFF_ACCESS_REFUSED';
 
+// The staff intake (src/intake/intake-functions.sql): a pickup logged, an
+// envelope opened, a claim taken or released, a scan with no match sent
+// to the unmatched list, an intake split, and every document view.
+export const AUDIT_STAFF_PICKUP_LOGGED = 'AUDIT_STAFF_PICKUP_LOGGED';
+export const AUDIT_STAFF_INTAKE_OPENED = 'AUDIT_STAFF_INTAKE_OPENED';
+export const AUDIT_STAFF_INTAKE_CLAIMED = 'AUDIT_STAFF_INTAKE_CLAIMED';
+export const AUDIT_STAFF_INTAKE_RELEASED = 'AUDIT_STAFF_INTAKE_RELEASED';
+export const AUDIT_STAFF_INTAKE_UNMATCHED = 'AUDIT_STAFF_INTAKE_UNMATCHED';
+export const AUDIT_STAFF_INTAKE_SPLIT = 'AUDIT_STAFF_INTAKE_SPLIT';
+export const AUDIT_STAFF_DOCUMENT_VIEWED = 'AUDIT_STAFF_DOCUMENT_VIEWED';
+
 // Dashboard sign-in (src/auth/auth-functions.sql). Rows name the account
 // user, never the email.
 export const AUDIT_SIGN_UP_COMPLETED = 'AUDIT_SIGN_UP_COMPLETED';

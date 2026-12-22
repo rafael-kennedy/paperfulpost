@@ -1,6 +1,6 @@
 // An account past the go-live gate, as the database owner arranges it:
 // the legal documents in effect (placeholders published if none are)
-// accepted, the business profile filled in, and one paid live top-up
+// accepted (those it has not accepted yet), the business profile filled in, and one paid live top-up
 // credited through ledger_append.
 import { HOUR } from '@/clock/clock-contract';
 import { legalAcceptancesTable, legalDocumentsTable } from '@/legal/legal-schema';
@@ -32,7 +32,9 @@ export async function seedLiveReadiness(
   account: { readonly accountID: string; readonly userID?: string },
   options: { readonly topUpCents?: number } = {},
 ): Promise<{ readonly topUpID: string }> {
-  for (const documentID of await seedCurrentLegalDocuments(context)) {
+  const accepted = new Set((await context.sql<{ document_id: string }>('select document_id from legal_acceptances where account_id = $1', [account.accountID]))
+    .map((row) => row.document_id));
+  for (const documentID of (await seedCurrentLegalDocuments(context)).filter((id) => !accepted.has(id))) {
     await insertGeneratedRow(context.sql, legalAcceptancesTable,
       generateLegalAcceptance({ accountID: account.accountID, userID: account.userID ?? null, documentID, acceptedAt: context.now }, context.rng));
   }

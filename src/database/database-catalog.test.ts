@@ -27,12 +27,12 @@ const DIRECT_WRITE_ALLOWLIST = [
   'pfp_app UPDATE files', 'pfp_app UPDATE idempotency_keys', 'pfp_app UPDATE request_charges', 'pfp_app UPDATE requests',
   'pfp_app UPDATE webhook_endpoints',
   'pfp_purge DELETE audit_events', 'pfp_purge DELETE custody_events',
-  // The dev intake, held by its policies to the one test request
-  // its current intake matched: the shared transition's writes and the
-  // result file.
-  'pfp_intake_dev INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_intake_dev INSERT events.${column}`), 'pfp_intake_dev INSERT files', 'pfp_intake_dev UPDATE request_charges',
+  // The staff intake, held by its policies to the one request of its
+  // claimed intake that staff_request_bind bound: the shared transition's
+  // writes, with the derived scan as the result.
+  'pfp_staff INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_staff INSERT events.${column}`), 'pfp_staff UPDATE request_charges',
   ...['canceled_at', 'completed_at', 'outcome', 'pdf_token_hmac', 'received_at', 'result_scan_file_id', 'signer_link_hmac', 'signer_token_hmac',
-    'status', 'status_detail', 'updated_at'].map((column) => `pfp_intake_dev UPDATE requests.${column}`),
+    'status', 'status_detail', 'updated_at'].map((column) => `pfp_staff UPDATE requests.${column}`),
   // The Stripe webhook, held by its policies to the account and mode of
   // the one top-up its stripe_* function bound: balance.low events.
   'pfp_provider INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_provider INSERT events.${column}`),
@@ -57,9 +57,6 @@ const HELPER_GRANTS: Record<string, string> = {
   app_current_deadline_request_id: 'pfp_deadlines',
   app_current_deadline_request_mode: 'pfp_deadlines',
   app_current_api_key_id: 'pfp_app',
-  app_current_intake_account_id: 'pfp_intake_dev',
-  app_current_intake_id: 'pfp_intake_dev',
-  app_current_open_intake_request_id: 'pfp_intake_dev',
   app_current_mode: 'pfp_app',
   app_current_provider_account_id: 'pfp_provider',
   app_current_provider_mode: 'pfp_provider',
@@ -67,8 +64,11 @@ const HELPER_GRANTS: Record<string, string> = {
   app_current_provider_request_id: 'pfp_provider',
   app_current_provider_request_mode: 'pfp_provider',
   app_current_session_id: 'pfp_app',
+  app_current_staff_request_account_id: 'pfp_staff',
+  app_current_staff_request_id: 'pfp_staff',
+  app_current_staff_request_mode: 'pfp_staff',
   app_live_mode_enabled: 'pfp_app',
-  app_now: 'pfp_app,pfp_deadlines,pfp_intake_dev,pfp_provider',
+  app_now: 'pfp_app,pfp_deadlines,pfp_provider,pfp_staff',
 };
 
 // The staff_* definer functions that may skip app_require_staff_role, each
@@ -159,16 +159,18 @@ describe('database catalog', () => {
     }
   });
 
-  it('lets pfp_staff execute only staff_ functions and read or write no table', async () => {
+  it('lets pfp_staff execute only staff_ functions and the shared transition\'s, and reach only the transition\'s tables', async () => {
     const functions = await app.sql<{ name: string }>(`
       select distinct p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'public' and has_function_privilege('pfp_staff', p.oid, 'execute') and p.proname not like 'staff\\_%'`);
-    expect(functions).toEqual([]);
+      where n.nspname = 'public' and has_function_privilege('pfp_staff', p.oid, 'execute') and p.proname not like 'staff\\_%' order by 1`);
+    expect(functions.map((row) => row.name)).toEqual([
+      'app_current_staff_request_account_id', 'app_current_staff_request_id', 'app_current_staff_request_mode', 'app_now', 'custody_append',
+    ]);
     const tables = await app.sql<{ name: string }>(`
       select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r'
-        and has_any_column_privilege('pfp_staff', c.oid, 'select, insert, update, references')`);
-    expect(tables).toEqual([]);
+        and has_any_column_privilege('pfp_staff', c.oid, 'select, insert, update, references') order by 1`);
+    expect(tables.map((row) => row.name)).toEqual(['event_outbox', 'events', 'outbound_events', 'request_charges', 'requests', 'signature_fields']);
   });
 
   it('runs every security definer function as definer_owner with a pinned search_path', async () => {
@@ -218,7 +220,7 @@ describe('database catalog', () => {
     const readable = await app.sql<{ grant: string }>(`
       select r.role || ' ' || c.table_name || '.' || c.column_name as grant
       from information_schema.columns c
-      cross join (values ('pfp_app'), ('pfp_public'), ('pfp_queue_webhooks'), ('pfp_intake_dev'), ('pfp_provider'), ('pfp_deadlines')) r(role)
+      cross join (values ('pfp_app'), ('pfp_public'), ('pfp_queue_webhooks'), ('pfp_provider'), ('pfp_staff'), ('pfp_deadlines')) r(role)
       where c.table_schema = 'public' and c.column_name in ('key_hmac', 'signer_token_hmac', 'signer_link_hmac', 'pdf_token_hmac', 'secret_wrapped',
           'previous_secret_wrapped', 'token_hmac', 'password_hash', 'mfa_secret_sealed', 'mfa_last_step', 'recovery_code_hmacs', 'pending_email_sealed')
         and has_column_privilege(r.role, format('public.%I', c.table_name), c.column_name, 'select')`);

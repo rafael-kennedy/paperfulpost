@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { logEvent, METRIC_STAFF_ADMIN_BOUND } from '@/logging/logging-contract';
 import { ALERT_STAFF_ADMIN_BOUND } from '@/ops-alerts/ops-alerts-shared';
-import { runStaffTransaction, type StaffDeps } from '@/staff/staff-context';
+import { runStaffTransaction, type StaffDeps } from '@/staff/staff-contract';
 import { staffMemberSchema, type StaffMember } from '@/staff/staff-shared';
 import type { VerifiedStaffLogin } from '@/staff/verify-access-jwt';
 

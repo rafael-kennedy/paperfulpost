@@ -1,7 +1,9 @@
 -- Local and CI only. Production login roles and passwords are created by
 -- the first-deploy runbook, one per Worker, never from the repository.
--- pfp_admin_dev and pfp_intake_dev (the dev intake) get a login
--- here and nowhere else: no deployed config names either.
+-- pfp_admin_dev gets a login here and nowhere else: no deployed config
+-- names it. The retired dev intake's login is dropped where an older setup
+-- created it.
+drop role if exists pfp_intake_dev_login;
 do $$
 declare
   pair text[];
@@ -11,7 +13,6 @@ begin
     array['pfp_public_login', 'pfp_public'],
     array['pfp_queue_webhooks_login', 'pfp_queue_webhooks'],
     array['pfp_admin_dev_login', 'pfp_admin_dev'],
-    array['pfp_intake_dev_login', 'pfp_intake_dev'],
     array['pfp_purge_login', 'pfp_purge'],
     array['pfp_auth_login', 'pfp_auth'],
     array['pfp_provider_login', 'pfp_provider'],

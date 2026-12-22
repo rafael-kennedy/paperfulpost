@@ -66,6 +66,7 @@ function createTestStaffApp() {
       identity: { kind: 'access', settings: { audience: AUDIENCE, teamOrigin: TEAM_ORIGIN }, keys },
       assets: async () => new Response('<!doctype html><title>staff</title>', { headers: { 'content-type': 'text/html' } }),
       alertOperator: async (code, ids) => alerts.push([code, ids]),
+      ...app.staffIntakeDeps,
     }),
   });
   const request = async (token: string | null, init: { method?: string; body?: string; headers?: Record<string, string>; path?: string } = {}) => staffApp.request(`${STAFF_ORIGIN}${init.path ?? '/staff-api/me'}`, {
@@ -174,9 +175,17 @@ describe('staff Worker config', () => {
     DEV_MAILBOX_ORIGIN: 'http://localhost:8790',
     OPERATOR_ALERT_EMAIL: 'operator@example.com',
     EMAIL: { send: async () => {} },
+    VAULT: { fetch: async () => new Response('') },
+    PDF: { fetch: async () => new Response('') },
+    DOCUMENTS: { get: async () => null, put: async () => {}, delete: async () => {} },
+    WEBHOOK_QUEUE: { sendBatch: async () => {} },
+    OUTBOX_STATE: { get: async () => null, put: async () => {} },
+    FILES_ORIGIN: 'http://localhost:8789',
+    PAGE_CODE_PEPPER: `local-page-code-pepper-${'0'.repeat(16)}`,
+    STAFF_FILES_LINK_KEY: `local-staff-files-link-key-${'0'.repeat(16)}`,
   };
   it('uses DEV_STAFF_EMAIL only under APP_ENV local, and refuses to run with it anywhere else', async () => {
-    const keys = createAccessKeyStore({ fetcher: app.fetcher.fetch, clock: app.clock });
+    const keys = { keys: createAccessKeyStore({ fetcher: app.fetcher.fetch, clock: app.clock }), decodeQR: app.staffIntakeDeps.decodeQR };
     const closers: (() => Promise<void>)[] = [];
     const local = readStaffDeps({ ...env, APP_ENV: 'local', DEV_STAFF_EMAIL: 'dev@example.com' }, keys, (close) => closers.push(close));
     expect(local.identity).toEqual({ kind: 'local_dev', email: 'dev@example.com' });

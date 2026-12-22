@@ -1,17 +1,20 @@
-// Delete_data on a canceled request racing a Complete on
-// the request's open dev intake must not deadlock. intake_complete locks
-// the intake, then the request; delete_data must take them in that order.
-// The intake transaction takes its intake lock first (an intake_match that
-// matches nothing locks the intake through app_intake_for_update, as
-// intake_complete's first statement does, and touches no request row) and
-// is held while delete_data starts on another connection as pfp_app; only
-// then does it run intake_complete itself.
+// Delete_data on a canceled request racing a staff step on an open intake
+// with a page of the request must not deadlock. The staff functions lock
+// the intake (app_intake_claimed), then the request (staff_request_bind);
+// delete_data must take them in that order. The staff transaction takes
+// its intake lock first (staff_intake_read, which touches no request row)
+// and is held while delete_data starts on another connection as pfp_app;
+// only then does it bind the request itself.
 // Real parallel connections as the real login roles.
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { generateIntake } from '@/intake/generate-intake';
-import { intakesTable } from '@/intake/intake-schema';
+import { generateIntake, generateIntakePage } from '@/intake/generate-intake';
+import { generatePickup } from '@/intake/generate-pickup';
+import { intakePagesTable, intakesTable, pickupsTable } from '@/intake/intake-schema';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
+import { generateStaff } from '@/staff/generate-staff';
+import { generateStaffRole } from '@/staff/generate-staff-role';
+import { staffRolesTable, staffTable } from '@/staff/staff-schema';
 import { seedAccount, seedRequest } from '@/seed/scenarios/scenario-builders';
 import { openRaceDatabase, type RaceDatabase, waitForLockWait } from '@/test-utils/concurrency-database';
 
@@ -30,30 +33,34 @@ function describeError(error: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-describe('delete_data racing a Complete on an open intake', () => {
-  it('waits for the intake instead of deadlocking, then discards it', async () => {
+describe('delete_data racing a staff step on an open intake', () => {
+  it('waits for the intake instead of deadlocking, then marks its upload for deletion', async () => {
     const account = await seedAccount(race.context);
     const request = await seedRequest(race.context, account, { status: 'canceled' });
-    const intake = generateIntake({ requestID: request.requestID }, race.context.rng);
+    const staff = generateStaff({ accessSubject: 'local-dev:race@example.com' }, race.context.rng);
+    await insertGeneratedRow(race.context.sql, staffTable, staff);
+    await insertGeneratedRow(race.context.sql, staffRolesTable, generateStaffRole({ staffID: staff.id, role: 'receiver' }, race.context.rng));
+    const pickup = generatePickup({ staffID: staff.id }, race.context.rng);
+    await insertGeneratedRow(race.context.sql, pickupsTable, pickup);
+    const intake = generateIntake({ pickupID: pickup.id, receivedBy: staff.id, scanPageCount: 1 }, race.context.rng);
     await insertGeneratedRow(race.context.sql, intakesTable, intake);
+    await insertGeneratedRow(race.context.sql, intakePagesTable, generateIntakePage({ intakeID: intake.id, requestID: request.requestID, scanPage: 1 }, race.context.rng));
 
     let deleteSettled = false;
     let deletion: Promise<string | null> = Promise.resolve(null);
-    let completed = 'not run';
-    await race.openDatabase('pfp_intake_dev_login').transaction(async (tx) => {
-      await tx.execute(sql`set local role pfp_intake_dev`);
-      await tx.execute(sql`select set_config('pfp.intake_id', ${intake.id}, true)`);
-      await tx.execute(sql`select * from intake_match(1, 'no-such-code', 'no-crop')`);
+    let bound = 'not run';
+    await race.openDatabase('pfp_staff_login').transaction(async (tx) => {
+      await tx.execute(sql`set local role pfp_staff`);
+      await tx.execute(sql`select set_config('pfp.staff_subject', ${staff.accessSubject}, true)`);
+      await tx.execute(sql`select * from staff_intake_read(${intake.id})`);
       deletion = race.callAs({ login: 'pfp_app_login', apiKeyHMAC: account.testKey.hmac, text: 'select * from request_delete_data($1)', params: [request.requestID] }).finally(() => {
         deleteSettled = true;
       });
       await waitForLockWait(race, () => deleteSettled);
-      // The request is canceled, so Complete is refused, but only after it
-      // has locked the request.
-      completed = await tx.execute(sql`select * from intake_complete('refused', '[]'::jsonb)`).then(() => 'completed', describeError);
+      bound = await tx.execute(sql`select staff_request_bind(${intake.id}, ${request.requestID})`).then(() => 'bound', describeError);
     });
 
-    expect([completed, await deletion]).toEqual(['ERR_TRANSITION_INVALID', null]);
-    expect(await race.owner('select state, data_key_wrapped from intakes where id = $1', [intake.id])).toEqual([{ state: 'discarded', data_key_wrapped: null }]);
+    expect([bound, await deletion]).toEqual(['bound', null]);
+    expect(await race.owner('select upload_delete_due is not null as due from intakes where id = $1', [intake.id])).toEqual([{ due: true }]);
   });
 });

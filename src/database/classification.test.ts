@@ -38,7 +38,7 @@ describe('column classification', () => {
   it('classifies every table in the database', async () => {
     const classified = new Set(SCHEMA_MODULES.flatMap((module) => Object.values(module).filter(isClassified).map((entry) => getTableName(entry.table))));
     const tables = await app.sql<{ name: string }>(`select tablename as name from pg_tables where schemaname = 'public' and tablename <> '__migrations'`);
-    expect(tables.length).toBe(36);
+    expect(tables.length).toBe(37);
     expect(tables.map((row) => row.name).filter((name) => !classified.has(name))).toEqual([]);
   });
 });

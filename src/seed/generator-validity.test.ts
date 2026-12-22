@@ -49,8 +49,11 @@ import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
 import { generatePageCode } from '@/requests/generate-page-code';
 import { generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestWithDeletedData } from '@/requests/generate-request';
-import { intakePagesTable, intakesTable } from '@/intake/intake-schema';
-import { generateClosedIntake, generateIntake, generateIntakePage } from '@/intake/generate-intake';
+import { intakePagesTable, intakesTable, pickupsTable } from '@/intake/intake-schema';
+import {
+  generateClosedIntake, generateDuplicateIntakePage, generateIntake, generateIntakePage, generateSplitIntake, generateTestIntakePage, generateUnmatchedIntake,
+} from '@/intake/generate-intake';
+import { generatePickup } from '@/intake/generate-pickup';
 import { generateSignatureField, generateSignatureFieldWithDeletedData } from '@/requests/generate-signature-field';
 import { webhookDeliveriesTable, webhookEndpointsTable } from '@/webhooks/webhooks-schema';
 import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
@@ -75,7 +78,7 @@ type Parents = {
   // A second account with no user yet (one user per account).
   readonly userlessAccountID: string;
   readonly userID: string; readonly documentID: string; readonly topUpID: string;
-  readonly staffID: string;
+  readonly staffID: string; readonly pickupID: string;
 };
 // singleton: the table holds one row, already seeded, which is removed
 // inside the rolled-back transaction first.
@@ -96,8 +99,17 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateRequestInMail live', table: requestsTable, build: (p, rng) => generateRequestInMail({ accountID: p.accountID, mode: 'live' }, rng) },
   { name: 'generateRequestWithDeletedData live', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID, mode: 'live' }, rng) },
   { name: 'generateIntake', table: intakesTable, build: (_p, rng) => generateIntake({}, rng) },
-  { name: 'generateClosedIntake', table: intakesTable, build: (p, rng) => generateClosedIntake({ requestID: p.requestID }, rng) },
+  // At most one open claim each, so the receiver's intake is the only
+  // one claimed in each rolled-back insert.
+  { name: 'generateIntake from a pickup', table: intakesTable, build: (p, rng) => generateIntake({ pickupID: p.pickupID, receivedBy: p.staffID }, rng) },
+  { name: 'generateSplitIntake', table: intakesTable, build: (p, rng) => generateSplitIntake({ pickupID: p.pickupID, receivedBy: p.staffID }, rng) },
+  { name: 'generateUnmatchedIntake', table: intakesTable, build: (p, rng) => generateUnmatchedIntake({ pickupID: p.pickupID, receivedBy: p.staffID }, rng) },
+  { name: 'generateClosedIntake', table: intakesTable, build: (_p, rng) => generateClosedIntake({}, rng) },
   { name: 'generateIntakePage', table: intakePagesTable, build: (p, rng) => generateIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
+  { name: 'generateIntakePage derived', table: intakePagesTable, build: (p, rng) => generateIntakePage({ intakeID: p.intakeID, requestID: p.requestID, derivedScanFileID: p.fileID }, rng) },
+  { name: 'generateTestIntakePage', table: intakePagesTable, build: (p, rng) => generateTestIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
+  { name: 'generateDuplicateIntakePage', table: intakePagesTable, build: (p, rng) => generateDuplicateIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
+  { name: 'generatePickup', table: pickupsTable, build: (p, rng) => generatePickup({ staffID: p.staffID }, rng) },
   { name: 'generateRequestWithDeletedData', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID }, rng) },
   { name: 'generateSignatureField', table: signatureFieldsTable, build: (p, rng) => generateSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
   { name: 'generateSignatureFieldWithDeletedData', table: signatureFieldsTable, build: (p, rng) => generateSignatureFieldWithDeletedData({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
@@ -165,7 +177,7 @@ async function arrangeParents(): Promise<Parents> {
   await insertGeneratedRow(context.sql, eventOutboxTable, outbox);
   const spare = generateEvent({ accountID: account.accountID, requestID: request.requestID }, context.rng);
   await insertGeneratedRow(context.sql, eventsTable, spare);
-  const intake = generateIntake({ requestID: request.requestID }, context.rng);
+  const intake = generateIntake({}, context.rng);
   await insertGeneratedRow(context.sql, intakesTable, intake);
   const file = generateFile({ accountID: account.accountID, purpose: 'document' }, context.rng);
   await insertGeneratedRow(context.sql, filesTable, file);
@@ -178,8 +190,10 @@ async function arrangeParents(): Promise<Parents> {
   await insertGeneratedRow(context.sql, topUpsTable, topUp);
   const staff = generateSignedInStaff({}, context.rng);
   await insertGeneratedRow(context.sql, staffTable, staff);
+  const pickup = generatePickup({ staffID: staff.id }, context.rng);
+  await insertGeneratedRow(context.sql, pickupsTable, pickup);
   return {
-    staffID: staff.id,
+    staffID: staff.id, pickupID: pickup.id,
     userlessAccountID: userless.accountID, userID: user.id, documentID: document.id, topUpID: topUp.id,
     accountID: account.accountID, apiKeyID: account.testKey.id, apiKeyHMAC: account.testKey.hmac, requestID: request.requestID,
     endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id, intakeID: intake.id, fileID: file.id,

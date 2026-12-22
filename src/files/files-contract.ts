@@ -170,3 +170,35 @@ export async function openStampedPDF(deps: StoredObjectDeps, context: SealingCon
   if (sealed === null) throw createAppError('ERR_NOT_FOUND');
   return deps.vault.openDocument({ ...context, document: { kind: 'stamped', objectID: objectKey } }, sealed);
 }
+
+// A staff document view mints a 5-minute link to the files origin's staff
+// door (/s/{link}), signed with STAFF_FILES_LINK_KEY, which only the staff
+// and files Workers hold. It binds the intake, the scan page (null for the
+// envelope image), the kind of view, the object and the staff member it
+// was minted for; the files Worker re-derives the object from the intake
+// and page rows and re-checks the claim at fetch time
+// (files_resolve_staff_link), so a link ends with its task.
+const STAFF_VIEW_KINDS = ['upload', 'envelope', 'scan', 'stamped'] as const;
+export type StaffViewKind = (typeof STAFF_VIEW_KINDS)[number];
+const staffLinkSchema = z.object({
+  t: z.literal('staff'), i: z.string().min(1).max(80), p: z.number().int().nullable(), v: z.enum(STAFF_VIEW_KINDS), k: z.string().min(1).max(256),
+  s: z.string().min(1).max(80), e: z.number().int(),
+});
+export type StaffLink = {
+  readonly intakeID: string; readonly scanPage: number | null; readonly kind: StaffViewKind; readonly objectKey: string; readonly staffID: string;
+  readonly expiresAt: number;
+};
+
+export async function createStaffLinkPath(signingKey: string, link: StaffLink): Promise<string> {
+  return `/s/${await createSignedValue(signingKey, {
+    t: 'staff', i: link.intakeID, p: link.scanPage, v: link.kind, k: link.objectKey, s: link.staffID, e: link.expiresAt,
+  })}`;
+}
+
+// The link's fields, or null when its signature does not match, it is
+// not a staff link, or it has expired.
+export async function readStaffLinkPath(signingKey: string, segment: string, now: Date): Promise<StaffLink | null> {
+  const link = await readSignedValue(signingKey, segment, (raw) => staffLinkSchema.safeParse(raw).data ?? null);
+  if (link === null || link.e <= now.getTime()) return null;
+  return { intakeID: link.i, scanPage: link.p, kind: link.v, objectKey: link.k, staffID: link.s, expiresAt: link.e };
+}

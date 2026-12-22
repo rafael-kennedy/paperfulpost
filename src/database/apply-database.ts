@@ -14,7 +14,7 @@ export type SQLRunner = {
 
 // Canonical SQL definitions, applied in this order after every migration
 // run. Policies first need the identity helpers; feature functions and
-// triggers then need app_audit. The dev intake's grants and policies come
+// triggers then need app_audit. The intake's grants and policies come
 // last, since they name the other features' tables and functions.
 export const DEFINITION_FILES = [
   'src/database/identity-helpers.sql',

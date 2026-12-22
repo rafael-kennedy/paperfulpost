@@ -1,11 +1,8 @@
 // Breakage alarms for the Worker configs: what each production block
 // binds and routes, what is never public, and the deploy order. APP_ENV is
-// set only by .dev.vars locally and env.production at deploy. The
-// intake-dev Worker is local only.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// set only by .dev.vars locally and env.production at deploy.
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
@@ -122,10 +119,8 @@ describe('worker configs', () => {
     expect([pdf?.name, pdf?.services, pdf?.vars]).toEqual(['pfp-pdf', undefined, undefined]);
   });
 
-  const deployable = configs.filter(({ folder }) => folder !== 'intake-dev');
-
-  it('gives every deployable Worker a production block under its own name, with no workers.dev or preview URL', () => {
-    for (const { folder, config } of deployable) {
+  it('gives every Worker a production block under its own name, with no workers.dev or preview URL', () => {
+    for (const { folder, config } of configs) {
       const production = config.env?.['production'];
       expect(production?.name, folder).toBe(config.name);
       for (const environment of [config, production]) {
@@ -135,7 +130,7 @@ describe('worker configs', () => {
   });
 
   it('routes only the app, files and staff hosts, and only in production', () => {
-    const routed = deployable.flatMap(({ folder, config }) => {
+    const routed = configs.flatMap(({ folder, config }) => {
       expect([config.route, config.routes, config.env?.['production']?.route], folder).toEqual([undefined, undefined, undefined]);
       return (config.env?.['production']?.routes ?? []).map((route) => [folder, route.pattern, route.custom_domain]);
     });
@@ -148,7 +143,7 @@ describe('worker configs', () => {
 
   it('points production at the https origins', () => {
     const origins = Object.fromEntries(['APP_ORIGIN', 'FILES_ORIGIN', 'STAFF_ORIGIN'].map((name) => [
-      name, [...new Set(deployable.flatMap(({ config }) => config.env?.['production']?.vars?.[name] ?? []))],
+      name, [...new Set(configs.flatMap(({ config }) => config.env?.['production']?.vars?.[name] ?? []))],
     ]));
     expect(origins).toEqual({
       APP_ORIGIN: ['https://app.paperfulpost.com'],
@@ -160,7 +155,7 @@ describe('worker configs', () => {
   // Environments inherit no bindings, so one added locally alone would be
   // missing at deploy.
   it('repeats every local binding in the production block, with the same target', () => {
-    for (const { folder, config } of deployable) {
+    for (const { folder, config } of configs) {
       const production = listBindings(config.env?.['production'] ?? {});
       for (const [binding, target] of listBindings(config)) {
         if (NAMES_SET_OUTSIDE_CONFIG.has(binding)) continue;
@@ -172,7 +167,7 @@ describe('worker configs', () => {
 
   it('gives production resources a real or pending ID, never a local one or a DEV_ variable', () => {
     const localIDs = new Set(configs.flatMap(({ config }) => [...(config.hyperdrive ?? []), ...(config.kv_namespaces ?? [])]).map((entry) => entry.id));
-    for (const { folder, config } of deployable) {
+    for (const { folder, config } of configs) {
       const production = config.env?.['production'];
       for (const entry of [...(production?.hyperdrive ?? []), ...(production?.kv_namespaces ?? [])]) {
         expect(entry.id, folder).toMatch(/^(pending:[\w-]+|[\da-f]{32})$/u);
@@ -186,7 +181,7 @@ describe('worker configs', () => {
   it('leaves no pending value for a resource workers/production-ids.json names', () => {
     const idsFile = new URL('production-ids.json', workersRoot);
     const named = existsSync(idsFile) ? Object.keys(z.record(z.string(), z.string()).parse(JSON.parse(readFileSync(idsFile, 'utf8')))) : [];
-    const blocks = JSON.stringify(deployable.map(({ config }) => config.env));
+    const blocks = JSON.stringify(configs.map(({ config }) => config.env));
     expect(named.filter((name) => blocks.includes(`"pending:${name}"`))).toEqual([]);
   });
 
@@ -243,56 +238,6 @@ describe('worker configs', () => {
       expect.objectContaining({ queue: WEBHOOK_DEAD_LETTER_QUEUE_NAME, max_retries: WEBHOOK_DEAD_LETTER_MAX_RETRIES }),
     ]);
     expect(consumers[1]?.dead_letter_queue).toBeUndefined();
-  });
-
-  // The dev intake can never deploy. Its config has no environment
-  // at all (so no env.production), no route or URL, connects only through
-  // the local-only intake login, and serves only dist-intake/. No other
-  // Worker's config names it, its role, its login or its assets.
-  it('keeps the intake-dev Worker local: no environments, no route, its own login and assets, named by no other config', () => {
-    const intake = configs.find(({ folder }) => folder === 'intake-dev')?.config;
-    expect(intake?.main).toBe('../../src/intake/intake-dev-worker.ts');
-    expect([intake?.env, intake?.route, intake?.routes, intake?.workers_dev, intake?.preview_urls]).toEqual([undefined, undefined, undefined, false, false]);
-    expect(intake?.hyperdrive?.map((binding) => binding.localConnectionString)).toEqual(['postgres://pfp_intake_dev_login:local@localhost:5432/paperfulpost']);
-    expect(intake?.assets?.directory).toBe('../../dist-intake');
-    // Its own origin, local only: the one Origin and Host it answers.
-    expect(intake?.vars).toEqual({ INTAKE_ORIGIN: 'http://localhost:8788' });
-    for (const { folder } of configs.filter((entry) => entry.folder !== 'intake-dev')) {
-      const text = readFileSync(new URL(`${folder}/wrangler.jsonc`, workersRoot), 'utf8');
-      expect(text, folder).not.toMatch(/intake|dist-intake/u);
-    }
-  });
-
-  // dependency-cruiser's dev-intake-never-deployed rule
-  // covers every Worker that has a config, read from the configs, not a
-  // list kept by hand.
-  it('derives the deployable Worker entries of the dev intake rule from every config but the dev intake\'s', () => {
-    const require = createRequire(import.meta.url);
-    const helper: unknown = require('../../scripts/list-deployed-workers.cjs');
-    const cruiser: unknown = require('../../.dependency-cruiser.cjs');
-    const rule = z.object({ forbidden: z.array(z.object({ name: z.string(), from: z.object({ path: z.unknown().optional() }) })) }).parse(cruiser).forbidden
-      .find((entry) => entry.name === 'dev-intake-never-deployed');
-    if (typeof helper !== 'object' || helper === null || !('listDeployedWorkerPattern' in helper) || typeof helper.listDeployedWorkerPattern !== 'function') {
-      throw new TypeError('scripts/list-deployed-workers.cjs exports listDeployedWorkerPattern');
-    }
-    const listWorkers = helper.listDeployedWorkerPattern as (workersRoot: string, repoRoot: string) => unknown;
-    const listPattern = (workersRoot: string, repoRoot: string): string => z.string().parse(listWorkers(workersRoot, repoRoot));
-    const repoRoot = new URL('../../', import.meta.url).pathname;
-    expect(rule?.from.path).toBe(listPattern(new URL('../../workers/', import.meta.url).pathname, repoRoot));
-    // A Worker added later is covered without editing the rule.
-    const scratch = mkdtempSync(join(tmpdir(), 'pfp-workers-'));
-    try {
-      for (const [folder, main] of [['api', '../../src/api/api-worker.ts'], ['added', '../../src/added/added-worker.ts'], ['intake-dev', '../../src/intake/intake-dev-worker.ts']]) {
-        mkdirSync(join(scratch, 'workers', folder ?? ''), { recursive: true });
-        writeFileSync(join(scratch, 'workers', folder ?? '', 'wrangler.jsonc'), `// comment\n${JSON.stringify({ name: folder, main })}\n`);
-      }
-      mkdirSync(join(scratch, 'workers', 'unbuilt'));
-      writeFileSync(join(scratch, 'workers', 'unbuilt', 'wrangler.jsonc'), JSON.stringify({ name: 'unbuilt' }));
-      const pattern = new RegExp(listPattern(join(scratch, 'workers'), scratch), 'u');
-      expect(['src/api/api-worker.ts', 'src/added/added-worker.ts', 'src/intake/intake-dev-worker.ts'].map((path) => pattern.test(path))).toEqual([true, true, false]);
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
   });
 
   // pnpm manual points every Worker's database at the

@@ -5,18 +5,19 @@
 // a login with no usable staff row). Only then is the console page, its
 // assets or the staff API served. Every POST also passes checkCSRF with
 // this host's origin. Staff functions take their roles from the database,
-// never from this file.
+// never from this file. The intake's page, renderer and routes
+// (intake-contract.ts) are mounted behind the same checks.
 import { Hono, type Context } from 'hono';
 import { createAppError } from '@/errors/app-error';
 import { checkCSRF, respondToError, securityHeaders } from '@/http/http-contract';
 import { logEvent, METRIC_STAFF_JWT_REFUSED } from '@/logging/logging-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
+import { createStaffIntakeRoutes } from '@/intake/intake-contract';
 import { signInStaff } from '@/staff/sign-in-staff';
-import type { StaffDeps } from '@/staff/staff-context';
+import type { StaffDeps, StaffHonoEnv } from '@/staff/staff-contract';
 import { STAFF_API_PATH, type StaffMember } from '@/staff/staff-shared';
 import { readDevStaffLogin, verifyAccessJWT, type VerifiedStaffLogin } from '@/staff/verify-access-jwt';
 
-type StaffHonoEnv = { Variables: { deps: StaffDeps; login: VerifiedStaffLogin; staff: StaffMember } };
 type StaffContext = Context<StaffHonoEnv>;
 
 const ACCESS_JWT_HEADER = 'Cf-Access-Jwt-Assertion';
@@ -35,6 +36,7 @@ async function serveAsset(c: StaffContext, path: string): Promise<Response> {
   return new Response(response.body, { status: response.status, headers: response.headers });
 }
 
+
 export function createStaffApp(options: { readonly resolveDeps: (c: StaffContext) => StaffDeps }) {
   const app = new Hono<StaffHonoEnv>();
   app.use(async (c, next) => {
@@ -45,6 +47,8 @@ export function createStaffApp(options: { readonly resolveDeps: (c: StaffContext
     await next();
     c.header('Cache-Control', 'no-store');
     c.header('X-Robots-Tag', 'noindex');
+    const policy = c.get('contentSecurityPolicy');
+    if (policy !== undefined) c.header('Content-Security-Policy', policy);
   });
   app.use(securityHeaders({ noReferrer: true }));
   app.use(async (c, next) => {
@@ -59,8 +63,17 @@ export function createStaffApp(options: { readonly resolveDeps: (c: StaffContext
   });
 
   app.get('/', async (c) => serveAsset(c, '/staff.html'));
-  app.get('/assets/*', async (c) => c.var.deps.assets(c.req.raw));
+  // The built scripts and the zxing wasm. The intake renderer's opaque
+  // origin loads them as cross-origin requests, so they allow any origin;
+  // they hold no data.
+  app.get('/assets/*', async (c) => {
+    const response = await c.var.deps.assets(c.req.raw);
+    const headers = new Headers(response.headers);
+    headers.set('Access-Control-Allow-Origin', '*');
+    return new Response(response.body, { status: response.status, headers });
+  });
   app.get(`${STAFF_API_PATH}/me`, (c) => c.json(c.var.staff satisfies StaffMember));
+  app.route('/', createStaffIntakeRoutes());
 
   app.notFound(() => {
     throw createAppError('ERR_NOT_FOUND');

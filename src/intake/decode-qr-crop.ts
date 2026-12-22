@@ -1,10 +1,5 @@
-// Server-side decode of a crop the browser sent, the matching step of an
-// intake: the server never trusts the text the browser claims; it decodes the
-// PNG itself with zxing-wasm and uses only what it decoded. The wasm comes
-// from the caller, since a Worker imports it as a compiled module and Node
-// tests read the file.
-import { prepareZXingModule, readBarcodes, type ZXingModuleOverrides, type ZXingReaderModule } from 'zxing-wasm/reader';
-
+// The size check on a crop the browser sent, before the server decodes it
+// (createQRDecoder in intake-contract.ts).
 import { createParamError } from '@/errors/app-error';
 
 // A QR crop needs no more than this a side: a stamped code is about 200
@@ -26,31 +21,4 @@ export function checkCropSize(png: Uint8Array): void {
   const width = readUint32(png, 16);
   const height = readUint32(png, 20);
   if (width > MAX_CROP_SIDE || height > MAX_CROP_SIDE) throw createParamError('ERR_FILE_TOO_LARGE', 'crops');
-}
-
-export type QRDecoder = (png: Uint8Array) => Promise<string[]>;
-
-// A decoder over a zxing module prepared once, on first use, with the
-// given overrides (wasmBinary in Node, instantiateWasm in a Worker).
-export function createQRDecoder(overrides: ZXingModuleOverrides): QRDecoder {
-  let prepared: Promise<ZXingReaderModule> | null = null;
-  return async (png) => {
-    prepared ??= prepareZXingModule({ overrides, fireImmediately: true });
-    await prepared;
-    const results = await readBarcodes(new Uint8Array(png), { formats: ['QRCode'], tryHarder: true, maxNumberOfSymbols: 2 });
-    return results.filter((result) => result.isValid).map((result) => result.text);
-  };
-}
-
-// The Worker's overrides: the compiled module from the bundle's wasm
-// import, instantiated with the imports emscripten passes.
-export function compiledModuleOverrides(module: WebAssembly.Module): ZXingModuleOverrides {
-  return {
-    instantiateWasm: (imports: WebAssembly.Imports, receive: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void) => {
-      void WebAssembly.instantiate(module, imports).then((instance) => {
-        receive(instance, module);
-      });
-      return {};
-    },
-  };
 }

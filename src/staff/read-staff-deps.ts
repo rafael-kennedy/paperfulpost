@@ -4,14 +4,22 @@
 // carries it answers nothing. Without it the Access application's AUD tag
 // and team origin are required.
 import { z } from 'zod';
+import { createR2BlobStore } from '@/blobs/blobs-contract';
 import { systemClock } from '@/clock/clock-contract';
 import { openPostgresDatabase } from '@/database/database-contract';
-import { hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readRequiredURL, type WorkerEnv } from '@/env/env-contract';
+import {
+  hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readRequiredSecret, readRequiredURL, type WorkerEnv,
+} from '@/env/env-contract';
 import { createAppError } from '@/errors/app-error';
+import { createKVMarkerStore } from '@/events/events-contract';
 import { readOperatorAlertDeps, sendOperatorAlert } from '@/ops-alerts/ops-alerts-contract';
+import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
+import { createBindingQueue } from '@/queues/queues-contract';
 import { readRateLimitBindings } from '@/rate-limits/rate-limits-contract';
-import type { StaffDeps, StaffIdentitySource } from '@/staff/staff-context';
+import type { StaffDeps, StaffIdentitySource } from '@/staff/staff-contract';
 import type { AccessKeyStore } from '@/staff/verify-access-jwt';
+import { createVaultClient } from '@/vault/vault-contract';
+import type { WebhookMessage } from '@/webhooks/webhooks-contract';
 
 type Fetcher = { fetch: (request: Request) => Promise<Response> };
 
@@ -24,6 +32,26 @@ function readTeamOrigin(raw: unknown): string {
     throw createAppError('ERR_CONFIG_INVALID');
   }
   return origin.origin;
+}
+
+// What the intake reaches: the vault and the pdf Worker through service
+// bindings, R2, the webhooks queue and its outbox KV, and the files origin
+// its document views link to.
+function readIntakeBindings(env: WorkerEnv): Omit<StaffDeps, 'origin' | 'database' | 'clock' | 'rateLimiter' | 'identity' | 'alertOperator' | 'assets' | 'decodeQR'> {
+  const vault = readBinding<Fetcher>(env, 'VAULT', hasMethods('fetch'));
+  const pdf = readBinding<Fetcher>(env, 'PDF', hasMethods('fetch'));
+  return {
+    vault: createVaultClient(async (request) => vault.fetch(request)),
+    pdf: createPDFWorkerClient(async (request) => pdf.fetch(request)),
+    blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete'))),
+    queue: createBindingQueue<WebhookMessage>(readBinding(env, 'WEBHOOK_QUEUE', hasMethods('sendBatch'))),
+    outboxMarker: createKVMarkerStore(readBinding(env, 'OUTBOX_STATE', hasMethods('get', 'put'))),
+    filesOrigin: readRequiredURL(env['FILES_ORIGIN']),
+    secrets: {
+      pageCodePepper: readRequiredSecret(env['PAGE_CODE_PEPPER']),
+      staffFilesLinkKey: readRequiredSecret(env['STAFF_FILES_LINK_KEY']),
+    },
+  };
 }
 
 function readIdentitySource(env: WorkerEnv, keys: AccessKeyStore): StaffIdentitySource {
@@ -39,8 +67,12 @@ function readIdentitySource(env: WorkerEnv, keys: AccessKeyStore): StaffIdentity
   return { kind: 'access', settings: { audience: audience.data, teamOrigin: readTeamOrigin(env['ACCESS_TEAM_ORIGIN']) }, keys };
 }
 
-export function readStaffDeps(env: WorkerEnv, keys: AccessKeyStore, onClose: (close: () => Promise<void>) => void): StaffDeps {
-  const identity = readIdentitySource(env, keys);
+// What the Worker module holds once per isolate: the Access key cache and
+// the QR decoder over its bundled wasm.
+type IsolateParts = { readonly keys: AccessKeyStore; readonly decodeQR: StaffDeps['decodeQR'] };
+
+export function readStaffDeps(env: WorkerEnv, isolate: IsolateParts, onClose: (close: () => Promise<void>) => void): StaffDeps {
+  const identity = readIdentitySource(env, isolate.keys);
   const origin = readRequiredURL(env['STAFF_ORIGIN']);
   const assets = readBinding<Fetcher>(env, 'ASSETS', hasMethods('fetch'));
   const rateLimiter = readRateLimitBindings(env, ['RL_STAFF_CONNECTION']);
@@ -55,5 +87,7 @@ export function readStaffDeps(env: WorkerEnv, keys: AccessKeyStore, onClose: (cl
     identity,
     alertOperator: async (code, ids) => sendOperatorAlert(alerts, code, ids),
     assets: async (request) => assets.fetch(request),
+    ...readIntakeBindings(env),
+    decodeQR: isolate.decodeQR,
   };
 }
