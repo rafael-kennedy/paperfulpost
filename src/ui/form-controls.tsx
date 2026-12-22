@@ -2,7 +2,7 @@
 // and labelled field as they are there, the checkbox field for the auth
 // pages' legal documents, and the file field taking several files for the
 // dev intake. Only what this repo uses is copied.
-import type { InputHTMLAttributes, ReactNode } from 'react';
+import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
 import { useId } from 'react';
 import { joinClassNames } from '@/ui/class-names';
 
@@ -19,6 +19,10 @@ export type FieldProps = {
   readonly error?: ReactNode;
   readonly children: (ids: { id: string; describedBy: string | undefined; invalid: boolean }) => ReactNode;
 };
+
+export function SelectInput({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return <select className={joinClassNames(CONTROL, className)} {...props} />;
+}
 
 // A labelled control with its hint and error wired for screen readers.
 export function Field({ label, hint, error, children }: FieldProps) {

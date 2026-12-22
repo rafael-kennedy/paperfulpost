@@ -1550,6 +1550,23 @@ C6 (Stripe):
   `OPERATOR_ALERT_EMAIL` to its `.dev.vars`. Alerts read their settings
   when sent, so a Worker without them still serves requests.
 
+C10 (dashboard: keys, webhook endpoints, requests, events):
+
+- One new dashboard-only route, `GET
+  /dashboard/api/{mode}/v1/signature_requests/{id}/scan_link`: no route
+  served a returned scan. It answers a 5-minute link to a new door on the
+  files Worker, `GET /r/{link}`, signed with `FILES_LINK_SIGNING_KEY` and
+  re-checked by `files_resolve_result_scan`, so delete_data ends it. The
+  public API still has no scan download.
+- Postal data is what the request object holds: outbound tracking events,
+  the return's received time and a released original's tracking number.
+  The postmark is null in v1 and the envelope image has no caller route,
+  so neither is shown.
+- Events are listed oldest first, as the events route orders them.
+- The webhook screen has add, edit, rotate, deliveries and resend. It has
+  no delete, and the request page has no cancel: neither is in the screen
+  list.
+
 ## Token actuals
 
 _Appended after completion._

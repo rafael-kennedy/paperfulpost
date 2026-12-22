@@ -10,6 +10,10 @@ const ERROR_COPY: Readonly<Record<string, CopyKey>> = {
   rate_limited: 'COPY_DASH_ERROR_RATE_LIMITED',
   parameter_invalid: 'COPY_DASH_ERROR_PARAMETER_INVALID',
   parameter_missing: 'COPY_DASH_ERROR_PARAMETER_INVALID',
+  resource_missing: 'COPY_DASH_ERROR_NOT_FOUND',
+  ERR_SIGN_IN_FAILED: 'COPY_DASH_ERROR_STEP_UP_WRONG',
+  ERR_SECOND_FACTOR_INVALID: 'COPY_DASH_ERROR_STEP_UP_WRONG',
+  ERR_RATE_LIMITED: 'COPY_DASH_ERROR_RATE_LIMITED',
 };
 
 export function ErrorNotice({ code }: { code: string | null }) {

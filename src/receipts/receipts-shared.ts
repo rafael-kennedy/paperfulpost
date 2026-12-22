@@ -47,3 +47,16 @@ export async function computeReceiptKeyID(mode: Mode, x: string): Promise<string
 export async function toReceiptPublicKey(mode: Mode, x: string): Promise<ReceiptPublicKey> {
   return { kty: 'OKP', crv: 'Ed25519', alg: 'EdDSA', use: 'sig', kid: await computeReceiptKeyID(mode, x), x };
 }
+
+// The custody timeline as the dashboard reads it.
+export const custodyTimelineViewSchema = z.object({
+  events: z.array(z.object({
+    seq: z.number(), type: z.string(), created: z.string(), actor: z.enum(['account', 'staff', 'carrier', 'system']), role: z.string().nullable(),
+    corrects_seq: z.number().nullable(),
+    correction: z.object({ field: z.string(), value: z.string(), previous: z.string(), reason: z.string() }).nullable(),
+    hash: z.string().nullable(),
+  })),
+  receipt: z.string().nullable(),
+  receipt_addenda: z.array(z.string()),
+});
+export type CustodyTimelineView = z.infer<typeof custodyTimelineViewSchema>;

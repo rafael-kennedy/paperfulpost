@@ -1,5 +1,7 @@
 // Values both the API and the database agree on. Every caller-data row
 // carries an account and a mode; the RLS policies compare both.
+import { z } from 'zod';
+
 export const MODES = ['test', 'live'] as const;
 export type Mode = (typeof MODES)[number];
 
@@ -48,3 +50,10 @@ export function parseSupportContact(raw: string): string | null {
   if (raw.length > MAX_SUPPORT_CONTACT_LENGTH || !SUPPORT_CONTACT_SHAPE.test(raw)) return null;
   return raw;
 }
+
+// An API key as the dashboard API answers it; key is the raw key, only in
+// the create answer.
+export const apiKeyViewSchema = z.object({
+  id: z.string(), livemode: z.boolean(), name: z.string(), hint: z.string(), created: z.string(), revoked: z.string().nullable(), key: z.string().nullable(),
+});
+export type APIKeyView = z.infer<typeof apiKeyViewSchema>;
