@@ -27,7 +27,9 @@ import { createVaultClient } from '@/vault/vault-contract';
 import { importAESKey, type VaultKeys } from '@/vault/vault-crypto';
 import { createMemoryMarkerStore } from '@/events/events-contract';
 import { createStripePaymentProvider } from '@/payments/payments-contract';
-import { createFakeMailProvider, createLobAddressVerifier } from '@/mail/mail-contract';
+import { createFakeMailProvider, createLobAddressVerifier, createLobMailProvider, routeMailByMode } from '@/mail/mail-contract';
+import { consumeTask, TASK_MAX_RETRIES, readTaskRetryDelaySeconds, type TaskDeps } from '@/api/consume-task';
+import type { TaskMessage } from '@/tasks/tasks-contract';
 import { createIntakeDevApp } from '@/intake/create-intake-dev-app';
 import { createQRDecoder } from '@/intake/decode-qr-crop';
 import { readReaderWasm } from '@/test-utils/read-stamped-pdf';
@@ -79,12 +81,19 @@ export const TEST_API_SECRETS = {
 // Each mode's Stripe webhook signing secret in tests.
 export const TEST_STRIPE_WEBHOOK_SECRETS = { test: `whsec_test_${'0'.repeat(24)}`, live: `whsec_live_${'0'.repeat(24)}` } as const;
 
-// The payment deps of an API app that never takes a payment: the
-// concurrency suite's apps.
-export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'providerDatabase' | 'payments' | 'deadlines' | 'alertOperator'> {
+// Each mode's Lob webhook secret in tests.
+export const TEST_LOB_WEBHOOK_SECRETS = { test: `lob_whsec_test_${'0'.repeat(24)}`, live: `lob_whsec_live_${'0'.repeat(24)}` } as const;
+
+// Our PO box as the letters' sender in tests.
+const TEST_MAIL_FROM = { name: 'Synthetic Returns', line1: 'PO Box 1', city: 'Testville', state: 'KY', postal_code: '40403' } as const;
+
+// The provider deps of an API app that never takes a payment or sends a
+// letter: the concurrency suite's apps.
+export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'providerDatabase' | 'payments' | 'deadlines' | 'alertOperator' | 'tasks' | 'lobWebhookSecrets'> {
   return {
     providerDatabase: database, deadlines: createMemoryMarkerStore(), alertOperator: async () => false,
     payments: { providers: { test: null, live: null }, webhookSecrets: { test: null, live: null } },
+    tasks: { sendBatch: async () => undefined }, lobWebhookSecrets: { test: null, live: null },
   };
 }
 
@@ -166,6 +175,13 @@ async function setupApp() {
   const rateLimiter = createMemoryRateLimiter(() => clock.now());
   const fetcher = createFakeFetcher();
   const queue = createTimedQueue<WebhookMessage>(clock);
+  const tasks = createTimedQueue<TaskMessage>(clock);
+  // Test mode mails through the fake, live mode through Lob over the fake
+  // fetcher: a test answers api.lob.com itself.
+  const mail = routeMailByMode({
+    test: createFakeMailProvider({ vault, blobs }),
+    live: createLobMailProvider({ apiKeys: { test: null, live: 'live_fake' }, from: TEST_MAIL_FROM, fetcher: fetcher.fetch }),
+  });
   const outboxMarker = createMemoryMarkerStore();
   const deadlines = createMemoryMarkerStore();
   // The auth Worker, which the API app reaches for /auth/*, as the AUTH
@@ -182,7 +198,7 @@ async function setupApp() {
     resolveDeps: () => ({
       auth: async (request) => auth.fetch(request), appEnv: 'test',
       database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
-      queue, outboxMarker, secrets: TEST_API_SECRETS, mail: createFakeMailProvider({ vault, blobs }),
+      queue, outboxMarker, secrets: TEST_API_SECRETS, mail, tasks, lobWebhookSecrets: TEST_LOB_WEBHOOK_SECRETS,
       verifyAddress: createLobAddressVerifier('live_fake', fetcher.fetch),
       // Stripe is the real client over the fake fetcher: a test answers
       // api.stripe.com itself.
@@ -226,6 +242,31 @@ async function setupApp() {
       for (const message of due) await consume(message);
     }
     throw new TypeError('drainWebhooks: the queue never emptied');
+  };
+  // The API Worker's pfp-tasks consumer, run as its queue handler would
+  // over every due task, until none is left; a task that throws goes back
+  // with the Worker's retry delay, and past its last retry to the dead
+  // letter queue, which nothing consumes.
+  const taskDeps: TaskDeps = {
+    providerDatabase: db, vault, blobs, clock, outboxMarker, queue, mail, tasks, alertOperator: async (code) => operatorAlerts.push(code),
+  };
+  const deadTasks: TaskMessage[] = [];
+  const consumeTimedTask = async (message: TimedMessage<TaskMessage>): Promise<void> => {
+    const attempts = message.retries + 1;
+    try {
+      await consumeTask(taskDeps, message.body, attempts);
+    } catch {
+      if (attempts > TASK_MAX_RETRIES) deadTasks.push(message.body);
+      else tasks.retry(message, readTaskRetryDelaySeconds(attempts));
+    }
+  };
+  const drainTasks = async (): Promise<void> => {
+    for (let round = 0; round < 200; round += 1) {
+      const due = tasks.takeDue();
+      if (due.length === 0) return;
+      for (const message of due) await consumeTimedTask(message);
+    }
+    throw new TypeError('drainTasks: the queue never emptied');
   };
   const files = createFilesApp({
     resolveDeps: () => ({ database: db, vault, blobs, clock, rateLimiter, secrets: { signerLinkPepper: TEST_SECRETS.signerLinkPepper, filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey },
@@ -271,6 +312,9 @@ async function setupApp() {
     deadlines,
     rateLimiter,
     fetcher,
+    // The pfp-tasks queue, its consumer run over every due task, and the
+    // tasks that used their last retry.
+    tasks: { queue: tasks, deps: taskDeps, drain: drainTasks, dead: deadTasks },
     // Superuser access for arranging state and asserting on it. Never used
     // to exercise behavior under test.
     sql,
@@ -332,6 +376,8 @@ async function setupApp() {
       fetcher.requests.length = 0;
       queue.reset();
       deadLetters.length = 0;
+      tasks.reset();
+      deadTasks.length = 0;
       outboxMarker.values.clear();
       outboxMarker.counts.reads = 0;
       outboxMarker.counts.writes = 0;

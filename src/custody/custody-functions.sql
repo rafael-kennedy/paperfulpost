@@ -47,8 +47,10 @@ $$;
 -- staff member, for any request (only staff_* definer functions, each
 -- behind its role check, reach this for staff); or as the dev intake for
 -- the one test request its current intake matched, while that intake is
--- open (src/intake/intake-functions.sql). Two appends racing on one chain
--- serialize on an advisory lock; (chain, seq) is unique as the backstop.
+-- open (src/intake/intake-functions.sql); or as Lob, for the one mailed
+-- request a provider transaction bound (src/mail/mail-functions.sql). Two
+-- appends racing on one chain serialize on an advisory lock; (chain, seq)
+-- is unique as the backstop.
 -- Returns the new seq.
 create or replace function custody_append(p_request_id text, p_type text, p_body jsonb) returns integer
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -62,7 +64,8 @@ begin
   where id = p_request_id and (
     (account_id = app_current_account_id() and mode = app_current_mode())
     or app_current_staff_id() is not null
-    or (id = app_current_open_intake_request_id() and mode = 'test'));
+    or (id = app_current_open_intake_request_id() and mode = 'test')
+    or id = app_current_provider_request_id());
   if v_request.id is null then
     perform app_raise('ERR_NOT_FOUND');
   end if;
@@ -79,7 +82,8 @@ begin
   v_row.mode := v_request.mode;
   v_row.type := p_type;
   v_row.actor := coalesce('api_key:' || app_current_api_key_id(), 'account_user:' || app_current_account_user_id(),
-    'staff:' || app_current_staff_id(), 'intake_dev:' || app_current_intake_id());
+    'staff:' || app_current_staff_id(), 'intake_dev:' || app_current_intake_id(),
+    case when app_current_provider_request_id() is not null then 'provider:lob' end);
   v_row.body := p_body;
   v_row.prev_hash := coalesce(v_last.hash, repeat('0', 64));
   v_row.created_at := app_now();
@@ -109,4 +113,4 @@ begin
 end
 $$;
 
-grant execute on function custody_append(text, text, jsonb) to pfp_app;
+grant execute on function custody_append(text, text, jsonb) to pfp_app, pfp_provider;

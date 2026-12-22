@@ -11,6 +11,11 @@ export const ALERT_STAFF_ADMIN_BOUND = 'ALERT_STAFF_ADMIN_BOUND';
 // dashboard, which the runbook bars).
 export const ALERT_STRIPE_REFUND_FAILED = 'ALERT_STRIPE_REFUND_FAILED';
 export const ALERT_STRIPE_REFUND_UNKNOWN = 'ALERT_STRIPE_REFUND_UNKNOWN';
+// Lob refused our API key (401 or 403): every letter waits until it is
+// fixed. A letter task that used its last retry: its request stays at
+// printing, unrefunded, until the runbook re-drives it.
+export const ALERT_LOB_CREDENTIALS = 'ALERT_LOB_CREDENTIALS';
+export const ALERT_LETTER_DEAD_LETTER = 'ALERT_LETTER_DEAD_LETTER';
 
 export type AlertCode = typeof ALERT_LETTER_BUDGET | typeof ALERT_VERIFICATION_BUDGET | typeof ALERT_AUTH_EMAIL_BUDGET | typeof ALERT_SIGNER_EMAIL_BUDGET | typeof ALERT_STAFF_ADMIN_BOUND
-  | typeof ALERT_STRIPE_REFUND_FAILED | typeof ALERT_STRIPE_REFUND_UNKNOWN;
+  | typeof ALERT_STRIPE_REFUND_FAILED | typeof ALERT_STRIPE_REFUND_UNKNOWN | typeof ALERT_LOB_CREDENTIALS | typeof ALERT_LETTER_DEAD_LETTER;

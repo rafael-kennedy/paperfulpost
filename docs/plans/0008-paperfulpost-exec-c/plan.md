@@ -1593,3 +1593,51 @@ C7 (Lob client, letter build, verification, budgets, event table):
   still wires the fake mail provider; C7b wires `createLobMailProvider`
   with its consumer. `tracking.outbound` in the request object is still
   null: no unit row names that read.
+
+C7b (letter task and Lob webhook):
+
+- A mailed create writes its `send_letter` row in the create transaction
+  and sends it after commit; it no longer mails synchronously, so a test
+  mailed create answers `printing` and moves to `in_mail` when its task
+  runs (the fake provider locally and in CI). A live letter Lob accepts
+  stays at `printing`, with its lines settled and custody
+  `letter.accepted`, until `letter.mailed`.
+- The task sweep runs on the api Worker's own cron, each minute. The cron
+  and the local `TASKS` producer and consumer are in the top-level block
+  of `workers/api/wrangler.jsonc`; the production block (plan B's) has the
+  queue but needs `"triggers": {"crons": ["* * * * *"]}` added.
+- Nothing consumes `pfp-tasks-dlq`, so its messages stay there for the
+  runbook's re-drive; the consumer alerts `ALERT_LETTER_DEAD_LETTER` on a
+  letter's last attempt (attempt 11) instead. Retries wait 1, 2, 5, 10
+  and 30 minutes, then 1, 2, 3, 4 and 6 hours (about 17 hours in all).
+  The metadata lookup runs from 23 hours after create, an hour inside
+  Lob's 24-hour key window for clock skew. A refused key alerts
+  `ALERT_LOB_CREDENTIALS`.
+- `close_account` messages are not consumed yet (C12): they are retried
+  and then held in the dead letter queue.
+- `pfp_provider` reaches a request through `lob_request_bind`, which binds
+  `pfp.provider_request` for the transaction; policies on `requests`,
+  `request_charges`, `signature_fields`, `outbound_events`, `events` and
+  `event_outbox` scope the shared transition to that request, and
+  `custody_append` accepts it with actor `provider:lob`. The letter ID is
+  written by `lob_letter_accepted`; `lob_letter_slot_return` gives a
+  rejected live letter's slot back (account share and global count, for
+  the month of the create); `lob_event_claim` claims Lob event IDs.
+- Lob's docs (help.lob.com, Using webhooks, checked 2026-12-22) confirm
+  the signature scheme but not the timestamp's unit; a timestamp of 13 or
+  more digits is read as milliseconds, else seconds. A bad signature, a
+  stale timestamp or another mode's secret answers `400 parameter_invalid`
+  and logs `METRIC_LOB_EVENT_REFUSED`. The request comes from the letter's
+  `metadata.request_id` and the path's mode; an event for a different
+  letter than the one recorded is ignored.
+- `tracking.outbound` is `{carrier: "usps", events: [{type, occurred}]}`
+  for mail deliveries (types without Lob's `letter.` prefix, oldest
+  first) and null for others; plan 0001's `expected_delivery` is left out
+  because nothing stores it. The dev intake may read its request's
+  `outbound_events` for the snapshot.
+- Deploys use Lob only when `MAIL_FROM_ADDRESS` parses (a set but invalid
+  value fails closed): test letters go to Lob with `LOB_API_KEY_TEST`, else
+  to the fake; live letters and live verification need
+  `LOB_API_KEY_LIVE`. New optional secrets `LOB_WEBHOOK_SECRET_TEST` and
+  `LOB_WEBHOOK_SECRET_LIVE`. `MailProvider.removeLetter` is removed, since
+  nothing calls it now.

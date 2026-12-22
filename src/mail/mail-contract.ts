@@ -54,6 +54,22 @@ type FindOutcome =
   | { readonly kind: 'none' }
   | { readonly kind: 'credentials_refused'; readonly httpStatus: number };
 
+const postalAddressSchema = z.object({
+  name: z.string().min(1).max(40), line1: z.string().min(1).max(64), line2: z.string().max(64).optional(),
+  city: z.string().min(1).max(200), state: z.string().regex(/^[A-Z]{2}$/u), postal_code: z.string().regex(/^\d{5}(-\d{4})?$/u),
+});
+
+// MAIL_FROM_ADDRESS, our PO box as JSON. null when unset; a value that is
+// set but not an address fails closed.
+export function readMailFromAddress(raw: unknown): PostalAddress | null {
+  if (raw === undefined || raw === '') return null;
+  try {
+    return postalAddressSchema.parse(JSON.parse(z.string().parse(raw)));
+  } catch (error) {
+    throw createAppError('ERR_CONFIG_INVALID', error);
+  }
+}
+
 export type MailProvider = {
   // Safe to repeat for a day: the request ID is the idempotency key, so a
   // retry gets the first letter back instead of printing a second one.
@@ -61,11 +77,23 @@ export type MailProvider = {
   // The letter already sent for a request, for a retry after the
   // idempotency key has expired.
   readonly findLetter: (request: { readonly requestID: string; readonly mode: Mode }) => Promise<FindOutcome>;
-  // Removes a stored copy, if the caller could not record the send.
-  readonly removeLetter: (objectKey: string) => Promise<void>;
 };
 
 type MailDeps = { readonly vault: VaultClient; readonly blobs: BlobStore };
+
+// One provider per mode: a mode with none refuses to send, which the
+// letter task retries.
+export function routeMailByMode(providers: { readonly test: MailProvider; readonly live: MailProvider | null }): MailProvider {
+  const pick = (mode: Mode): MailProvider => {
+    const provider = mode === 'test' ? providers.test : providers.live;
+    if (provider === null) throw createAppError('ERR_CONFIG_INVALID');
+    return provider;
+  };
+  return {
+    sendLetter: async (letter) => pick(letter.sealing.mode).sendLetter(letter),
+    findLetter: async (request) => pick(request.mode).findLetter(request),
+  };
+}
 
 function letterObjectKey(sealing: SealingContext): string {
   return `documents/${sealing.mode}/${sealing.accountID}/${sealing.subjectID}/letter`;
@@ -81,7 +109,6 @@ export function createFakeMailProvider(deps: MailDeps): MailProvider {
       return { kind: 'accepted', objectKey, trackingID: createPublicID('trk_test') };
     },
     findLetter: async () => ({ kind: 'none' }),
-    removeLetter: async (objectKey) => deps.blobs.remove(objectKey),
   };
 }
 
@@ -205,7 +232,6 @@ export function createLobMailProvider(config: LobMailConfig): MailProvider {
       const found = letterListSchema.parse(await response.json()).data.find((letter) => letter.deleted !== true);
       return found === undefined ? { kind: 'none' } : { kind: 'found', trackingID: found.id };
     },
-    removeLetter: async () => undefined,
   };
 }
 
@@ -297,4 +323,91 @@ export async function recordOutboundEvent(tx: AppTransaction, event: OutboundEve
   const rows = await queryRows(tx, sql`select outbound_event_record(
     ${event.mode}, ${event.requestID}, ${event.lobEventID}, ${event.type}, ${event.occurredAt.toISOString()}::timestamptz) as recorded`);
   return recordedSchema.parse(rows[0]).recorded;
+}
+
+// Lob signs each webhook with Lob-Signature: the hex HMAC-SHA256, under
+// the endpoint's secret, of Lob-Signature-Timestamp, ".", and the raw body
+// (help.lob.com, Using webhooks, checked 2026-12-22). Lob does not say
+// whether the timestamp is in seconds or milliseconds, so a value of 13 or
+// more digits is read as milliseconds.
+const LOB_SIGNATURE_TOLERANCE_MS = 5 * 60 * 1000;
+const MILLISECOND_TIMESTAMP_DIGITS = 13;
+const lobEncoder = new TextEncoder();
+
+async function importLobKey(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', lobEncoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+
+function readLobTimestampMS(header: string): number | null {
+  if (!/^\d{1,16}$/u.test(header)) return null;
+  const value = Number(header);
+  return header.length >= MILLISECOND_TIMESTAMP_DIGITS ? value : value * 1000;
+}
+
+function decodeLobSignature(header: string): Uint8Array | null {
+  if (!/^[0-9a-f]{64}$/iu.test(header)) return null;
+  return Uint8Array.from(header.match(/../gu) ?? [], (pair) => Number.parseInt(pair, 16));
+}
+
+export type LobSignatureCheck = {
+  readonly secret: string;
+  readonly payload: string;
+  readonly signature: string | null;
+  readonly timestamp: string | null;
+  readonly now: Date;
+};
+
+// True when the signature is the secret's HMAC of the exact body (compared
+// in constant time by WebCrypto) and the timestamp is within 5 minutes of
+// now either way.
+export async function verifyLobSignature(check: LobSignatureCheck): Promise<boolean> {
+  if (check.signature === null || check.timestamp === null) return false;
+  const signedAt = readLobTimestampMS(check.timestamp);
+  const signature = decodeLobSignature(check.signature);
+  if (signedAt === null || signature === null) return false;
+  if (Math.abs(check.now.getTime() - signedAt) > LOB_SIGNATURE_TOLERANCE_MS) return false;
+  const message = lobEncoder.encode(`${check.timestamp}.${check.payload}`);
+  return crypto.subtle.verify('HMAC', await importLobKey(check.secret), new Uint8Array(signature), message);
+}
+
+// Lob's signature, for the tests that stand in for Lob.
+export async function signLobPayload(secret: string, payload: string, timestamp: string): Promise<string> {
+  const mac = await crypto.subtle.sign('HMAC', await importLobKey(secret), lobEncoder.encode(`${timestamp}.${payload}`));
+  return Array.from(new Uint8Array(mac), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const lobEventSchema = z.object({
+  id: z.string().min(1).max(128),
+  event_type: z.object({ id: z.string().min(1).max(128) }),
+  reference_id: z.string().max(128).nullable().optional(),
+  date_created: z.iso.datetime({ offset: true }),
+  body: z.object({ id: z.string().max(128).optional(), metadata: z.record(z.string(), z.unknown()).nullable().optional() }).nullable().optional(),
+});
+
+export type LobEvent = {
+  readonly eventID: string;
+  readonly type: string;
+  // The letter's ID and our request ID from its metadata; null when the
+  // event is not about one of our letters.
+  readonly letterID: string | null;
+  readonly requestID: string | null;
+  readonly occurredAt: Date;
+};
+
+const requestIDSchema = z.string().regex(/^sr_[A-Za-z0-9]{1,64}$/u);
+
+// One signed event body. A body that is not an event refuses.
+export function parseLobEvent(payload: string): LobEvent {
+  let parsed: z.infer<typeof lobEventSchema>;
+  try {
+    parsed = lobEventSchema.parse(JSON.parse(payload));
+  } catch (error) {
+    throw createAppError('ERR_INVALID_REQUEST', error);
+  }
+  const letterID = parsed.body?.id ?? parsed.reference_id ?? null;
+  const requestID = requestIDSchema.safeParse(parsed.body?.metadata?.['request_id']).data ?? null;
+  return {
+    eventID: parsed.id, type: parsed.event_type.id, letterID: letterID?.startsWith('ltr_') === true ? letterID : null, requestID,
+    occurredAt: new Date(parsed.date_created),
+  };
 }

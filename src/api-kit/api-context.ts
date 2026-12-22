@@ -20,6 +20,8 @@ import type { AuthenticatedSession } from '@/api-kit/authenticate-session';
 import type { PaymentsConfig } from '@/payments/payments-contract';
 import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
 import type { AlertIDs } from '@/ops-alerts/ops-alerts-contract';
+import type { Mode } from '@/accounts/accounts-shared';
+import type { TaskQueue } from '@/tasks/tasks-contract';
 
 export type APIDeps = {
   // Names the session cookie: without the __Host- prefix only locally.
@@ -45,8 +47,13 @@ export type APIDeps = {
   readonly queue: WebhookQueue;
   // KV, holding only outbox:last_write, the idle sweeper's gate.
   readonly outboxMarker: MarkerStore;
-  // Outbound letters: the fake provider for test mode.
+  // Outbound letters, per mode: Lob where its key is set, else the fake
+  // for test mode. Only the send_letter task sends.
   readonly mail: MailProvider;
+  // The pfp-tasks queue: send_letter tasks after a mailed create commits.
+  readonly tasks: TaskQueue;
+  // Each mode's Lob webhook secret; null refuses that mode's events.
+  readonly lobWebhookSecrets: Readonly<Record<Mode, string | null>>;
   // Lob's live address verification; null without a live key, which
   // refuses live mailed creates.
   readonly verifyAddress: AddressVerifier | null;

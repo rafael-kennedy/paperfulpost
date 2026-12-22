@@ -89,7 +89,24 @@
       {
         "binding": "WEBHOOK_QUEUE",
         "queue": "pfp-webhooks"
+      },
+      {
+        "binding": "TASKS",
+        "queue": "pfp-tasks"
       }
+    ],
+    "consumers": [
+      {
+        "queue": "pfp-tasks",
+        "max_retries": 10,
+        "dead_letter_queue": "pfp-tasks-dlq"
+      }
+    ]
+  },
+  // The task sweep: tasks whose send after commit failed.
+  "triggers": {
+    "crons": [
+      "* * * * *"
     ]
   },
   "r2_buckets": [

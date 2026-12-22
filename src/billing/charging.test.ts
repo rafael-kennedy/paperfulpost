@@ -50,11 +50,13 @@ describe('charging a create', () => {
     const quoted = await client.post('/v1/quotes', { json: { page_count: 2, signer: { name: 'Test Signer', address: ADDRESS }, delivery: 'mail_with_return_envelope',
       attestation: true, original: { disposition: 'hold', hold_days: 400 } } });
     const id = await createRequestThroughAPI(client, { fields: MAILED_WITH_EXTRAS });
+    await app.tasks.drain();
     type Priced = { total: number; lines: { code: string; quantity: number; amount: number; state: string }[] };
     const quote = quoted.body['price'] as Priced;
     const price = (await client.get(`/v1/signature_requests/${id}`)).body['price'] as Priced;
     // Quote and create agree; 2 pages, attestation, two hold years, the
-    // letter, whose lines settled when the fake provider mailed it.
+    // letter, whose lines settled when its task mailed it through the fake
+    // provider.
     expect([price.total, price.lines.map((line) => line.code)]).toEqual([quote.total, quote.lines.map((line) => line.code)]);
     expect(price.lines.map((line) => [line.code, line.quantity, line.amount, line.state])).toEqual([
       ['attestation', 1, 300, 'refundable'], ['creation_fee', 1, 5, 'refundable'], ['hold', 2, 1000, 'refundable'],

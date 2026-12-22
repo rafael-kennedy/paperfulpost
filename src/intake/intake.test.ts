@@ -207,8 +207,10 @@ describe('fake mail', () => {
       delivery: 'mail', 'signer[address][line1]': '1 Synthetic Way', 'signer[address][city]': 'Testville', 'signer[address][state]': 'KY', 'signer[address][postal_code]': '40403',
     })) form.set(key, value);
     const created = await client.post('/v1/signature_requests', { form });
-    expect(created.body).toMatchObject({ status: 'awaiting_signer', status_detail: 'in_mail' });
+    expect(created.body).toMatchObject({ status: 'awaiting_signer', status_detail: 'printing' });
     const id = String(created.body['id']);
+    await app.tasks.drain();
+    expect((await client.get(`/v1/signature_requests/${id}`)).body).toMatchObject({ status: 'awaiting_signer', status_detail: 'in_mail' });
     const [row] = await app.sql<{ mail_tracking_id: string; letter_object_key: string; stamped_layout: string }>(
       'select mail_tracking_id, letter_object_key, stamped_layout from requests where id = $1', [id]);
     expect(row?.stamped_layout).toBe('incremental');
