@@ -17,9 +17,27 @@
   --color-ink-blue: #1c3a73;
   --color-ink-red: #9b2226;
   --color-ink-green: #1f7a52;
+  /* The logo's POST pill (paperfulpost-brand README), for marks, not text. */
+  --color-brand: #2bb57e;
+  /* The code editor panels on the marketing site (plan 0003, direction C). */
+  --color-ide: #0f1524;
+  --color-ide-bar: #161e31;
+  --color-ide-text: #cdd5e3;
+  --color-ide-dim: #8a97b2;
+  --color-ide-keyword: #d19bff;
+  --color-ide-string: #8fe3a8;
+  --color-ide-value: #ffb86b;
+  --color-ide-function: #7fb4ff;
+  --color-ide-variable: #f2a7b5;
+  --color-ide-property: #7fd8e6;
+  --color-ide-type: #f5d77a;
+  /* Pen notes: a light tint behind the human step. */
+  --color-pen-tint: #eaf1ff;
 
   --font-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
   --font-display: 'Newsreader', 'Source Serif 4', Georgia, serif;
+  --font-hand: 'Caveat', 'Segoe Print', 'Bradley Hand', cursive;
+  --font-mono: 'Fira Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 
   --text-sm: 0.875rem;
   --text-base: 1rem;
@@ -27,9 +45,11 @@
   --text-xl: 1.375rem;
   --text-2xl: 1.75rem;
   --text-3xl: 2.25rem;
+  --text-4xl: 3rem;
 
   --radius-sheet: 2px;
   --radius-tab: 6px 6px 0 0;
+  --radius-card: 6px;
   --shadow-sheet: 0 1px 2px rgb(20 27 45 / 0.08), 0 2px 6px rgb(20 27 45 / 0.04);
 }
 

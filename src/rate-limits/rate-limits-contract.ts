@@ -16,12 +16,16 @@ export const RL_API_POLLING = 'RL_API_POLLING';
 // visit is about six calls.
 export const RL_SIGNER_CONNECTION = 'RL_SIGNER_CONNECTION';
 export const RL_FILES_CONNECTION = 'RL_FILES_CONNECTION';
+// Plan 0003: the marketing site's page requests, by connection (assets
+// bypass the site Worker, so a page view is one request).
+export const RL_SITE_CONNECTION = 'RL_SITE_CONNECTION';
 
-export type RateLimitName = typeof RL_API_CONNECTION | typeof RL_API_KEY | typeof RL_API_POLLING | typeof RL_SIGNER_CONNECTION | typeof RL_FILES_CONNECTION;
+export type RateLimitName = typeof RL_API_CONNECTION | typeof RL_API_KEY | typeof RL_API_POLLING | typeof RL_SIGNER_CONNECTION | typeof RL_FILES_CONNECTION | typeof RL_SITE_CONNECTION;
 
 export type RateLimitRule = { readonly name: RateLimitName; readonly limit: number; readonly period: RateLimitPeriod };
 
-// workers/api/wrangler.jsonc (and workers/files/ for RL_FILES_CONNECTION)
+// workers/api/wrangler.jsonc (workers/files/ for RL_FILES_CONNECTION,
+// workers/site/ for RL_SITE_CONNECTION)
 // configures one binding per rule with the same
 // limit and period; worker-config.test.ts checks they agree.
 export const RATE_LIMIT_RULES: Readonly<Record<RateLimitName, RateLimitRule>> = {
@@ -30,6 +34,7 @@ export const RATE_LIMIT_RULES: Readonly<Record<RateLimitName, RateLimitRule>> = 
   RL_API_POLLING: { name: RL_API_POLLING, limit: 100, period: 10 },
   RL_SIGNER_CONNECTION: { name: RL_SIGNER_CONNECTION, limit: 120, period: 60 },
   RL_FILES_CONNECTION: { name: RL_FILES_CONNECTION, limit: 60, period: 60 },
+  RL_SITE_CONNECTION: { name: RL_SITE_CONNECTION, limit: 600, period: 60 },
 };
 
 export type RateLimiter = {

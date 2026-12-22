@@ -15,17 +15,18 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { z } from 'zod';
+import { readE2ECopy } from '@/test-utils/read-e2e-copy';
 
 const API = 'http://localhost:8787';
 const INTAKE = 'http://localhost:8788/dev/intake';
 // The stand-in embedder (Vite, a stored test-mode embed origin in the seed).
 const EMBEDDER = 'http://localhost:5173/e2e/embed-example.html';
 const RECEIVER = 'http://localhost:8790/received';
-const DOWNLOAD = '[Placeholder: download button]';
-const UPLOAD = '[Placeholder: choose the scan files (PDF, JPEG or PNG)]';
-const ACCEPT = '[Placeholder: Accept and complete]';
-const RESULT = '[Placeholder: download the result file]';
-const UNAVAILABLE = '[Placeholder: this link is not available]';
+const DOWNLOAD = readE2ECopy('COPY_SIGNER_DOWNLOAD');
+const UPLOAD = readE2ECopy('COPY_INTAKE_UPLOAD');
+const ACCEPT = readE2ECopy('COPY_INTAKE_ACCEPT');
+const RESULT = readE2ECopy('COPY_INTAKE_RESULT');
+const UNAVAILABLE = readE2ECopy('COPY_SIGNER_UNAVAILABLE');
 
 // One synthetic page with a {{sign}} tag.
 async function makeSamplePDF(): Promise<Uint8Array<ArrayBuffer>> {
@@ -98,7 +99,7 @@ test('@critical @loop a request goes from create to completed through the signer
     // The dev intake matches every page and accepts the scan.
     await page.goto(INTAKE);
     await page.getByLabel(UPLOAD).setInputFiles({ name: 'scan.pdf', mimeType: 'application/pdf', buffer: scan });
-    await expect(page.getByText(`request ${id}, 0 pages not matched`)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText(readE2ECopy('COPY_INTAKE_REQUEST', { request: id, missing: 0 }))).toBeVisible({ timeout: 60_000 });
     await page.getByRole('button', { name: ACCEPT }).click();
     await expect(page.getByRole('link', { name: RESULT })).toBeVisible();
 

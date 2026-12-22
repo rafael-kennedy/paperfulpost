@@ -15,3 +15,8 @@ export type CopyKey = keyof (typeof drafts)['en'];
 export function readCopy(key: CopyKey, values: Readonly<Record<string, string | number>> = {}): string {
   return drafts.en[key].replace(/\{([a-z]+)\}/gu, (whole, name: string) => (name in values ? String(values[name]) : whole));
 }
+
+// Every key with a draft, for checks that walk the whole store.
+export function listCopyKeys(): readonly CopyKey[] {
+  return Object.keys(drafts.en) as CopyKey[];
+}
