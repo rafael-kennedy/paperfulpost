@@ -1641,3 +1641,56 @@ C7b (letter task and Lob webhook):
   `LOB_API_KEY_LIVE`. New optional secrets `LOB_WEBHOOK_SECRET_TEST` and
   `LOB_WEBHOOK_SECRET_LIVE`. `MailProvider.removeLetter` is removed, since
   nothing calls it now.
+
+C12 (close and export):
+
+- The export is built on the api Worker, not the files Worker, and is
+  served through the dashboard session at `GET
+  /dashboard/api/{mode}/account_exports/{id}/download`, not a 5-minute
+  signed link: the files Worker resolves only as `pfp_public` and has no
+  session, and the `SameSite=Strict` session already limits the download
+  to its account user. One export covers the session's mode. It is one
+  JSON lines object (`application/x-ndjson`) with sections `header`,
+  `signature_request` (as the list returns each), `ledger_entry` (the
+  ledger download's columns) and `event`, not a separate CSV file.
+- R2 needs every multipart part but the last to be one size of at least
+  5 MiB, so parts are exactly 5 MiB (5,242,880 bytes). `R2_PART_BYTES`
+  went from 8 MiB to 5 MiB for every upload.
+- The export runs before close, from its own route (`POST
+  /dashboard/api/{mode}/account_exports`): close revokes the session, so
+  an export made inside close could not be downloaded. It is tried twice;
+  a second failure records `AUDIT_ACCOUNT_EXPORT_FAILED` and answers the
+  new public error `export_failed` (503), and close never checks for an
+  export. Past 1 GB it answers `export_too_large` (413) and keeps nothing.
+  Rows live in a new `account_exports` table; the deadlines Worker
+  removes each object a day after creation through a new
+  `account_exports` retention class (daily marker put at creation).
+- A refund close has chosen is stored on its top-up
+  (`close_refund_cents`, `close_fee_cents`) before Stripe is called, and
+  the idempotency key is `close:<top-up>:<cents already refunded>`, not
+  `close:<top-up>`: late money refunded to the same top-up needs a new
+  key, and a rerun must send the same amount under a repeated key, as
+  Stripe requires.
+- `refund_fee` (live only, while `refund_fee_deducted`, which defaults to
+  true; decision C8 is still open): Stripe's fee is read from the payment
+  intent's latest charge (`PaymentProvider.readPaymentFee`, a GET), taken
+  once per top-up. A fee that takes all of available is written keyed
+  `fee:<top-up>` with no refund call. A refused refund owes its amount
+  plus the fee it would have kept, and counts as refunded on its top-up,
+  so close moves to the next top-up (`AUDIT_REFUND_REFUSED`,
+  `AUDIT_REFUND_OWED`; live alerts `ALERT_CLOSE_REFUND_OWED`).
+- Close cancels requests at `awaiting_signer` (except `printing`) and
+  `requires_action`, as `pfp_provider` bound by `close_cancelable_next`;
+  custody records actor `system:close` and source `close`.
+- A create racing close: a new `before insert` trigger on `requests`
+  takes the account's balance row (which close holds while it revokes)
+  before it checks `close_state`, and raises the new public error
+  `account_closed` (401). OpenAPI and the SDKs are regenerated for the
+  three new codes.
+- The close email to the user is not sent: the api Worker has no email
+  provider and no template or approved copy exists for it.
+- A dead-lettered `close_account` alerts `ALERT_CLOSE_DEAD_LETTER`; the
+  runbook re-drives it from `pfp-tasks-dlq` (the pending refund is sent
+  again under its key). Nothing sweeps accounts left in `closing`.
+- `GET /dashboard/api/{mode}/account_close` lists the mode's held
+  originals with any release (`held_originals`), for the close screen.

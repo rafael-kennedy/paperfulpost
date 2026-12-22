@@ -39,6 +39,9 @@ type RefundOutcome =
 export type PaymentProvider = {
   readonly createCheckout: (request: CheckoutRequest) => Promise<CheckoutSession>;
   readonly createRefund: (request: RefundRequest) => Promise<RefundOutcome>;
+  // Stripe's processing fee on a top-up's charge, which a refund does not
+  // return, in cents. Throws when it cannot be read, so the caller retries.
+  readonly readPaymentFee: (paymentIntentID: string) => Promise<number>;
 };
 
 // Each mode's provider (Stripe's test or live keys, or the fake) and its
@@ -57,6 +60,10 @@ const TOP_UP_PRODUCT_NAME = 'paperfulpost balance top-up';
 const sessionAnswerSchema = z.object({ id: z.string().min(1), url: z.url() });
 const refundAnswerSchema = z.object({ id: z.string().min(1), status: z.string() });
 const RETRYABLE_STATUSES = new Set([408, 409, 429]);
+const PAYMENT_INTENT_ID = /^pi_[A-Za-z0-9_-]+$/u;
+const paymentFeeAnswerSchema = z.object({
+  latest_charge: z.object({ balance_transaction: z.object({ fee: z.number().int().nonnegative(), currency: z.literal('usd') }) }),
+});
 
 function encodeCheckoutForm(request: CheckoutRequest): string {
   return new URLSearchParams({
@@ -85,6 +92,15 @@ export function createStripePaymentProvider(secretKey: string, fetcher: (request
     body,
   }));
   return {
+    readPaymentFee: async (paymentIntentID) => {
+      if (!PAYMENT_INTENT_ID.test(paymentIntentID)) throw createAppError('ERR_INTERNAL');
+      const query = new URLSearchParams({ 'expand[]': 'latest_charge.balance_transaction' });
+      const response = await fetcher(new Request(`${STRIPE_API_ORIGIN}/v1/payment_intents/${paymentIntentID}?${query.toString()}`, {
+        headers: { authorization: `Bearer ${secretKey}` },
+      }));
+      if (!response.ok) throw createAppError('ERR_INTERNAL');
+      return paymentFeeAnswerSchema.parse(await response.json()).latest_charge.balance_transaction.fee;
+    },
     createCheckout: async (request) => {
       const response = await post('/v1/checkout/sessions', encodeCheckoutForm(request), `checkout:${request.topUpID}`);
       if (!response.ok) throw createAppError('ERR_INTERNAL');
@@ -111,9 +127,10 @@ export function createStripePaymentProvider(secretKey: string, fetcher: (request
 // Local runs and CI: Checkout is the fake page at /dev/fake_checkout on
 // the app origin (src/payments/fake-checkout-routes.ts), which posts a
 // signed checkout.session.completed to the test webhook. Refunds are
-// accepted at once.
+// accepted at once, and no fee is kept.
 export function createFakePaymentProvider(appOrigin: string): PaymentProvider {
   return {
+    readPaymentFee: async () => 0,
     createCheckout: async (request) => {
       const sessionID = `cs_test_local_${generateRandomToken(12)}`;
       const query = new URLSearchParams({ session: sessionID, top_up: request.topUpID, amount: String(request.amountCents) });

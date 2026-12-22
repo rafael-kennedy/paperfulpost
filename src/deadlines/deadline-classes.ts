@@ -12,13 +12,14 @@ import type { DeadlineClassRun } from '@/deadlines/run-due-subjects';
 import { expireDueRequests } from '@/deadlines/expire-due-requests';
 import { runHoldExpiry } from '@/deadlines/run-hold-expiry';
 import { runIntakeRetention } from '@/deadlines/run-intake-retention';
+import { runExportRetention } from '@/deadlines/run-export-retention';
 import { runRequestRetention } from '@/deadlines/run-request-retention';
 import { deleteClosedAccountUsers, deleteReleaseAddresses, deleteSevenYearRows, deleteWindowRows, purgeRows } from '@/deadlines/run-row-retention';
 
 export const DEADLINE_CLASS_NAMES = [
   'request_expiry', 'request_retention', 'intake_retention', 'hold_expiry', 'release_addresses', 'closed_account_users',
   'request_logs', 'events', 'idempotency_keys', 'sessions', 'email_tokens', 'provider_events',
-  'purge_custody', 'purge_audit', 'purge_ledger', 'requests_7y', 'top_ups_7y', 'closed_accounts_7y', 'staff_emails_7y',
+  'purge_custody', 'purge_audit', 'purge_ledger', 'requests_7y', 'top_ups_7y', 'closed_accounts_7y', 'staff_emails_7y', 'account_exports',
 ] as const;
 export type DeadlineClassName = (typeof DEADLINE_CLASS_NAMES)[number];
 
@@ -47,4 +48,5 @@ export const DEADLINE_CLASSES: Readonly<Record<DeadlineClassName, DeadlineClass>
   top_ups_7y: { granularity: 'day', runDue: async (deps, limit) => deleteSevenYearRows(deps, 'top_ups_7y', limit) },
   closed_accounts_7y: { granularity: 'day', runDue: async (deps, limit) => deleteSevenYearRows(deps, 'closed_accounts_7y', limit) },
   staff_emails_7y: { granularity: 'day', runDue: async (deps, limit) => deleteSevenYearRows(deps, 'staff_emails_7y', limit) },
+  account_exports: { granularity: 'day', runDue: runExportRetention },
 };

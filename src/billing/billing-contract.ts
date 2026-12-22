@@ -311,3 +311,21 @@ export async function takeSpendSlot(
   if (row.taken) return { taken: true, alertDue: row.alert_due };
   return { taken: false, refusedBy: row.refused_by ?? 'global' };
 }
+
+const ledgerPageRowSchema = z.object({
+  id: z.string(), created_at: z.coerce.date(), kind: z.string(), cents: z.number().int(),
+  request_id: z.string().nullable(), top_up_id: z.string().nullable(), reason: z.string().nullable(),
+});
+export type LedgerPageRow = z.infer<typeof ledgerPageRowSchema>;
+
+// The account's ledger in this mode, oldest first, after the given entry:
+// for the account export, under the caller's RLS.
+export async function readLedgerPage(
+  tx: AppTransaction,
+  page: { readonly limit: number; readonly after: { readonly createdAt: Date; readonly id: string } | null },
+): Promise<LedgerPageRow[]> {
+  const cursor = page.after === null ? sql`true` : sql`(created_at, id) > (${page.after.createdAt.toISOString()}::timestamptz, ${page.after.id})`;
+  const rows = await queryRows(tx, sql`select id, created_at, kind, cents, request_id, top_up_id, reason from ledger_entries
+    where ${cursor} order by created_at, id limit ${page.limit}`);
+  return rows.map((row) => ledgerPageRowSchema.parse(row));
+}

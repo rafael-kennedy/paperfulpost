@@ -31,7 +31,7 @@ import { toReceiptPublicKey, type ReceiptKeySets } from '@/receipts/receipts-sha
 import type { DeadlinePassDeps } from '@/deadlines/deadline-pass-deps';
 import { runDeadlinePass } from '@/deadlines/run-deadline-pass';
 import { createMemoryMarkerStore } from '@/events/events-contract';
-import { createStripePaymentProvider } from '@/payments/payments-contract';
+import { createStripePaymentProvider, type PaymentsConfig } from '@/payments/payments-contract';
 import { createFakeMailProvider, createLobAddressVerifier, createLobMailProvider, routeMailByMode } from '@/mail/mail-contract';
 import { consumeTask, TASK_MAX_RETRIES, readTaskRetryDelaySeconds, type TaskDeps } from '@/api/consume-task';
 import type { TaskMessage } from '@/tasks/tasks-contract';
@@ -210,6 +210,12 @@ async function setupApp() {
   const fetcher = createFakeFetcher();
   const queue = createTimedQueue<WebhookMessage>(clock);
   const tasks = createTimedQueue<TaskMessage>(clock);
+  // Stripe is the real client over the fake fetcher: a test answers
+  // api.stripe.com itself.
+  const payments: PaymentsConfig = {
+    providers: { test: createStripePaymentProvider('sk_test_fake', fetcher.fetch), live: createStripePaymentProvider('sk_live_fake', fetcher.fetch) },
+    webhookSecrets: TEST_STRIPE_WEBHOOK_SECRETS,
+  };
   // Test mode mails through the fake, live mode through Lob over the fake
   // fetcher: a test answers api.lob.com itself.
   const mail = routeMailByMode({
@@ -236,13 +242,8 @@ async function setupApp() {
       database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
       queue, outboxMarker, secrets: TEST_API_SECRETS, mail, tasks, lobWebhookSecrets: TEST_LOB_WEBHOOK_SECRETS,
       verifyAddress: createLobAddressVerifier('live_fake', fetcher.fetch),
-      // Stripe is the real client over the fake fetcher: a test answers
-      // api.stripe.com itself.
       providerDatabase: db, deadlines, alertOperator: async (code) => operatorAlerts.push(code),
-      payments: {
-        providers: { test: createStripePaymentProvider('sk_test_fake', fetcher.fetch), live: createStripePaymentProvider('sk_live_fake', fetcher.fetch) },
-        webhookSecrets: TEST_STRIPE_WEBHOOK_SECRETS,
-      },
+      payments,
     }),
   });
   // The webhooks Worker's database, counting every query it sends, so a
@@ -305,7 +306,7 @@ async function setupApp() {
   // with the Worker's retry delay, and past its last retry to the dead
   // letter queue, which nothing consumes.
   const taskDeps: TaskDeps = {
-    providerDatabase: db, vault, blobs, clock, outboxMarker, deadlines, queue, mail, tasks, alertOperator: async (code) => operatorAlerts.push(code),
+    providerDatabase: db, vault, blobs, clock, outboxMarker, deadlines, queue, mail, tasks, alertOperator: async (code) => operatorAlerts.push(code), payments,
   };
   const deadTasks: TaskMessage[] = [];
   const consumeTimedTask = async (message: TimedMessage<TaskMessage>): Promise<void> => {
