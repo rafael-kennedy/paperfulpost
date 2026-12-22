@@ -4,7 +4,7 @@
 // it. Under /v1 it serves the public API's own routes and operations
 // unchanged, so the dashboard reaches exactly what a key reaches; beside
 // them sit the dashboard-only routes (keys, secret rotation, deliveries,
-// the returned scan's link, the business profile, legal acceptance, the go-live checklist, the
+// the returned scan's link, the business profile, embed origins and the low balance threshold, legal acceptance, the go-live checklist, the
 // ledger download, top-ups, account export and account close).
 //
 // The order of checks, shared by every route: the mode, the CSRF Origin
@@ -15,6 +15,7 @@ import { MODES, type Mode } from '@/accounts/accounts-shared';
 import { createAccountCloseRoutes } from '@/account-close/account-close-routes';
 import { createAccountExportRoutes, type RequestPageReader } from '@/account-close/account-export-routes';
 import { createAccountProfileRoutes } from '@/accounts/account-profile-routes';
+import { createAccountSettingsRoutes } from '@/accounts/account-settings-routes';
 import { createAPIKeysRoutes } from '@/accounts/api-keys-routes';
 import { createBillingRoutes } from '@/billing/billing-routes';
 import { createLedgerRoutes } from '@/billing/ledger-routes';
@@ -78,6 +79,7 @@ export function createDashboardAPIApp() {
   app.route('/:mode', createAPIKeysRoutes());
   app.route('/:mode', createWebhookDashboardRoutes());
   app.route('/:mode', createAccountProfileRoutes());
+  app.route('/:mode', createAccountSettingsRoutes());
   app.route('/:mode', createLegalRoutes());
   app.route('/:mode', createLedgerRoutes());
   app.route('/:mode', createTopUpRoutes());

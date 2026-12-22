@@ -1,8 +1,11 @@
 {
+  "account_add_embed_origin": "pfp_app",
   "account_close_begin": "pfp_app",
   "account_export_begin": "pfp_app",
   "account_export_end": "pfp_app",
   "account_go_live_status": "pfp_app",
+  "account_remove_embed_origin": "pfp_app",
+  "account_set_low_balance": "pfp_app",
   "account_set_profile": "pfp_app",
   "admin_add_embed_origin": "pfp_admin,pfp_admin_dev",
   "admin_create_account": "pfp_admin_dev",

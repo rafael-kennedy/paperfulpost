@@ -210,6 +210,45 @@ $$;
 
 grant execute on function account_set_profile(text, text, text, text) to pfp_app;
 
+-- The dashboard's own settings, for the signed-in account user only. The
+-- embed origins are the session mode's and go through the admin command's
+-- functions, so the cap and the table checks are the same for both.
+create or replace function account_add_embed_origin(p_origin text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  if app_current_session_id() is null then
+    perform app_raise('ERR_NOT_SIGNED_IN');
+  end if;
+  perform admin_add_embed_origin(app_current_account_id(), app_current_mode(), p_origin);
+end
+$$;
+
+create or replace function account_remove_embed_origin(p_origin text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  if app_current_session_id() is null then
+    perform app_raise('ERR_NOT_SIGNED_IN');
+  end if;
+  perform admin_remove_embed_origin(app_current_account_id(), app_current_mode(), p_origin);
+end
+$$;
+
+-- The balance.low threshold, one for both modes; null turns the event off.
+create or replace function account_set_low_balance(p_cents integer) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  if app_current_session_id() is null then
+    perform app_raise('ERR_NOT_SIGNED_IN');
+  end if;
+  if p_cents < 0 then
+    perform app_raise('ERR_SETTING_INVALID');
+  end if;
+  update accounts set low_balance_cents = p_cents where id = app_current_account_id();
+end
+$$;
+
+grant execute on function account_add_embed_origin(text), account_remove_embed_origin(text), account_set_low_balance(integer) to pfp_app;
+
 -- Freezes: the one hold for live disputes and staff suspension. The
 -- account is frozen while any account_freezes row is uncleared, so each
 -- hold is independent. A frozen account cannot start a request, a charge,
