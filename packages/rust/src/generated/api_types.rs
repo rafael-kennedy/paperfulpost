@@ -290,6 +290,10 @@ pub enum ErrorErrorCode {
     StaffAccessRefused,
     #[serde(rename = "staff_role_required")]
     StaffRoleRequired,
+    #[serde(rename = "staff_claim_refused")]
+    StaffClaimRefused,
+    #[serde(rename = "staff_claim_required")]
+    StaffClaimRequired,
     #[serde(rename = "link_invalid")]
     LinkInvalid,
     #[serde(rename = "mfa_state_invalid")]
@@ -384,6 +388,8 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::AccountFrozen => f.write_str("account_frozen"),
             Self::StaffAccessRefused => f.write_str("staff_access_refused"),
             Self::StaffRoleRequired => f.write_str("staff_role_required"),
+            Self::StaffClaimRefused => f.write_str("staff_claim_refused"),
+            Self::StaffClaimRequired => f.write_str("staff_claim_required"),
             Self::LinkInvalid => f.write_str("link_invalid"),
             Self::MfaStateInvalid => f.write_str("mfa_state_invalid"),
             Self::NotSignedIn => f.write_str("not_signed_in"),
@@ -449,6 +455,8 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "account_frozen" => Ok(Self::AccountFrozen),
             "staff_access_refused" => Ok(Self::StaffAccessRefused),
             "staff_role_required" => Ok(Self::StaffRoleRequired),
+            "staff_claim_refused" => Ok(Self::StaffClaimRefused),
+            "staff_claim_required" => Ok(Self::StaffClaimRequired),
             "link_invalid" => Ok(Self::LinkInvalid),
             "mfa_state_invalid" => Ok(Self::MfaStateInvalid),
             "not_signed_in" => Ok(Self::NotSignedIn),

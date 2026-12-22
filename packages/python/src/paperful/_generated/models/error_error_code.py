@@ -49,6 +49,8 @@ class ErrorErrorCode(StrEnum):
     SIGNATURE_FIELD_NOT_FOUND = "signature_field_not_found"
     SIGN_IN_FAILED = "sign_in_failed"
     STAFF_ACCESS_REFUSED = "staff_access_refused"
+    STAFF_CLAIM_REFUSED = "staff_claim_refused"
+    STAFF_CLAIM_REQUIRED = "staff_claim_required"
     STAFF_ROLE_REQUIRED = "staff_role_required"
     STEP_UP_REQUIRED = "step_up_required"
     TERMS_UNAVAILABLE = "terms_unavailable"

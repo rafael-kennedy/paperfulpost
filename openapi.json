@@ -481,6 +481,8 @@
                   "account_frozen",
                   "staff_access_refused",
                   "staff_role_required",
+                  "staff_claim_refused",
+                  "staff_claim_required",
                   "link_invalid",
                   "mfa_state_invalid",
                   "not_signed_in",

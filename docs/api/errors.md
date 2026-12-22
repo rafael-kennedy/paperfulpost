@@ -288,6 +288,18 @@ HTTP 400, `invalid_request_error`. `delivery` is `mail_with_return_envelope` and
 
 503, `api_error`. Sign up is not open yet because the terms are not published. Try again later. Dashboard sign-in only; API keys never see it.
 
+<a id="staff_claim_refused"></a>
+
+## staff_claim_refused
+
+409, `invalid_request_error`. This envelope cannot be claimed: its next step needs another role, someone else holds it, or you already hold one. Finish or release yours first. Staff console only; API keys never see it.
+
+<a id="staff_claim_required"></a>
+
+## staff_claim_required
+
+409, `invalid_request_error`. Claim this envelope before working on it. It may have been released or claimed by someone else. Staff console only; API keys never see it.
+
 <a id="file_link_invalid"></a>
 
 ## file_link_invalid

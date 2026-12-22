@@ -66,6 +66,11 @@ export const ERR_STAFF_ACCESS_REFUSED = 'ERR_STAFF_ACCESS_REFUSED';
 // A staff action by someone without an unrevoked grant of the role it
 // needs, or by a disabled staff member.
 export const ERR_STAFF_ROLE_REQUIRED = 'ERR_STAFF_ROLE_REQUIRED';
+// An intake claim refused: the caller lacks the role for the intake's next
+// step, another staff member holds it, or the caller already holds one.
+export const ERR_STAFF_CLAIM_REFUSED = 'ERR_STAFF_CLAIM_REFUSED';
+// A step on an intake the caller does not hold an open claim on.
+export const ERR_STAFF_CLAIM_REQUIRED = 'ERR_STAFF_CLAIM_REQUIRED';
 // Dashboard sign-in (the auth Worker). A wrong password and an unknown
 // email share one code, so the answer never tells which emails exist.
 export const ERR_NOT_SIGNED_IN = 'ERR_NOT_SIGNED_IN';
@@ -138,6 +143,8 @@ export const PUBLIC_ERROR_CODES = {
   ERR_ACCOUNT_FROZEN: { status: 403, type: 'authentication_error', code: 'account_frozen', message: 'This account is on hold, so it cannot start new requests, charges, keys or top-ups. Reads, cancel, delete_data, export and close still work. Contact support.' },
   ERR_STAFF_ACCESS_REFUSED: { status: 403, type: 'authentication_error', code: 'staff_access_refused', message: 'The staff console needs a staff sign-in. Sign in again through the staff login page.' },
   ERR_STAFF_ROLE_REQUIRED: { status: 403, type: 'authentication_error', code: 'staff_role_required', message: 'Your staff account does not hold the role this action needs. Ask an admin for the role.' },
+  ERR_STAFF_CLAIM_REFUSED: { status: 409, type: 'invalid_request_error', code: 'staff_claim_refused', message: 'This envelope cannot be claimed: its next step needs another role, someone else holds it, or you already hold one. Finish or release yours first.' },
+  ERR_STAFF_CLAIM_REQUIRED: { status: 409, type: 'invalid_request_error', code: 'staff_claim_required', message: 'Claim this envelope before working on it. It may have been released or claimed by someone else.' },
   ERR_LINK_INVALID: { status: 400, type: 'invalid_request_error', code: 'link_invalid', message: 'This email link is not valid, was already used or has expired. Ask for a new one.' },
   ERR_MFA_STATE_INVALID: { status: 409, type: 'invalid_request_error', code: 'mfa_state_invalid', message: 'Two-step sign-in is already on, or its setup was not started. Reload the settings page and try again.' },
   ERR_NOT_SIGNED_IN: { status: 401, type: 'authentication_error', code: 'not_signed_in', message: 'You are not signed in, or your session ended. Sign in to the dashboard again.' },
