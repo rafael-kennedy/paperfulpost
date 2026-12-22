@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, date, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { boolean, check, date, foreignKey, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { accountsTable } from '@/accounts/accounts-schema';
 import { classifyTable } from '@/database/classification';
 import { filesTable } from '@/files/files-schema';
 import { requestsTable } from '@/requests/requests-schema';
@@ -123,6 +124,10 @@ export const intakePagesTable = pgTable('intake_pages', {
   testPage: boolean('test_page').notNull().default(false),
   // When its paper is due for the shred list.
   shredDue: timestamp('shred_due', timestamps),
+  // The verifier's content check of the page against our stamped page:
+  // matches or differs, and who ticked it.
+  contentResult: text('content_result'),
+  contentCheckedBy: text('content_checked_by').references(() => staffTable.id),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
 }, (t) => [
   primaryKey({ columns: [t.intakeID, t.scanPage] }),
@@ -130,6 +135,8 @@ export const intakePagesTable = pgTable('intake_pages', {
   check('intake_pages_page', sql`${t.page} >= 1`),
   check('intake_pages_kind', sql`not (${t.duplicate} and ${t.testPage}) and (${t.testPage} = false or ${t.derivedScanFileID} is null)`),
   check('intake_pages_method', sql`(${t.matchMethod} = 'qr' and ${t.cropSHA256} is not null) or (${t.matchMethod} = 'manual_code' and ${t.cropSHA256} is null)`),
+  check('intake_pages_content_result', sql`(${t.contentResult} is null or ${t.contentResult} in ('matches', 'differs'))
+    and (${t.contentResult} is null) = (${t.contentCheckedBy} is null)`),
 ]);
 
 export const intakePagesClassified = classifyTable(intakePagesTable, {
@@ -143,5 +150,43 @@ export const intakePagesClassified = classifyTable(intakePagesTable, {
   duplicate: { classification: 'internal' },
   testPage: { classification: 'internal' },
   shredDue: { classification: 'internal' },
+  contentResult: { classification: 'internal' },
+  contentCheckedBy: { classification: 'internal' },
   createdAt: { classification: 'internal' },
+});
+
+// The attester's second look at the paper of a request that ordered it:
+// the fixed checklist (pen impression, ink on the surface, varying
+// pressure, no toner sheen, the original examined) and one of three
+// outcomes. One per request, since the outcome it concludes is final.
+export const attestationsTable = pgTable('attestations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requestID: text('request_id').notNull(),
+  accountID: text('account_id').notNull().references(() => accountsTable.id),
+  mode: text('mode').notNull(),
+  intakeID: text('intake_id').notNull().references(() => intakesTable.id),
+  staffID: text('staff_id').notNull().references(() => staffTable.id),
+  // { pen_impression, surface_ink, varying_pressure, no_toner_sheen,
+  // examined_original }, each a boolean; examined_original is always true.
+  checklist: jsonb('checklist').notNull(),
+  outcome: text('outcome').notNull(),
+  attestedAt: timestamp('attested_at', timestamps).notNull(),
+}, (t) => [
+  uniqueIndex('attestations_request_unique').on(t.requestID),
+  foreignKey({ name: 'attestations_request_owner_fk', columns: [t.requestID, t.accountID, t.mode], foreignColumns: [requestsTable.id, requestsTable.accountID, requestsTable.mode] }),
+  check('attestations_mode', sql`${t.mode} in ('test', 'live')`),
+  check('attestations_outcome', sql`${t.outcome} in ('no_sign_of_printing', 'printed', 'alternative_method')`),
+  check('attestations_checklist', sql`jsonb_typeof(${t.checklist}) = 'object' and (${t.checklist}->>'examined_original') = 'true'`),
+]);
+
+export const attestationsClassified = classifyTable(attestationsTable, {
+  id: { classification: 'internal' },
+  requestID: { classification: 'internal' },
+  accountID: { classification: 'internal' },
+  mode: { classification: 'internal' },
+  intakeID: { classification: 'internal' },
+  staffID: { classification: 'internal' },
+  checklist: { classification: 'internal' },
+  outcome: { classification: 'internal' },
+  attestedAt: { classification: 'internal' },
 });

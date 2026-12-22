@@ -47,14 +47,15 @@ import { requestLogsTable } from '@/request-logs/request-logs-schema';
 import { generateRequestLog } from '@/request-logs/generate-request-log';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
-import { generatePageCode } from '@/requests/generate-page-code';
+import { generatePageCode, generateShrunkPageCode } from '@/requests/generate-page-code';
 import { generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestWithDeletedData } from '@/requests/generate-request';
-import { intakePagesTable, intakesTable, pickupsTable } from '@/intake/intake-schema';
+import { attestationsTable, intakePagesTable, intakesTable, pickupsTable } from '@/intake/intake-schema';
+import { generateAttestation } from '@/intake/generate-attestation';
 import {
-  generateClosedIntake, generateDuplicateIntakePage, generateIntake, generateIntakePage, generateSplitIntake, generateTestIntakePage, generateUnmatchedIntake,
+  generateCheckedIntakePage, generateClosedIntake, generateDuplicateIntakePage, generateIntake, generateIntakePage, generateSplitIntake, generateTestIntakePage, generateUnmatchedIntake,
 } from '@/intake/generate-intake';
 import { generatePickup } from '@/intake/generate-pickup';
-import { generateSignatureField, generateSignatureFieldWithDeletedData } from '@/requests/generate-signature-field';
+import { generateCheckedSignatureField, generateSignatureField, generateSignatureFieldWithDeletedData } from '@/requests/generate-signature-field';
 import { webhookDeliveriesTable, webhookEndpointsTable } from '@/webhooks/webhooks-schema';
 import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
 import { generateWebhookEndpoint, generateWebhookEndpointMidRotation, generateWebhookEndpointWithMetadata } from '@/webhooks/generate-webhook-endpoint';
@@ -109,10 +110,14 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateIntakePage derived', table: intakePagesTable, build: (p, rng) => generateIntakePage({ intakeID: p.intakeID, requestID: p.requestID, derivedScanFileID: p.fileID }, rng) },
   { name: 'generateTestIntakePage', table: intakePagesTable, build: (p, rng) => generateTestIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
   { name: 'generateDuplicateIntakePage', table: intakePagesTable, build: (p, rng) => generateDuplicateIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
+  { name: 'generateCheckedIntakePage', table: intakePagesTable, build: (p, rng) => generateCheckedIntakePage({ intakeID: p.intakeID, requestID: p.requestID, derivedScanFileID: p.fileID, contentCheckedBy: p.staffID }, rng) },
+  { name: 'generateAttestation', table: attestationsTable, build: (p, rng) => generateAttestation({ accountID: p.accountID, requestID: p.requestID, intakeID: p.intakeID, staffID: p.staffID }, rng) },
   { name: 'generatePickup', table: pickupsTable, build: (p, rng) => generatePickup({ staffID: p.staffID }, rng) },
   { name: 'generateRequestWithDeletedData', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID }, rng) },
   { name: 'generateSignatureField', table: signatureFieldsTable, build: (p, rng) => generateSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
   { name: 'generateSignatureFieldWithDeletedData', table: signatureFieldsTable, build: (p, rng) => generateSignatureFieldWithDeletedData({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
+  { name: 'generateCheckedSignatureField', table: signatureFieldsTable, build: (p, rng) => generateCheckedSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2, checkedBy: p.staffID }, rng) },
+  { name: 'generateShrunkPageCode', table: pageCodesTable, build: (p, rng) => generateShrunkPageCode({ accountID: p.accountID, requestID: p.requestID, page: 9 }, rng) },
   { name: 'generatePageCode', table: pageCodesTable, build: (p, rng) => generatePageCode({ accountID: p.accountID, requestID: p.requestID, page: 9 }, rng) },
   { name: 'generateMetadataIndexEntry', table: metadataIndexTable, build: (p, rng) => generateMetadataIndexEntry({ accountID: p.accountID, requestID: p.requestID }, rng) },
   { name: 'generateFile', table: filesTable, build: (p, rng) => generateFile({ accountID: p.accountID }, rng) },

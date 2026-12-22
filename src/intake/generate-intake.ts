@@ -81,9 +81,20 @@ export function generateIntakePage(overrides: Partial<IntakePageRow> & { readonl
     duplicate: false,
     testPage: false,
     shredDue: null,
+    contentResult: null,
+    contentCheckedBy: null,
     createdAt: daysAfterSeed(0),
     ...overrides,
   };
+}
+
+// A page of a derived scan the verifier compared with our stamped page,
+// which mostly matches.
+export function generateCheckedIntakePage(
+  overrides: Partial<IntakePageRow> & { readonly intakeID: string; readonly requestID: string; readonly contentCheckedBy: string },
+  rng: Rng,
+): IntakePageRow {
+  return generateIntakePage({ contentResult: rng.chance(0.9) ? 'matches' : 'differs', ...overrides }, rng);
 }
 
 // A test-mode code's page: logged, never scanned into a derived scan, its

@@ -20,7 +20,7 @@ import { readPDFSource, listUploadObjects, receivePDFFromURL, type PDFSource, ty
 import { issuePageCodes, type IssuedPageCodes } from '@/requests/issue-page-codes';
 import { issueSignerLinks, type IssuedLinkColumns } from '@/requests/issue-signer-links';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
-import type { RequestedField, ResolvedField } from '@/pdf-worker/pdf-worker-contract';
+import type { RequestedField, ResolvedField, StampMatrix } from '@/pdf-worker/pdf-worker-contract';
 import { checkRequestOptions, readSignerPlace, sealSignerAndMetadata, type SealedSigner } from '@/requests/seal-signer-and-metadata';
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import type { CreateRequestInput, SignatureRequestObject } from '@/requests/signature-request-schemas';
@@ -222,6 +222,16 @@ async function resolveReceived(deps: Pick<APIDeps, 'pdf'>, received: ReceivedPDF
   return { pageCount, newFile, fields: answer.fields, pushes: answer.pushes, basis };
 }
 
+// Each page code row gets the transform its page was stamped with, for the
+// console's field check; pages past the caller's (the appended signature
+// page, an unbranded reference) are drawn as they are.
+function placePageCodes(pageCodes: IssuedPageCodes, stamp: { readonly matrices: readonly StampMatrix[]; readonly pageCount: number }): IssuedPageCodes {
+  if (stamp.matrices.length !== stamp.pageCount) throw createParamError('ERR_PDF_UNPROCESSABLE', 'file');
+  return { ...pageCodes, rows: pageCodes.rows.map((row) => ({ ...row, stampMatrix: [...(stamp.matrices[row.page - 1] ?? IDENTITY_MATRIX)] })) };
+}
+
+const IDENTITY_MATRIX: StampMatrix = [1, 0, 0, 1, 0, 0];
+
 // The stamped PDF, from the pdf Worker: the whole stamped PDF, or the tail
 // appended to the original. The pages returned are the document's and any
 // appended signature page.
@@ -233,10 +243,10 @@ async function stampDocument(scope: Scope, request: { readonly requestID: string
   const pageCodes = await issuePageCodes(deps, { requestID: request.requestID, accountID: key.accountID, mode: key.mode, branding: input.branding, returnedPages });
   const instructions = { mode: key.mode, branding: input.branding, requested: input.signature_fields ?? [], codes: pageCodes.codes, reference: pageCodes.reference };
   const { basis } = document;
-  const stamped = basis.kind === 'incremental'
+  const answer = basis.kind === 'incremental'
     ? await deps.pdf.stampSkeleton(basis.bundle, { instructions, param: 'file' })
     : await deps.pdf.stampPDF(basis.bytes, { instructions, pushes: document.pushes, param: 'file' });
-  return { pageCodes, stamped };
+  return { pageCodes: placePageCodes(pageCodes, { matrices: answer.matrices, pageCount: document.pageCount }), stamped: answer.bytes };
 }
 
 // The pages that go in the envelope: the caller's, and the signature page

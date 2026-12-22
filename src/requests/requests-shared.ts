@@ -28,3 +28,7 @@ export const BRANDING_STYLES = ['standard', 'unbranded'] as const;
 export const ORIGINAL_DISPOSITIONS = ['destroy', 'hold'] as const;
 export const SIGNATURE_FIELD_SOURCES = ['tag', 'anchor', 'rect', 'appended'] as const;
 export const SIGNATURE_FIELD_KINDS = ['sign', 'date'] as const;
+// A field's result at the verifier's field check.
+export const SIGNATURE_FIELD_RESULTS = ['signed', 'blank', 'unclear', 'alternative_method'] as const;
+// The attester's three outcomes.
+export const ATTESTATION_OUTCOMES = ['no_sign_of_printing', 'printed', 'alternative_method'] as const;

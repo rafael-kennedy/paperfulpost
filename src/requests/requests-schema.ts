@@ -3,6 +3,7 @@ import { boolean, char, check, index, integer, pgTable, real, text, timestamp, u
 import { classifyTable } from '@/database/classification';
 import { accountsTable } from '@/accounts/accounts-schema';
 import { filesTable } from '@/files/files-schema';
+import { staffTable } from '@/staff/staff-schema';
 import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';
 
 const timestamps = { withTimezone: true } as const;
@@ -89,6 +90,9 @@ export const requestsTable = pgTable('requests', {
     ('requires_action', 'undeliverable'), ('requires_action', 'unreadable'),
     ('completed', ''), ('expired', ''),
     ('canceled', 'by_caller'), ('canceled', 'by_staff'), ('canceled', 'lob_failure'), ('canceled', 'account_closed'))`),
+  // The target of the composite foreign keys that hold a child row to its
+  // request's account and mode.
+  uniqueIndex('requests_owner_unique').on(t.id, t.accountID, t.mode),
   // completed always fills the outcome, and only completed has one.
   check('requests_outcome', sql`(${t.status} = 'completed') = (${t.outcome} is not null)
     and (${t.outcome} is null or ${t.outcome} in ('signed', 'refused', 'rejected'))`),
@@ -175,8 +179,10 @@ export const signatureFieldsTable = pgTable('signature_fields', {
   y: real('y').notNull(),
   width: real('width').notNull(),
   height: real('height').notNull(),
-  // Filled at intake: signed, blank or unclear.
+  // Filled at the verifier's field check: signed, blank, unclear or
+  // alternative_method (a stamp, a mark, an assistive device).
   result: text('result'),
+  checkedBy: text('checked_by').references(() => staffTable.id),
   // Set by delete_data, which clears label and anchor_text.
   dataDeletedAt: timestamp('data_deleted_at', timestamps),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
@@ -188,7 +194,8 @@ export const signatureFieldsTable = pgTable('signature_fields', {
   check('signature_fields_anchor', sql`case when ${t.source} = 'anchor' then ${t.anchorText} is not null or ${t.dataDeletedAt} is not null else ${t.anchorText} is null end`),
   check('signature_fields_deleted_data', sql`${t.dataDeletedAt} is null or (${t.label} is null and ${t.anchorText} is null)`),
   check('signature_fields_rect', sql`${t.page} >= 1 and ${t.width} > 0 and ${t.height} > 0 and ${t.x} >= 0 and ${t.y} >= 0`),
-  check('signature_fields_result', sql`${t.result} is null or ${t.result} in ('signed', 'blank', 'unclear')`),
+  check('signature_fields_result', sql`${t.result} is null or ${t.result} in ('signed', 'blank', 'unclear', 'alternative_method')`),
+  check('signature_fields_checked', sql`(${t.result} is null) = (${t.checkedBy} is null)`),
 ]);
 
 export const signatureFieldsClassified = classifyTable(signatureFieldsTable, {
@@ -208,6 +215,7 @@ export const signatureFieldsClassified = classifyTable(signatureFieldsTable, {
   width: { classification: 'internal' },
   height: { classification: 'internal' },
   result: { classification: 'internal' },
+  checkedBy: { classification: 'internal' },
   dataDeletedAt: { classification: 'internal' },
   createdAt: { classification: 'internal' },
 });
@@ -221,9 +229,14 @@ export const pageCodesTable = pgTable('page_codes', {
   mode: text('mode').notNull(),
   page: integer('page').notNull(),
   hintHMAC: text('hint_hmac').notNull(),
+  // Where the pdf Worker drew the caller's page on its stamped page, as
+  // [a b c d e f] from the field coordinates (displayed space) to the
+  // stamped page's: identity, or 96% when no corner was free.
+  stampMatrix: real('stamp_matrix').array().notNull().default(sql`'{1,0,0,1,0,0}'`),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
 }, (t) => [
   uniqueIndex('page_codes_page_unique').on(t.requestID, t.page),
+  check('page_codes_stamp_matrix', sql`array_length(${t.stampMatrix}, 1) = 6`),
   check('page_codes_mode', sql`${t.mode} in ('test', 'live')`),
   check('page_codes_page', sql`${t.page} >= 1`),
 ]);
@@ -235,6 +248,7 @@ export const pageCodesClassified = classifyTable(pageCodesTable, {
   mode: { classification: 'internal' },
   page: { classification: 'internal' },
   hintHMAC: { classification: 'restricted' },
+  stampMatrix: { classification: 'internal' },
   createdAt: { classification: 'internal' },
 });
 

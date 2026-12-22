@@ -9,14 +9,14 @@ import { Hono, type Context } from 'hono';
 import { AppError, createAppError, createParamError } from '@/errors/app-error';
 import { inspectPDF, loadScanPDF } from '@/pdf-worker/inspect-pdf';
 import {
-  decodeSkeletonBundle, PDF_FIELDS_HEADER, PDF_PARAM, PDF_PUSHES_HEADER, PDF_SCAN_HEADER, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readPushesHeader, readRequestedFieldsHeader,
+  decodeSkeletonBundle, PDF_FIELDS_HEADER, PDF_MATRICES_HEADER, PDF_PARAM, PDF_PUSHES_HEADER, PDF_SCAN_HEADER, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readPushesHeader, readRequestedFieldsHeader,
   readScanHeader, readStampHeader,
   SURVEY_ANSWER_TYPE, TAIL_TYPE,
 } from '@/pdf-worker/pdf-worker-contract';
 import { readCheckedLayout } from '@/pdf-worker/read-pdf-layout';
 import { resolveSignatureFields } from '@/pdf-worker/resolve-signature-fields';
 import { stampIncremental } from '@/pdf-worker/stamp-incremental';
-import { readRewritePushes, stampPDF } from '@/pdf-worker/stamp-pdf';
+import { readRewritePushes, stampPDF, type StampedOutput } from '@/pdf-worker/stamp-pdf';
 import { surveyPDF } from '@/pdf-worker/survey-pdf';
 import { buildScanResult, type ScanSource } from '@/pdf-worker/build-scan-result';
 import { respondToError } from '@/http/http-contract';
@@ -55,7 +55,7 @@ function respondToPDFError(error: unknown, c: Context): Response {
 }
 
 // A drawing failure that is not a refusal is the file's, for us.
-async function drawOrRefuse(draw: () => Promise<Uint8Array>): Promise<Uint8Array> {
+async function drawOrRefuse<T>(draw: () => Promise<T>): Promise<T> {
   try {
     return await draw();
   } catch (error) {
@@ -66,6 +66,13 @@ async function drawOrRefuse(draw: () => Promise<Uint8Array>): Promise<Uint8Array
 
 function respondBinary(bytes: Uint8Array, type: string): Response {
   return new Response(new Uint8Array(bytes), { status: 200, headers: { 'content-type': type } });
+}
+
+// A stamp answer: the bytes, with each caller page's transform beside them.
+function respondStamped(stamped: StampedOutput, type: string): Response {
+  const response = respondBinary(stamped.bytes, type);
+  response.headers.set(PDF_MATRICES_HEADER, JSON.stringify(stamped.matrices));
+  return response;
 }
 
 export function createPDFApp() {
@@ -96,7 +103,7 @@ export function createPDFApp() {
     const pushes = readPushesHeader(c.req.header(PDF_PUSHES_HEADER));
     const { checked, layout } = await readCheckedLayout(await readPDFBody(c));
     const fields = resolveSignatureFields(layout, instructions.requested);
-    return respondBinary(await drawOrRefuse(async () => stampPDF({ checked, layout, fields, instructions }, pushes)), 'application/pdf');
+    return respondStamped(await drawOrRefuse(async () => stampPDF({ checked, layout, fields, instructions }, pushes)), 'application/pdf');
   });
 
   // The survey reads the upload as it streams; the skeleton routes read the
@@ -119,7 +126,7 @@ export function createPDFApp() {
     const { pageMap, skeleton } = decodeSkeletonBundle(await readPDFBody(c));
     const { checked, layout } = await readCheckedLayout(skeleton);
     const fields = resolveSignatureFields(layout, instructions.requested);
-    return respondBinary(await drawOrRefuse(async () => stampIncremental({ checked, layout, fields, instructions, pageMap })), TAIL_TYPE);
+    return respondStamped(await drawOrRefuse(async () => stampIncremental({ checked, layout, fields, instructions, pageMap })), TAIL_TYPE);
   });
 
   // A returned scan: its page count, then its result file.

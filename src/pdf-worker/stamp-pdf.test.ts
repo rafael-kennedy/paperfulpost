@@ -24,7 +24,7 @@ function codes(count: number): string[] {
 async function stampBytes(bytes: Uint8Array, instructions: Partial<StampInstructions> & { readonly codes: string[] }): Promise<Uint8Array> {
   const full: StampInstructions = { mode: 'test', branding: 'standard', requested: [], reference: null, ...instructions };
   const { pushes } = await client.resolvePDFFields(bytes, { requested: full.requested, param: 'file' });
-  return client.stampPDF(bytes, { instructions: full, pushes, param: 'file' });
+  return (await client.stampPDF(bytes, { instructions: full, pushes, param: 'file' })).bytes;
 }
 
 async function stamp(bytes: Uint8Array, instructions: Partial<StampInstructions> & { readonly codes: string[] }): Promise<PDFDocument> {
