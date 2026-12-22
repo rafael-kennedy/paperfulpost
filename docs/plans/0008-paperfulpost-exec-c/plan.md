@@ -1567,6 +1567,25 @@ C10 (dashboard: keys, webhook endpoints, requests, events):
   no delete, and the request page has no cancel: neither is in the screen
   list.
 
+C13 (critical path and local wiring):
+
+- The path the unit asks for goes live, which a local run could not do. So
+  `APP_ENV=local` now fakes live mode as it fakes test mode: the fake
+  Checkout takes live sessions (refused under any other environment), the
+  fake mail provider takes live letters, and addresses are checked by a
+  fake that refuses only postal code 00000. Deploys are unchanged.
+- The test adds what the brief names to the path under Tests: accepting
+  documents at sign up, the profile, a live top-up and key, a mailed live
+  request, the staff console and the `completed` webhook.
+- Added the session-only, audited `GET
+  /dashboard/api/{mode}/original_releases/{id}/address`, so the release
+  confirm screen shows where the original would go. This closes the C11
+  note above.
+- The local-block check in `worker-config.test.ts` is that every production
+  binding has a local one, apart from a named list only a deploy can have.
+- The browser tests' shared steps are in `src/test-utils/` (imports use the
+  `@/` alias).
+
 ## Token actuals
 
 _Appended after completion._
