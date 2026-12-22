@@ -17,16 +17,17 @@ import { MODES, type Mode } from '@/accounts/accounts-shared';
 import { settleCharges } from '@/billing/billing-contract';
 import type { BlobStore } from '@/blobs/blobs-contract';
 import { concatBytes, readStreamBytes } from '@/bytes/bytes-contract';
-import { HOUR } from '@/clock/clock-contract';
+import { DAY, HOUR } from '@/clock/clock-contract';
 import { queryRows, runInTransaction, type AppDatabase, type AppTransaction } from '@/database/database-contract';
 import { createAppError } from '@/errors/app-error';
+import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
 import type { EventDeps } from '@/events/events-contract';
 import { openOriginalPDF, openStampedPDF } from '@/files/files-contract';
 import type { MailProvider, OutboundLetter, PostalAddress } from '@/mail/mail-contract';
 import type { AlertIDs } from '@/ops-alerts/ops-alerts-contract';
 import { ALERT_LOB_CREDENTIALS, type AlertCode } from '@/ops-alerts/ops-alerts-shared';
 import { transitionSignatureRequest } from '@/requests/requests-contract';
-import { REQUEST_STATUSES } from '@/requests/requests-shared';
+import { MIN_EXPIRES_IN_DAYS, REQUEST_STATUSES } from '@/requests/requests-shared';
 import { openJSONField, type SealingContext } from '@/vault/vault-contract';
 import { enqueueOutboxRows, type WebhookQueue } from '@/webhooks/webhooks-contract';
 
@@ -121,6 +122,14 @@ async function appendLetterAccepted(recording: Recording, trackingID: string): P
   return [];
 }
 
+// The expiry pass skips a request while its letter is in flight. One
+// recorded after the shortest expiry (a dead letter re-driven late) may
+// be past its expires_at, so the next hourly pass is woken for it.
+async function wakeSkippedExpiry(deps: SendLetterDeps, createdAt: Date): Promise<void> {
+  const now = deps.clock.now();
+  if (now.getTime() - createdAt.getTime() >= MIN_EXPIRES_IN_DAYS * DAY) await putDeadlineMarker(deps.deadlines, { dueAt: now, granularity: 'hour' }, now);
+}
+
 // Records the letter, unless the request already holds another (a second
 // fake send) or has left printing (a cancel while the letter was posted,
 // whose lines are already refunded).
@@ -132,6 +141,7 @@ async function recordAccepted(recording: Recording, accepted: Accepted): Promise
   if (!z.object({ recorded: z.boolean() }).parse(rows[0]).recorded) return [];
   if (request.status !== 'awaiting_signer' || request.status_detail !== 'printing') return appendLetterAccepted(recording, accepted.trackingID);
   await settleCharges(tx, requestID, 'lob_accepted');
+  await wakeSkippedExpiry(deps, request.created_at);
   if (request.mode === 'live') return appendLetterAccepted(recording, accepted.trackingID);
   const recorded = await transitionSignatureRequest(tx, deps, {
     requestID, status: 'awaiting_signer', statusDetail: 'in_mail', outcome: null, source: 'mail', custody: { tracking_id: accepted.trackingID },

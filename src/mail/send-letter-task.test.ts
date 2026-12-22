@@ -4,7 +4,7 @@
 // after commit is never sent, or when a re-drive past Lob's idempotency
 // window posts a second letter.
 import { describe, expect, it } from 'vitest';
-import { DAY, MINUTE } from '@/clock/clock-contract';
+import { DAY, HOUR, MINUTE } from '@/clock/clock-contract';
 import { readTaskRetryDelaySeconds, sweepTasks } from '@/api/consume-task';
 import { seedAccount, seedAPIKey, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { seedLiveReadiness } from '@/seed/scenarios/seed-live-readiness';
@@ -146,6 +146,27 @@ describe('the send_letter task', () => {
     await app.tasks.drain();
     expect(posts()).toHaveLength(11);
     expect(await readRequest(id)).toEqual({ status: 'awaiting_signer', status_detail: 'printing', mail_tracking_id: 'ltr_adopted' });
+  });
+
+  it('leaves a dead-lettered letter past its expiry unexpired and unrefunded until the re-drive records it, then expires it', async () => {
+    const { client, accountID } = await arrangeLive(7807);
+    answerLetters([() => Response.json({}, { status: 503 })]);
+    const id = await createMailed(client);
+    await runAttempts(11);
+    expect(app.tasks.dead).toHaveLength(1);
+    app.clock.advance(61 * DAY);
+    await app.deadlinePass.run();
+    expect(await readRequest(id)).toEqual({ status: 'awaiting_signer', status_detail: 'printing', mail_tracking_id: null });
+    expect(await readMoney(accountID)).toMatchObject({ refunds: 0 });
+
+    const query = new URLSearchParams({ 'metadata[request_id]': id });
+    app.fetcher.handlers.set(`${LETTERS_URL}?${query.toString()}`, () => Response.json({ data: [{ id: 'ltr_late' }] }));
+    await app.tasks.queue.sendBatch(app.tasks.dead.map((body) => ({ body })));
+    await app.tasks.drain();
+    expect(await readRequest(id)).toEqual({ status: 'awaiting_signer', status_detail: 'printing', mail_tracking_id: 'ltr_late' });
+    app.clock.advance(HOUR);
+    await app.deadlinePass.run();
+    expect(await readRequest(id)).toEqual({ status: 'expired', status_detail: null, mail_tracking_id: 'ltr_late' });
   });
 
   it('sends a test letter whose queue send failed after commit once the sweep finds it, moving it to in_mail', async () => {

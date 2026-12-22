@@ -25,11 +25,22 @@ language sql stable security definer set search_path = public, pg_temp as $$
   select r.mode from requests r where r.id = app_current_deadline_request_id()
 $$;
 
+-- A letter sent to the mail provider whose answer is not yet recorded: a
+-- send_letter task exists and the request has no tracking ID. Whether the
+-- provider printed it is unknown, so the request is neither canceled nor
+-- expired until the task's outcome (acceptance or a definitive refusal)
+-- is recorded, as caller and staff cancel refuse it.
+create or replace function app_request_letter_in_flight(p_request requests) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select p_request.status_detail = 'printing' and p_request.mail_tracking_id is null
+    and exists (select 1 from task_outbox t where t.task = 'send_letter' and t.subject_id = p_request.id)
+$$;
+
 -- Requests past expires_at that can still expire, oldest deadline first.
 create or replace function deadline_expire_due(p_limit integer) returns table (id text)
 language sql stable security definer set search_path = public, pg_temp as $$
   select r.id from requests r
-  where r.status in ('awaiting_signer', 'requires_action') and r.expires_at <= app_now()
+  where r.status in ('awaiting_signer', 'requires_action') and r.expires_at <= app_now() and not app_request_letter_in_flight(r)
   order by r.expires_at, r.id
   limit greatest(p_limit, 0)
 $$;
@@ -42,6 +53,7 @@ language plpgsql volatile security definer set search_path = public, pg_temp as 
 begin
   perform 1 from requests r
   where r.id = p_request_id and r.status in ('awaiting_signer', 'requires_action') and r.expires_at <= app_now()
+    and not app_request_letter_in_flight(r)
   for update;
   if not found then
     return false;
@@ -58,7 +70,7 @@ create or replace function deadline_next_due(p_class text) returns timestamptz
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
   if p_class = 'request_expiry' then
-    return (select min(r.expires_at) from requests r where r.status in ('awaiting_signer', 'requires_action'));
+    return (select min(r.expires_at) from requests r where r.status in ('awaiting_signer', 'requires_action') and not app_request_letter_in_flight(r));
   end if;
   if p_class in ('request_retention', 'intake_retention', 'hold_expiry', 'release_addresses', 'closed_account_users',
       'request_logs', 'events', 'idempotency_keys', 'sessions', 'email_tokens', 'provider_events',

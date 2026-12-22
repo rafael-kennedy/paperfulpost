@@ -3,7 +3,7 @@
 // the runtime validation and the emitted spec.
 import { z } from '@hono/zod-openapi';
 import {
-  ATTESTATION_OUTCOMES, BRANDING_STYLES, DELIVERY_METHODS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_RESULTS, SIGNATURE_FIELD_SOURCES,
+  ATTESTATION_OUTCOMES, BRANDING_STYLES, DELIVERY_METHODS, MIN_EXPIRES_IN_DAYS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_RESULTS, SIGNATURE_FIELD_SOURCES,
 } from '@/requests/requests-shared';
 import { metadataSchema, prefixedIDSchema } from '@/api-kit/api-schemas';
 import { ORIGINAL_STATES, RELEASE_STATES } from '@/originals/originals-shared';
@@ -84,7 +84,7 @@ const requestOptionsShape = {
   branding: z.enum(BRANDING_STYLES).default('standard'),
   attestation: booleanParam.default(false),
   original: originalSchema.default({ disposition: 'destroy' }),
-  expires_in_days: integerParam(7, 180).default(60),
+  expires_in_days: integerParam(MIN_EXPIRES_IN_DAYS, 180).default(60),
   scan_retention_days: integerParam(30, 2555).default(365),
   keep_envelope_image: booleanParam.default(false),
   signature_fields: z.array(z.union([rectFieldSchema, anchorFieldSchema])).max(20).optional().openapi({

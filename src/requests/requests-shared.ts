@@ -32,6 +32,8 @@ export const SIGNATURE_FIELD_SOURCES = ['tag', 'anchor', 'rect', 'appended'] as 
 export const SIGNATURE_FIELD_KINDS = ['sign', 'date'] as const;
 // A field's result at the verifier's field check.
 export const SIGNATURE_FIELD_RESULTS = ['signed', 'blank', 'unclear', 'alternative_method'] as const;
+// The shortest expires_in_days a request may have.
+export const MIN_EXPIRES_IN_DAYS = 7;
 // The attester's three outcomes.
 export const ATTESTATION_OUTCOMES = ['no_sign_of_printing', 'printed', 'alternative_method'] as const;
 

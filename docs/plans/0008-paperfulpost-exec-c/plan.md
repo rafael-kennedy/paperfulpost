@@ -1830,6 +1830,14 @@ Verification round 2 fixes (`verify-02.md`):
   tasks:sweep` for rows left by a queue outage. Steps in
   `docs/runbooks/task-outbox.md`. Locally `pnpm dev` fires no api cron,
   so the command says the task is not sent there.
+- V2-3: the expiry pass (`deadline_expire_due`, `deadline_request_bind`,
+  and the class's next due time) skips a request whose letter is in
+  flight (`app_request_letter_in_flight`: at `printing`, no tracking ID,
+  a `send_letter` task), the same test staff cancel now uses. When the
+  task later records the letter on a request at least 7 days old (the
+  shortest `expires_in_days`), it puts a deadline marker for the current
+  hour so the next pass expires it if it is due; a rejection cancels it
+  with `lob_failure` as before.
 
 ## Token actuals
 

@@ -166,9 +166,7 @@ declare
 begin
   perform app_require_staff_role('admin');
   v_request := app_staff_admin_bind(p_request_id, 'cancel');
-  if v_request.status not in ('awaiting_signer', 'requires_action')
-    or (v_request.status_detail = 'printing' and v_request.mail_tracking_id is null
-      and exists (select 1 from task_outbox t where t.task = 'send_letter' and t.subject_id = v_request.id)) then
+  if v_request.status not in ('awaiting_signer', 'requires_action') or app_request_letter_in_flight(v_request) then
     perform app_raise('ERR_REQUEST_NOT_CANCELABLE');
   end if;
 end
