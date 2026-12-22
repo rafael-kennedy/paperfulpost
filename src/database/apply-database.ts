@@ -38,6 +38,7 @@ export const DEFINITION_FILES = [
   'src/originals/originals-functions.sql',
   'src/receipts/receipts-functions.sql',
   'src/admin/admin-functions.sql',
+  'src/deadlines/retention-functions.sql',
 ] as const;
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');

@@ -26,7 +26,8 @@ const DIRECT_WRITE_ALLOWLIST = [
   'pfp_app INSERT requests', 'pfp_app INSERT signature_fields', 'pfp_app INSERT task_outbox', 'pfp_app INSERT webhook_endpoints',
   'pfp_app UPDATE files', 'pfp_app UPDATE idempotency_keys', 'pfp_app UPDATE request_charges', 'pfp_app UPDATE requests',
   'pfp_app UPDATE webhook_endpoints',
-  'pfp_purge DELETE audit_events', 'pfp_purge DELETE custody_events',
+  // Rows past their 7 years only, by its policies (retention-functions.sql).
+  'pfp_purge DELETE audit_events', 'pfp_purge DELETE custody_events', 'pfp_purge DELETE ledger_entries',
   // The staff intake, held by its policies to the one request of its
   // claimed intake that staff_request_bind bound: the shared transition's
   // writes, with the derived scan as the result.
@@ -67,8 +68,10 @@ const HELPER_GRANTS: Record<string, string> = {
   app_current_staff_request_account_id: 'pfp_staff',
   app_current_staff_request_id: 'pfp_staff',
   app_current_staff_request_mode: 'pfp_staff',
+  app_custody_purge_due: 'pfp_purge',
+  app_ledger_purge_due: 'pfp_purge',
   app_live_mode_enabled: 'pfp_app',
-  app_now: 'pfp_app,pfp_deadlines,pfp_provider,pfp_staff',
+  app_now: 'pfp_app,pfp_deadlines,pfp_provider,pfp_purge,pfp_staff',
 };
 
 // The staff_* definer functions that may skip app_require_staff_role, each
@@ -165,6 +168,7 @@ describe('database catalog', () => {
       where n.nspname = 'public' and has_function_privilege('pfp_staff', p.oid, 'execute') and p.proname not like 'staff\\_%' order by 1`);
     expect(functions.map((row) => row.name)).toEqual([
       'app_current_staff_request_account_id', 'app_current_staff_request_id', 'app_current_staff_request_mode', 'app_now', 'custody_append',
+      'retention_request_next_due',
     ]);
     const tables = await app.sql<{ name: string }>(`
       select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -236,13 +240,13 @@ describe('database catalog', () => {
     expect(rows.map((row) => row.grant)).toEqual(['pfp_purge DELETE audit_events', 'pfp_purge DELETE custody_events']);
   });
 
-  it('lets no role update or delete a ledger entry, the table owner included', async () => {
+  it('lets no role update a ledger entry, and only pfp_purge delete one, the table owner included', async () => {
     const grants = await app.sql<{ grant: string }>(`
       select r.rolname || ' ' || a.privilege_type as grant from pg_class c
       cross join lateral aclexplode(c.relacl) a join pg_roles r on r.oid = a.grantee
       where c.relname = 'ledger_entries' and a.privilege_type in ('UPDATE', 'DELETE', 'TRUNCATE')
         and r.rolname <> (select rolname from pg_roles where oid = c.relowner)`);
-    expect(grants).toEqual([]);
+    expect(grants).toEqual([{ grant: 'pfp_purge DELETE' }]);
     const [account] = await app.sql<{ id: string }>(`insert into accounts (id, name, index_key_wrapped) values ('acct_ledgerowner01', 'Ledger Test Co', 'k') returning id`);
     await app.sql(`select ledger_append($1, 'test', 'adjustment', 100, null, null, null, 'goodwill_credit')`, [account?.id]);
     // The owner (a superuser here) is stopped by the trigger.

@@ -27,14 +27,11 @@ grant usage on schema public to pfp_app, pfp_public, pfp_queue_webhooks, pfp_adm
 
 -- The custody chain and the audit log are append-only to every role,
 -- definer functions included. Only the purge role deletes, past
--- retention.
+-- retention (its policies are in src/deadlines/retention-functions.sql,
+-- with the functions they call).
 revoke update, delete, truncate on audit_events, custody_events from definer_owner;
 -- The ledger likewise: definer functions append through ledger_append, and
 -- a trigger in billing-functions.sql refuses update and delete even to the
--- table's owner.
+-- table's owner, and to the purge role before 7 years.
 revoke update, delete, truncate on ledger_entries from definer_owner;
 grant select, delete on audit_events, custody_events to pfp_purge;
-create policy purge_delete on audit_events for delete to pfp_purge using (true);
-create policy purge_select on audit_events for select to pfp_purge using (true);
-create policy purge_delete on custody_events for delete to pfp_purge using (true);
-create policy purge_select on custody_events for select to pfp_purge using (true);

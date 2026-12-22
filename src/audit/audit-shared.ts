@@ -83,3 +83,8 @@ export const AUDIT_STAFF_UNMATCHED_SEARCHED = 'AUDIT_STAFF_UNMATCHED_SEARCHED';
 export const AUDIT_STAFF_UNMATCHED_REOPENED = 'AUDIT_STAFF_UNMATCHED_REOPENED';
 export const AUDIT_STAFF_TEST_ACCOUNT_CREATED = 'AUDIT_STAFF_TEST_ACCOUNT_CREATED';
 export const AUDIT_LEDGER_ADJUSTED = 'AUDIT_LEDGER_ADJUSTED';
+
+// Retention (src/deadlines/retention-functions.sql): a closed account's
+// users and profile deleted 30 days after the close, and its own row 7
+// years after it.
+export const AUDIT_ACCOUNT_DATA_DELETED = 'AUDIT_ACCOUNT_DATA_DELETED';

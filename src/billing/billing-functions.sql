@@ -1,9 +1,15 @@
 -- The ledger, its cached balance and the spend counters. Money moves only
--- through ledger_append; no role may edit or remove a ledger row.
+-- through ledger_append; no role may edit a ledger row, and only pfp_purge
+-- may remove one, 7 years after it was written (its policies, in
+-- src/deadlines/retention-functions.sql, also keep entries of a request
+-- under legal hold). The cached balance is not moved by a purge.
 
 create or replace function app_ledger_append_only() returns trigger
-language plpgsql set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path = public, pg_temp as $$
 begin
+  if tg_op = 'DELETE' and app_caller_has_role('pfp_purge') and old.created_at + interval '7 years' <= app_now() then
+    return old;
+  end if;
   perform app_raise('ERR_INTERNAL');
   return null;
 end

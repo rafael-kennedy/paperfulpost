@@ -288,7 +288,7 @@ describe('identity and account isolation', () => {
     expect(functions.map((row) => row.name)).toEqual([
       'api_key_revoke', 'custody_append', 'event_resend', 'ledger_append', 'original_extend', 'original_release_confirm', 'original_release_create',
       'receipt_addendum_payload', 'receipt_addendum_record', 'receipt_payload', 'receipt_record', 'request_close_without_paper', 'request_delete_data',
-      'request_object_removed', 'spend_counter_take', 'top_up_attach_session', 'webhook_endpoint_rotate_secret',
+      'request_object_removed', 'retention_request_next_due', 'spend_counter_take', 'top_up_attach_session', 'webhook_endpoint_rotate_secret',
     ]);
     // Originals: another account's request or release is never found, and
     // nothing of it changes.
@@ -307,6 +307,8 @@ describe('identity and account isolation', () => {
     expect(confirm.code).toBe('ERR_NOT_FOUND');
     const close = await app.callAs({ role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: 'select request_close_without_paper($1)', params: [world.requestB] });
     expect(close.code).toBeNull();
+    const due = await app.callAs({ role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: 'select retention_request_next_due($1) as due', params: [world.requestB] });
+    expect(due.rows).toEqual([{ due: null }]);
     expect(await app.sql('select * from originals where request_id = $1', [world.requestB])).toEqual(beforeB);
     // Keys and endpoint secrets: only the identity's own account and mode.
     const sessionA = { session: { tokenHMAC: world.sessionA, mode: 'test' } };
