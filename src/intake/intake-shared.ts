@@ -102,7 +102,7 @@ export const outcomeBodySchema = z.object({ request_id: requestIDSchema, outcome
 export const CONTENT_RESULTS = ['matches', 'differs'] as const;
 export const FIELD_RESULTS = ['signed', 'blank', 'unclear', 'alternative_method'] as const;
 export const ATTESTATION_FINDINGS = ['no_sign_of_printing', 'printed', 'alternative_method'] as const;
-const CORRECTION_REASONS = ['miskeyed', 'wrong_page_match', 'wrong_field_result', 'wrong_postmark', 'other'] as const;
+export const CORRECTION_REASONS = ['miskeyed', 'wrong_page_match', 'wrong_field_result', 'wrong_postmark', 'other'] as const;
 
 export const contentCheckBodySchema = z.object({ request_id: requestIDSchema, scan_page: z.number().int().min(1).max(MAX_SCAN_PAGES), result: z.enum(CONTENT_RESULTS) });
 export const fieldCheckBodySchema = z.object({ request_id: requestIDSchema, position: z.number().int().min(1).max(100), result: z.enum(FIELD_RESULTS) });
@@ -114,6 +114,7 @@ export const attestBodySchema = z.object({
   }).strict(),
   outcome: z.enum(ATTESTATION_FINDINGS),
 });
+export type AttestBody = z.infer<typeof attestBodySchema>;
 export const correctionBodySchema = z.object({
   request_id: requestIDSchema,
   seq: z.number().int().min(1),
@@ -136,10 +137,10 @@ export const checkSheetSchema = z.object({
   status: z.string(),
   status_detail: z.string().nullable(),
   attestation: z.boolean(),
-  pages: z.array(z.object({ scan_page: z.number().int(), page: z.number().int(), content_result: z.enum(CONTENT_RESULTS).nullable() })),
+  pages: z.array(z.object({ scan_page: z.number().int(), page: z.number().int(), content_result: z.enum(CONTENT_RESULTS).nullable(), seq: z.number().int().nullable() })),
   fields: z.array(z.object({
     position: z.number().int(), page: z.number().int(), kind: z.enum(['sign', 'date']), x: z.number(), y: z.number(), width: z.number(), height: z.number(),
-    result: z.enum(FIELD_RESULTS).nullable(), stamp_matrix: stampMatrixSchema,
+    result: z.enum(FIELD_RESULTS).nullable(), seq: z.number().int().nullable(), stamp_matrix: stampMatrixSchema,
   })),
 });
 export type CheckSheet = z.infer<typeof checkSheetSchema>;
@@ -160,6 +161,8 @@ export function placeFieldOnStampedPage(field: SheetField): { readonly stampedPa
   return { stampedPage: field.page + 1, x: left, y: bottom, width: Math.max(...xs) - left, height: Math.max(...ys) - bottom };
 }
 export const viewBodySchema = z.object({ scan_page: z.number().int().min(1).max(MAX_SCAN_PAGES).nullable(), kind: z.enum(['upload', 'envelope', 'scan', 'stamped']) });
+
+export type DocumentView = { readonly scanPage: number | null; readonly kind: z.infer<typeof viewBodySchema>['kind'] };
 
 export const INTAKE_STATES = ['open', 'split', 'unmatched', 'completed', 'missing_page', 'discarded'] as const;
 export const INTAKE_STEPS = ['scan', 'split_review', 'check', 'attest', 'file'] as const;
@@ -195,11 +198,22 @@ export const workListSchema = z.object({
 });
 export type WorkItem = z.infer<typeof workListSchema>['data'][number];
 
-export const errorAnswerSchema = z.object({ error: z.string() });
+// Which page of a request's derived scan shows a scan page: the split
+// builds it from the intake's pages of that request (test pages aside,
+// duplicates included) in page order (app_intake_split_groups).
+export function findDerivedScanPage(pages: IntakeAnswer['pages'], requestID: string, scanPage: number): number {
+  const built = pages.filter((page) => page.request_id === requestID && !page.test_page).sort((a, b) => a.page - b.page || a.scan_page - b.scan_page);
+  return built.findIndex((page) => page.scan_page === scanPage) + 1;
+}
 
-// The renderer's messages: the page sends it one file at a time
-// and it answers with the file's page count and every QR crop it found.
-export const RENDERER_MESSAGES = { render: 'pfp-intake:render', rendered: 'pfp-intake:rendered', ready: 'pfp-intake:ready' } as const;
+// The renderer's messages: the page sends it one file at a time and it
+// answers with the file's page count and every QR crop it found, or sends
+// it one PDF to draw named pages of, with rectangles in the page's points
+// from the bottom left, and it answers with each page as a PNG and the
+// rectangles in that image's pixels.
+export const RENDERER_MESSAGES = {
+  render: 'pfp-intake:render', rendered: 'pfp-intake:rendered', ready: 'pfp-intake:ready', draw: 'pfp-intake:draw', drawn: 'pfp-intake:drawn',
+} as const;
 export const renderedMessageSchema = z.object({
   type: z.literal(RENDERER_MESSAGES.rendered),
   index: z.number().int().min(0),
@@ -208,3 +222,18 @@ export const renderedMessageSchema = z.object({
   failed: z.boolean(),
 });
 export type RenderedMessage = z.infer<typeof renderedMessageSchema>;
+
+const rectangleSchema = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() });
+export type Rectangle = z.infer<typeof rectangleSchema>;
+
+export const pageDrawingSchema = z.object({ number: z.number().int().min(1), rectangles: z.array(rectangleSchema) });
+export type PageDrawing = z.infer<typeof pageDrawingSchema>;
+
+export const drawnMessageSchema = z.object({
+  type: z.literal(RENDERER_MESSAGES.drawn),
+  id: z.number().int().min(0),
+  pages: z.array(z.object({ number: z.number().int(), png_base64: z.string(), width: z.number(), height: z.number(), rectangles: z.array(rectangleSchema) })),
+  failed: z.boolean(),
+});
+export type DrawnMessage = z.infer<typeof drawnMessageSchema>;
+export type DrawnPage = DrawnMessage['pages'][number];

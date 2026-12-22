@@ -159,6 +159,15 @@ describe('staff host', () => {
     expect((await staff.request(null, { path: '/intake/renderer' })).status).toBe(403);
   });
 
+  // The check screens fetch a document from the files origin and nowhere
+  // else off the staff host.
+  it('lets the console connect to itself and the files origin only', async () => {
+    app.fetcher.handlers.set(CERTS_URL, async () => new Response(await publishKeys([{ kid: 'k1', pair: teamKey }])));
+    await grantDesk();
+    const response = await createTestStaffApp().request(await signAccessJWT(), { path: '/' });
+    expect(response.headers.get('content-security-policy')?.split('; ')).toContain(`connect-src 'self' ${new URL(app.staffIntakeDeps.filesOrigin).origin}`);
+  });
+
   it('takes a POST only from its own origin', async () => {
     app.fetcher.handlers.set(CERTS_URL, async () => new Response(await publishKeys([{ kid: 'k1', pair: teamKey }])));
     await grantDesk();

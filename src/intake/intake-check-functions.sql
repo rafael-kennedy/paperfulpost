@@ -82,10 +82,21 @@ begin
 end
 $$;
 
+-- The custody seq of the latest content result of a scan page, or field
+-- result of a field, recorded for this intake: what a correction names.
+create or replace function app_intake_check_seq(p_intake_id text, p_request_id text, p_field text, p_target integer) returns integer
+language sql stable security definer set search_path = public, pg_temp as $$
+  select max(c.seq) from custody_events c
+  where c.chain = 'request:' || p_request_id and c.body->>'intake_id' = p_intake_id
+    and ((p_field = 'content_result' and c.type in ('content.checked', 'correction') and c.body->>'scan_page' = p_target::text)
+      or (p_field = 'field_result' and c.type in ('field.checked', 'correction') and c.body->>'position' = p_target::text))
+    and (c.type <> 'correction' or c.body->>'field' = p_field)
+$$;
+
 -- The check sheet of one request of the claimed intake: each page it
 -- brought with its content result, and each signature field on those
--- pages with its rectangle in the caller's page coordinates, its result,
--- and the transform its page was stamped with (page_codes.stamp_matrix),
+-- pages with its rectangle in the caller's page coordinates, its result
+-- (each result with the custody seq of its latest entry), and the transform its page was stamped with (page_codes.stamp_matrix),
 -- which the console applies to draw it on the stamped page. No content
 -- and no signer data. The claim is enough: a verifier re-opened for a
 -- correction reads it at any step.
@@ -100,10 +111,12 @@ begin
   v_intake := app_intake_claimed(p_intake_id);
   select (c.request).* into v_request from app_intake_checked_request(v_intake, p_request_id) c;
   return query select v_request.id, v_request.status, v_request.status_detail, v_request.attestation,
-    (select coalesce(jsonb_agg(jsonb_build_object('scan_page', p.scan_page, 'page', p.page, 'content_result', p.content_result) order by p.page, p.scan_page), '[]'::jsonb)
+    (select coalesce(jsonb_agg(jsonb_build_object('scan_page', p.scan_page, 'page', p.page, 'content_result', p.content_result,
+        'seq', app_intake_check_seq(v_intake.id, v_request.id, 'content_result', p.scan_page)) order by p.page, p.scan_page), '[]'::jsonb)
       from app_intake_checked_pages(v_intake.id, v_request.id) p),
     (select coalesce(jsonb_agg(jsonb_build_object(
         'position', f.position, 'page', f.page, 'kind', f.kind, 'x', f.x, 'y', f.y, 'width', f.width, 'height', f.height, 'result', f.result,
+        'seq', app_intake_check_seq(v_intake.id, v_request.id, 'field_result', f.position),
         'stamp_matrix', coalesce(to_jsonb(c.stamp_matrix), '[1, 0, 0, 1, 0, 0]'::jsonb)) order by f.position), '[]'::jsonb)
       from app_intake_checked_fields(v_intake.id, v_request) f
       left join page_codes c on c.request_id = f.request_id and c.account_id = f.account_id and c.mode = f.mode and c.page = f.page);

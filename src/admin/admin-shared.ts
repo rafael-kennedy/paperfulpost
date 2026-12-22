@@ -43,12 +43,17 @@ export const unmatchedIntakeSchema = z.object({
 
 // The search's answer: too_many_candidates when the bound is hit, so the
 // admin narrows it; otherwise at most 10 matches.
-export type UnmatchedSearchResult =
-  | { readonly result: 'too_many_candidates' }
-  | { readonly result: 'searched'; readonly matches: readonly { readonly request_id: string; readonly account_id: string; readonly created: string }[] };
+export const unmatchedSearchResultSchema = z.discriminatedUnion('result', [
+  z.object({ result: z.literal('too_many_candidates') }),
+  z.object({ result: z.literal('searched'), matches: z.array(z.object({ request_id: z.string(), account_id: z.string(), created: z.string() })) }),
+]);
+export type UnmatchedSearchResult = z.infer<typeof unmatchedSearchResultSchema>;
 
 // A refund owed by hand: refund_id is the failed refund's provider ID.
-export type RefundOwedItem = {
-  readonly entry_id: string; readonly account_id: string; readonly amount_cents: number; readonly top_up_id: string | null;
-  readonly refund_id: string | null; readonly created: string;
-};
+export const refundOwedItemSchema = z.object({
+  entry_id: z.string(), account_id: z.string(), amount_cents: z.number().int(), top_up_id: z.string().nullable(),
+  refund_id: z.string().nullable(), created: z.string(),
+});
+export type RefundOwedItem = z.infer<typeof refundOwedItemSchema>;
+
+export const testAccountSchema = z.object({ account_id: z.string(), api_key_id: z.string(), api_key: z.string() });

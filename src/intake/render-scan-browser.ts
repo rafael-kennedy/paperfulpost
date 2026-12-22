@@ -16,7 +16,9 @@ import * as pdfjsWorker from 'pdfjs-dist/build/pdf.worker.mjs';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import zxingWasmDataURL from 'zxing-wasm/reader/zxing_reader.wasm?url&inline';
 import { z } from 'zod';
-import { MAX_SCAN_PAGES, RENDERER_MESSAGES, type RenderedMessage } from '@/intake/intake-shared';
+import {
+  MAX_SCAN_PAGES, pageDrawingSchema, RENDERER_MESSAGES, type DrawnMessage, type DrawnPage, type PageDrawing, type Rectangle, type RenderedMessage,
+} from '@/intake/intake-shared';
 
 Object.assign(globalThis, { pdfjsWorker });
 const zxingWasm = Uint8Array.from(atob(zxingWasmDataURL.slice(zxingWasmDataURL.indexOf(',') + 1)), (character) => character.charCodeAt(0));
@@ -103,6 +105,49 @@ async function renderPhoto(bytes: ArrayBuffer): Promise<{ pageCount: number; cro
   return { pageCount: 1, crops: await findCrops(canvas, context, 1) };
 }
 
+// One page as an image at 108 dpi, with its rectangles moved from page
+// points to the image's pixels through the page's own viewport (which
+// applies its rotation and crop box).
+const DRAW_SCALE = 1.5;
+
+type Viewport = { readonly convertToViewportPoint: (x: number, y: number) => number[] };
+
+function toPixels(viewport: Viewport, rectangle: Rectangle): Rectangle {
+  const [x1 = 0, y1 = 0] = viewport.convertToViewportPoint(rectangle.x, rectangle.y);
+  const [x2 = 0, y2 = 0] = viewport.convertToViewportPoint(rectangle.x + rectangle.width, rectangle.y + rectangle.height);
+  return { x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
+}
+
+async function drawPDF(bytes: ArrayBuffer, drawings: readonly PageDrawing[]): Promise<DrawnPage[]> {
+  const task = getDocument({ data: new Uint8Array(bytes), useWasm: false, disableFontFace: true, isOffscreenCanvasSupported: false });
+  const loaded = await task.promise;
+  const drawn: DrawnPage[] = [];
+  for (const drawing of drawings) {
+    const page = await loaded.getPage(drawing.number);
+    const viewport = page.getViewport({ scale: DRAW_SCALE });
+    const { canvas, context } = createCanvas(viewport.width, viewport.height);
+    await page.render({ canvas, canvasContext: context, viewport, intent: 'print' }).promise;
+    drawn.push({
+      number: drawing.number, png_base64: await encodePNG(canvas), width: canvas.width, height: canvas.height,
+      rectangles: drawing.rectangles.map((rectangle) => toPixels(viewport, rectangle)),
+    });
+  }
+  await task.destroy();
+  return drawn;
+}
+
+const drawCallSchema = z.object({
+  type: z.literal(RENDERER_MESSAGES.draw), id: z.number().int().min(0), bytes: z.instanceof(ArrayBuffer), pages: z.array(pageDrawingSchema).max(MAX_SCAN_PAGES),
+});
+
+async function draw(call: z.infer<typeof drawCallSchema>): Promise<DrawnMessage> {
+  try {
+    return { type: RENDERER_MESSAGES.drawn, id: call.id, pages: await drawPDF(call.bytes, call.pages), failed: false };
+  } catch {
+    return { type: RENDERER_MESSAGES.drawn, id: call.id, pages: [], failed: true };
+  }
+}
+
 const renderCallSchema = z.object({ type: z.literal(RENDERER_MESSAGES.render), index: z.number().int().min(0), kind: z.string(), bytes: z.instanceof(ArrayBuffer) });
 type RenderCall = z.infer<typeof renderCallSchema>;
 
@@ -119,9 +164,10 @@ async function render(call: RenderCall): Promise<RenderedMessage> {
 // framed it.
 window.addEventListener('message', (event) => {
   if (event.source !== window.parent) return;
-  const parsed = renderCallSchema.safeParse(event.data);
+  const parsed = z.discriminatedUnion('type', [renderCallSchema, drawCallSchema]).safeParse(event.data);
   if (!parsed.success) return;
-  void render(parsed.data).then((answer) => {
+  const call = parsed.data;
+  void (call.type === RENDERER_MESSAGES.render ? render(call) : draw(call)).then((answer) => {
     window.parent.postMessage(answer, location.origin);
   });
 });

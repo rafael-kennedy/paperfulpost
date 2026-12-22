@@ -24,12 +24,15 @@ type StaffContext = Context<StaffHonoEnv>;
 
 const ACCESS_JWT_HEADER = 'Cf-Access-Jwt-Assertion';
 
-// The console frames the intake's sandboxed renderer and previews nothing
-// else; document views are links to the files origin.
-const CONSOLE_POLICY = [
-  "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", "connect-src 'self'", "frame-src 'self'",
-  "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'",
-].join('; ');
+// The console frames the intake's sandboxed renderer and nothing else. A
+// document view is a link to the files origin, which the check screens
+// fetch there and hand to the renderer, and draw from its PNGs.
+function buildConsolePolicy(filesOrigin: string): string {
+  return [
+    "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", `connect-src 'self' ${new URL(filesOrigin).origin}`,
+    "frame-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'",
+  ].join('; ');
+}
 
 async function readLogin(c: StaffContext): Promise<VerifiedStaffLogin> {
   const { identity, clock } = c.var.deps;
@@ -44,7 +47,6 @@ async function serveAsset(c: StaffContext, path: string): Promise<Response> {
   const response = await c.var.deps.assets(new Request(new URL(path, c.req.url)));
   return new Response(response.body, { status: response.status, headers: response.headers });
 }
-
 
 export function createStaffApp(options: { readonly resolveDeps: (c: StaffContext) => StaffDeps }) {
   const app = new Hono<StaffHonoEnv>();
@@ -72,7 +74,7 @@ export function createStaffApp(options: { readonly resolveDeps: (c: StaffContext
   });
 
   app.get('/', async (c) => {
-    c.set('contentSecurityPolicy', CONSOLE_POLICY);
+    c.set('contentSecurityPolicy', buildConsolePolicy(c.var.deps.filesOrigin));
     return serveAsset(c, '/staff.html');
   });
   app.get('/assets/*', async (c) => serveAsset(c, c.req.path));
