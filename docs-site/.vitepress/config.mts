@@ -1,6 +1,6 @@
-// The docs site (vitepress). Built by pnpm docs:build into dist-docs/ for
-// /docs; until the docs have a domain of their own they are served from R2
-// behind the API Worker, which the first deploy sets up.
+// The docs site (vitepress). Built by pnpm docs:build into dist/docs/,
+// which the API Worker's assets serve under /docs on the app origin
+// (src/api/docs-routes.ts).
 import { defineConfig } from 'vitepress';
 
 // Rule 5 waiver: vitepress requires a default export.
@@ -9,7 +9,7 @@ export default defineConfig({
   description: 'Developer reference for the paperfulpost API.',
   base: '/docs/',
   srcDir: '.',
-  outDir: '../dist-docs',
+  outDir: '../dist/docs',
   cleanUrls: true,
   srcExclude: ['README.md'],
   markdown: {

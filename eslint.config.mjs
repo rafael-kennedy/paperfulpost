@@ -60,7 +60,7 @@ const boundarySyntax = restrictedSyntax.filter((rule) => !rule.selector.startsWi
 const packageSyntax = boundarySyntax.filter((rule) => !rule.selector.startsWith('ThrowStatement'));
 
 export default tseslint.config(
-  { ignores: ['.dependency-cruiser.cjs', '.dependency-cruiser.runtime.cjs', 'scripts/*.cjs', 'dist/**', 'dist-staff/**', 'dist-auth/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'dist-docs/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
+  { ignores: ['.dependency-cruiser.cjs', '.dependency-cruiser.runtime.cjs', 'scripts/*.cjs', 'dist/**', 'dist-staff/**', 'dist-auth/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {

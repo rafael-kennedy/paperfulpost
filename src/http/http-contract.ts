@@ -38,16 +38,19 @@ function isSerializedOrigin(origin: string): boolean {
 // The files Worker asks for no referrer on every route; the API sets it
 // per route through the context variable. Only the auth Worker's own
 // pages load Turnstile's script and frame.
-type SecurityOptions = { readonly noReferrer?: boolean; readonly turnstile?: boolean };
+// The docs site alone allows inline styles: its highlighted code carries
+// its colors in style attributes, and it shows no account data.
+type SecurityOptions = { readonly noReferrer?: boolean; readonly turnstile?: boolean; readonly inlineStyles?: boolean };
 
 const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
 
-function buildContentSecurityPolicy(frameAncestors: readonly string[], connectSources: readonly string[], turnstile: boolean): string {
+function buildContentSecurityPolicy(frameAncestors: readonly string[], connectSources: readonly string[], options: SecurityOptions): string {
+  const turnstile = options.turnstile === true;
   const ancestors = frameAncestors.length === 0 ? "'none'" : frameAncestors.join(' ');
   return [
     "default-src 'self'",
     turnstile ? `script-src 'self' ${TURNSTILE_ORIGIN}` : "script-src 'self'",
-    "style-src 'self'",
+    options.inlineStyles === true ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
     `connect-src ${["'self'", ...connectSources].join(' ')}`,
@@ -66,7 +69,7 @@ export function securityHeaders(options: SecurityOptions = {}): MiddlewareHandle
     await next();
     const frameAncestors = (c.get('frameAncestors') ?? []).filter(isSerializedOrigin);
     const connectSources = (c.get('connectSources') ?? []).filter(isSerializedOrigin);
-    c.header('Content-Security-Policy', buildContentSecurityPolicy(frameAncestors, connectSources, options.turnstile === true));
+    c.header('Content-Security-Policy', buildContentSecurityPolicy(frameAncestors, connectSources, options));
     c.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
     c.header('X-Content-Type-Options', 'nosniff');
     // X-Frame-Options cannot list origins, so a framed route omits it and

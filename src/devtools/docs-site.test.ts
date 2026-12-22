@@ -50,13 +50,17 @@ describe('docs site', () => {
   it('builds with llms.txt and a .md twin for every page', () => {
     const build = spawnSync('pnpm', ['-s', 'docs:build'], { encoding: 'utf8' });
     expect(build.status, build.stdout + build.stderr).toBe(0);
-    const llms = readFileSync('dist-docs/llms.txt', 'utf8');
+    const llms = readFileSync('dist/docs/llms.txt', 'utf8');
     const pages = [...llms.matchAll(/\(\/docs\/([^)]+\.md)\)/gu)].map((match) => match[1] ?? '');
     expect(pages.length).toBeGreaterThanOrEqual(16);
     for (const page of pages) {
-      expect(existsSync(`dist-docs/${page}`), page).toBe(true);
-      expect(existsSync(`dist-docs/${page.replace(/\.md$/u, '.html')}`), page).toBe(true);
+      expect(existsSync(`dist/docs/${page}`), page).toBe(true);
+      expect(existsSync(`dist/docs/${page.replace(/\.md$/u, '.html')}`), page).toBe(true);
     }
-    expect(readFileSync('dist-docs/errors.md', 'utf8')).toContain('<a id="pdf_rewrite_too_large"></a>');
+    expect(readFileSync('dist/docs/errors.md', 'utf8')).toContain('<a id="pdf_rewrite_too_large"></a>');
+    // The API serves the site with script-src 'self': an inline script
+    // would be blocked, and the site would not come alive.
+    const html = readdirSync('dist/docs', { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.html'));
+    expect(html.filter((name) => /<script(?![^>]*\ssrc=)/u.test(readFileSync(`dist/docs/${name}`, 'utf8')))).toEqual([]);
   }, 120_000);
 });

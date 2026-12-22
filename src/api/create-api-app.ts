@@ -26,6 +26,7 @@ import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { respondToAPIError } from '@/api-kit/respond-to-api-error';
 import { createWebhookEndpointsRoutes } from '@/webhooks/webhook-endpoints-routes';
 import { createDashboardPageRoutes } from '@/api/dashboard-page-routes';
+import { createDocsRoutes } from '@/api/docs-routes';
 import { createDashboardAPIApp } from '@/dashboard-api/create-dashboard-api-app';
 import { createFakeCheckoutRoutes } from '@/payments/fake-checkout-routes';
 import { createStripeWebhookRoutes } from '@/payments/stripe-webhook-routes';
@@ -102,6 +103,7 @@ export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) =>
     const response = await c.var.deps.auth(c.req.raw);
     return new Response(response.body, response);
   });
+  app.route('/', createDocsRoutes());
   app.use(securityHeaders());
   app.use('/v1/*', authenticate());
   // The dashboard's calls, as its signed-in session (its own shell).
