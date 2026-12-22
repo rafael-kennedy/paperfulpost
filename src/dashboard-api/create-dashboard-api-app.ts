@@ -4,7 +4,7 @@
 // it. Under /v1 it serves the public API's own routes and operations
 // unchanged, so the dashboard reaches exactly what a key reaches; beside
 // them sit the dashboard-only routes (keys, secret rotation, deliveries,
-// the business profile, legal acceptance, the go-live checklist, the
+// the returned scan's link, the business profile, legal acceptance, the go-live checklist, the
 // ledger download, top-ups, account export and account close).
 //
 // The order of checks, shared by every route: the mode, the CSRF Origin
@@ -28,6 +28,7 @@ import { createTopUpRoutes } from '@/payments/top-up-routes';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { createRequestLogsRoutes } from '@/request-logs/request-logs-routes';
 import { createRequestsRoutes } from '@/requests/requests-routes';
+import { createScanLinkRoutes } from '@/requests/scan-link-routes';
 import { listSignatureRequests } from '@/requests/read-signature-requests';
 import { createCustodyRoutes } from '@/receipts/receipts-routes';
 import { createWebhookDashboardRoutes } from '@/webhooks/webhook-dashboard-routes';
@@ -68,6 +69,7 @@ export function createDashboardAPIApp() {
   app.use('/:mode/*', authenticateDashboard());
   app.route('/:mode', createRequestsRoutes());
   app.route('/:mode', createCustodyRoutes());
+  app.route('/:mode', createScanLinkRoutes());
   app.route('/:mode', createFilesRoutes());
   app.route('/:mode', createWebhookEndpointsRoutes());
   app.route('/:mode', createEventsRoutes());

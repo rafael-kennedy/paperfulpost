@@ -99,7 +99,7 @@ describe('signer and PDF link resolution', () => {
     const functions = await app.sql<{ name: string }>(`
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and has_function_privilege('pfp_public', p.oid, 'execute') order by 1`);
-    expect(functions.map((row) => row.name)).toEqual(['files_resolve_download', 'files_resolve_staff_link', 'pdf_resolve', 'signer_frame_origins', 'signer_resolve']);
+    expect(functions.map((row) => row.name)).toEqual(['files_resolve_download', 'files_resolve_result_scan', 'files_resolve_staff_link', 'pdf_resolve', 'signer_frame_origins', 'signer_resolve']);
   });
 
   // signer_resolve hands the signer page what it shows and nothing else:

@@ -14,6 +14,9 @@
 //   object is re-derived from the intake and page rows and the claim
 //   re-checked (files_resolve_staff_link); any mismatch is 404. Only the
 //   staff origin may read its answers.
+// - GET /r/{link}, the dashboard's 5-minute download of a request's
+//   returned scan, signed with FILES_LINK_SIGNING_KEY and re-checked
+//   against the request (files_resolve_result_scan).
 // The object is opened through the vault. Log lines carry the path with
 // its token or link redacted, and the Worker's own invocation logs are
 // off (workers/files/wrangler.jsonc), since they record the URL.
@@ -27,7 +30,7 @@ import { computeHMAC } from '@/crypto/crypto-contract';
 import { queryRows, runInTransaction, type AppDatabase } from '@/database/database-contract';
 import { createAppError, toAppError } from '@/errors/app-error';
 import { PUBLIC_ERROR_CODES } from '@/errors/errors-shared';
-import { openOriginalPDF, openStampedPDF, readDownloadPath, readStaffLinkPath } from '@/files/files-contract';
+import { openOriginalPDF, openStampedPDF, readDownloadPath, readResultScanPath, readStaffLinkPath } from '@/files/files-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES, type RateLimiter } from '@/rate-limits/rate-limits-contract';
 import { securityHeaders } from '@/http/http-contract';
 import { logDebugCause, logEvent } from '@/logging/logging-contract';
@@ -60,7 +63,7 @@ type FileRow = z.infer<typeof fileRowSchema>;
 
 // The path as logged: the token or link replaced.
 function redactFilesPath(path: string): string {
-  return path.replace(/^\/(p|d|s)\/.*$/u, '/$1/[redacted]');
+  return path.replace(/^\/(p|d|r|s)\/.*$/u, '/$1/[redacted]');
 }
 
 async function resolveRows(deps: FilesDeps, query: ReturnType<typeof sql>): Promise<Record<string, unknown>[]> {
@@ -78,6 +81,21 @@ const staffRowSchema = z.object({
   stamped_layout: z.enum(['whole', 'incremental']).nullable(), file_id: z.string().nullable(), file_object_key: z.string().nullable(),
   file_data_key_wrapped: z.string().nullable(), file_key_version: z.number().int().nullable(),
 });
+
+const scanRowSchema = z.object({ account_id: z.string(), mode: z.enum(MODES), object_key: z.string(), data_key_wrapped: z.string(), key_version: z.number().int() });
+
+async function serveResultScan(deps: FilesDeps, link: { readonly requestID: string; readonly fileID: string }): Promise<Response> {
+  const rows = await resolveRows(deps, sql`select * from files_resolve_result_scan(${link.requestID}, ${link.fileID})`);
+  if (rows.length !== 1) throw createAppError('ERR_NOT_FOUND');
+  const row = scanRowSchema.parse(rows[0]);
+  const sealed = await deps.blobs.getStream(row.object_key);
+  if (sealed === null) throw createAppError('ERR_NOT_FOUND');
+  const body = await deps.vault.openDocument({
+    accountID: row.account_id, mode: row.mode, subjectID: link.fileID, dataKeyWrapped: row.data_key_wrapped, keyVersion: row.key_version,
+    document: { kind: 'result_scan', objectID: link.fileID },
+  }, sealed);
+  return new Response(body, { status: 200, headers: { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="scan.pdf"' } });
+}
 
 // A staff view's object: a stamped PDF as the signer's download opens it,
 // anything else (an upload, the envelope image, a derived scan) under the
@@ -177,6 +195,13 @@ export function createFilesApp(options: { readonly resolveDeps: (c: Context<File
     const link = await readDownloadPath(deps.secrets.filesLinkSigningKey, c.req.param('link'), deps.clock.now());
     if (link === null) throw createAppError('ERR_FILE_LINK_INVALID');
     return servePDF(deps, await resolveRow(deps, sql`select * from files_resolve_download(${link.requestID}, ${link.objectKey}, ${link.generation})`));
+  });
+
+  app.get('/r/:link', async (c) => {
+    const deps = c.var.deps;
+    const link = await readResultScanPath(deps.secrets.filesLinkSigningKey, c.req.param('link'), deps.clock.now());
+    if (link === null) throw createAppError('ERR_FILE_LINK_INVALID');
+    return serveResultScan(deps, link);
   });
 
   app.use('/s/*', async (c, next) => {

@@ -171,6 +171,23 @@ export async function openStampedPDF(deps: StoredObjectDeps, context: SealingCon
   return deps.vault.openDocument({ ...context, document: { kind: 'stamped', objectID: objectKey } }, sealed);
 }
 
+// The dashboard's link to a request's returned scan, on the files origin
+// (/r/{link}), signed with FILES_LINK_SIGNING_KEY. The files Worker
+// re-reads the request (files_resolve_result_scan), so delete_data ends a
+// link minted before it. The `t` field keeps it apart from a /d/ link.
+const resultScanLinkSchema = z.object({ t: z.literal('result'), r: z.string().min(1).max(80), f: z.string().min(1).max(80), e: z.number().int() });
+export type ResultScanLink = { readonly requestID: string; readonly fileID: string; readonly expiresAt: number };
+
+export async function createResultScanPath(signingKey: string, link: ResultScanLink): Promise<string> {
+  return `/r/${await createSignedValue(signingKey, { t: 'result', r: link.requestID, f: link.fileID, e: link.expiresAt })}`;
+}
+
+export async function readResultScanPath(signingKey: string, segment: string, now: Date): Promise<ResultScanLink | null> {
+  const link = await readSignedValue(signingKey, segment, (raw) => resultScanLinkSchema.safeParse(raw).data ?? null);
+  if (link === null || link.e <= now.getTime()) return null;
+  return { requestID: link.r, fileID: link.f, expiresAt: link.e };
+}
+
 // A staff document view mints a 5-minute link to the files origin's staff
 // door (/s/{link}), signed with STAFF_FILES_LINK_KEY, which only the staff
 // and files Workers hold. It binds the intake, the scan page (null for the
