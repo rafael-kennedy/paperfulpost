@@ -18,7 +18,8 @@ import type { BindClaim } from '@/idempotency/idempotency-contract';
 import { verifyAddress, type PostalAddress } from '@/mail/mail-contract';
 import { signReceiptAddendum } from '@/receipts/receipts-contract';
 import { readRequestSealing, type TransitionDeps } from '@/requests/requests-contract';
-import type { SealingContext } from '@/vault/vault-contract';
+import { releaseAddressViewSchema } from '@/requests/requests-shared';
+import { openJSONField, type SealingContext } from '@/vault/vault-contract';
 import { runAccountTransaction, type AccountScope } from '@/api-kit/api-context';
 import { enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 
@@ -76,6 +77,23 @@ export async function requestOriginalRelease(scope: Scope, asked: ReleaseAsked, 
     await signReceiptAddendum(tx, scope.deps.vault, { requestID, mode: sealing.mode });
     return sealing;
   });
+}
+
+const pendingRowSchema = z.object({ request_id: z.string(), address_sealed: z.string() });
+
+// Where a pending release would go, for the account user to read before
+// confirming it. The database function takes a dashboard session only and
+// audits the read; the vault opens the address under the request's key.
+export async function readPendingReleaseAddress(scope: Scope, releaseID: string): Promise<PostalAddress> {
+  const found = await runAccountTransaction(scope, async (tx) => {
+    const row = pendingRowSchema.parse((await queryRows(tx, sql`select * from original_release_address(${releaseID})`))[0]);
+    return { row, sealing: await readRequestSealing(tx, row.request_id) };
+  });
+  if (found.sealing === null) throw createAppError('ERR_NOT_FOUND');
+  const opened = await openJSONField(scope.deps.vault, found.sealing, { name: 'release_address', sealed: found.row.address_sealed });
+  const parsed = releaseAddressViewSchema.shape.address.safeParse(opened);
+  if (!parsed.success) throw createAppError('ERR_INTERNAL');
+  return parsed.data;
 }
 
 const confirmedRowSchema = z.object({ request_id: z.string() });

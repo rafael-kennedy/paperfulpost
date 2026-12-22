@@ -77,7 +77,7 @@ type CheckResults = {
 };
 
 type Arranged = {
-  readonly account: SeededAccount; readonly other: SeededAccount; readonly live: TestClient; readonly test: TestClient; readonly otherLive: TestClient;
+  readonly account: SeededAccount; readonly other: SeededAccount; readonly live: TestClient; readonly test: TestClient; readonly otherLive: TestClient; readonly liveKey: string;
   readonly staffIDs: ReadonlyMap<StaffName, string>;
 };
 
@@ -107,7 +107,7 @@ export function createIntakeFixtures(app: TestApp) {
     await seedLiveReadiness(context, account);
     await seedLiveReadiness(context, other);
     return {
-      account, other, live: createTestClient(app, liveKey.raw), test: createTestClient(app, account.testKey.raw), otherLive: createTestClient(app, otherLiveKey.raw),
+      account, other, live: createTestClient(app, liveKey.raw), test: createTestClient(app, account.testKey.raw), otherLive: createTestClient(app, otherLiveKey.raw), liveKey: liveKey.raw,
       staffIDs: await grantStaff(seed),
     };
   };

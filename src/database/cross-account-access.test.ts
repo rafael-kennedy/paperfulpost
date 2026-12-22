@@ -289,7 +289,7 @@ describe('identity and account isolation', () => {
       where n.nspname = 'public' and p.proname not like 'app\\_%' and has_function_privilege('pfp_app', p.oid, 'execute')
         and pg_get_function_identity_arguments(p.oid) ~ 'p_[a-z_]*id ' order by 1`);
     expect(functions.map((row) => row.name)).toEqual([
-      'account_export_end', 'api_key_revoke', 'custody_append', 'event_resend', 'ledger_append', 'original_extend', 'original_release_confirm', 'original_release_create',
+      'account_export_end', 'api_key_revoke', 'custody_append', 'event_resend', 'ledger_append', 'original_extend', 'original_release_address', 'original_release_confirm', 'original_release_create',
       'receipt_addendum_payload', 'receipt_addendum_record', 'receipt_payload', 'receipt_record', 'request_close_without_paper', 'request_delete_data',
       'request_object_removed', 'retention_request_next_due', 'spend_counter_take', 'top_up_attach_session', 'webhook_endpoint_rotate_secret',
     ]);
@@ -308,6 +308,8 @@ describe('identity and account isolation', () => {
     expect(release.code).toBe('ERR_NOT_FOUND');
     const confirm = await app.callAs({ role: 'pfp_app', ...asSettings({ session: { tokenHMAC: world.sessionA, mode: 'test' } }), text: `select original_release_confirm('rel_crossaccount0000')` });
     expect(confirm.code).toBe('ERR_NOT_FOUND');
+    const address = await app.callAs({ role: 'pfp_app', ...asSettings({ session: { tokenHMAC: world.sessionA, mode: 'test' } }), text: `select * from original_release_address('rel_crossaccount0000')` });
+    expect(address.code).toBe('ERR_NOT_FOUND');
     const close = await app.callAs({ role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: 'select request_close_without_paper($1)', params: [world.requestB] });
     expect(close.code).toBeNull();
     const due = await app.callAs({ role: 'pfp_app', apiKeyHMAC: world.a.testKey.hmac, text: 'select retention_request_next_due($1) as due', params: [world.requestB] });

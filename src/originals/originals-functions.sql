@@ -525,6 +525,26 @@ begin
 end
 $$;
 
+-- The sealed address of a pending release, for the account user to read
+-- before confirming it: a session of the release's account and mode, never
+-- a key. Audited.
+create or replace function original_release_address(p_release_id text)
+returns table (request_id text, address_sealed text)
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare
+  v_original originals;
+begin
+  select * into v_original from originals o
+  where o.release_id = p_release_id and o.account_id = app_current_account_id() and o.mode = app_current_mode();
+  if v_original.request_id is null or app_current_session_id() is null
+    or v_original.release_status <> 'pending' or v_original.release_address_sealed is null then
+    perform app_raise('ERR_NOT_FOUND');
+  end if;
+  perform app_audit('AUDIT_RELEASE_ADDRESS_VIEWED', 'signature_request', v_original.request_id, v_original.account_id, v_original.mode, '{}'::jsonb);
+  return query select v_original.request_id, v_original.release_address_sealed;
+end
+$$;
+
 -- A test request reaching completed through the test helper: it has no
 -- paper, so it is closed at once.
 create or replace function request_close_without_paper(p_request_id text) returns void
@@ -553,7 +573,7 @@ grant execute on function staff_file_sheet(text), staff_original_file(text, text
   staff_shred_list(), staff_original_shred(text, text), staff_page_shred(text, integer, text), staff_unmatched_shred(text, text),
   staff_release_list(), staff_release_address(text), staff_release_mail(text, text), staff_request_close_if_done(text) to pfp_staff;
 grant execute on function original_extend(text, integer), original_release_create(text, text, text), original_release_confirm(text),
-  request_close_without_paper(text) to pfp_app;
+  original_release_address(text), request_close_without_paper(text) to pfp_app;
 
 -- The roles that write a request's event snapshot read the one bound
 -- request's original (pfp_app reads its own, account-policies.sql). The

@@ -5,7 +5,7 @@
 // a release for an admin, the shred list names what is due, later custody
 // entries get addenda, and an admin reopens a closed intake to correct it.
 import { describe, expect, it } from 'vitest';
-import { AUDIT_STAFF_INTAKE_CLOSED, AUDIT_STAFF_RELEASE_ADDRESS_VIEWED } from '@/audit/audit-shared';
+import { AUDIT_RELEASE_ADDRESS_VIEWED, AUDIT_STAFF_INTAKE_CLOSED, AUDIT_STAFF_RELEASE_ADDRESS_VIEWED } from '@/audit/audit-shared';
 import { accountSessionsTable, accountUsersTable } from '@/auth/auth-schema';
 import { generateAccountSession } from '@/auth/generate-account-session';
 import { generateAccountUser } from '@/auth/generate-account-user';
@@ -18,7 +18,8 @@ import { requestViewSchema } from '@/requests/requests-shared';
 import { createRng } from '@/seed/create-rng';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { createIntakeFixtures, STAFF, type Stamped } from '@/test-utils/create-intake-fixtures';
-import { callDashboard } from '@/test-utils/dashboard-client';
+import { callDashboard, seedSignedInAccount } from '@/test-utils/dashboard-client';
+import { startScenario } from '@/test-utils/scenario';
 import { TEST_API_SECRETS, useTestApp } from '@/test-utils/setup-app';
 import type { TestClient } from '@/test-utils/test-client';
 
@@ -159,7 +160,7 @@ describe('filing and shredding at the file step', () => {
 
 describe('a release', () => {
   it('waits for a stepped-up confirmation, waits for an admin under legal hold, and settles its line when mailed', async () => {
-    const { live, account } = await arrangeTraceable(711);
+    const { live, account, liveKey } = await arrangeTraceable(711);
     await insertGeneratedRow(app.sql, priceListTable, generatePriceLine({ line: 'release', cents: 700, effectiveFrom: new Date(0) }, createRng(7110)));
     const stamped = await createStamped(live, 1, { form: HOLD });
     const intake = await checkedToFile(stamped);
@@ -176,6 +177,14 @@ describe('a release', () => {
 
     const confirmPath = { method: 'POST', path: `/live/original_releases/${release?.id ?? ''}/confirm` };
     const tokens = await signIn(account.accountID, 7111);
+    // The confirm screen shows the destination: to the account's own session
+    // only, never a key or another account's, and every read is audited.
+    const addressPath = { method: 'GET', path: `/live/original_releases/${release?.id ?? ''}/address` };
+    const outsider = await seedSignedInAccount(app, startScenario(app, 7112));
+    expect((await callDashboard(app, addressPath, { token: outsider.token })).status).toBe(404);
+    expect((await callDashboard(app, addressPath, { bearer: liveKey })).status).toBe(401);
+    expect((await callDashboard(app, addressPath, { token: tokens.stale })).body).toEqual({ address: TO });
+    expect(await app.sql('select subject_id from audit_events where action = $1', [AUDIT_RELEASE_ADDRESS_VIEWED])).toEqual([{ subject_id: stamped.id }]);
     const stale = await callDashboard(app, confirmPath, { token: tokens.stale });
     expect([stale.status, stale.body]).toMatchObject([403, { error: { code: 'step_up_required' } }]);
     const confirmed = await callDashboard(app, confirmPath, { token: tokens.steppedUp });

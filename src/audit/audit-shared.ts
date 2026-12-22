@@ -35,6 +35,7 @@ export const AUDIT_STAFF_INTAKE_REOPENED = 'AUDIT_STAFF_INTAKE_REOPENED';
 // shredded), and a release address read for its label.
 export const AUDIT_STAFF_INTAKE_CLOSED = 'AUDIT_STAFF_INTAKE_CLOSED';
 export const AUDIT_STAFF_RELEASE_ADDRESS_VIEWED = 'AUDIT_STAFF_RELEASE_ADDRESS_VIEWED';
+export const AUDIT_RELEASE_ADDRESS_VIEWED = 'AUDIT_RELEASE_ADDRESS_VIEWED';
 
 // Dashboard sign-in (src/auth/auth-functions.sql). Rows name the account
 // user, never the email.

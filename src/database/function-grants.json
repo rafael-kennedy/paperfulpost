@@ -68,6 +68,7 @@
   "lob_letter_slot_return": "pfp_provider",
   "lob_request_bind": "pfp_provider",
   "original_extend": "pfp_app",
+  "original_release_address": "pfp_app",
   "original_release_confirm": "pfp_app",
   "original_release_create": "pfp_app",
   "outbound_event_record": "pfp_provider",

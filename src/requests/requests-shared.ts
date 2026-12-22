@@ -69,4 +69,10 @@ export type RequestView = z.infer<typeof requestViewSchema>;
 // The short-lived link to a returned scan on the files origin.
 export const scanLinkSchema = z.object({ url: z.url(), expires_at: z.string() });
 
+export const releaseAddressViewSchema = z.object({
+  address: z.object({
+    name: z.string(), line1: z.string(), line2: z.string().optional(), city: z.string(), state: z.string(), postal_code: z.string(),
+  }),
+});
+
 export const releaseConfirmedSchema = z.object({ id: z.string(), status: z.literal('confirmed') });
