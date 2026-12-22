@@ -55,7 +55,8 @@ only live pages; a link request mails nothing.
 
 ## Developer tools (plan 0002, unit 16)
 
-Not published to any registry; run from this checkout.
+How to run each from this checkout. Publishing them is described in
+`sdk-repo/README.md`.
 
 | Tool | Where | Try it |
 |---|---|---|

@@ -1,10 +1,10 @@
 # Quickstart
 
-Steps to a finished test-mode signature request. Test keys (`pfp_test_...`) never print, mail or charge. The SDKs and CLI are not published to a package registry yet, so these steps run them from the repository.
+Steps to a finished test-mode signature request. Test keys (`pfp_test_...`) never print, mail or charge.
 
 ## 1. Get a test key
 
-Local development: `pnpm setup:local && pnpm db:seed` prints a seeded test key, then `pnpm dev` starts the API on `http://localhost:8787`. Set it:
+Hosted test keys arrive with launch. Until then, use the local stack from the repository: `pnpm setup:local && pnpm db:seed` prints a seeded test key, then `pnpm dev` starts the API on `http://localhost:8787`. Set it:
 
 ```bash
 export PAPERFUL_KEY=pfp_test_...
@@ -25,7 +25,7 @@ The response has `status: "awaiting_signer"`, the `price`, and `signer_url` and 
 
 ## 3. The same call with an SDK
 
-TypeScript:
+TypeScript (`npm install paperfulpost`):
 
 ```ts
 import { createPaperful } from 'paperfulpost';
@@ -39,7 +39,7 @@ const request = await pf.signatureRequests.create({
 });
 ```
 
-Python:
+Python (`pip install paperfulpost`):
 
 ```python
 import os
@@ -55,7 +55,7 @@ request = pf.signature_requests.create(
 )
 ```
 
-Rust (inside an async function returning a `Result`):
+Rust (`cargo add paperfulpost`; inside an async function returning a `Result`):
 
 ```rust
 use paperfulpost::{Paperful, Upload, metadata, types};
@@ -82,11 +82,11 @@ Every status and outcome is reachable this way, firing the same events a real re
 
 ## 5. Hear about it
 
-Webhooks need a public URL. Without one, listen from your machine. From the repository root (the CLI is not published yet):
+Webhooks need a public URL. Without one, listen from your machine with the [CLI](/guides/cli):
 
 ```bash
-pnpm -s paperfulpost login
-pnpm -s paperfulpost listen --forward-to http://localhost:3000/webhooks/paperful
+npx paperfulpost@0.1.0 login
+npx paperfulpost@0.1.0 listen --forward-to http://localhost:3000/webhooks/paperful
 ```
 
 `listen` prints a local signing secret. Put it in your handler (here as `PAPERFUL_LOCAL_SECRET`), which verifies each delivery. If the variable is unset, the client's `webhookSecret` is used, and with neither the delivery is refused:
@@ -96,4 +96,4 @@ const event = await pf.webhooks.verify(rawBody, headers, { secret: process.env.P
 if (event.type === 'signature_request.completed') { /* event.data.object.result */ }
 ```
 
-Fire events on demand with `pnpm -s paperfulpost trigger signature_request.completed`. See [webhooks](/guides/webhooks) and [CLI](/guides/cli).
+Fire events on demand with `npx paperfulpost@0.1.0 trigger signature_request.completed`. See [webhooks](/guides/webhooks) and [CLI](/guides/cli).

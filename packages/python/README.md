@@ -17,7 +17,7 @@ request = pf.signature_requests.create(file=Path("agreement.pdf"), signer={"name
 print(request.signer_url)  # shown once: give it to the signer
 ```
 
-Test keys (`pfp_test_...`) never print, mail or charge. Python 3.10 or later. Methods are synchronous.
+Test keys (`pfp_test_...`) never print, mail or charge. Python 3.11 or later. Methods are synchronous.
 
 `file` takes a `file_` ID or an `https` URL as a `str`, or the PDF itself as bytes, a `pathlib.Path`, an open binary file or an iterator of bytes. A `str` is never opened as a local path. Errors are `PaperfulError`, `PaperfulConnectionError` and `PaperfulWebhookError`.
 

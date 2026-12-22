@@ -1,10 +1,14 @@
 # SDKs
 
-Each SDK is generated from the API's OpenAPI spec (`openapi.json`, emitted from the routes) plus a thin hand-written client. A check fails the build when any of them drifts from the spec. They are not published to a package registry yet.
+Each SDK is generated from the API's OpenAPI spec (`openapi.json`, emitted from the routes) plus a thin hand-written client. A check fails the build when any of them drifts from the spec.
 
 **IDs.** Every SDK refuses an ID that is empty, `.` or `..`, or holds `/`, `?`, `#`, `%` or whitespace, before anything is sent (TypeScript throws a `TypeError`, Python raises `ValueError`, Rust returns `Error::InvalidParams`), and percent-encodes any other ID as one path segment, so an ID from user input cannot reach another route.
 
 ## TypeScript: `paperfulpost`
+
+```sh
+npm install paperfulpost
+```
 
 Zero runtime dependencies; uses `fetch` and WebCrypto. It runs on Node 22, Workers and Deno. Uploads send a streamed request body (`duplex: 'half'`), which Firefox and Safari do not send and Chrome sends only over HTTP/2, so in a browser pass a `file_` ID or an `https` URL instead of the file. Calls without a file and `webhooks.verify` work in browsers, but an API key does not belong in browser code.
 
@@ -34,7 +38,11 @@ Options: `baseURL`, `apiVersion`, `maxRetries` (default 2), `timeoutMs` (60 s), 
 
 ## Python: `paperfulpost`
 
-Managed with `uv`; depends on `httpx` and `attrs`. The generated package is `paperfulpost._generated` (models and low-level endpoint functions); the client returns its model classes.
+```sh
+pip install paperfulpost   # or: uv add paperfulpost
+```
+
+Python 3.11 or later. Depends on `httpx` and `attrs`. The generated package is `paperfulpost._generated` (models and low-level endpoint functions); the client returns its model classes.
 
 ```python
 import os
@@ -52,7 +60,12 @@ for item in pf.signature_requests.list(status="completed"):
 
 ## Rust: `paperfulpost`
 
-Crate `paperfulpost` in `packages/rust/`, not published to crates.io; depend on it by path (`paperfulpost = { path = "packages/rust" }`). Async on tokio, HTTP by `reqwest` with rustls (no OpenSSL). The request and response types are in `paperfulpost::types`, generated from the spec by typify; each has a `builder()`. Methods take the type or its builder.
+```sh
+cargo add paperfulpost
+cargo add tokio --features macros,rt-multi-thread
+```
+
+Async on tokio, HTTP by `reqwest` with rustls (no OpenSSL). The request and response types are in `paperfulpost::types`, generated from the spec by typify; each has a `builder()`. Methods take the type or its builder.
 
 ```rust
 use paperfulpost::{ListSignatureRequests, Paperful, TryStreamExt, Upload, metadata, types};

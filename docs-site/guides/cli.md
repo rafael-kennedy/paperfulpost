@@ -1,6 +1,6 @@
 # CLI
 
-`paperfulpost` ships in the `paperfulpost` package, which is not published yet. Run it from the repository root with `pnpm -s paperfulpost COMMAND` (the same as `node packages/paperful/src/cli-main.ts COMMAND`). It works with test keys only.
+`paperfulpost` ships in the npm package `paperfulpost`. Run it without installing, on Node 22 or later, with `npx paperfulpost@0.1.0 COMMAND`. It works with test keys only.
 
 | Command | What it does |
 | --- | --- |

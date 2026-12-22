@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { renderReferencePages } from '@scripts/render-reference-docs';
 import { renderRustSnippets, RUST_SNIPPETS_PATH } from '@scripts/render-rust-snippets';
+import { findInstallCommands } from '@/test-utils/find-install-commands';
 
 const spec = readFileSync('openapi.json', 'utf8');
 const operationIDs = Object.values((JSON.parse(spec) as { paths: Record<string, Record<string, { operationId: string }>> }).paths).flatMap((methods) => Object.values(methods).map((operation) => operation.operationId));
@@ -31,12 +32,6 @@ describe('docs site', () => {
     const guides = readdirSync('docs-site', { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.md') && !name.startsWith('reference'));
     const pages = [...guides.map((name) => readFileSync(`docs-site/${name}`, 'utf8')), ...renderReferencePages(spec).map((page) => page.markdown)];
     expect(guides.length).toBeGreaterThanOrEqual(6);
-    // Until the docs pin a version: npx would fetch whatever a registry holds
-    // under that name, and the reader would type a key into it.
-    for (const page of pages) {
-      const npx = page.split('\n').filter((line) => line.includes('npx paperful'));
-      expect(npx).toEqual([]);
-    }
     // A complete Python program (one with an import) imports what it uses.
     const programs = pages.flatMap((page) => [...page.matchAll(/```python[^\n]*\n([\s\S]*?)```/gu)].map((match) => match[1] ?? '')).filter((code) => /^(import|from) /mu.test(code));
     expect(programs.length).toBeGreaterThanOrEqual(3);
@@ -44,6 +39,12 @@ describe('docs site', () => {
       if (/\bos\./u.test(code)) expect(code, code).toMatch(/^import os$/mu);
       if (/\bPath\(/u.test(code)) expect(code, code).toMatch(/^from pathlib import Path$/mu);
     }
+  });
+
+  it('tells no reader that a package is unpublished', () => {
+    // errors.md is left out: one API error is about unpublished terms.
+    const pages = ['README.md', ...readdirSync('docs-site', { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.md') && name !== 'errors.md').map((name) => `docs-site/${name}`), ...['paperful', 'paperful-mcp', 'python', 'rust'].map((folder) => `packages/${folder}/README.md`)];
+    expect(pages.filter((page) => /not(?: yet)? published/iu.test(readFileSync(page, 'utf8')))).toEqual([]);
   });
 
   it('builds with llms.txt and a .md twin for every page', () => {
@@ -56,6 +57,9 @@ describe('docs site', () => {
       expect(existsSync(`dist/docs/${page}`), page).toBe(true);
       expect(existsSync(`dist/docs/${page.replace(/\.md$/u, '.html')}`), page).toBe(true);
     }
+    // What an agent is served: llms.txt and every .md twin it lists.
+    const served = ['llms.txt', ...pages].map((page) => readFileSync(`dist/docs/${page}`, 'utf8'));
+    expect(served.flatMap((text) => findInstallCommands(text).filter((command) => command.problem !== null))).toEqual([]);
     expect(readFileSync('dist/docs/errors.md', 'utf8')).toContain('<a id="pdf_rewrite_too_large"></a>');
     // The API serves the site with script-src 'self': an inline script
     // would be blocked, and the site would not come alive.

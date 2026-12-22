@@ -799,6 +799,19 @@ Unit 6 (`release:first`, `release:mcp-listing`, README "Releasing"):
   out of the prerequisites and tool checks, and Goal 3 and the Sync text
   are reworded as suggested.
 
+Unit 7 (docs install lines):
+
+- The pinned version is written literally in each page, not rendered at
+  build: `package-versions.test.ts` already fails when a pin and the
+  manifests differ.
+- `install-commands.test.ts` covers the sources of the site; the built
+  `llms.txt` and its `.md` twins are checked in `docs-site.test.ts`, which
+  builds them. The finder is `src/test-utils/find-install-commands.ts`.
+- The Python package README said Python 3.10; it now says 3.11.
+- The pages now read as if the packages are published, so the docs site
+  should not be deployed before Rafael's R4 and R6: until then the npm and
+  crates.io names are unclaimed.
+
 ## Token actuals
 
 _Appended after completion._
