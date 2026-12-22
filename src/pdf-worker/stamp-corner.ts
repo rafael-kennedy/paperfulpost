@@ -1,5 +1,4 @@
-// Where the stamp goes and how its QR code is drawn (plan 0001, The
-// stamped document): a QR code 0.42 inch square, 0.42 inch from both
+// Where the stamp goes and how its QR code is drawn: a QR code 0.42 inch square, 0.42 inch from both
 // edges of a corner, with the grey logo (0.64 inch wide) beside it above
 // a 5.5 point hint. Bottom right first, then bottom left, top right, top
 // left; with all four taken the page shrinks to 96% and the stamp goes

@@ -2,7 +2,7 @@
 // network boundary). Breaks when no answer from the API exits with the
 // usage code, when a key typed as an argument is echoed, when the key is
 // sent over plain http to another machine, or when `logs tail --follow`
-// polls forever (verify-33, V33-10).
+// polls forever.
 import { describe, expect, it } from 'vitest';
 import type { CLIEnvironment } from './cli-environment.ts';
 import { runCLI } from './run-cli.ts';
@@ -40,7 +40,7 @@ async function run(argv: string[], setup: Setup = {}): Promise<Run> {
   return { ...result, code: await runCLI(argv, environment) };
 }
 
-describe('paperful CLI', () => {
+describe('paperfulpost CLI', () => {
   it('exits 1, not the usage code, when the API does not answer', async () => {
     for (const argv of [['logs', 'tail'], ['events', 'resend', 'evt_abc'], ['trigger', 'signature_request.created'], ['login', '--key', KEY]]) {
       const result = await run(argv);

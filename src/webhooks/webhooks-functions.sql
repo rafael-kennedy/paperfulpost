@@ -1,4 +1,4 @@
--- Endpoint audit rows (R1-16), from a trigger so no writer skips them.
+-- Endpoint audit rows, from a trigger so no writer skips them.
 create or replace function app_audit_webhook_endpoint_change() returns trigger
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
@@ -25,9 +25,9 @@ $$;
 create trigger webhook_endpoints_audit after insert or update on webhook_endpoints
   for each row execute function app_audit_webhook_endpoint_change();
 
--- static_ip is not settable through the API until the add-on exists
--- (R1-25, unit 4): the API role can neither create an endpoint with it nor
--- change it. Invoker rights, so current_user is the role that wrote.
+-- static_ip is not settable through the API until the add-on exists: the API
+-- role can neither create an endpoint with it nor change it. Invoker rights,
+-- so current_user is the role that wrote.
 create or replace function app_guard_webhook_static_ip() returns trigger
 language plpgsql volatile set search_path = public, pg_temp as $$
 begin
@@ -42,14 +42,13 @@ $$;
 create trigger webhook_endpoints_static_ip before insert or update on webhook_endpoints
   for each row execute function app_guard_webhook_static_ip();
 
--- pfp_queue_webhooks has no table grants: the consumer and the sweeper
--- (unit 4) work only through these functions (R2-6), which never return
--- request content beyond sealed snapshots, and the keys only the vault
--- can unwrap.
+-- pfp_queue_webhooks has no table grants: the consumer and the sweeper work
+-- only through these functions, which never return request content beyond
+-- sealed snapshots, and the keys only the vault can unwrap.
 
 -- Undispatched rows enqueued more than 5 minutes ago, oldest first, at most
 -- 500 a run; each returned row's enqueued_at is moved to now, so a row that
--- is only slow is re-sent at most every 5 minutes (R3-7).
+-- is only slow is re-sent at most every 5 minutes.
 create or replace function outbox_pending(p_limit integer) returns setof uuid
 language sql volatile security definer set search_path = public, pg_temp as $$
   with due as (
@@ -78,7 +77,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
     and ('*' = any(w.enabled_events) or e.type = any(w.enabled_events))
     and (r.webhook_endpoint_id is null or w.id = r.webhook_endpoint_id)
   order by w.id
-  -- The 16-endpoint cap per account and mode (R2-5) bounds the fan-out of
+  -- The 16-endpoint cap per account and mode bounds the fan-out of
   -- one event even if a row slipped past it.
   limit 16
 $$;
@@ -135,13 +134,15 @@ $$;
 -- failed). An attempt claimed more than 2 minutes ago and never finished
 -- was a crashed Worker and may be taken again. Returns what the consumer
 -- needs to build, sign and send the body: the event, its sealed snapshot
--- with the request key it is sealed under, and the endpoint, all of the
+-- with the request key it is sealed under, and the endpoint with its
+-- secret (and the one it replaced, while that still signs), all of the
 -- delivery's own account and mode.
 create or replace function delivery_claim(p_delivery_id uuid, p_attempt integer)
 returns table (
   event_id text, event_type text, mode text, account_id text, object_id text, request_id text, api_version text,
   event_created_at timestamptz, snapshot_sealed text, request_data_key_wrapped text, request_key_version integer,
-  endpoint_id text, url text, payload_style text, static_ip boolean, secret_wrapped text, secret_key_version integer
+  endpoint_id text, url text, payload_style text, static_ip boolean, secret_wrapped text, secret_key_version integer,
+  previous_secret_wrapped text, previous_key_version integer
 )
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -168,7 +169,9 @@ begin
   where id = v_delivery.id;
   return query
     select e.id, e.type, e.mode, e.account_id, e.object_id, e.request_id, e.api_version, e.created_at, e.snapshot_sealed,
-      r.data_key_wrapped, r.key_version, w.id, w.url, w.payload_style, w.static_ip, w.secret_wrapped, w.secret_key_version
+      r.data_key_wrapped, r.key_version, w.id, w.url, w.payload_style, w.static_ip, w.secret_wrapped, w.secret_key_version,
+      case when w.previous_secret_expires_at > app_now() then w.previous_secret_wrapped end,
+      case when w.previous_secret_expires_at > app_now() then w.previous_key_version end
     from events e
     join webhook_endpoints w on w.id = v_delivery.endpoint_id and w.account_id = e.account_id and w.mode = e.mode
     left join requests r on r.id = e.request_id and r.account_id = e.account_id and r.mode = e.mode
@@ -194,13 +197,12 @@ begin
 end
 $$;
 
--- A delivery message that crashed the consumer on every try (Queues gave
--- up after max_retries and moved it to the dead-letter queue, verify-17
--- V17-4): the delivery is failed and its claim released, so it is neither
--- left pending forever nor taken again. Only the attempt the message
--- named (claimed or not yet claimed) is touched; a delivery that finished
--- or moved on to a later attempt is left alone. Returns whether it failed
--- the delivery.
+-- A delivery message that crashed the consumer on every try (Queues gave up
+-- after max_retries and moved it to the dead-letter queue): the delivery is
+-- failed and its claim released, so it is neither left pending forever nor
+-- taken again. Only the attempt the message named (claimed or not yet
+-- claimed) is touched; a delivery that finished or moved on to a later
+-- attempt is left alone. Returns whether it failed the delivery.
 create or replace function delivery_dead_letter(p_delivery_id uuid, p_attempt integer) returns boolean
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
@@ -215,7 +217,7 @@ grant execute on function outbox_pending(integer), outbox_targets(uuid), deliver
   delivery_dead_letter(uuid, integer)
   to pfp_queue_webhooks;
 
--- POST /v1/events/{id}/resend (api.md; plan 0002, unit 4), as the
+-- POST /v1/events/{id}/resend (api.md), as the
 -- caller's key. Sends the event again to its endpoints as they are now:
 -- a delivery that finished (succeeded or failed) starts over at attempt 1,
 -- an endpoint with no delivery yet gets one, one never attempted is sent
@@ -224,7 +226,7 @@ grant execute on function outbox_pending(integer), outbox_targets(uuid), deliver
 -- anything to send, the outbox row goes back to undispatched with
 -- enqueued_at now, so if the caller's send after commit fails, the
 -- sweeper re-enqueues the row about 5 minutes later and the consumer's
--- next pass sends the deliveries never attempted (verify-17 V17-4); when
+-- next pass sends the deliveries never attempted; when
 -- the send works, that pass finds nothing left and marks it dispatched.
 create or replace function event_resend(p_event_id text) returns setof uuid
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -267,3 +269,29 @@ end
 $$;
 
 grant execute on function event_resend(text) to pfp_app;
+
+-- A new signing secret for an endpoint of the caller's own account and
+-- mode, from the vault. The secret it replaces keeps signing alongside it
+-- for 24 hours, so a receiver can switch without missing a delivery; a
+-- rotation inside those 24 hours drops the oldest. pfp_app cannot read
+-- either wrapped secret, so the swap happens here. Returns when the old
+-- secret stops signing.
+create or replace function webhook_endpoint_rotate_secret(p_endpoint_id text, p_secret_wrapped text, p_key_version integer) returns timestamptz
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare
+  v_expires timestamptz;
+begin
+  update webhook_endpoints set
+    previous_secret_wrapped = secret_wrapped, previous_key_version = secret_key_version,
+    previous_secret_expires_at = app_now() + interval '24 hours',
+    secret_wrapped = p_secret_wrapped, secret_key_version = p_key_version, updated_at = app_now()
+  where id = p_endpoint_id and account_id = app_current_account_id() and mode = app_current_mode() and deleted_at is null
+  returning previous_secret_expires_at into v_expires;
+  if v_expires is null then
+    perform app_raise('ERR_NOT_FOUND');
+  end if;
+  return v_expires;
+end
+$$;
+
+grant execute on function webhook_endpoint_rotate_secret(text, text, integer) to pfp_app;

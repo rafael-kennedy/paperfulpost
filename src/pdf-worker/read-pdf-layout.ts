@@ -1,7 +1,7 @@
 // Each page's text and displayed geometry, read with pdfjs (through
 // unpdf) for text tags and anchors. pdfjs reads only an analysis copy,
 // never a caller's bytes: its caps were measured on exactly these bytes,
-// and pdfjs inflates without a cap (unit 0 spike).
+// and pdfjs inflates without a cap.
 import { PDF_PARAM } from '@/pdf-worker/pdf-worker-contract';
 import { getDocumentProxy } from 'unpdf';
 import { createParamError } from '@/errors/app-error';

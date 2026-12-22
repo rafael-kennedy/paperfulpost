@@ -1,17 +1,19 @@
 // Reads requests the way the API returns them: every column pfp_app may
 // select (never the link token HMACs, which it cannot read), the charged
 // lines, the resolved fields, and the metadata opened by the vault.
-import { asc, inArray, type SQL } from 'drizzle-orm';
+import { toISO } from '@/clock/clock-contract';
+import { asc, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { MODES, type Mode } from '@/accounts/accounts-shared';
 import { readRequestPrices, type Price } from '@/billing/billing-contract';
-import type { AppTransaction } from '@/database/database-contract';
+import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import {
-  BRANDING_STYLES, DELIVERY_METHODS, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES,
+  ATTESTATION_OUTCOMES, BRANDING_STYLES, DELIVERY_METHODS, isMailedDelivery, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS,
+  SIGNATURE_FIELD_RESULTS, SIGNATURE_FIELD_SOURCES,
 } from '@/requests/requests-shared';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
-import { toISO } from '@/server/api-schemas';
+import { RELEASE_STATES } from '@/originals/originals-shared';
 import { openMetadataField, type SealingContext, type VaultClient } from '@/vault/vault-contract';
 
 export function toRequestSealing(row: { readonly id: string; readonly accountID: string; readonly mode: Mode; readonly dataKeyWrapped: string; readonly keyVersion: number }): SealingContext {
@@ -50,14 +52,14 @@ export async function selectRequestRecords(tx: AppTransaction, query: { readonly
 
 type FieldObject = SignatureRequestObject['signature_fields'][number];
 
-const fieldEnumsSchema = z.object({ kind: z.enum(SIGNATURE_FIELD_KINDS), source: z.enum(SIGNATURE_FIELD_SOURCES) });
+const fieldEnumsSchema = z.object({ kind: z.enum(SIGNATURE_FIELD_KINDS), source: z.enum(SIGNATURE_FIELD_SOURCES), result: z.enum(SIGNATURE_FIELD_RESULTS).nullable() });
 
 async function readFields(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, FieldObject[]>> {
   if (requestIDs.length === 0) return new Map();
   const rows = await tx.select({
     requestID: signatureFieldsTable.requestID, page: signatureFieldsTable.page, x: signatureFieldsTable.x, y: signatureFieldsTable.y,
     width: signatureFieldsTable.width, height: signatureFieldsTable.height, kind: signatureFieldsTable.kind, source: signatureFieldsTable.source,
-    label: signatureFieldsTable.label,
+    label: signatureFieldsTable.label, result: signatureFieldsTable.result,
   }).from(signatureFieldsTable).where(inArray(signatureFieldsTable.requestID, [...requestIDs])).orderBy(signatureFieldsTable.position);
   const fields = new Map<string, FieldObject[]>();
   for (const row of rows) {
@@ -67,21 +69,107 @@ async function readFields(tx: AppTransaction, requestIDs: readonly string[]): Pr
   return fields;
 }
 
-export type RequestChildren = { readonly prices: ReadonlyMap<string, Price>; readonly fields: ReadonlyMap<string, FieldObject[]> };
+type TrackingEvent = { readonly type: string; readonly occurred: string };
 
-export async function readRequestChildren(tx: AppTransaction, requestIDs: readonly string[]): Promise<RequestChildren> {
-  return { prices: await readRequestPrices(tx, requestIDs), fields: await readFields(tx, requestIDs) };
+const outboundRowSchema = z.object({ request_id: z.string(), type: z.string().startsWith('letter.'), occurred_at: z.coerce.date() });
+
+// Lob's tracking events (outbound_events, written by the Lob webhook),
+// oldest first, named without Lob's letter. prefix.
+async function readOutboundEvents(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, TrackingEvent[]>> {
+  if (requestIDs.length === 0) return new Map();
+  const rows = await queryRows(tx, sql`select request_id, type, occurred_at from outbound_events
+    where request_id in (${sql.join(requestIDs.map((id) => sql`${id}`), sql`, `)}) order by occurred_at, lob_event_id`);
+  const events = new Map<string, TrackingEvent[]>();
+  for (const raw of rows) {
+    const row = outboundRowSchema.parse(raw);
+    const event = { type: row.type.slice('letter.'.length), occurred: toISO(row.occurred_at) };
+    events.set(row.request_id, [...(events.get(row.request_id) ?? []), event]);
+  }
+  return events;
 }
 
-function buildResult(record: RequestRecord): SignatureRequestObject['result'] {
+type AttestationOutcome = (typeof ATTESTATION_OUTCOMES)[number];
+
+const attestationRowSchema = z.object({ request_id: z.string(), outcome: z.enum(ATTESTATION_OUTCOMES) });
+
+// The attester's outcome, for requests that ordered attestation and had it.
+async function readAttestations(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, AttestationOutcome>> {
+  if (requestIDs.length === 0) return new Map();
+  const rows = await queryRows(tx, sql`select request_id, outcome from attestations
+    where request_id in (${sql.join(requestIDs.map((id) => sql`${id}`), sql`, `)})`);
+  return new Map(rows.map((raw) => {
+    const row = attestationRowSchema.parse(raw);
+    return [row.request_id, row.outcome];
+  }));
+}
+
+const receiptRowSchema = z.object({ request_id: z.string(), jws: z.string() });
+
+// The signed receipt of each request that has one (traceability accounts,
+// once final).
+async function readReceipts(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, string>> {
+  if (requestIDs.length === 0) return new Map();
+  const rows = await queryRows(tx, sql`select request_id, jws from receipts
+    where request_id in (${sql.join(requestIDs.map((id) => sql`${id}`), sql`, `)})`);
+  return new Map(rows.map((raw) => {
+    const row = receiptRowSchema.parse(raw);
+    return [row.request_id, row.jws];
+  }));
+}
+
+type OriginalObject = NonNullable<SignatureRequestObject['result']>['original'];
+type OriginalRecord = Pick<OriginalObject, 'held_until' | 'release'> & { readonly state: Exclude<OriginalObject['state'], 'pending'> };
+
+const originalRowSchema = z.object({
+  request_id: z.string(), status: z.enum(['held', 'destroyed', 'released']), hold_until: z.coerce.date().nullable(),
+  release_id: z.string().nullable(), release_status: z.enum(RELEASE_STATES).nullable(), tracking_number: z.string().nullable(),
+});
+
+// The paper's state once a custodian has it: in a sleeve (until when, for
+// a hold), shredded or released, and the release asked for.
+async function readOriginals(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, OriginalRecord>> {
+  if (requestIDs.length === 0) return new Map();
+  const rows = await queryRows(tx, sql`select request_id, status, hold_until, release_id, release_status, tracking_number from originals
+    where request_id in (${sql.join(requestIDs.map((id) => sql`${id}`), sql`, `)})`);
+  return new Map(rows.map((raw) => {
+    const row = originalRowSchema.parse(raw);
+    const release = row.release_id === null || row.release_status === null ? null : { id: row.release_id, status: row.release_status, tracking_number: row.tracking_number };
+    return [row.request_id, { state: row.status, held_until: row.hold_until === null ? null : toISO(row.hold_until), release }];
+  }));
+}
+
+export type RequestChildren = {
+  readonly prices: ReadonlyMap<string, Price>;
+  readonly fields: ReadonlyMap<string, FieldObject[]>;
+  readonly outbound: ReadonlyMap<string, TrackingEvent[]>;
+  readonly attestations: ReadonlyMap<string, AttestationOutcome>;
+  readonly receipts: ReadonlyMap<string, string>;
+  readonly originals: ReadonlyMap<string, OriginalRecord>;
+};
+
+export async function readRequestChildren(tx: AppTransaction, requestIDs: readonly string[]): Promise<RequestChildren> {
+  return {
+    prices: await readRequestPrices(tx, requestIDs), fields: await readFields(tx, requestIDs), outbound: await readOutboundEvents(tx, requestIDs),
+    attestations: await readAttestations(tx, requestIDs), receipts: await readReceipts(tx, requestIDs), originals: await readOriginals(tx, requestIDs),
+  };
+}
+
+function buildOriginal(record: RequestRecord, children: RequestChildren): OriginalObject {
+  const original = children.originals.get(record.id);
+  if (original === undefined) return { disposition: record.disposition, state: 'pending', held_until: null, release: null };
+  return { disposition: record.disposition, ...original };
+}
+
+function buildResult(record: RequestRecord, children: RequestChildren): SignatureRequestObject['result'] {
   if (record.status !== 'completed' || record.outcome === null) return null;
   return {
     outcome: record.outcome,
     received_at: record.receivedAt === null ? null : toISO(record.receivedAt),
     postmark: null,
     scan: record.resultScanFileID,
-    receipt: null,
-    original: { disposition: record.disposition, held_until: null },
+    receipt: children.receipts.get(record.id) ?? null,
+    original: buildOriginal(record, children),
+    attestation: children.attestations.get(record.id) ?? null,
   };
 }
 
@@ -113,9 +201,9 @@ export async function serializeSignatureRequest(vault: VaultClient, record: Requ
       hold_days: record.holdDays, scan_retention_days: record.scanRetentionDays, keep_envelope_image: record.keepEnvelopeImage,
     },
     signature_fields: extra.children.fields.get(record.id) ?? [],
-    tracking: { outbound: null },
+    tracking: { outbound: isMailedDelivery(record.delivery) ? { carrier: 'usps', events: extra.children.outbound.get(record.id) ?? [] } : null },
     price: toPriceObject(price),
-    result: buildResult(record),
+    result: buildResult(record, extra.children),
     webhook_endpoint: record.webhookEndpointID,
     expires_at: toISO(record.expiresAt),
     data_deleted: record.dataDeletedAt !== null,

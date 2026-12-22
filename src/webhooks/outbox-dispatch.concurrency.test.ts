@@ -1,4 +1,4 @@
-// Plan 0002 Tests, Events and webhooks (unit 4, R1-17): Queues delivers
+// Queues delivers
 // at least once, so the same outbox message, and then the same attempt
 // message, may run on two consumers at the same instant. On real Postgres
 // with parallel connections as the queue's login, each endpoint still gets
@@ -59,7 +59,7 @@ describe('duplicate outbox and attempt messages, concurrently', () => {
         return new Response('ok');
       },
       ownHosts: ['app.paperfulpost.test'],
-      relay: null,
+      alertOperator: async () => false, relay: null,
     };
 
     const outboxMessage = { kind: 'outbox', outboxID: outbox.id };

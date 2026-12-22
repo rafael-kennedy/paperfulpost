@@ -1,4 +1,4 @@
-// Cloudflare Queues, behind one small interface (plan 0002, unit 4). Messages
+// Cloudflare Queues, behind one small interface. Messages
 // carry IDs only, never personal data. A send may be delayed by up to 12
 // hours, the Queues maximum, which is also the longest webhook retry step.
 const MAX_QUEUE_DELAY_SECONDS = 12 * 60 * 60;

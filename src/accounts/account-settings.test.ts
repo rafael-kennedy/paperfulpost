@@ -1,4 +1,4 @@
-// Account settings are checked at write (R1-8, R2-12): an embed origin
+// Account settings are checked at write: an embed origin
 // ends up in a frame-ancestors header and a support contact in a link on
 // the signer page. The admin command parses each value; the admin
 // functions and table checks refuse the same values again.

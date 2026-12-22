@@ -30,16 +30,27 @@ export function generateSignatureField(
     width,
     height,
     result: null,
+    checkedBy: null,
     dataDeletedAt: null,
     ...overrides,
   };
 }
 
-// After delete_data (V6-3): the caller's label and anchor text are gone,
+// After delete_data: the caller's label and anchor text are gone,
 // the rectangle stays.
 export function generateSignatureFieldWithDeletedData(
   overrides: Partial<SignatureFieldRow> & { readonly requestID: string; readonly accountID: string },
   rng: Rng,
 ): SignatureFieldRow {
   return generateSignatureField({ label: null, anchorText: null, dataDeletedAt: daysAfterSeed(0), ...overrides }, rng);
+}
+
+const FIELD_RESULTS = ['signed', 'signed', 'signed', 'blank', 'unclear', 'alternative_method'] as const;
+
+// Checked by a verifier at intake, mostly signed.
+export function generateCheckedSignatureField(
+  overrides: Partial<SignatureFieldRow> & { readonly requestID: string; readonly accountID: string; readonly checkedBy: string },
+  rng: Rng,
+): SignatureFieldRow {
+  return generateSignatureField({ result: rng.pick(FIELD_RESULTS), ...overrides }, rng);
 }

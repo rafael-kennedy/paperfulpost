@@ -1,7 +1,6 @@
 // What a caller may pass as `file` (api.md, Hello world): a file_ ID or an
 // https URL (sent as JSON), or the PDF itself, which is streamed as
-// multipart so a 100 MB file is never held whole (plan 0002, Revision:
-// streaming upload). Nothing here reads a whole stream into memory.
+// multipart so a 100 MB file is never held whole. Nothing here reads a whole stream into memory.
 export type UploadSource = {
   readonly name: string;
   readonly type: string;

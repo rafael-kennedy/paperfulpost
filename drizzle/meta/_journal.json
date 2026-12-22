@@ -71,6 +71,97 @@
       "when": 1797531635809,
       "tag": "0009_signer_city_state",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797888292144,
+      "tag": "0010_money_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797889651364,
+      "tag": "0011_staff_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797891392460,
+      "tag": "0012_auth_counters",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797893507387,
+      "tag": "0013_actor_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797902681340,
+      "tag": "0014_real_intake",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797905240351,
+      "tag": "0015_checks_attestation",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797907587320,
+      "tag": "0016_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797908978802,
+      "tag": "0017_originals",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797911075168,
+      "tag": "0018_admin_actor",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797912609033,
+      "tag": "0019_retention",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797915224085,
+      "tag": "0020_account_close",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797927277530,
+      "tag": "0021_postal_barcode",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797927751756,
+      "tag": "0022_postal_events",
+      "breakpoints": true
     }
   ]
 }

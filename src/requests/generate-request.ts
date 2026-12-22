@@ -8,7 +8,7 @@ import { DAY } from '@/clock/clock-contract';
 
 export type RequestRow = typeof requestsTable.$inferInsert & { readonly id: string; readonly status: RequestStatus };
 
-// Statuses whose signer and PDF links may be live (plan 0006 lifetime rule).
+// Statuses whose signer and PDF links may be live (signer-functions.sql has the rule).
 const LINKED_STATUSES: readonly RequestStatus[] = ['awaiting_signer', 'processing', 'requires_action'];
 
 function pickDetail(status: RequestStatus, rng: Rng): string | null {
@@ -71,12 +71,15 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
     addressHMAC: mailed ? generateOpaqueText(rng) : null,
     metadataSealed: rng.chance(0.7) ? `v1.${generateOpaqueText(rng, 90)}` : null,
     resultScanFileID: null,
+    imbDigits: null,
     letterObjectKey: null,
     mailTrackingID: null,
     apiVersion: '2027-01-15',
     expiresAt: new Date(createdAt.getTime() + rng.integer(7, 180) * DAY),
     ...pickTimeline(status, rng),
     dataDeletedAt: null,
+    documentsDeletedAt: null,
+    scansDeletedAt: null,
     createdAt,
     updatedAt: createdAt,
     ...overrides,
@@ -84,7 +87,7 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
   return { ...pickPlace(row, rng), ...row };
 }
 
-// City and state (plan 0003) are drawn after every other field, so the
+// City and state are drawn after every other field, so the
 // other fields keep the values a seed gave them before. Live rows with an
 // address only, as the API stores them; an override wins.
 function pickPlace(row: RequestRow, rng: Rng): { signerCity: string | null; signerState: string | null } {
@@ -93,14 +96,13 @@ function pickPlace(row: RequestRow, rng: Rng): { signerCity: string | null; sign
   return { signerCity: place.city, signerState: place.state };
 }
 
-// A request stamped incrementally (plan 0002, Revision: streaming upload
-// and incremental stamping): its stamped object is the tail appended to
+// A request stamped incrementally: its stamped object is the tail appended to
 // its file's original, so it always names a file.
 export function generateRequestIncremental(overrides: Partial<RequestRow> & { readonly accountID: string; readonly fileID: string }, rng: Rng): RequestRow {
   return generateRequest({ stampedLayout: 'incremental', ...overrides }, rng);
 }
 
-// After delete_data (R3-2): no documents, signer fields, metadata, links
+// After delete_data: no documents, signer fields, metadata, links
 // or index HMACs remain. Only canceled or final requests get here.
 export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
   return generateRequest({
@@ -112,7 +114,18 @@ export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & 
   }, rng);
 }
 
-// A mailed test request whose letter the fake mail provider (unit 5p)
+// Ended over 90 days ago, so the retention pass has deleted the signer's
+// name and address and the PDFs, and the scans past scan_retention_days.
+export function generateRequestPastRetention(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
+  return generateRequest({
+    status: 'completed', statusDetail: null, outcome: 'signed', stampedObjectKey: null, signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null,
+    linksIssuedAt: null, signerNameSealed: null, signerAddressSealed: null, nameHMAC: null, addressHMAC: null, signerCity: null, signerState: null,
+    receivedAt: daysAfterSeed(-400), completedAt: daysAfterSeed(-400), documentsDeletedAt: daysAfterSeed(-310), scansDeletedAt: daysAfterSeed(-35),
+    scanRetentionDays: 365, ...overrides,
+  }, rng);
+}
+
+// A mailed test request whose letter the fake mail provider
 // stored: the sealed letter's object key and its fake tracking ID.
 export function generateRequestInMail(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
   const id = overrides.id ?? generateTypedID(rng, 'sr');
@@ -121,5 +134,14 @@ export function generateRequestInMail(overrides: Partial<RequestRow> & { readonl
     signerAddressSealed: `v1.${generateOpaqueText(rng, 140)}`, addressHMAC: generateOpaqueText(rng),
     letterObjectKey: `documents/test/${overrides.accountID}/${id}/letter`, mailTrackingID: `trk_test_${generateOpaqueText(rng, 20)}`,
     ...overrides,
+  }, rng);
+}
+
+// Done: completed, and its paper disposed of (or a test request, which has
+// none), so internally closed.
+export function generateClosedRequest(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
+  return generateRequest({
+    status: 'completed', statusDetail: null, signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null,
+    closedAt: daysAfterSeed(0), ...overrides,
   }, rng);
 }

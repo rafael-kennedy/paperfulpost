@@ -1,5 +1,5 @@
 // What openConfinedPDF opens against a process that writes inside the
-// files directory (verify-34, V34-2). Breaks when the opened handle is not
+// files directory. Breaks when the opened handle is not
 // checked against the directory (a folder swapped for a link out of it
 // between realpath and open leaks the file behind it), when a hard link to
 // a file outside is accepted, or when a file grown after the check sends

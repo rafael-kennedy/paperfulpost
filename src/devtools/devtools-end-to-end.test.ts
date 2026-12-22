@@ -1,5 +1,5 @@
-// Plan 0002, Tests, SDKs and CLI (unit 16): the TypeScript SDK, the CLI,
-// the MCP server and the Rust SDK (Unit 16 addendum) run against the real
+// The TypeScript SDK, the CLI,
+// the MCP server and the Rust SDK run against the real
 // API app (real database, vault, pdf
 // and webhooks consumers; src/test-utils/setup-app.ts). A test request is
 // created from a PDF on disk (streamed), polled, advanced, and its webhook
@@ -23,10 +23,10 @@ import { seedAccount, seedPriceList, type SeededAccount } from '@/seed/scenarios
 import { makePlainPDF } from '@/test-utils/make-documents';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
-import { createPaperful, type Paperful } from 'paperful';
-import { PaperfulError } from 'paperful/errors';
-import { uploadFromPath } from 'paperful/node';
-import { signWebhook, verifyWebhook } from 'paperful/webhooks';
+import { createPaperful, type Paperful } from 'paperfulpost';
+import { PaperfulError } from 'paperfulpost/errors';
+import { uploadFromPath } from 'paperfulpost/node';
+import { signWebhook, verifyWebhook } from 'paperfulpost/webhooks';
 import type { CLIEnvironment } from '@sdk/cli-environment';
 import { runCLI } from '@sdk/run-cli';
 

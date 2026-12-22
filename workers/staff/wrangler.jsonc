@@ -1,0 +1,182 @@
+// The staff console and the intake, behind Cloudflare Access on their own
+// host. It checks the Access JWT itself (src/staff/verify-access-jwt.ts);
+// locally .dev.vars sets APP_ENV local and DEV_STAFF_EMAIL in its place,
+// which a deployed Worker refuses. Invocation logs are off: they record
+// request URLs. Its pages are Vite's dist-staff/ (vite.staff.config.ts).
+// Its document views link to the files origin's staff door. Top-level
+// values are local only; env.production lists every binding again.
+// nodejs_compat is for pg.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "pfp-staff",
+  "main": "../../src/staff/staff-worker.ts",
+  "dev": {
+    "port": 8792
+  },
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "invocation_logs": false
+    }
+  },
+  "assets": {
+    "directory": "../../dist-staff",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "run_worker_first": true
+  },
+  "vars": {
+    "STAFF_ORIGIN": "http://localhost:8792",
+    "FILES_ORIGIN": "http://localhost:8789"
+  },
+  "hyperdrive": [
+    {
+      "binding": "DB_STAFF",
+      "id": "00000000000000000000000000000014",
+      "localConnectionString": "postgres://pfp_staff_login:local@localhost:5432/paperfulpost"
+    }
+  ],
+  "services": [
+    {
+      "binding": "VAULT",
+      "service": "pfp-vault"
+    },
+    {
+      "binding": "PDF",
+      "service": "pfp-pdf"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "OUTBOX_STATE",
+      "id": "00000000000000000000000000000004"
+    },
+    {
+      "binding": "DEADLINES",
+      "id": "00000000000000000000000000000018"
+    },
+    {
+      "binding": "OPS_ALERTS",
+      "id": "00000000000000000000000000000015"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "WEBHOOK_QUEUE",
+        "queue": "pfp-webhooks"
+      }
+    ]
+  },
+  "r2_buckets": [
+    {
+      "binding": "DOCUMENTS",
+      "bucket_name": "pfp-documents"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "RL_STAFF_CONNECTION",
+      "namespace_id": "2014",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
+  "env": {
+    "production": {
+      "name": "pfp-staff",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [
+        {
+          "pattern": "staff.paperfulpost.com",
+          "custom_domain": true
+        }
+      ],
+      "observability": {
+        "enabled": true,
+        "logs": {
+          "invocation_logs": false
+        }
+      },
+      "hyperdrive": [
+        {
+          "binding": "DB_STAFF",
+          "id": "pending:pfp_staff_login"
+        }
+      ],
+      "services": [
+        {
+          "binding": "VAULT",
+          "service": "pfp-vault"
+        },
+        {
+          "binding": "PDF",
+          "service": "pfp-pdf"
+        }
+      ],
+      "kv_namespaces": [
+        {
+          "binding": "OUTBOX_STATE",
+          "id": "pending:pfp-outbox-state"
+        },
+        {
+          "binding": "DEADLINES",
+          "id": "pending:pfp-deadlines"
+        },
+        {
+          "binding": "OPS_ALERTS",
+          "id": "pending:pfp-ops-alerts"
+        }
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "WEBHOOK_QUEUE",
+            "queue": "pfp-webhooks"
+          }
+        ]
+      },
+      "r2_buckets": [
+        {
+          "binding": "DOCUMENTS",
+          "bucket_name": "pfp-documents"
+        }
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+          "allowed_sender_addresses": [
+            "no-reply@paperfulpost.com"
+          ]
+        }
+      ],
+      "ratelimits": [
+        {
+          "name": "RL_STAFF_CONNECTION",
+          "namespace_id": "2014",
+          "simple": {
+            "limit": 120,
+            "period": 60
+          }
+        }
+      ],
+      "vars": {
+        "APP_ENV": "production",
+        "ACCESS_AUD": "pending:pfp-staff-access-aud",
+        "ACCESS_TEAM_ORIGIN": "pending:pfp-staff-access-team-origin",
+        "STAFF_ORIGIN": "https://staff.paperfulpost.com",
+        "FILES_ORIGIN": "https://files.paperfulpost.com"
+      }
+    }
+  }
+}

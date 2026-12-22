@@ -4,28 +4,38 @@ import { classifyTable } from '@/database/classification';
 
 const timestamps = { withTimezone: true } as const;
 
-// The paying party. Plan A creates accounts with the seed and the dev admin
-// command only; signup, billing and live mode are plan C.
+// The paying party. close_state is null while the account is open,
+// 'closing' from the moment close revokes its keys and sessions, and
+// 'closed' once no balance is left to refund. Freezes live in
+// account_freezes, one row per hold.
 export const accountsTable = pgTable('accounts', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   // Per-account HMAC key for metadata_index, name_hmac and address_hmac,
-  // wrapped by ACCOUNT_KEY_KEK inside the vault (R2-10). Never unwrapped
+  // wrapped by ACCOUNT_KEY_KEK inside the vault. Never unwrapped
   // outside the vault.
   indexKeyWrapped: text('index_key_wrapped').notNull(),
   indexKeyVersion: integer('index_key_version').notNull().default(1),
   apiVersion: text('api_version').notNull().default('2027-01-15'),
   features: text('features').array().notNull().default(sql`'{}'::text[]`),
-  // mailto: or https: only, checked at write (unit 2) and at render (unit 3).
+  // mailto: or https: only, checked at write and at render.
   supportContact: text('support_contact'),
+  // The business profile the go-live checklist asks for, beside name and
+  // support contact.
+  website: text('website'),
+  useCase: text('use_case'),
   lowBalanceCents: integer('low_balance_cents'),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
+  closeState: text('close_state'),
+  closingAt: timestamp('closing_at', timestamps),
   closedAt: timestamp('closed_at', timestamps),
-  frozenAt: timestamp('frozen_at', timestamps),
-  frozenReason: text('frozen_reason'),
 }, (t) => [
   check('accounts_id_prefix', sql`${t.id} like 'acct\\_%'`),
   check('accounts_features_known', sql`${t.features} <@ array['traceability', 'email_delivery']::text[]`),
+  check('accounts_website_https', sql`${t.website} is null or ${t.website} like 'https://%'`),
+  check('accounts_close_state', sql`(${t.closeState} is null and ${t.closingAt} is null and ${t.closedAt} is null)
+    or (${t.closeState} = 'closing' and ${t.closingAt} is not null and ${t.closedAt} is null)
+    or (${t.closeState} = 'closed' and ${t.closingAt} is not null and ${t.closedAt} is not null)`),
 ]);
 
 export const accountsClassified = classifyTable(accountsTable, {
@@ -36,11 +46,48 @@ export const accountsClassified = classifyTable(accountsTable, {
   apiVersion: { classification: 'internal' },
   features: { classification: 'internal' },
   supportContact: { classification: 'confidential' },
+  website: { classification: 'confidential' },
+  useCase: { classification: 'confidential' },
   lowBalanceCents: { classification: 'confidential' },
   createdAt: { classification: 'internal' },
+  closeState: { classification: 'internal' },
+  closingAt: { classification: 'internal' },
   closedAt: { classification: 'internal' },
-  frozenAt: { classification: 'internal' },
-  frozenReason: { classification: 'confidential' },
+});
+
+// The one freeze mechanism for disputes and staff suspension. The account
+// is frozen while any row is uncleared. One row per Stripe dispute
+// (dispute_id), and at most one open staff_suspension row. A lost
+// dispute's row keeps lost_at and is never cleared. Live mode disputes
+// only; test mode Stripe events never write here.
+export const accountFreezesTable = pgTable('account_freezes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  accountID: text('account_id').notNull().references(() => accountsTable.id),
+  reason: text('reason').notNull(),
+  disputeID: text('dispute_id'),
+  setAt: timestamp('set_at', timestamps).notNull().defaultNow(),
+  // 'system' for a Stripe dispute, 'staff:<id>' for a suspension.
+  setBy: text('set_by').notNull(),
+  lostAt: timestamp('lost_at', timestamps),
+  clearedAt: timestamp('cleared_at', timestamps),
+}, (t) => [
+  uniqueIndex('account_freezes_dispute_unique').on(t.disputeID),
+  uniqueIndex('account_freezes_open_suspension_unique').on(t.accountID).where(sql`${t.reason} = 'staff_suspension' and ${t.clearedAt} is null`),
+  index('account_freezes_open_idx').on(t.accountID).where(sql`${t.clearedAt} is null`),
+  check('account_freezes_reason', sql`${t.reason} in ('dispute', 'staff_suspension')`),
+  check('account_freezes_dispute_id', sql`(${t.reason} = 'dispute') = (${t.disputeID} is not null)`),
+  check('account_freezes_lost', sql`${t.lostAt} is null or (${t.reason} = 'dispute' and ${t.clearedAt} is null)`),
+]);
+
+export const accountFreezesClassified = classifyTable(accountFreezesTable, {
+  id: { classification: 'internal' },
+  accountID: { classification: 'internal' },
+  reason: { classification: 'internal' },
+  disputeID: { classification: 'internal' },
+  setAt: { classification: 'internal' },
+  setBy: { classification: 'internal' },
+  lostAt: { classification: 'internal' },
+  clearedAt: { classification: 'internal' },
 });
 
 // Keys are stored only as HMAC(API_KEY_PEPPER, key). The database derives
@@ -74,8 +121,8 @@ export const apiKeysClassified = classifyTable(apiKeysTable, {
   revokedAt: { classification: 'internal' },
 });
 
-// Origins allowed to frame the signer page, per account and mode (R2-12).
-// Stored as the serialized origin; unit 2 parses and checks each at write.
+// Origins allowed to frame the signer page, per account and mode.
+// Stored as the serialized origin; the admin command parses and checks each at write.
 export const embedOriginsTable = pgTable('embed_origins', {
   id: uuid('id').primaryKey().defaultRandom(),
   accountID: text('account_id').notNull().references(() => accountsTable.id),
@@ -85,7 +132,7 @@ export const embedOriginsTable = pgTable('embed_origins', {
 }, (t) => [
   uniqueIndex('embed_origins_unique').on(t.accountID, t.mode, t.origin),
   check('embed_origins_mode', sql`${t.mode} in ('test', 'live')`),
-  // A last line of defense under unit 2's URL parsing: scheme, host and
+  // A last line of defense under the URL parsing in accounts-shared.ts: scheme, host and
   // optional port only, and plain http only for localhost in test mode.
   // The port, if any, is 1 to 65535 with no leading zero and never the
   // scheme's default, so the stored text equals the browser's origin.

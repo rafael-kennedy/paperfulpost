@@ -26,7 +26,7 @@ function indent(code: string, spaces: number): string {
 function wrapSnippet(code: string, index: number): string {
   if (/\bfn main\b/u.test(code)) return `mod snippet_${String(index)} {\n${indent(code, 4)}\n}`;
   return [
-    `async fn snippet_${String(index)}(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {`,
+    `async fn snippet_${String(index)}(pf: paperfulpost::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {`,
     indent(code, 4),
     '    Ok(())',
     '}',

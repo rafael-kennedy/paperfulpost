@@ -13,7 +13,7 @@ const CALLS = [
   { method: 'POST', path: '/v1/signature_requests', status: 400 },
 ] as const;
 
-// Path without its query string (R2-11).
+// Path without its query string.
 export function generateRequestLog(overrides: Partial<RequestLogRow> & { readonly accountID: string; readonly apiKeyID: string }, rng: Rng): RequestLogRow {
   const call = rng.pick(CALLS);
   return {

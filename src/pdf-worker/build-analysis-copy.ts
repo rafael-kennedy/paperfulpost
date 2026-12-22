@@ -1,4 +1,4 @@
-// The analysis copy (verify-08): the only bytes pdfjs ever reads. Each
+// The analysis copy: the only bytes pdfjs ever reads. Each
 // round of review found another place where pdf-lib, our lexer and pdfjs
 // read a caller's PDF differently (a comment, NUL, a #xx escape, a split
 // /Contents array, "<<", an object number defined twice), and each let
@@ -19,7 +19,7 @@
 // XObject that is not a form becomes an empty stub of the same subtype.
 // Text extraction reads none of what is dropped.
 //
-// Since verify-09 the same holds for font data: pdfjs may only see data we
+// The same holds for font data: pdfjs may only see data we
 // have rewritten and charged. Font programs (/FontFile, /FontFile2,
 // /FontFile3) and /CIDToGIDMap are dropped: pdfjs validated every CFF
 // charstring, at a cost exponential in subroutine depth, and text
@@ -39,24 +39,24 @@ import { decodeStreamBounded } from '@/pdf-worker/decode-stream-bounded';
 import { chargeDocument, MAX_PAGE_CONTENT_BYTES, MAX_TYPE3_PROCEDURE_BYTES } from '@/pdf-worker/measure-content-streams';
 import { rewriteCMap, type CodeBudget } from '@/pdf-worker/rewrite-cmap';
 
-// What readPDFLayout (and unit 3's operator list pass) may be given: only
+// What readPDFLayout (and the stamp's operator list pass) may be given: only
 // this module builds one.
 export type AnalysisCopy = { readonly kind: 'analysis_copy'; readonly bytes: Uint8Array };
 
 // All the content decoded to build the copy, forms nobody draws included:
-// the document cap on content (verify-09, V9-4). The copy is written
+// the document cap on content. The copy is written
 // uncompressed, so this bounds its content streams too.
 const MAX_DECODED_CONTENT_BYTES = 16 * 1024 * 1024;
 // Every other stream kept (CMaps and font data pdfjs does not interpret),
-// decoded and written unfiltered (verify-09, V9-3).
+// decoded and written unfiltered.
 const MAX_DATA_STREAM_BYTES = 2 * 1024 * 1024;
 const MAX_DATA_TOTAL_BYTES = 4 * 1024 * 1024;
-// Codes mapped by /W, /W2 and CMaps in the document (verify-09, V9-1).
+// Codes mapped by /W, /W2 and CMaps in the document.
 // pdfjs makes a map entry for each. A fully embedded CJK font, every glyph
-// in its ToUnicode and /W, is 24,000 to 115,000 (plan 0002, Deviations).
+// in its ToUnicode and /W, is 24,000 to 115,000.
 const MAX_MAPPED_CODES = 262_144;
 // Entries of /Font, /XObject and /ExtGState maps copied in all, each map
-// once (verify-28, V28-3: N forms sharing one map of M names were copied
+// once (N forms sharing one map of M names were copied
 // as N x M entries, and 198 KB ran out of heap). The most found in a real
 // file is a few hundred.
 const MAX_COPIED_ENTRIES = 262_144;

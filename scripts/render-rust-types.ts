@@ -7,15 +7,15 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
 export const RUST_TYPES_PATH = 'packages/rust/src/generated/api_types.rs';
-const RUST_MANIFEST = 'packages/rust/Cargo.toml';
+const CODEGEN_MANIFEST = 'packages/rust/codegen/Cargo.toml';
 
 export function renderRustTypes(outputPath: string): void {
   const run = spawnSync('cargo', [
-    'run', '--quiet', '--locked', '--manifest-path', RUST_MANIFEST, '-p', 'paperful-codegen', '--',
+    'run', '--quiet', '--locked', '--manifest-path', CODEGEN_MANIFEST, '--',
     resolve('openapi.json'), resolve(outputPath),
   ], { encoding: 'utf8' });
   if (run.status !== 0) {
-    console.error(`paperful-codegen failed:\n${run.stdout}\n${run.stderr}`);
+    console.error(`paperfulpost-codegen failed:\n${run.stdout}\n${run.stderr}`);
     process.exit(1);
   }
 }

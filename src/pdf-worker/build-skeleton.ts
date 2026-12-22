@@ -1,5 +1,4 @@
-// The skeleton (plan 0002, Revision: streaming upload and incremental
-// stamping): from the survey's cross-reference view, a small PDF of what
+// The skeleton: from the survey's cross-reference view, a small PDF of what
 // analysis reads on each page (its boxes and /Rotate, its content, and the
 // fonts, forms, graphics states, patterns and shadings its resources
 // name), with images stubbed and font programs dropped. Every object it
@@ -69,7 +68,7 @@ function shapeOf(value: PDFValue, stream: SurveyStream | null): ValueShape {
 
 // A reference the walk needs, as the view resolves it. A reference the
 // view cannot resolve, to another reference, or naming another generation
-// is one a viewer may resolve differently (verify-23, V23-2): never null.
+// is one a viewer may resolve differently: never null.
 function resolveRef(claims: Claims, ref: PDFRefValue): Resolved {
   const resolved = claims.view.resolve(ref.num);
   if (resolved === null || isRefValue(resolved.value) || resolved.gen !== ref.gen) return refuse('broken_structure');
@@ -121,7 +120,7 @@ function inherit(dict: PDFDictValue, from: Inherited): Inherited {
 }
 
 // pdf.js and poppler show a /Rotate that is not a multiple of 90 at 0
-// degrees, PDFium turns it by whole quarters (verify-21, V21-7): such a
+// degrees, PDFium turns it by whole quarters: such a
 // page goes to the rewrite. Multiples of 90 all agree, written back as 0,
 // 90, 180 or 270.
 function readRotate(claims: Claims, value: PDFValue | undefined): number {
@@ -249,7 +248,7 @@ function rewriteValue(writer: Writer, value: PDFValue, role: SkeletonRole): PDFV
 const IMAGE_STUB = '<</Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1>>\nstream\n\x80\nendstream';
 
 // A tiling pattern's cell or a soft mask's group, and any form or Type 3
-// glyph first reached from one (verify-24, V24-3): decoded under the side
+// glyph first reached from one: decoded under the side
 // content caps. Only Flate (or no filter) is decoded here; anything else
 // goes to the rewrite.
 function chargeSideContent(writer: Writer, stream: SurveyStream & { readonly data: Uint8Array }): void {

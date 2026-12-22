@@ -1,5 +1,5 @@
-// Plan 0002 Tests, Data handling ("Objects in R2 and the encrypted columns
-// are unreadable without the data key") and the unit 1 vault design: 64 KB
+// Objects in R2 and the encrypted columns are unreadable without the data
+// key. The vault design under test: 64 KB
 // chunks bound to account, mode, request, index and a final flag; fields
 // bound to their name; index HMACs under a per-account key.
 import { describe, expect, it } from 'vitest';
@@ -216,8 +216,7 @@ describe('vault', () => {
 
   it('opens correctly when the caller reuses one buffer for every piece', async () => {
     // A caller (or runtime) may hand over views of one buffer it then
-    // overwrites. A record held between pieces must not change under it
-    // (verify-19 V19-2).
+    // overwrites. A record held between pieces must not change under it.
     const context = await contextFor({ accountID: 'acct_A', mode: 'test', subjectID: 'sr_one' });
     const document = makeDocument(2 * DOCUMENT_CHUNK_BYTES + 321);
     const sealed = await seal(context, document);

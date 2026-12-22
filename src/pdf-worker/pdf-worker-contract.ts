@@ -1,5 +1,4 @@
-// The one door to the pdf Worker (plan 0002, Deviations, "PDF analysis in
-// its own Worker"). Every read of a caller's PDF (the inflate guard, the
+// The one door to the pdf Worker. Every read of a caller's PDF (the inflate guard, the
 // bounded parse, the analysis copy, pdfjs's text and the signature fields
 // placed on it) runs there, in an isolate no API request shares, reached
 // only through a service binding: it has no route and no workers.dev URL.
@@ -9,7 +8,7 @@
 // the caller gets that code; if it throws, passes its CPU or memory limit,
 // dies or answers with anything unexpected, the caller gets
 // pdf_unprocessable, before anything is stored or charged. The API trusts
-// the answer only as far as it must (verify-11): the page count of a new
+// the answer only as far as it must: the page count of a new
 // file, which only parsing finds, and the places of fields, each checked
 // against the pages and the request; it hashes and measures the bytes it
 // stores itself.
@@ -18,15 +17,15 @@ import { createAppError, createParamError } from '@/errors/app-error';
 import { MAX_PDF_PAGES, MAX_REWRITE_PDF_BYTES, MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
 import { MODES } from '@/accounts/accounts-shared';
 import { BRANDING_STYLES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
-import { logEvent } from '@/server/log-event';
+import { logEvent } from '@/logging/logging-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
 
 export const PDF_WORKER_PATHS = {
   inspect: '/inspect', fields: '/fields', stamp: '/stamp', survey: '/survey', skeletonFields: '/skeleton/fields', skeletonStamp: '/skeleton/stamp',
   scanInspect: '/scan/inspect', scanResult: '/scan/result',
 } as const;
-// A returned scan's files and the pages to build its result from (unit
-// 5p): the files travel as one body, in order, and this header says how
+// A returned scan's files and the pages to build its result from:
+// the files travel as one body, in order, and this header says how
 // long each is and what it is.
 export const PDF_SCAN_HEADER = 'x-pdf-scan';
 export const SCAN_KINDS = ['pdf', 'jpeg', 'png'] as const;
@@ -46,7 +45,7 @@ export function readScanHeader(text: string | undefined): ScanInstructions {
   }
   const parsed = scanInstructionsSchema.safeParse(raw);
   if (!parsed.success) throw createAppError('ERR_INVALID_REQUEST');
-  // The files together are held to the upload cap (verify-20, V20-3).
+  // The files together are held to the upload cap.
   if (parsed.data.sources.reduce((sum, source) => sum + source.length, 0) > MAX_SCAN_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
   return parsed.data;
 }
@@ -56,6 +55,9 @@ export const PDF_FIELDS_HEADER = 'x-pdf-fields';
 export const PDF_STAMP_HEADER = 'x-pdf-stamp';
 // The full rewrite's pushes, as /fields answered them, back to /stamp.
 export const PDF_PUSHES_HEADER = 'x-pdf-pushes';
+// A stamp answer's transform of each of the caller's pages, beside the
+// stamped bytes.
+export const PDF_MATRICES_HEADER = 'x-pdf-matrices';
 // The param the pdf Worker names for an error about the PDF itself; the
 // caller puts its own in its place.
 export const PDF_PARAM = 'file';
@@ -69,7 +71,7 @@ const refusalSchema = z.object({ error: z.enum(PDF_REFUSAL_CODES), param: z.stri
 
 // An answer is a few kilobytes: at most 100 fields.
 const MAX_ANSWER_BYTES = 1024 * 1024;
-// The stamped PDF (unit 3): the caller's pages as they are, plus the
+// The stamped PDF: the caller's pages as they are, plus the
 // stamp, cover sheet and any appended page or return sheet, which add
 // well under a megabyte. Twice the upload cap leaves room for a page
 // split over several streams, which is joined and compressed again.
@@ -84,7 +86,7 @@ const PDF_WORKER_TIMEOUT_MS = 60_000;
 const PDF_SURVEY_TIMEOUT_MS = 300_000;
 
 // Only what parsing finds. The API computes the hash and size of the
-// bytes it stores itself (verify-11, V11-1).
+// bytes it stores itself.
 const scanAnswerSchema = z.object({ pageCount: z.number().int().min(1).max(MAX_SCAN_PAGES) });
 
 const inspectedPDFSchema = z.object({ pageCount: z.number().int().min(1).max(MAX_PDF_PAGES) });
@@ -113,7 +115,7 @@ const resolvedFieldSchema = rectSchema.extend({
   anchorText: z.string().max(200).nullable(),
   page: z.number().int().min(1),
   // The displayed boxes of the tag text itself, one per line it spans,
-  // which unit 3 whites out.
+  // which the stamp whites out.
   tagBoxes: z.array(rectSchema).max(200),
 });
 export type ResolvedField = z.infer<typeof resolvedFieldSchema>;
@@ -124,7 +126,7 @@ export type ResolvedField = z.infer<typeof resolvedFieldSchema>;
 export const MAX_SURPLUS_RESTORES = 24;
 // The states the full rewrite pushes before each page's form, read from
 // pdf.js's own operator list at /fields and passed back to /stamp by the
-// API, so the check runs once at create (verify-26, V26-3). Only where
+// API, so the check runs once at create. Only where
 // pdf.js draws the stamp depends on them; the API checks there is one
 // per page and each is within the limit.
 const pushesSchema = z.array(z.number().int().min(0).max(MAX_SURPLUS_RESTORES)).max(MAX_PDF_PAGES);
@@ -133,16 +135,15 @@ const inspectAnswerSchema = z.object({ inspected: inspectedPDFSchema });
 const fieldsAnswerSchema = z.object({ inspected: inspectedPDFSchema, fields: z.array(resolvedFieldSchema).min(1).max(100), pushes: pushesSchema });
 type PDFFieldsAnswer = z.infer<typeof fieldsAnswerSchema>;
 
-// The appended signature page's one field (unit 2b), on US Letter. It is
-// here so the API can require exactly this rectangle and kind (verify-12,
-// V12-1).
+// The appended signature page's one field, on US Letter. It is
+// here so the API can require exactly this rectangle and kind.
 export const APPENDED_FIELD = { x: 72, y: 576, width: 288, height: 72, kind: 'sign' } as const;
 
-// A page code (plan 0001, page codes): 128 random bits as 26 Crockford
+// A page code: 128 random bits as 26 Crockford
 // base32 characters, which fit QR alphanumeric mode.
 const PAGE_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
 
-// What the stamp needs besides the PDF (unit 3). The fields are resolved
+// What the stamp needs besides the PDF. The fields are resolved
 // again in the pdf Worker from the same request, so the tag white-out
 // comes from the pdf Worker's own reading, not from the API. codes holds
 // one page code per page the signer gets back (the document's pages, then
@@ -154,11 +155,12 @@ const stampInstructionsSchema = z.object({
   requested: requestedFieldsSchema,
   codes: z.array(z.string().regex(PAGE_CODE_PATTERN)).max(MAX_PDF_PAGES + 1),
   reference: z.string().regex(PAGE_CODE_PATTERN).nullable(),
+  // The cover sheet's Intelligent Mail barcode, bar by bar; absent without one.
+  imbBars: z.string().regex(/^[FADT]{65}$/u).optional(),
 });
 export type StampInstructions = z.infer<typeof stampInstructionsSchema>;
 
-// ---- The streaming path (plan 0002, Revision: streaming upload and
-// incremental stamping) ----
+// ---- The streaming path ----
 
 // Why the survey sent a file to the full rewrite; logged, never shown.
 const REWRITE_REASONS = [
@@ -295,6 +297,19 @@ export const MAX_TAIL_BYTES = MAX_TAIL_CONTENT_BYTES + 4 * 1024 * 1024;
 export const SURVEY_ANSWER_TYPE = 'application/x-pfp-survey';
 export const TAIL_TYPE = 'application/x-pfp-tail';
 
+// [a b c d e f] from a field's coordinates on the caller's page to the
+// stamped page.
+export type StampMatrix = readonly [number, number, number, number, number, number];
+
+// The stamped bytes, and the transform the pdf Worker drew each of the
+// caller's pages with, in page order: the identity, or a uniform shrink
+// (96%) anchored at the left edge and moved up to keep the top.
+type StampedDocument = { readonly bytes: Uint8Array; readonly matrices: readonly StampMatrix[] };
+
+const stampMatrixSchema = z.tuple([z.number().gt(0).max(1), z.literal(0), z.literal(0), z.number().gt(0).max(1), z.literal(0), z.number().min(0).max(14_400)])
+  .refine((matrix) => matrix[0] === matrix[3]);
+const stampMatricesSchema = z.array(stampMatrixSchema).max(MAX_PDF_PAGES);
+
 export type PDFWorkerClient = {
   // The checks before a PDF is stored or charged: a PDF, within the caps,
   // not encrypted, and readable by the analysis in bounded time.
@@ -303,11 +318,11 @@ export type PDFWorkerClient = {
   // fields asked for, placed on the pages pdfjs read from the analysis
   // copy, or the appended page's field when there are none.
   readonly resolvePDFFields: (bytes: Uint8Array, call: { readonly requested: readonly RequestedField[]; readonly param: string }) => Promise<PDFFieldsAnswer>;
-  // The stamped PDF the signer gets (unit 3), built from the original the
+  // The stamped PDF the signer gets, built from the original the
   // pdf Worker inspects again. The API trusts it no further than its size
   // and that it is a PDF: it cannot check what it does not parse.
   // pushes: resolvePDFFields's answer for the same bytes.
-  readonly stampPDF: (bytes: Uint8Array, call: { readonly instructions: StampInstructions; readonly pushes: readonly number[]; readonly param: string }) => Promise<Uint8Array>;
+  readonly stampPDF: (bytes: Uint8Array, call: { readonly instructions: StampInstructions; readonly pushes: readonly number[]; readonly param: string }) => Promise<StampedDocument>;
   // The streaming survey of an upload: an incremental verdict with the
   // page count, the fields when requested is not null (checked as for
   // resolvePDFFields) and the skeleton bundle, or a rewrite verdict.
@@ -316,12 +331,11 @@ export type PDFWorkerClient = {
   // skeleton bundle alone. The stamp is the tail to append to the
   // original, which the API never parses either.
   readonly resolveSkeletonFields: (bundle: Uint8Array, call: { readonly requested: readonly RequestedField[]; readonly param: string }) => Promise<PDFFieldsAnswer>;
-  readonly stampSkeleton: (bundle: Uint8Array, call: { readonly instructions: StampInstructions; readonly param: string }) => Promise<Uint8Array>;
+  readonly stampSkeleton: (bundle: Uint8Array, call: { readonly instructions: StampInstructions; readonly param: string }) => Promise<StampedDocument>;
   // A scanned PDF's page count, through the same guard and bounded parse
-  // (unit 5p's intake upload).
+  // (the intake's upload).
   readonly countScanPages: (bytes: Uint8Array, param: string) => Promise<number>;
-  // The result file regenerated from the matched scan pages (unit 5p,
-  // Intake sequence step 6).
+  // The result file regenerated from the matched scan pages, when an intake completes.
   readonly buildScanResult: (sources: readonly { readonly kind: ScanKind; readonly bytes: Uint8Array }[], pages: ScanInstructions['pages']) => Promise<Uint8Array>;
 };
 
@@ -382,6 +396,23 @@ const PDF_MAGIC = '%PDF-';
 type BinaryAnswer = { readonly type: string; readonly maxBytes: number; readonly accept: (bytes: Uint8Array) => boolean };
 
 async function fetchBinary(fetcher: (request: Request) => Promise<Response>, call: Call, expected: BinaryAnswer): Promise<Uint8Array> {
+  return (await fetchBinaryAnswer(fetcher, call, expected)).bytes;
+}
+
+// A stamp answer: its bytes, and the page transforms its header carries.
+async function fetchStamped(fetcher: (request: Request) => Promise<Response>, call: Call, expected: BinaryAnswer): Promise<StampedDocument> {
+  const { bytes, headers } = await fetchBinaryAnswer(fetcher, call, expected);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(headers.get(PDF_MATRICES_HEADER) ?? '');
+  } catch {
+    return failPDFWorker(call);
+  }
+  const matrices = stampMatricesSchema.safeParse(raw);
+  return matrices.success ? { bytes, matrices: matrices.data } : failPDFWorker(call);
+}
+
+async function fetchBinaryAnswer(fetcher: (request: Request) => Promise<Response>, call: Call, expected: BinaryAnswer): Promise<{ readonly bytes: Uint8Array; readonly headers: Headers }> {
   let response: Response;
   try {
     response = await sendCall(fetcher, call);
@@ -394,7 +425,7 @@ async function fetchBinary(fetcher: (request: Request) => Promise<Response>, cal
   }
   try {
     const bytes = await readBoundedBytes(response, expected.maxBytes);
-    if (expected.accept(bytes)) return bytes;
+    if (expected.accept(bytes)) return { bytes, headers: response.headers };
   } catch {
     // Cut off or too large: a failure, below.
   }
@@ -482,14 +513,14 @@ function isAppendedAlone({ fields: [first, ...others], inspected }: PDFFieldsAns
   return exact && first.page === inspected.pageCount + 1 && hasText(first, { label: null, anchorText: null });
 }
 
-// Every requested anchor is found at least once (verify-12, V12-2): the
+// Every requested anchor is found at least once: the
 // pdf Worker refuses one it cannot find, so an answer without it is not
 // its answer.
 function findsEveryAnchor(fields: readonly ResolvedField[], anchors: readonly RequestedAnchor[]): boolean {
   return anchors.every((anchor) => fields.some((field) => field.source === 'anchor' && field.kind === anchor.kind && hasText(field, { label: anchor.label ?? null, anchorText: anchor.anchor })));
 }
 
-// The fields as the API can check them without parsing (verify-11, V11-2):
+// The fields as the API can check them without parsing:
 // on the document's pages; each requested rectangle once, in order, as
 // asked; anchors and their kind and label as asked, each requested anchor
 // at least once; tag boxes only on tags; and the appended page's field
@@ -530,7 +561,7 @@ export function createPDFWorkerClient(fetcher: (request: Request) => Promise<Res
     },
     stampPDF: async (bytes, { instructions, pushes, param }) => {
       const headers = { [PDF_STAMP_HEADER]: JSON.stringify(instructions), [PDF_PUSHES_HEADER]: JSON.stringify(pushes) };
-      return fetchBinary(fetcher, { path: PDF_WORKER_PATHS.stamp, bytes, headers, param }, STAMPED_ANSWER);
+      return fetchStamped(fetcher, { path: PDF_WORKER_PATHS.stamp, bytes, headers, param }, STAMPED_ANSWER);
     },
     surveyPDF: async (body, param) => {
       const call = { path: PDF_WORKER_PATHS.survey, bytes: body, headers: {}, param, timeoutMs: PDF_SURVEY_TIMEOUT_MS };
@@ -541,7 +572,7 @@ export function createPDFWorkerClient(fetcher: (request: Request) => Promise<Res
       const answer = await callPDFWorker(fetcher, call, fieldsAnswerSchema);
       return checkFieldsAnswer(answer, requested) ? answer : failPDFWorker(call);
     },
-    stampSkeleton: async (bundle, { instructions, param }) => fetchBinary(fetcher, {
+    stampSkeleton: async (bundle, { instructions, param }) => fetchStamped(fetcher, {
       path: PDF_WORKER_PATHS.skeletonStamp, bytes: bundle, headers: { [PDF_STAMP_HEADER]: JSON.stringify(instructions) }, param,
     }, TAIL_ANSWER),
     countScanPages: async (bytes, param) => (await callPDFWorker(fetcher, { path: PDF_WORKER_PATHS.scanInspect, bytes, headers: {}, param }, scanAnswerSchema)).pageCount,

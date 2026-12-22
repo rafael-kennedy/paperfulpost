@@ -54,11 +54,23 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 
 409, `invalid_request_error`. A request with this Idempotency-Key is still running. Retry after it finishes.
 
-<a id="not_available_yet"></a>
+<a id="original_not_held"></a>
 
-## not_available_yet
+## original_not_held
 
-400, `invalid_request_error`. This action is not available yet. It ships in a later release.
+409, `invalid_request_error`. The original is not held in a sleeve: the request is not done yet, has no hold, or its paper was shredded or released. Retrieve the request and check result.original.
+
+<a id="hold_ended"></a>
+
+## hold_ended
+
+409, `invalid_request_error`. The hold has ended, so it can no longer be extended. Extend a hold before result.original.held_until.
+
+<a id="original_release_exists"></a>
+
+## original_release_exists
+
+409, `invalid_request_error`. A release of this original was already confirmed. Retrieve the request and check result.original.release.
 
 <a id="feature_unavailable"></a>
 
@@ -90,17 +102,29 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 
 400, `invalid_request_error`. USPS cannot deliver to signer.address. Check line1 and postal_code.
 
+<a id="page_limit_for_return_envelope"></a>
+
+## page_limit_for_return_envelope
+
+HTTP 400, `invalid_request_error`. `delivery` is `mail_with_return_envelope` and the letter would not fit its envelope, which holds at most 4 pages single-sided, counting a signature page we add (when you place no signature field) and the return sheet of an unbranded request. Use `mail`, or send fewer pages.
+
 <a id="request_open"></a>
 
 ## request_open
 
 409, `invalid_request_error`. The signature request is still open. Cancel it, or wait until it is completed or expired, before deleting its data.
 
+<a id="legal_hold"></a>
+
+## legal_hold
+
+409, `invalid_request_error`. The signature request is under legal hold, so its data cannot be deleted until the hold is released.
+
 <a id="request_not_cancelable"></a>
 
 ## request_not_cancelable
 
-409, `invalid_request_error`. Only a request awaiting its signer or needing action can be canceled.
+409, `invalid_request_error`. Only a request awaiting its signer or needing action can be canceled, and a mailed request only once its letter is accepted by the printer. While the letter is being sent to the printer, retry in a few minutes.
 
 <a id="transition_invalid"></a>
 
@@ -210,11 +234,119 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 
 403, `authentication_error`. The request did not come from the signer page. Reload the page and try again.
 
+<a id="live_not_ready"></a>
+
+## live_not_ready
+
+403, `authentication_error`. This account has not finished going live. Accept the current terms, DPA and AUP, complete the business profile and top up in live mode from the dashboard. Existing live requests, keys and endpoints keep working: reads, updates, cancel, `delete_data` and revocation are never refused for this reason.
+
+<a id="account_frozen"></a>
+
+## account_frozen
+
+403, `authentication_error`. This account is on hold, so it cannot start new requests, charges, keys or top-ups. Reads, cancel, delete_data, export and close still work. Contact support. A hold follows a card dispute or a staff suspension and applies in both modes.
+
+<a id="account_closed"></a>
+
+## account_closed
+
+401, `authentication_error`. This account is closed, so its keys and sessions no longer work. A request made while the close began is refused.
+
+<a id="staff_access_refused"></a>
+
+## staff_access_refused
+
+403, `authentication_error`. The staff console needs a staff sign-in. Sign in again through the staff login page. Staff console only; API keys never see it.
+
+<a id="staff_role_required"></a>
+
+## staff_role_required
+
+403, `authentication_error`. Your staff account does not hold the role this action needs. Ask an admin for the role. Staff console only; API keys never see it.
+
+<a id="link_invalid"></a>
+
+## link_invalid
+
+400, `invalid_request_error`. This email link is not valid, was already used or has expired. Ask for a new one. Dashboard sign-in only; API keys never see it.
+
+<a id="mfa_state_invalid"></a>
+
+## mfa_state_invalid
+
+409, `invalid_request_error`. Two-step sign-in is already on, or its setup was not started. Reload the settings page and try again. Dashboard sign-in only; API keys never see it.
+
+<a id="not_signed_in"></a>
+
+## not_signed_in
+
+401, `authentication_error`. You are not signed in, or your session ended. Sign in to the dashboard again. Dashboard sign-in only; API keys never see it.
+
+<a id="sign_in_failed"></a>
+
+## sign_in_failed
+
+401, `authentication_error`. The email or password is not right. Check both, or reset your password. The same answer is given for an email with no account. Dashboard sign-in only; API keys never see it.
+
+<a id="second_factor_invalid"></a>
+
+## second_factor_invalid
+
+401, `authentication_error`. The authenticator code or recovery code is not right. Enter a current code. Five wrong codes end the sign-in. Dashboard sign-in only; API keys never see it.
+
+<a id="bot_check_failed"></a>
+
+## bot_check_failed
+
+403, `authentication_error`. The browser check did not pass. Reload the page and try again. Dashboard sign-in only; API keys never see it.
+
+<a id="step_up_required"></a>
+
+## step_up_required
+
+403, `authentication_error`. Confirm your password, or your authenticator code if two-step sign-in is on, then retry within 10 minutes. Dashboard sign-in only; API keys never see it.
+
+<a id="terms_unavailable"></a>
+
+## terms_unavailable
+
+503, `api_error`. Sign up is not open yet because the terms are not published. Try again later. Dashboard sign-in only; API keys never see it.
+
+<a id="staff_claim_refused"></a>
+
+## staff_claim_refused
+
+409, `invalid_request_error`. This envelope cannot be claimed: its next step needs another role, someone else holds it, or you already hold one. Finish or release yours first. Staff console only; API keys never see it.
+
+<a id="staff_claim_required"></a>
+
+## staff_claim_required
+
+409, `invalid_request_error`. Claim this envelope before working on it. It may have been released or claimed by someone else. Staff console only; API keys never see it.
+
+<a id="checks_incomplete"></a>
+
+## checks_incomplete
+
+409, `invalid_request_error`. Check every page and every signature field of this return before recording its outcome. Staff console only; API keys never see it.
+
 <a id="file_link_invalid"></a>
 
 ## file_link_invalid
 
 403, `authentication_error`. This download link is not valid or has expired. Download the document again from the signer page.
+
+<a id="export_too_large"></a>
+
+## export_too_large
+
+413, `invalid_request_error`. Dashboard only. The account export is larger than 1 GB. Download the ledger and requests separately, or contact support.
+
+<a id="insufficient_balance"></a>
+
+## insufficient_balance
+
+402, `balance_error`. The live balance does not cover this request. Top up the balance in the dashboard and retry.
 
 <a id="test_mode_daily_limit"></a>
 
@@ -222,11 +354,23 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 
 429, `rate_limit_error`. This account created 50 test signature requests today (UTC). Try again tomorrow.
 
+<a id="outbound_capacity"></a>
+
+## outbound_capacity
+
+HTTP 429, `rate_limit_error`. The live letters or address verifications for this calendar month (UTC) are used up, for your account or for the service, or the signer emails of `delivery: "email"` are (your account's share for this calendar month, 500 live and 20 test, or the service's for this UTC day). Nothing was charged. Use `link`, or retry when the period turns over.
+
 <a id="rate_limited"></a>
 
 ## rate_limited
 
 429, `rate_limit_error`. Too many requests. Slow down and retry with backoff.
+
+<a id="export_failed"></a>
+
+## export_failed
+
+503, `api_error`. Dashboard only. The account export failed twice. You can still close the account; contact support for a copy of your data.
 
 <a id="service_misconfigured"></a>
 
@@ -245,6 +389,12 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 ## delivery_mismatch
 
 500, `api_error`. A webhook delivery was refused by an internal check. It is safe to retry.
+
+<a id="receipt_mode_mismatch"></a>
+
+## receipt_mode_mismatch
+
+500, `api_error`. A receipt was refused by an internal check. Contact support with the request ID. The signing service refused a receipt whose `livemode` disagreed with the key it was asked to sign with, so no test receipt can carry a live signature.
 
 <a id="document_unavailable"></a>
 

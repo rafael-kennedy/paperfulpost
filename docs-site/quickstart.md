@@ -1,14 +1,14 @@
 # Quickstart
 
-Steps to a finished test-mode signature request. Test keys (`pfp_test_...`) never print, mail or charge. The SDKs and CLI are not published to a package registry yet, so these steps run them from the repository.
+Steps to a finished test-mode signature request. Test keys (`pfp_test_...`) never print, mail or charge.
 
 ## 1. Get a test key
 
-Local development: `pnpm setup:local && pnpm db:seed` prints a seeded test key, then `pnpm dev` starts the API on `http://localhost:8787`. Set it:
+Keys come from the paperfulpost dashboard at app.paperfulpost.com. Hosted test keys arrive with launch. Set it:
 
 ```bash
 export PAPERFUL_KEY=pfp_test_...
-export PAPERFUL_API_URL=http://localhost:8787
+export PAPERFUL_API_URL=https://api.paperfulpost.com
 ```
 
 ## 2. Create a request with curl
@@ -25,11 +25,11 @@ The response has `status: "awaiting_signer"`, the `price`, and `signer_url` and 
 
 ## 3. The same call with an SDK
 
-TypeScript:
+TypeScript (`npm install paperfulpost`):
 
 ```ts
-import { createPaperful } from 'paperful';
-import { uploadFromPath } from 'paperful/node';
+import { createPaperful } from 'paperfulpost';
+import { uploadFromPath } from 'paperfulpost/node';
 
 const pf = createPaperful(process.env.PAPERFUL_KEY!, { baseURL: process.env.PAPERFUL_API_URL });
 const request = await pf.signatureRequests.create({
@@ -39,13 +39,13 @@ const request = await pf.signatureRequests.create({
 });
 ```
 
-Python:
+Python (`pip install paperfulpost`):
 
 ```python
 import os
 from pathlib import Path
 
-from paperful import Paperful
+from paperfulpost import Paperful
 
 pf = Paperful(os.environ["PAPERFUL_KEY"], base_url=os.environ["PAPERFUL_API_URL"])
 request = pf.signature_requests.create(
@@ -55,10 +55,10 @@ request = pf.signature_requests.create(
 )
 ```
 
-Rust (inside an async function returning a `Result`):
+Rust (`cargo add paperfulpost`; inside an async function returning a `Result`):
 
 ```rust
-use paperful::{Paperful, Upload, metadata, types};
+use paperfulpost::{Paperful, Upload, metadata, types};
 
 let pf = Paperful::builder(std::env::var("PAPERFUL_KEY")?).base_url(std::env::var("PAPERFUL_API_URL")?).build()?;
 let request = pf
@@ -82,11 +82,11 @@ Every status and outcome is reachable this way, firing the same events a real re
 
 ## 5. Hear about it
 
-Webhooks need a public URL. Without one, listen from your machine. From the repository root (the CLI is not published yet):
+Webhooks need a public URL. Without one, listen from your machine with the [CLI](/guides/cli):
 
 ```bash
-pnpm -s paperful login
-pnpm -s paperful listen --forward-to http://localhost:3000/webhooks/paperful
+npx paperfulpost@0.1.0 login
+npx paperfulpost@0.1.0 listen --forward-to http://localhost:3000/webhooks/paperful
 ```
 
 `listen` prints a local signing secret. Put it in your handler (here as `PAPERFUL_LOCAL_SECRET`), which verifies each delivery. If the variable is unset, the client's `webhookSecret` is used, and with neither the delivery is refused:
@@ -96,4 +96,4 @@ const event = await pf.webhooks.verify(rawBody, headers, { secret: process.env.P
 if (event.type === 'signature_request.completed') { /* event.data.object.result */ }
 ```
 
-Fire events on demand with `pnpm -s paperful trigger signature_request.completed`. See [webhooks](/guides/webhooks) and [CLI](/guides/cli).
+Fire events on demand with `npx paperfulpost@0.1.0 trigger signature_request.completed`. See [webhooks](/guides/webhooks) and [CLI](/guides/cli).

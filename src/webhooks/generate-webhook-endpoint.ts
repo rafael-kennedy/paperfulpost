@@ -16,6 +16,9 @@ export function generateWebhookEndpoint(overrides: Partial<WebhookEndpointRow> &
     url: `https://${rng.pick(HOSTS)}${rng.pick(PATHS)}`,
     secretWrapped: generateOpaqueText(rng, 100),
     secretKeyVersion: 1,
+    previousSecretWrapped: null,
+    previousKeyVersion: null,
+    previousSecretExpiresAt: null,
     payloadStyle: rng.chance(0.8) ? 'rich' : 'doorbell',
     enabledEvents: rng.chance(0.7) ? ['*'] : ['signature_request.completed'],
     staticIP: false,
@@ -29,10 +32,17 @@ export function generateWebhookEndpoint(overrides: Partial<WebhookEndpointRow> &
   };
 }
 
-// An endpoint with metadata (V3-6): it has its own data key, made the first
+// An endpoint with metadata: it has its own data key, made the first
 // time it had metadata, and the metadata sealed under it.
 export function generateWebhookEndpointWithMetadata(overrides: Partial<WebhookEndpointRow> & { readonly accountID: string }, rng: Rng): WebhookEndpointRow {
   return generateWebhookEndpoint({
     dataKeyWrapped: generateOpaqueText(rng, 80), keyVersion: 1, metadataSealed: `v1.${generateOpaqueText(rng, 90)}`, ...overrides,
+  }, rng);
+}
+
+// Rotated within the last day: the old secret still signs until it expires.
+export function generateWebhookEndpointMidRotation(overrides: Partial<WebhookEndpointRow> & { readonly accountID: string }, rng: Rng): WebhookEndpointRow {
+  return generateWebhookEndpoint({
+    previousSecretWrapped: generateOpaqueText(rng, 100), previousKeyVersion: 1, previousSecretExpiresAt: daysAfterSeed(1), ...overrides,
   }, rng);
 }

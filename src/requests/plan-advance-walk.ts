@@ -1,5 +1,5 @@
 // The steps POST /v1/test_helpers/signature_requests/{id}/advance takes to
-// reach its target (plan 0002, unit 4, R1-19): the ones the real path
+// reach its target: the ones the real path
 // cannot skip, so a test request fires the same events, in the same order,
 // as a live one. Mail goes out (in_mail, delivered) before anything comes
 // back; a return is received before it is checked, completed or found

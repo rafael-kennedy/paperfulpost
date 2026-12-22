@@ -1,6 +1,6 @@
 # openapi-python-client settings (pnpm sdks:generate). The generated package
-# is fenced in src/paperful/_generated; the wrapper in src/paperful/ is
+# is fenced in src/paperfulpost/_generated; the wrapper in src/paperfulpost/ is
 # hand-written.
-project_name_override: paperful
+project_name_override: paperfulpost
 package_name_override: _generated
 post_hooks: []

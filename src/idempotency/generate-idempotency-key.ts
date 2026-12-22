@@ -24,7 +24,7 @@ export function generateIdempotencyKey(overrides: Partial<IdempotencyKeyRow> & {
   };
 }
 
-// A claim whose work committed (bound to its object, V4-1) but whose
+// A claim whose work committed (bound to its object) but whose
 // response was never saved: the isolate died, or the save failed.
 export function generateBoundIdempotencyClaim(overrides: Partial<IdempotencyKeyRow> & { readonly accountID: string }, rng: Rng): IdempotencyKeyRow {
   return generateIdempotencyKey({ responseStatus: null, responseSealed: null, requestID: generateTypedID(rng, 'sr'), ...overrides }, rng);

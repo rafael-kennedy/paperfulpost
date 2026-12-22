@@ -16,14 +16,21 @@ import { createClientRunner, LOCAL_DATABASE_NAME, openSuperuserClient, readDevVa
 
 const apiVars = await readDevVars('api');
 const vaultVars = await readDevVars('vault');
-const required = [apiVars['API_KEY_PEPPER'], apiVars['SIGNER_LINK_PEPPER'], vaultVars['DOCUMENT_KEK'], vaultVars['ACCOUNT_KEY_KEK'], vaultVars['WEBHOOK_SECRET_KEK']];
-const [apiKeyPepper, signerLinkPepper, documentKEK, accountKeyKEK, webhookSecretKEK] = required;
-if (apiKeyPepper === undefined || signerLinkPepper === undefined || documentKEK === undefined || accountKeyKEK === undefined || webhookSecretKEK === undefined) {
+const required = [
+  apiVars['API_KEY_PEPPER'], apiVars['SIGNER_LINK_PEPPER'], vaultVars['DOCUMENT_KEK'], vaultVars['ACCOUNT_KEY_KEK'], vaultVars['WEBHOOK_SECRET_KEK'], vaultVars['ACCOUNT_SECRET_KEK'],
+];
+const [apiKeyPepper, signerLinkPepper, documentKEK, accountKeyKEK, webhookSecretKEK, accountSecretKEK] = required;
+if (apiKeyPepper === undefined || signerLinkPepper === undefined || documentKEK === undefined || accountKeyKEK === undefined || webhookSecretKEK === undefined
+  || accountSecretKEK === undefined) {
   console.error('Run pnpm setup:local first.');
   process.exit(1);
 }
 
-const keys = { documentKEK: await importAESKey(documentKEK), accountKeyKEK: await importAESKey(accountKeyKEK), webhookSecretKEK: await importAESKey(webhookSecretKEK) };
+const keys = {
+  documentKEK: await importAESKey(documentKEK), accountKeyKEK: await importAESKey(accountKeyKEK), webhookSecretKEK: await importAESKey(webhookSecretKEK),
+  accountSecretKEK: await importAESKey(accountSecretKEK),
+  receiptKeys: { live: null, test: null },
+};
 const vaultApp = createVaultApp({ resolveKeys: async () => keys });
 
 const databaseName = readLocalDatabaseName();
@@ -39,18 +46,22 @@ const context = createScenarioContext(async (text, params = []) => (await client
   hashAPIKey: async (raw) => computeHMAC(apiKeyPepper, raw),
   hashLinkToken: async (token) => computeHMAC(signerLinkPepper, token),
 }, { seed: 20261216, now: new Date() });
-await insertGeneratedRow(context.sql, platformSettingsTable, generatePlatformSettings({}, createRng(1)));
+// Live mode is on locally: the intake takes only live pages, so the
+// prototype loop runs in live mode (link delivery; nothing is mailed).
+await insertGeneratedRow(context.sql, platformSettingsTable, generatePlatformSettings({ liveModeEnabled: true }, createRng(1)));
 const world = await scenarioDeveloperAccount(context);
 await client.end();
 
-// For the e2e smoke test: the test key, so it can create a request through
-// the local API. tmp/ is gitignored; the key is synthetic and local only.
+// For the e2e smoke test: the test and live keys, so it can create a
+// request through the local API. tmp/ is gitignored; the keys are
+// synthetic and local only.
 // A manual run's key goes to its own file, so the e2e key stays.
 await mkdir('tmp', { recursive: true });
-await writeFile(databaseName === LOCAL_DATABASE_NAME ? 'tmp/local-seed.json' : 'tmp/manual-seed.json', `${JSON.stringify({ testKey: world.testKey.raw }, null, 2)}\n`);
+await writeFile(databaseName === LOCAL_DATABASE_NAME ? 'tmp/local-seed.json' : 'tmp/manual-seed.json', `${JSON.stringify({ testKey: world.testKey.raw, liveKey: world.liveKey.raw }, null, 2)}\n`);
 
 console.log(`Seeded the developer account ${world.accountID} (synthetic data, local only).`);
 console.log(`  Test API key:      ${world.testKey.raw}`);
+console.log(`  Live API key:      ${world.liveKey.raw} (local only; link delivery mails nothing)`);
 console.log(`  Webhook endpoint:  ${world.endpoint.endpointID}, secret ${world.endpoint.secret}`);
 for (const request of world.requests) {
   console.log(`  Request ${request.requestID}${request.signerToken === null ? '' : `  signer page /signer/${request.signerLinkID ?? ''}#token=${request.signerToken}, PDF token ${request.pdfToken ?? ''}`}`);

@@ -1,10 +1,10 @@
-// paperful listen --forward-to URL: polls /v1/events and replays each new
+// paperfulpost listen --forward-to URL: polls /v1/events and replays each new
 // event to a local handler, signed with a local secret printed at start,
 // as Stripe's CLI does. The developer puts that secret in their handler;
 // it is not the endpoint's real secret. At start the cursor moves to the
 // newest event once, so events from before the command started are not
 // replayed; after that every event the cursor yields is forwarded, in the
-// API's order, with no clock comparison (verify-33, V33-1): the server's
+// API's order, with no clock comparison: the server's
 // `created` and the local clock are never compared, so clock skew and an
 // event that commits late cannot drop an event.
 import { parseArgs } from 'node:util';
@@ -32,7 +32,7 @@ async function forwardEvent(forwarding: Forwarding, event: PaperfulEvent): Promi
   const headers = await createWebhookHeaders(secret, { id: event.id, timestamp: Math.floor(environment.nowMilliseconds() / 1000), body });
   try {
     // A redirect is reported, not followed: following it would send the
-    // signed body past the localhost rule (verify-33, V33-8).
+    // signed body past the localhost rule.
     const response = await environment.forwardFetch(target, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body, redirect: 'manual' });
     const redirected = response.status >= 300 && response.status < 400 ? ' (a redirect, not followed)' : '';
     environment.out(`  --> ${event.type} [${event.id}] answered ${String(response.status)}${redirected}`);
@@ -63,7 +63,7 @@ async function pollOnce(client: Paperful, forwarding: Forwarding, state: ListenS
 
 function describePollFailure(error: unknown): CLIFailure | string {
   if (!(error instanceof PaperfulError)) return '  (poll failed, trying again: no response)';
-  if (error.status === 401) return { kind: 'api', message: 'The API refused the key. Run `paperful login` again.' };
+  if (error.status === 401) return { kind: 'api', message: 'The API refused the key. Run `paperfulpost login` again.' };
   return `  (poll failed, trying again: ${error.code})`;
 }
 
@@ -91,7 +91,7 @@ export async function runListen(args: readonly string[], environment: CLIEnviron
     }
     const decision = decidePoll(environment.nowMilliseconds() - state.lastEventAt);
     if (decision.stop) {
-      environment.out('No events for 8 hours; stopping. Run `paperful listen` again to resume.');
+      environment.out('No events for 8 hours; stopping. Run `paperfulpost listen` again to resume.');
       return null;
     }
     await environment.sleep(decision.waitMilliseconds, environment.signal);

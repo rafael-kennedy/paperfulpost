@@ -9,7 +9,31 @@ import { useTestApp } from '@/test-utils/setup-app';
 import { startScenario } from '@/test-utils/scenario';
 import { seedAccount, seedRequest, seedWebhookEndpoint } from '@/seed/scenarios/scenario-builders';
 import { accountsTable, apiKeysTable, embedOriginsTable } from '@/accounts/accounts-schema';
-import { generateAccount } from '@/accounts/generate-account';
+import { generateAccount, generateClosedAccount } from '@/accounts/generate-account';
+import { accountFreezesTable } from '@/accounts/accounts-schema';
+import { generateAccountFreeze, generateLostDisputeFreeze, generateStaffSuspensionFreeze } from '@/accounts/generate-account-freeze';
+import { accountSessionsTable, accountUsersTable, authEmailTokensTable } from '@/auth/auth-schema';
+import { generateAccountUser, generateAccountUserWithMFA } from '@/auth/generate-account-user';
+import { generateAccountSession, generateRevokedAccountSession } from '@/auth/generate-account-session';
+import { generateAuthEmailToken } from '@/auth/generate-auth-email-token';
+import { accountBalancesTable, ledgerEntriesTable, spendCountersTable } from '@/billing/billing-schema';
+import { generateAccountBalance } from '@/billing/generate-account-balance';
+import { generateLedgerEntry } from '@/billing/generate-ledger-entry';
+import { generateAuthFailureCounter, generateSpendCounter } from '@/billing/generate-spend-counter';
+import { legalAcceptancesTable, legalDocumentsTable } from '@/legal/legal-schema';
+import { generateLegalAcceptance } from '@/legal/generate-legal-acceptance';
+import { generateLegalDocument } from '@/legal/generate-legal-document';
+import { outboundEventsTable } from '@/mail/mail-schema';
+import { postalEventsTable } from '@/postal/postal-schema';
+import { generatePostalEvent } from '@/postal/generate-postal-event';
+import { generateOutboundEvent } from '@/mail/generate-outbound-event';
+import { providerEventsTable, topUpsTable } from '@/payments/payments-schema';
+import { generatePendingTopUp, generateTopUp } from '@/payments/generate-top-up';
+import { accountExportsTable } from '@/account-close/account-close-schema';
+import { generateAccountExport, generateFailedAccountExport } from '@/account-close/generate-account-export';
+import { generateProviderEvent } from '@/payments/generate-provider-event';
+import { taskOutboxTable } from '@/tasks/tasks-schema';
+import { generateTaskRow } from '@/tasks/generate-task-row';
 import { generateAPIKey, generateRevokedAPIKey } from '@/accounts/generate-api-key';
 import { generateEmbedOrigin } from '@/accounts/generate-embed-origin';
 import { auditEventsTable } from '@/audit/audit-schema';
@@ -27,17 +51,26 @@ import { requestLogsTable } from '@/request-logs/request-logs-schema';
 import { generateRequestLog } from '@/request-logs/generate-request-log';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
-import { generatePageCode } from '@/requests/generate-page-code';
-import { generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestWithDeletedData } from '@/requests/generate-request';
-import { intakePagesTable, intakesTable } from '@/intake/intake-schema';
-import { generateClosedIntake, generateIntake, generateIntakePage } from '@/intake/generate-intake';
-import { generateSignatureField, generateSignatureFieldWithDeletedData } from '@/requests/generate-signature-field';
+import { generatePageCode, generateShrunkPageCode } from '@/requests/generate-page-code';
+import { generateClosedRequest, generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestPastRetention, generateRequestWithDeletedData } from '@/requests/generate-request';
+import { attestationsTable, intakePagesTable, intakesTable, pickupsTable } from '@/intake/intake-schema';
+import { generateAttestation } from '@/intake/generate-attestation';
+import {
+  generateCheckedIntakePage, generateClosedIntake, generateDisposedIntakePage, generateDuplicateIntakePage, generateIntake, generateIntakePage, generateSplitIntake, generateTestIntakePage, generateUnmatchedIntake,
+} from '@/intake/generate-intake';
+import { generatePickup } from '@/intake/generate-pickup';
+import { generateCheckedSignatureField, generateSignatureField, generateSignatureFieldWithDeletedData } from '@/requests/generate-signature-field';
 import { webhookDeliveriesTable, webhookEndpointsTable } from '@/webhooks/webhooks-schema';
 import { generateWebhookDelivery } from '@/webhooks/generate-webhook-delivery';
-import { generateWebhookEndpoint, generateWebhookEndpointWithMetadata } from '@/webhooks/generate-webhook-endpoint';
+import { generateWebhookEndpoint, generateWebhookEndpointMidRotation, generateWebhookEndpointWithMetadata } from '@/webhooks/generate-webhook-endpoint';
 import { generateCustodyEntry } from '@/custody/generate-custody-entry';
+import { originalsTable } from '@/originals/originals-schema';
+import { generateDestroyedOriginal, generateOriginal, generateOriginalWithRelease, generateReleasedOriginal } from '@/originals/generate-original';
 import { platformSettingsTable } from '@/platform-settings/platform-settings-schema';
 import { generatePlatformSettings } from '@/platform-settings/generate-platform-settings';
+import { staffRolesTable, staffTable } from '@/staff/staff-schema';
+import { generateDisabledStaff, generateSignedInStaff, generateStaff } from '@/staff/generate-staff';
+import { generateRevokedStaffRole, generateStaffRole } from '@/staff/generate-staff-role';
 
 const app = useTestApp();
 const SEEDS = 300;
@@ -49,6 +82,12 @@ type Parents = {
   readonly spareEventID: string;
   // A document file no request uses, for an incremental request.
   readonly fileID: string;
+  // A second account with no user yet (one user per account).
+  readonly userlessAccountID: string;
+  readonly userID: string; readonly documentID: string; readonly topUpID: string;
+  readonly staffID: string; readonly pickupID: string;
+  // Another staff member, to witness a shredding.
+  readonly witnessID: string;
 };
 // singleton: the table holds one row, already seeded, which is removed
 // inside the rolled-back transaction first.
@@ -64,17 +103,34 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateRequest', table: requestsTable, build: (p, rng) => generateRequest({ accountID: p.accountID }, rng) },
   { name: 'generateRequestIncremental', table: requestsTable, build: (p, rng) => generateRequestIncremental({ accountID: p.accountID, fileID: p.fileID }, rng) },
   { name: 'generateRequestInMail', table: requestsTable, build: (p, rng) => generateRequestInMail({ accountID: p.accountID }, rng) },
-  // Live rows carry the plain city and state (plan 0003).
+  // Live rows carry the plain city and state.
   { name: 'generateRequest live', table: requestsTable, build: (p, rng) => generateRequest({ accountID: p.accountID, mode: 'live' }, rng) },
   { name: 'generateRequestInMail live', table: requestsTable, build: (p, rng) => generateRequestInMail({ accountID: p.accountID, mode: 'live' }, rng) },
   { name: 'generateRequestWithDeletedData live', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID, mode: 'live' }, rng) },
   { name: 'generateIntake', table: intakesTable, build: (_p, rng) => generateIntake({}, rng) },
-  { name: 'generateClosedIntake', table: intakesTable, build: (p, rng) => generateClosedIntake({ requestID: p.requestID }, rng) },
+  // At most one open claim each, so the receiver's intake is the only
+  // one claimed in each rolled-back insert.
+  { name: 'generateIntake from a pickup', table: intakesTable, build: (p, rng) => generateIntake({ pickupID: p.pickupID, receivedBy: p.staffID }, rng) },
+  { name: 'generateSplitIntake', table: intakesTable, build: (p, rng) => generateSplitIntake({ pickupID: p.pickupID, receivedBy: p.staffID }, rng) },
+  { name: 'generateUnmatchedIntake', table: intakesTable, build: (p, rng) => generateUnmatchedIntake({ pickupID: p.pickupID, receivedBy: p.staffID }, rng) },
+  { name: 'generateClosedIntake', table: intakesTable, build: (_p, rng) => generateClosedIntake({}, rng) },
   { name: 'generateIntakePage', table: intakePagesTable, build: (p, rng) => generateIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
+  { name: 'generateIntakePage derived', table: intakePagesTable, build: (p, rng) => generateIntakePage({ intakeID: p.intakeID, requestID: p.requestID, derivedScanFileID: p.fileID }, rng) },
+  { name: 'generateTestIntakePage', table: intakePagesTable, build: (p, rng) => generateTestIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
+  { name: 'generateDuplicateIntakePage', table: intakePagesTable, build: (p, rng) => generateDuplicateIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
+  { name: 'generateCheckedIntakePage', table: intakePagesTable, build: (p, rng) => generateCheckedIntakePage({ intakeID: p.intakeID, requestID: p.requestID, derivedScanFileID: p.fileID, contentCheckedBy: p.staffID }, rng) },
+  { name: 'generateDisposedIntakePage', table: intakePagesTable, build: (p, rng) => generateDisposedIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
+  { name: 'generateAttestation', table: attestationsTable, build: (p, rng) => generateAttestation({ accountID: p.accountID, requestID: p.requestID, intakeID: p.intakeID, staffID: p.staffID }, rng) },
+  { name: 'generatePickup', table: pickupsTable, build: (p, rng) => generatePickup({ staffID: p.staffID }, rng) },
   { name: 'generateRequestWithDeletedData', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID }, rng) },
+  { name: 'generateRequestPastRetention', table: requestsTable, build: (p, rng) => generateRequestPastRetention({ accountID: p.accountID }, rng) },
   { name: 'generateSignatureField', table: signatureFieldsTable, build: (p, rng) => generateSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
   { name: 'generateSignatureFieldWithDeletedData', table: signatureFieldsTable, build: (p, rng) => generateSignatureFieldWithDeletedData({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
+  { name: 'generateCheckedSignatureField', table: signatureFieldsTable, build: (p, rng) => generateCheckedSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2, checkedBy: p.staffID }, rng) },
+  { name: 'generateShrunkPageCode', table: pageCodesTable, build: (p, rng) => generateShrunkPageCode({ accountID: p.accountID, requestID: p.requestID, page: 9 }, rng) },
   { name: 'generatePageCode', table: pageCodesTable, build: (p, rng) => generatePageCode({ accountID: p.accountID, requestID: p.requestID, page: 9 }, rng) },
+  // The seeded request is a test one; a postal event's mode is its request's.
+  { name: 'generatePostalEvent', table: postalEventsTable, build: (p, rng) => generatePostalEvent({ accountID: p.accountID, requestID: p.requestID, mode: 'test' }, rng) },
   { name: 'generateMetadataIndexEntry', table: metadataIndexTable, build: (p, rng) => generateMetadataIndexEntry({ accountID: p.accountID, requestID: p.requestID }, rng) },
   { name: 'generateFile', table: filesTable, build: (p, rng) => generateFile({ accountID: p.accountID }, rng) },
   { name: 'generateFileWithMetadata', table: filesTable, build: (p, rng) => generateFileWithMetadata({ accountID: p.accountID }, rng) },
@@ -92,6 +148,46 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateRequestCharge', table: requestChargesTable, build: (p, rng) => generateRequestCharge({ accountID: p.accountID, requestID: p.requestID, line: 'attestation' }, rng) },
   { name: 'generatePlatformSettings', table: platformSettingsTable, build: (_p, rng) => generatePlatformSettings({}, rng), singleton: true },
   { name: 'generateRequestLog', table: requestLogsTable, build: (p, rng) => generateRequestLog({ accountID: p.accountID, apiKeyID: p.apiKeyID }, rng) },
+  { name: 'generateClosedAccount', table: accountsTable, build: (_p, rng) => generateClosedAccount({}, rng) },
+  { name: 'generateAccountFreeze', table: accountFreezesTable, build: (p, rng) => generateAccountFreeze({ accountID: p.accountID }, rng) },
+  { name: 'generateLostDisputeFreeze', table: accountFreezesTable, build: (p, rng) => generateLostDisputeFreeze({ accountID: p.accountID }, rng) },
+  { name: 'generateStaffSuspensionFreeze', table: accountFreezesTable, build: (p, rng) => generateStaffSuspensionFreeze({ accountID: p.accountID }, rng) },
+  { name: 'generateAccountUser', table: accountUsersTable, build: (p, rng) => generateAccountUser({ accountID: p.userlessAccountID }, rng) },
+  { name: 'generateAccountUserWithMFA', table: accountUsersTable, build: (p, rng) => generateAccountUserWithMFA({ accountID: p.userlessAccountID }, rng) },
+  { name: 'generateAccountSession', table: accountSessionsTable, build: (p, rng) => generateAccountSession({ accountID: p.accountID, userID: p.userID }, rng) },
+  { name: 'generateRevokedAccountSession', table: accountSessionsTable, build: (p, rng) => generateRevokedAccountSession({ accountID: p.accountID, userID: p.userID }, rng) },
+  { name: 'generateAuthEmailToken', table: authEmailTokensTable, build: (p, rng) => generateAuthEmailToken({ userID: p.userID }, rng) },
+  { name: 'generateLegalDocument', table: legalDocumentsTable, build: (_p, rng) => generateLegalDocument({}, rng) },
+  { name: 'generateLegalAcceptance', table: legalAcceptancesTable, build: (p, rng) => generateLegalAcceptance({ accountID: p.accountID, userID: p.userID, documentID: p.documentID }, rng) },
+  { name: 'generateLedgerEntry', table: ledgerEntriesTable, build: (p, rng) => generateLedgerEntry({ accountID: p.accountID }, rng) },
+  { name: 'generateLedgerEntry top_up', table: ledgerEntriesTable, build: (p, rng) => generateLedgerEntry({ accountID: p.accountID, kind: 'top_up', cents: 2500, topUpID: p.topUpID }, rng) },
+  { name: 'generateLedgerEntry request', table: ledgerEntriesTable, build: (p, rng) => generateLedgerEntry({ accountID: p.accountID, requestID: p.requestID }, rng) },
+  { name: 'generateAccountBalance', table: accountBalancesTable, build: (p, rng) => generateAccountBalance({ accountID: p.accountID }, rng) },
+  { name: 'generateAccountBalance live', table: accountBalancesTable, build: (p, rng) => generateAccountBalance({ accountID: p.accountID, mode: 'live' }, rng) },
+  { name: 'generateSpendCounter', table: spendCountersTable, build: (_p, rng) => generateSpendCounter({}, rng) },
+  { name: 'generateSpendCounter account', table: spendCountersTable, build: (p, rng) => generateSpendCounter({ accountID: p.accountID }, rng) },
+  { name: 'generateAuthFailureCounter', table: spendCountersTable, build: (p, rng) => generateAuthFailureCounter({ accountID: p.accountID }, rng) },
+  { name: 'generateTopUp', table: topUpsTable, build: (p, rng) => generateTopUp({ accountID: p.accountID }, rng) },
+  { name: 'generateTopUp close refund pending', table: topUpsTable, build: (p, rng) => generateTopUp({ accountID: p.accountID, amountCents: 10000, closeRefundCents: 9000, closeFeeCents: 320 }, rng) },
+  { name: 'generateAccountExport', table: accountExportsTable, build: (p, rng) => generateAccountExport({ accountID: p.accountID }, rng) },
+  { name: 'generateFailedAccountExport', table: accountExportsTable, build: (p, rng) => generateFailedAccountExport({ accountID: p.accountID }, rng) },
+  { name: 'generatePendingTopUp', table: topUpsTable, build: (p, rng) => generatePendingTopUp({ accountID: p.accountID }, rng) },
+  { name: 'generateProviderEvent', table: providerEventsTable, build: (_p, rng) => generateProviderEvent({}, rng) },
+  { name: 'generateOutboundEvent', table: outboundEventsTable, build: (p, rng) => generateOutboundEvent({ accountID: p.accountID, requestID: p.requestID }, rng) },
+  { name: 'generateTaskRow', table: taskOutboxTable, build: (p, rng) => generateTaskRow({ accountID: p.accountID }, rng) },
+  { name: 'generateTaskRow send_letter', table: taskOutboxTable, build: (p, rng) => generateTaskRow({ accountID: p.accountID, requestID: p.requestID }, rng) },
+  { name: 'generateStaff', table: staffTable, build: (_p, rng) => generateStaff({}, rng) },
+  { name: 'generateSignedInStaff', table: staffTable, build: (_p, rng) => generateSignedInStaff({}, rng) },
+  { name: 'generateDisabledStaff', table: staffTable, build: (_p, rng) => generateDisabledStaff({}, rng) },
+  { name: 'generateStaffRole', table: staffRolesTable, build: (p, rng) => generateStaffRole({ staffID: p.staffID }, rng) },
+  { name: 'generateStaffRole granted by staff', table: staffRolesTable, build: (p, rng) => generateStaffRole({ staffID: p.staffID, grantedBy: p.staffID }, rng) },
+  { name: 'generateRevokedStaffRole', table: staffRolesTable, build: (p, rng) => generateRevokedStaffRole({ staffID: p.staffID }, rng) },
+  { name: 'generateClosedRequest', table: requestsTable, build: (p, rng) => generateClosedRequest({ accountID: p.accountID }, rng) },
+  { name: 'generateOriginal', table: originalsTable, build: (p, rng) => generateOriginal({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID }, rng) },
+  { name: 'generateDestroyedOriginal', table: originalsTable, build: (p, rng) => generateDestroyedOriginal({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID, witnessID: p.witnessID }, rng) },
+  { name: 'generateOriginalWithRelease', table: originalsTable, build: (p, rng) => generateOriginalWithRelease({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID }, rng) },
+  { name: 'generateReleasedOriginal', table: originalsTable, build: (p, rng) => generateReleasedOriginal({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID }, rng) },
+  { name: 'generateWebhookEndpointMidRotation', table: webhookEndpointsTable, build: (p, rng) => generateWebhookEndpointMidRotation({ accountID: p.accountID }, rng) },
 ];
 
 async function arrangeParents(): Promise<Parents> {
@@ -106,11 +202,26 @@ async function arrangeParents(): Promise<Parents> {
   await insertGeneratedRow(context.sql, eventOutboxTable, outbox);
   const spare = generateEvent({ accountID: account.accountID, requestID: request.requestID }, context.rng);
   await insertGeneratedRow(context.sql, eventsTable, spare);
-  const intake = generateIntake({ requestID: request.requestID }, context.rng);
+  const intake = generateIntake({}, context.rng);
   await insertGeneratedRow(context.sql, intakesTable, intake);
   const file = generateFile({ accountID: account.accountID, purpose: 'document' }, context.rng);
   await insertGeneratedRow(context.sql, filesTable, file);
+  const userless = await seedAccount(context);
+  const user = generateAccountUser({ accountID: account.accountID }, context.rng);
+  await insertGeneratedRow(context.sql, accountUsersTable, user);
+  const document = generateLegalDocument({}, context.rng);
+  await insertGeneratedRow(context.sql, legalDocumentsTable, document);
+  const topUp = generateTopUp({ accountID: account.accountID }, context.rng);
+  await insertGeneratedRow(context.sql, topUpsTable, topUp);
+  const staff = generateSignedInStaff({}, context.rng);
+  await insertGeneratedRow(context.sql, staffTable, staff);
+  const pickup = generatePickup({ staffID: staff.id }, context.rng);
+  await insertGeneratedRow(context.sql, pickupsTable, pickup);
+  const witness = generateSignedInStaff({}, context.rng);
+  await insertGeneratedRow(context.sql, staffTable, witness);
   return {
+    staffID: staff.id, pickupID: pickup.id, witnessID: witness.id,
+    userlessAccountID: userless.accountID, userID: user.id, documentID: document.id, topUpID: topUp.id,
     accountID: account.accountID, apiKeyID: account.testKey.id, apiKeyHMAC: account.testKey.hmac, requestID: request.requestID,
     endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id, intakeID: intake.id, fileID: file.id,
   };

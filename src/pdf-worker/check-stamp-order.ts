@@ -1,6 +1,4 @@
-// Whether pdf.js draws our stamp where we draw it (plan 0002, Revision:
-// streaming upload and incremental stamping, Security analysis, item 4;
-// verify-25). pdf.js reads the probe (build-stamp-probe.ts) and builds
+// Whether pdf.js draws our stamp where we draw it. pdf.js reads the probe (build-stamp-probe.ts) and builds
 // its operator list, exactly as it would for the stamped page; this walks
 // the list the way pdf.js's canvas (CanvasGraphics, pdf.js 6.5.438)
 // executes it, tracking the depth of the graphics state stack:
@@ -30,11 +28,11 @@
 //   the caller's form. Under exactly our transform need not be checked:
 //   the page's restores bring the transform back to the one our first q
 //   saved unless the caller pops past it, which is past
-//   MAX_SURPLUS_RESTORES (verify-27, V27-5).
+//   MAX_SURPLUS_RESTORES.
 // - Every tiling cell is walked once, from the probe's cell pages, which
 //   select each cell of the execution graph once (build-stamp-probe.ts,
-//   build-execution-graph.ts; verify-27, V27-1; verify-28, V28-4), and
-//   every operator list once however often it is named (V27-3).
+//   build-execution-graph.ts), and
+//   every operator list once however often it is named.
 // pdf.js's evaluator closes the marked content and saves a stream leaves
 // open, after the sentinel, so those closing operators are allowed there.
 import { getDocumentProxy, getResolvedPDFJS } from 'unpdf';
@@ -144,7 +142,7 @@ function isOperatorList(value: unknown): value is OperatorList {
 // pdf.js's canvas sets the current font from setFont and from a
 // graphics state's /Font entry (setGState, ["Font", [loadedName, size]]);
 // nothing else sets it, so these are every font whose Type 3 glyphs the
-// canvas can run (verify-26, V26-2).
+// canvas can run.
 function addStateFonts(walk: Walk, entries: unknown): void {
   if (!Array.isArray(entries)) return;
   entries.forEach((entry: unknown) => {
@@ -301,8 +299,7 @@ async function walkProbe(walk: Walk, viewer: PDFDocumentProxy, pageCount: number
       for (let more = walk.lists.pop(); more !== undefined; more = walk.lists.pop()) checkIsolated(walk, more);
     }
     // pdf.js keeps a page's operator list until the page is cleaned up,
-    // so without this every page's list stayed in memory (verify-26,
-    // V26-3). Type 3 glyph lists stay with the document's fonts.
+    // so without this every page's list stayed in memory. Type 3 glyph lists stay with the document's fonts.
     page.cleanup();
   }
   return deficits;
@@ -316,8 +313,7 @@ async function readProbe(document: PDFDocument): Promise<StampProbe | { readonly
   try {
     const probe = await buildStampProbe(document);
     const { contextBound } = chargeStampProbe(probe.graph, PROBE_CAPS);
-    // No order of pages checks every glyph list a viewer could build
-    // (verify-27, V27-2).
+    // No order of pages checks every glyph list a viewer could build.
     return contextBound ? { reason: 'content_unbalanced' } : probe;
   } catch {
     // A stream past a cap, a graph past its caps, or a stream that cannot
@@ -328,10 +324,10 @@ async function readProbe(document: PDFDocument): Promise<StampProbe | { readonly
 }
 
 // maxImageSize 0: pdf.js drops every image before reading its data
-// (verify-31, V31-1: at 1, an inline image declared 1 x 1 was decoded at
+// (at 1, an inline image declared 1 x 1 was decoded at
 // the size its JPEG data claims, 490 MB from a 4 KB upload). Image
 // XObjects of the probe are empty forms (build-stamp-probe.ts), so a
-// Type 3 glyph that draws one still runs to its end (verify-30, V30-2);
+// Type 3 glyph that draws one still runs to its end;
 // an inline image in a glyph throws there, and the walk then fails. The
 // inline images pdf.js would still decode past this limit are refused
 // before it runs (find-decodable-image.ts).

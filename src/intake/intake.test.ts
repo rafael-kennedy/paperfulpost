@@ -1,147 +1,219 @@
-// Plan 0002 Tests, Prototype loop (unit 5p, R4-1 to R4-6): the dev intake
-// matches only what the server itself decodes, keeps one request per
-// intake, lets a typed hint match only within a fixed request, completes
-// through the shared transition with a regenerated result file, refuses
-// requests that can no longer take a return, and strips photo metadata.
-// The fake mail provider's letter is checked here too.
+// The staff intake end to end through the staff app: a pickup and an
+// envelope logged with the staff member as actor, matching only what the
+// server itself decodes, live pages split into one derived scan per
+// request with the upload deleted, test-mode pages logged and shredded,
+// duplicates kept as scans only, and the verifier's outcome through the
+// shared transition.
 import { PDFDocument, PDFName, PDFNumber } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
-import { INTAKE_API_PATH } from '@/intake/intake-shared';
-import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
-import { createIntakeFixtures, cropsFor, hintOf, latin1, makeCrop, readLatin1, toBase64 } from '@/test-utils/create-intake-fixtures';
-import { TEST_INTAKE_ORIGIN, TEST_ORIGINS, useTestApp } from '@/test-utils/setup-app';
+import { generateAccountFreeze } from '@/accounts/generate-account-freeze';
+import {
+  AUDIT_STAFF_DOCUMENT_VIEWED, AUDIT_STAFF_INTAKE_OPENED, AUDIT_STAFF_INTAKE_SPLIT, AUDIT_STAFF_INTAKE_UNMATCHED, AUDIT_STAFF_PICKUP_LOGGED,
+} from '@/audit/audit-shared';
+import { accountFreezesTable } from '@/accounts/accounts-schema';
+import { createStaffLinkPath } from '@/files/files-contract';
+import { createRng } from '@/seed/create-rng';
+import { insertGeneratedRow } from '@/seed/insert-generated-row';
+import { makePlainPDF } from '@/test-utils/make-documents';
+import { createIntakeFixtures, cropsFor, hintOf, latin1, makeCrop, readLatin1, STAFF, toBase64 } from '@/test-utils/create-intake-fixtures';
+import { TEST_ORIGINS, TEST_SECRETS, TEST_STAFF_ORIGIN, useTestApp } from '@/test-utils/setup-app';
 
 const app = useTestApp();
-const { arrange, createStamped, callIntake, upload, readRequest, eventTypes } = createIntakeFixtures(app);
+const { arrange, createStamped, callStaff, logPickup, open, scan, checkAll, readRequest, eventTypes, intakeObjects } = createIntakeFixtures(app);
 
-describe('intake match and complete', () => {
-  it('matches decoded crops, marks the request received, and completes it signed with a regenerated result file', async () => {
-    const { client } = await arrange(501);
-    const stamped = await createStamped(client);
-    const intake = await upload([stamped.pdf]);
-    const matched = await callIntake(`/intakes/${intake}/match`, { crops: await cropsFor(stamped) });
-    expect(matched.status, JSON.stringify(matched.body)).toBe(200);
-    expect(matched.body).toMatchObject({ request_id: stamped.id, missing_pages: 0, failed: [] });
-    expect(await readRequest(client, stamped.id)).toMatchObject({ status: 'processing', status_detail: 'received' });
-    const completed = await callIntake(`/intakes/${intake}/complete`, { outcome: 'signed' });
-    expect(completed.body).toMatchObject({ state: 'completed', result_url: `${INTAKE_API_PATH}/intakes/${intake}/result.pdf` });
-    const request = await readRequest(client, stamped.id);
-    expect(request).toMatchObject({ status: 'completed', result: { outcome: 'signed', scan: expect.stringMatching(/^file_/u) } });
-    // The order advance uses (R4-5): updated (received), then completed.
-    expect(await eventTypes(stamped.id)).toEqual(['signature_request.created', 'signature_request.updated', 'signature_request.completed']);
-    const scanID = (request['result'] as { scan: string }).scan;
-    expect((await client.get(`/v1/files/${scanID}`)).body).toMatchObject({ id: scanID, page_count: stamped.codes.length });
-    const result = await app.intake.request(`${TEST_INTAKE_ORIGIN}${INTAKE_API_PATH}/intakes/${intake}/result.pdf`);
-    expect((await PDFDocument.load(new Uint8Array(await result.arrayBuffer()))).getPageCount()).toBe(stamped.codes.length);
-    // The upload is gone with the intake's key.
-    expect([...app.blobs.objects.keys()].filter((key) => key.startsWith(`intake/${intake}/`))).toEqual([]);
-    const custody = await app.sql<{ method: string }>(`select body->>'match_method' as method from custody_events where request_id = $1 and type = 'intake.page_matched'`, [stamped.id]);
-    expect(custody.map((row) => row.method)).toEqual(stamped.codes.map(() => 'qr'));
+async function readScanFiles(requestID: string): Promise<{ id: string; account_id: string; page_count: number }[]> {
+  return app.sql(`select f.id, f.account_id, f.page_count from files f where f.purpose = 'scan'
+    and f.id in (select p.derived_scan_file_id from intake_pages p where p.request_id = $1) order by f.id`, [requestID]);
+}
+
+describe('pickup and open', () => {
+  it('logs a pickup and an opened envelope on the pickups chain and the audit log, with the staff member as actor', async () => {
+    const { staffIDs } = await arrange(501);
+    const intake = await open([makePlainPDF(1)]);
+    const receiver = staffIDs.get('receiver');
+    const custody = await app.sql<{ type: string; actor: string }>(`select type, actor from custody_events where chain = 'pickups' order by seq`);
+    expect(custody).toEqual([{ type: 'pickup.logged', actor: `staff:${String(receiver)}` }, { type: 'intake.opened', actor: `staff:${String(receiver)}` }]);
+    const audit = await app.sql<{ action: string }>(`select action from audit_events where action like 'AUDIT_STAFF_%' and action not like 'AUDIT_STAFF_S%' order by at, action`);
+    expect(audit.map((row) => row.action)).toEqual([AUDIT_STAFF_INTAKE_OPENED, AUDIT_STAFF_PICKUP_LOGGED]);
+    // The envelope image and the contents, sealed; the return address sealed.
+    expect(intakeObjects(intake).toSorted()).toEqual([`intake/${intake}/0`, `intake/${intake}/envelope`]);
+    const [row] = await app.sql<{ return_address_sealed: string; received_by: string; assigned_to: string }>(
+      'select return_address_sealed, received_by, assigned_to from intakes where id = $1', [intake]);
+    expect(row?.return_address_sealed).not.toContain('Synthetic');
+    expect([row?.received_by, row?.assigned_to]).toEqual([receiver, receiver]);
   });
 
-  it('refuses a crop that does not decode to the code the browser claims, and matches nothing for another account\'s or mode\'s code row', async () => {
-    const { client, other } = await arrange(502);
-    const stamped = await createStamped(client);
-    const [first, second] = stamped.codes;
-    if (first === undefined || second === undefined) throw new TypeError('two stamped pages expected');
-    // The crop shows the second page's code but claims the first's; a
-    // well-formed code nobody issued; a code row whose request is another
-    // account's (V2-6), and one in another mode.
-    const forged = `PT${'0'.repeat(26)}`;
-    const crossAccount = `PT${'1'.repeat(26)}`;
-    const crossMode = `PT${'2'.repeat(26)}`;
-    await app.sql(`insert into page_codes (code_hmac, request_id, account_id, mode, page, hint_hmac) values ($1, $2, $3, 'test', 98, 'x'), ($4, $2, $5, 'live', 99, 'y')`,
-      [await app.hashPageCode(crossAccount.slice(2)), stamped.id, other.accountID, await app.hashPageCode(crossMode.slice(2)), (await app.sql<{ account_id: string }>('select account_id from requests where id = $1', [stamped.id]))[0]?.account_id]);
-    const intake = await upload([stamped.pdf]);
-    const crops = [await makeCrop(1, second.text, { claimed: first.text }), await makeCrop(2, forged), await makeCrop(3, crossAccount), await makeCrop(3, crossMode)];
-    const matched = await callIntake(`/intakes/${intake}/match`, { crops });
-    expect(matched.body).toMatchObject({ request_id: null, pages: [], failed: [1] });
-    expect(await readRequest(client, stamped.id)).toMatchObject({ status: 'awaiting_signer' });
-  });
-
-  it('refuses an intake whose pages match two requests, writing nothing and discarding the scan', async () => {
-    const { client } = await arrange(503);
-    const one = await createStamped(client);
-    const two = await createStamped(client);
-    const intake = await upload([one.pdf, two.pdf]);
-    const [oneCrop] = await cropsFor(one);
-    const [, twoCrop] = await cropsFor(two, 1);
-    if (oneCrop === undefined || twoCrop === undefined) throw new TypeError('stamped pages expected');
-    const refused = await callIntake(`/intakes/${intake}/match`, { crops: [oneCrop, twoCrop] });
-    expect(refused.status).toBe(409);
-    expect((refused.body['requests'] as string[]).toSorted()).toEqual([one.id, two.id].toSorted());
-    expect(await app.sql('select * from intake_pages')).toEqual([]);
-    expect(await app.sql(`select * from custody_events where type = 'intake.page_matched'`)).toEqual([]);
-    expect([(await readRequest(client, one.id))['status'], (await readRequest(client, two.id))['status']]).toEqual(['awaiting_signer', 'awaiting_signer']);
-    expect((await callIntake(`/intakes/${intake}`)).body).toMatchObject({ state: 'discarded' });
-    expect([...app.blobs.objects.keys()].filter((key) => key.startsWith('intake/'))).toEqual([]);
-  });
-
-  it('sends a signed scan missing one page of three to requires_action / missing_page', async () => {
-    const { client } = await arrange(504);
-    // Two pages and the appended signature page.
-    const stamped = await createStamped(client, 2);
-    expect(stamped.codes).toHaveLength(3);
-    const intake = await upload([stamped.pdf]);
-    await callIntake(`/intakes/${intake}/match`, { crops: (await cropsFor(stamped)).slice(0, 2) });
-    expect((await callIntake(`/intakes/${intake}`)).body).toMatchObject({ missing_pages: 1 });
-    expect((await callIntake(`/intakes/${intake}/complete`, { outcome: 'signed' })).body).toMatchObject({ state: 'missing_page' });
-    expect(await readRequest(client, stamped.id)).toMatchObject({ status: 'requires_action', status_detail: 'missing_page', result: null });
-  });
-
-  it.each([
-    ['canceled', `update requests set status = 'canceled', status_detail = 'by_caller', canceled_at = now() where id = $1`, 'ERR_TRANSITION_INVALID'],
-    ['completed', `update requests set status = 'completed', status_detail = null, outcome = 'signed', completed_at = now() where id = $1`, 'ERR_TRANSITION_INVALID'],
-    ['expired', `update requests set status = 'expired', status_detail = null where id = $1`, 'ERR_TRANSITION_INVALID'],
-    ['data-deleted', `update requests set data_deleted_at = now(), signer_name_sealed = null, signer_address_sealed = null, metadata_sealed = null, name_hmac = null, address_hmac = null, signer_token_hmac = null, signer_link_hmac = null, pdf_token_hmac = null, signer_city = null, signer_state = null where id = $1`, 'ERR_REQUEST_DATA_DELETED'],
-  ])('refuses to complete a %s request', async (_name, arrangeSQL, code) => {
-    const { client } = await arrange(505);
-    const stamped = await createStamped(client);
-    const intake = await upload([stamped.pdf]);
-    await callIntake(`/intakes/${intake}/match`, { crops: await cropsFor(stamped) });
-    await app.sql(arrangeSQL, [stamped.id]);
-    const refused = await callIntake(`/intakes/${intake}/complete`, { outcome: 'signed' });
-    expect(refused.body).toEqual({ error: code });
-    expect((await callIntake(`/intakes/${intake}`)).body).toMatchObject({ state: 'open' });
-  });
-
-  it('refuses to complete a live request', async () => {
-    const { client } = await arrange(506);
-    const stamped = await createStamped(client);
-    const intake = await upload([stamped.pdf]);
-    await callIntake(`/intakes/${intake}/match`, { crops: await cropsFor(stamped) });
-    // Arranged past the foreign keys, which name the mode.
-    await app.sql('set session_replication_role = replica');
-    await app.sql(`update requests set mode = 'live' where id = $1`, [stamped.id]);
-    await app.sql('set session_replication_role = default');
-    expect((await callIntake(`/intakes/${intake}/complete`, { outcome: 'signed' })).body).toEqual({ error: 'ERR_LIVE_MODE_UNAVAILABLE' });
+  it('refuses a pickup or an envelope from a staff member without the receiver role', async () => {
+    await arrange(502);
+    expect((await callStaff(STAFF.verifier, '/pickups', { box: 'PO Box 100', envelope_count: 1 })).body).toEqual({ error: 'ERR_STAFF_ROLE_REQUIRED' });
+    const pickupID = await logPickup();
+    const refused = await callStaff(STAFF.verifier, '/intakes', {
+      pickup_id: pickupID, envelope: { name: 'e.pdf', data_base64: toBase64(makePlainPDF(1)) }, files: [{ name: 's.pdf', data_base64: toBase64(makePlainPDF(1)) }],
+      postmark_date: null, postmark_text: null, postage_kind: null, return_address: null,
+    });
+    expect(refused.body).toEqual({ error: 'ERR_STAFF_ROLE_REQUIRED' });
+    expect(await app.sql('select id from intakes')).toEqual([]);
   });
 });
 
-describe('intake typed hint', () => {
-  it('matches only within a request fixed by a typed sr_ ID or a decoded page, and records manual_code', async () => {
-    const { client } = await arrange(511);
-    const stamped = await createStamped(client);
-    const otherRequest = await createStamped(client);
+describe('the scan, split and check of one live request', () => {
+  it('matches decoded crops, splits a derived scan, deletes the upload, and completes signed with the derived scan as the result', async () => {
+    const { live } = await arrange(511);
+    const stamped = await createStamped(live);
+    const { intake, outcome } = await scan([stamped]);
+    expect(outcome).toBe('split');
+    expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'processing', status_detail: 'received' });
+    const [derived] = await readScanFiles(stamped.id);
+    expect(derived?.page_count).toBe(stamped.codes.length);
+    // The upload is gone; the envelope image stays.
+    expect(intakeObjects(intake)).toEqual([`intake/${intake}/envelope`]);
+    expect(await app.sql(`select state, sources, assigned_to from intakes where id = $1`, [intake])).toEqual([{ state: 'split', sources: [], assigned_to: null }]);
+    expect(await app.sql(`select subject_id from audit_events where action = $1`, [AUDIT_STAFF_INTAKE_SPLIT])).toEqual([{ subject_id: intake }]);
+    const custody = await app.sql<{ method: string }>(`select body->>'match_method' as method from custody_events where request_id = $1 and type = 'intake.page_matched'`, [stamped.id]);
+    expect(custody.map((row) => row.method)).toEqual(stamped.codes.map(() => 'qr'));
+
+    // The verifier claims it for its check and records the outcome.
+    expect((await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {})).body).toMatchObject({ step: 'check' });
+    await checkAll(intake, stamped.id);
+    const checked = await callStaff(STAFF.verifier, `/intakes/${intake}/outcome`, { request_id: stamped.id, outcome: 'signed' });
+    expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+    expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'completed', result: { outcome: 'signed', scan: derived?.id } });
+    expect(await eventTypes(stamped.id)).toEqual(['signature_request.created', 'signature_request.updated', 'signature_request.completed']);
+    expect((await callStaff(STAFF.verifier, `/intakes/${intake}/submit`, {})).body).toEqual({ step: 'file' });
+    expect(await app.sql(`select assigned_to from intakes where id = $1`, [intake])).toEqual([{ assigned_to: null }]);
+  });
+
+  it('sends a signed return missing one page of three to requires_action / missing_page', async () => {
+    const { live } = await arrange(512);
+    const stamped = await createStamped(live, 2);
+    expect(stamped.codes).toHaveLength(3);
+    const intake = await open([stamped.pdf]);
+    await callStaff(STAFF.receiver, `/intakes/${intake}/match`, { crops: (await cropsFor(stamped)).slice(0, 2) });
+    expect((await callStaff(STAFF.receiver, `/intakes/${intake}`)).body).toMatchObject({ requests: [{ request_id: stamped.id, missing_pages: 1 }] });
+    await callStaff(STAFF.receiver, `/intakes/${intake}/finish`, {});
+    await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {});
+    await checkAll(intake, stamped.id);
+    await callStaff(STAFF.verifier, `/intakes/${intake}/outcome`, { request_id: stamped.id, outcome: 'signed' });
+    expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'requires_action', status_detail: 'missing_page', result: null });
+  });
+
+  it('refuses the outcome of a canceled request, writing nothing', async () => {
+    const { live } = await arrange(513);
+    const stamped = await createStamped(live);
+    const { intake } = await scan([stamped]);
+    await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {});
+    await app.sql(`update requests set status = 'canceled', status_detail = 'by_caller', canceled_at = now() where id = $1`, [stamped.id]);
+    expect((await callStaff(STAFF.verifier, `/intakes/${intake}/outcome`, { request_id: stamped.id, outcome: 'signed' })).body).toEqual({ error: 'ERR_TRANSITION_INVALID' });
+    expect(await eventTypes(stamped.id)).toEqual(['signature_request.created', 'signature_request.updated']);
+  });
+
+  it('lets a frozen account\'s pages be picked up, scanned, matched and split, and refuses only the outcome', async () => {
+    const { live, account } = await arrange(514);
+    const stamped = await createStamped(live);
+    await insertGeneratedRow(app.sql, accountFreezesTable, generateAccountFreeze({ accountID: account.accountID }, createRng(514)));
+    const { intake, outcome } = await scan([stamped]);
+    expect(outcome).toBe('split');
+    expect(await readScanFiles(stamped.id)).toHaveLength(1);
+    await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {});
+    expect((await callStaff(STAFF.verifier, `/intakes/${intake}/outcome`, { request_id: stamped.id, outcome: 'signed' })).body).toEqual({ error: 'ERR_ACCOUNT_FROZEN' });
+    expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'processing', status_detail: 'received' });
+  });
+});
+
+describe('an envelope of two accounts', () => {
+  it('waits for a verifier\'s split review, then splits into two derived scans, each with only its own pages', async () => {
+    const { live, otherLive, account, other } = await arrange(521);
+    const one = await createStamped(live, 1);
+    const two = await createStamped(otherLive, 3);
+    const { intake, outcome } = await scan([one, two]);
+    expect(outcome).toBe('split_review');
+    expect(await readScanFiles(one.id)).toEqual([]);
+    // A receiver cannot take the review; a verifier can.
+    expect((await callStaff(STAFF.receiver, `/intakes/${intake}/claim`, {})).body).toEqual({ error: 'ERR_STAFF_CLAIM_REFUSED' });
+    expect((await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {})).body).toMatchObject({ step: 'split_review' });
+    expect((await callStaff(STAFF.verifier, `/intakes/${intake}/split`, {})).status).toBe(200);
+    expect((await readScanFiles(one.id)).map((file) => [file.account_id, file.page_count])).toEqual([[account.accountID, one.codes.length]]);
+    expect((await readScanFiles(two.id)).map((file) => [file.account_id, file.page_count])).toEqual([[other.accountID, two.codes.length]]);
+    expect(await readRequest(live, one.id)).toMatchObject({ status: 'processing', status_detail: 'received' });
+    expect(await readRequest(otherLive, two.id)).toMatchObject({ status: 'processing', status_detail: 'received' });
+    expect(intakeObjects(intake)).toEqual([`intake/${intake}/envelope`]);
+  });
+});
+
+describe('codes the intake does not take', () => {
+  it('logs a test-mode page for shredding with no derived scan, no status change and no check step', async () => {
+    const { test } = await arrange(531);
+    const stamped = await createStamped(test);
+    const { intake, outcome } = await scan([stamped]);
+    expect(outcome).toBe('split');
+    expect(await app.sql(`select count(*)::int as pages from intake_pages where intake_id = $1 and test_page and shred_due is not null and derived_scan_file_id is null`, [intake]))
+      .toEqual([{ pages: stamped.codes.length }]);
+    const custody = await app.sql<{ type: string }>(`select distinct type from custody_events where request_id = $1 and type like '%page%'`, [stamped.id]);
+    expect(custody).toEqual([{ type: 'test_page.received' }]);
+    expect(await readRequest(test, stamped.id)).toMatchObject({ status: 'awaiting_signer' });
+    expect((await callStaff(STAFF.verifier, '/intakes')).body).toMatchObject({ data: [{ intake_id: intake, step: 'file' }] });
+  });
+
+  it('fails a crop that does not decode to the code it claims, and matches a code only in the mode its prefix names', async () => {
+    const { live } = await arrange(532);
+    const stamped = await createStamped(live);
     const [first, second] = stamped.codes;
     if (first === undefined || second === undefined) throw new TypeError('two stamped pages expected');
-    const intake = await upload([stamped.pdf]);
-    // No request fixed yet: the hint alone is not enough.
-    expect((await callIntake(`/intakes/${intake}/hint`, { scan_page: 1, hint: hintOf(first.text), request_id: null })).body).toEqual({ error: 'ERR_PARAMETER_MISSING' });
-    // Another request's ID with this request's hint, and a hint that is
-    // not one of the request's codes: nothing.
-    expect((await callIntake(`/intakes/${intake}/hint`, { scan_page: 1, hint: hintOf(first.text), request_id: otherRequest.id })).body).toMatchObject({ matched: false });
-    expect((await callIntake(`/intakes/${intake}/hint`, { scan_page: 1, hint: '0000-0000', request_id: stamped.id })).body).toMatchObject({ matched: false });
-    expect((await callIntake(`/intakes/${intake}/hint`, { scan_page: 1, hint: hintOf(first.text).toLowerCase(), request_id: stamped.id })).body)
-      .toMatchObject({ matched: true, request_id: stamped.id });
-    // Now fixed: a second hint needs no ID, and another request's hint
-    // still matches nothing.
+    const intake = await open([stamped.pdf]);
+    // The second page's code claiming the first's; the first page's live
+    // code read as a test-mode code; a well-formed code nobody issued.
+    const crops = [await makeCrop(1, second.text, { claimed: first.text }), await makeCrop(2, `PT${first.text.slice(2)}`), await makeCrop(3, `PL${'0'.repeat(26)}`)];
+    const matched = await callStaff(STAFF.receiver, `/intakes/${intake}/match`, { crops });
+    expect(matched.body).toMatchObject({ pages: [], failed: [1] });
+    expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'awaiting_signer' });
+  });
+
+  it('keeps a page an earlier envelope brought as a duplicate scan, with no status change and no check step', async () => {
+    const { live } = await arrange(533);
+    const stamped = await createStamped(live);
+    const { intake: first } = await scan([stamped]);
+    const { intake: second, outcome } = await scan([stamped]);
+    expect(outcome).toBe('split');
+    expect(await app.sql(`select bool_and(duplicate) as duplicate, min(shred_due) > $2 as later from intake_pages where intake_id = $1`, [second, app.clock.now()]))
+      .toEqual([{ duplicate: true, later: true }]);
+    expect(await eventTypes(stamped.id)).toEqual(['signature_request.created', 'signature_request.updated']);
+    const work = await callStaff(STAFF.verifier, '/intakes');
+    const steps = (work.body['data'] as { intake_id: string; step: string }[]).map((queued) => [queued.intake_id, queued.step]);
+    expect(steps.toSorted()).toEqual([[first, 'check'], [second, 'file']].toSorted());
+  });
+});
+
+describe('an envelope with no page code', () => {
+  it('goes to the unmatched list unclaimed, with its upload kept', async () => {
+    await arrange(536);
+    const intake = await open([makePlainPDF(2)]);
+    expect((await callStaff(STAFF.receiver, `/intakes/${intake}/match`, { crops: [] })).body).toMatchObject({ pages: [], failed: [] });
+    expect((await callStaff(STAFF.receiver, `/intakes/${intake}/finish`, {})).body).toEqual({ outcome: 'unmatched' });
+    expect(await app.sql('select state, assigned_to from intakes where id = $1', [intake])).toEqual([{ state: 'unmatched', assigned_to: null }]);
+    expect(intakeObjects(intake).toSorted()).toEqual([`intake/${intake}/0`, `intake/${intake}/envelope`]);
+    expect(await app.sql(`select subject_id from audit_events where action = $1`, [AUDIT_STAFF_INTAKE_UNMATCHED])).toEqual([{ subject_id: intake }]);
+    expect((await callStaff(STAFF.verifier, '/intakes')).body).toEqual({ data: [] });
+  });
+});
+
+describe('typed hint', () => {
+  it('matches only within a request fixed by a typed sr_ ID or a decoded page, and records manual_code', async () => {
+    const { live } = await arrange(541);
+    const stamped = await createStamped(live);
+    const otherRequest = await createStamped(live);
+    const [first, second] = stamped.codes;
+    if (first === undefined || second === undefined) throw new TypeError('two stamped pages expected');
+    const intake = await open([stamped.pdf]);
+    const hint = async (body: unknown) => (await callStaff(STAFF.receiver, `/intakes/${intake}/hint`, body)).body;
+    expect(await hint({ scan_page: 1, hint: hintOf(first.text), request_id: null })).toEqual({ error: 'ERR_PARAMETER_MISSING' });
+    expect(await hint({ scan_page: 1, hint: hintOf(first.text), request_id: otherRequest.id })).toMatchObject({ matched: false });
+    expect(await hint({ scan_page: 1, hint: '0000-0000', request_id: stamped.id })).toMatchObject({ matched: false });
+    expect(await hint({ scan_page: 1, hint: hintOf(first.text).toLowerCase(), request_id: stamped.id })).toMatchObject({ matched: true });
     const [otherFirst] = otherRequest.codes;
-    expect((await callIntake(`/intakes/${intake}/hint`, { scan_page: 2, hint: hintOf(otherFirst?.text ?? ''), request_id: null })).body).toMatchObject({ matched: false });
-    expect((await callIntake(`/intakes/${intake}/hint`, { scan_page: 2, hint: hintOf(second.text), request_id: null })).body).toMatchObject({ matched: true, missing_pages: 1 });
+    expect(await hint({ scan_page: 2, hint: hintOf(otherFirst?.text ?? ''), request_id: null })).toMatchObject({ matched: false });
+    expect(await hint({ scan_page: 2, hint: hintOf(second.text), request_id: null })).toMatchObject({ matched: true, requests: [{ request_id: stamped.id }] });
     const custody = await app.sql<{ method: string }>(`select body->>'match_method' as method from custody_events where request_id = $1 and type = 'intake.page_matched'`, [stamped.id]);
     expect(custody).toEqual([{ method: 'manual_code' }, { method: 'manual_code' }]);
-    expect(await readRequest(client, stamped.id)).toMatchObject({ status: 'processing', status_detail: 'received' });
   });
 });
 
@@ -162,71 +234,69 @@ function makeJPEGWithGPS(): Uint8Array {
   return new Uint8Array([...base.subarray(0, 2), ...app1, ...base.subarray(2), 0xff, 0xd9]);
 }
 
-describe('intake upload', () => {
-  it.each([
-    ['a ZIP', latin1('PK\x03\x04synthetic archive')],
-    ['HTML', latin1('<!doctype html><title>synthetic</title>')],
-  ])('refuses %s with nothing stored', async (_name, bytes) => {
-    const response = await callIntake('/intakes', { files: [{ name: 'scan.pdf', data_base64: toBase64(bytes) }] });
-    expect(response.body).toEqual({ error: 'ERR_UNSUPPORTED_MEDIA_TYPE' });
-    expect(await app.sql('select * from intakes')).toEqual([]);
-    expect([...app.blobs.objects.keys()].filter((key) => key.startsWith('intake/'))).toEqual([]);
-  });
-
-  it('turns a photo with GPS EXIF into a result page with no EXIF, keeping its orientation', async () => {
-    const { client } = await arrange(521);
-    const stamped = await createStamped(client);
+describe('a photographed page', () => {
+  it('becomes a derived scan page with no EXIF, keeping its orientation', async () => {
+    const { live } = await arrange(545);
+    const stamped = await createStamped(live);
     const photo = makeJPEGWithGPS();
     expect(readLatin1(photo).includes(GPS_MARKER)).toBe(true);
-    const intake = await upload([photo]);
+    const intake = await open([photo]);
     const [first] = stamped.codes;
-    await callIntake(`/intakes/${intake}/hint`, { scan_page: 1, hint: hintOf(first?.text ?? ''), request_id: stamped.id });
-    expect((await callIntake(`/intakes/${intake}/complete`, { outcome: 'refused' })).body).toMatchObject({ state: 'completed' });
-    expect(await readRequest(client, stamped.id)).toMatchObject({ status: 'completed', result: { outcome: 'refused' } });
-    const result = new Uint8Array(await (await app.intake.request(`${TEST_INTAKE_ORIGIN}${INTAKE_API_PATH}/intakes/${intake}/result.pdf`)).arrayBuffer());
-    const text = readLatin1(result);
+    await callStaff(STAFF.receiver, `/intakes/${intake}/hint`, { scan_page: 1, hint: hintOf(first?.text ?? ''), request_id: stamped.id });
+    expect((await callStaff(STAFF.receiver, `/intakes/${intake}/finish`, {})).body).toEqual({ outcome: 'split' });
+    await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {});
+    const view = await callStaff(STAFF.verifier, `/intakes/${intake}/view`, { scan_page: 1, kind: 'scan' });
+    const scan = new Uint8Array(await (await app.files.request(String(view.body['url']))).arrayBuffer());
+    const text = readLatin1(scan);
     expect([text.includes('Exif'), text.includes(GPS_MARKER), text.includes('DCTDecode')]).toEqual([false, false, true]);
-    const page = (await PDFDocument.load(result)).getPage(0);
-    expect(page.node.get(PDFName.of('Rotate'))).toEqual(PDFNumber.of(90));
-  });
-
-  it('refuses a POST from another origin', async () => {
-    const response = await callIntake('/intakes', { files: [] }, { origin: 'https://elsewhere.example' });
-    expect(response.body).toEqual({ error: 'ERR_CSRF_REJECTED' });
+    expect((await PDFDocument.load(scan)).getPage(0).node.get(PDFName.of('Rotate'))).toEqual(PDFNumber.of(90));
   });
 });
 
-describe('fake mail', () => {
-  it('stores exactly one sealed letter with the cover sheet, moves to in_mail with the fake tracking ID, and deletes it with the data', async () => {
-    const { client } = await arrange(531);
-    const before = new Set(app.blobs.objects.keys());
-    const form = new FormData();
-    form.set('file', pdfBlob(makePlainPDF(2)));
-    form.set('signer[name]', 'Test Signer');
-    for (const [key, value] of Object.entries({
-      delivery: 'mail', 'signer[address][line1]': '1 Synthetic Way', 'signer[address][city]': 'Testville', 'signer[address][state]': 'KY', 'signer[address][postal_code]': '40403',
-    })) form.set(key, value);
-    const created = await client.post('/v1/signature_requests', { form });
-    expect(created.body).toMatchObject({ status: 'awaiting_signer', status_detail: 'in_mail' });
-    const id = String(created.body['id']);
-    const [row] = await app.sql<{ mail_tracking_id: string; letter_object_key: string; stamped_layout: string }>(
-      'select mail_tracking_id, letter_object_key, stamped_layout from requests where id = $1', [id]);
-    expect(row?.stamped_layout).toBe('incremental');
-    expect(row?.mail_tracking_id).toMatch(/^trk_test_/u);
-    const letters = [...app.blobs.objects.keys()].filter((key) => !before.has(key) && key.endsWith('/letter'));
-    expect(letters).toEqual([row?.letter_object_key]);
-    // Sealed: the stored bytes are not a PDF; opened, the letter is the
-    // whole stamped PDF, cover sheet first, as the files Worker serves it:
-    // for an incremental request the original followed by the stamped tail
-    // (plan 0002, Revision: streaming upload and incremental stamping).
-    expect(readLatin1((app.blobs.objects.get(letters[0] ?? '')?.bytes ?? new Uint8Array()).subarray(0, 5))).not.toBe('%PDF-');
-    const letter = readLatin1(new Uint8Array(await (await app.intake.request(`${TEST_INTAKE_ORIGIN}${INTAKE_API_PATH}/letters/${id}.pdf`)).arrayBuffer()));
-    const served = await app.files.request(`${TEST_ORIGINS.files}${new URL(String(created.body['pdf_url'])).pathname}`);
-    expect(letter === readLatin1(new Uint8Array(await served.arrayBuffer()))).toBe(true);
-    expect([letter.startsWith('%PDF-'), (await PDFDocument.load(latin1(letter))).getPageCount()]).toEqual([true, 4]);
-    expect((await callIntake('/letters')).body).toMatchObject({ data: [{ request_id: id, tracking_id: row?.mail_tracking_id }] });
-    expect((await client.post(`/v1/signature_requests/${id}/cancel`)).status).toBe(200);
-    expect((await client.post(`/v1/signature_requests/${id}/delete_data`)).status).toBe(200);
-    expect(app.blobs.objects.has(row?.letter_object_key ?? '')).toBe(false);
+describe('the files Worker\'s staff door', () => {
+  it('serves a claimed page\'s derived scan, audited, and stops once the claim is released or the staff member disabled', async () => {
+    const { live, staffIDs } = await arrange(551);
+    const stamped = await createStamped(live);
+    const { intake } = await scan([stamped]);
+    await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {});
+    const scanPage = stamped.codes[0]?.scanPage ?? 0;
+    const view = await callStaff(STAFF.verifier, `/intakes/${intake}/view`, { scan_page: scanPage, kind: 'scan' });
+    expect(view.status, JSON.stringify(view.body)).toBe(200);
+    const url = String(view.body['url']);
+    expect(url.startsWith(`${TEST_ORIGINS.files}/s/`)).toBe(true);
+    const served = await app.files.request(url);
+    expect(served.status).toBe(200);
+    expect((await PDFDocument.load(new Uint8Array(await served.arrayBuffer()))).getPageCount()).toBe(stamped.codes.length);
+    expect(await app.sql(`select count(*)::int as views from audit_events where action = $1`, [AUDIT_STAFF_DOCUMENT_VIEWED])).toEqual([{ views: 1 }]);
+    // Someone who does not hold the intake gets nothing, and no audit row.
+    const stranger = await callStaff(STAFF.everyone, `/intakes/${intake}/view`, { scan_page: scanPage, kind: 'scan' });
+    expect([stranger.status, stranger.body]).toEqual([404, { error: 'ERR_NOT_FOUND' }]);
+    // A link to an object the intake and page rows do not name, even when
+    // signed with the right key, finds nothing.
+    const verifierID = staffIDs.get('verifier') ?? '';
+    const forged = await createStaffLinkPath(TEST_SECRETS.staffFilesLinkKey, {
+      intakeID: intake, scanPage, kind: 'scan', objectKey: `intake/${intake}/envelope`, staffID: verifierID, expiresAt: app.clock.now().getTime() + 60_000,
+    });
+    expect((await app.files.request(`${TEST_ORIGINS.files}${forged}`)).status).toBe(404);
+    // A link minted on /s/ is refused on the signer's download door.
+    expect((await app.files.request(url.replace('/s/', '/d/'))).status).toBe(403);
+    await app.sql('update staff set disabled_at = now() where id = $1', [staffIDs.get('verifier')]);
+    expect((await app.files.request(url)).status).toBe(404);
+    await app.sql('update staff set disabled_at = null where id = $1', [staffIDs.get('verifier')]);
+    expect((await app.files.request(url)).status).toBe(200);
+    await callStaff(STAFF.verifier, `/intakes/${intake}/submit`, {});
+    expect((await app.files.request(url)).status).toBe(404);
+    expect(await app.sql(`select count(*)::int as views from audit_events where action = $1`, [AUDIT_STAFF_DOCUMENT_VIEWED])).toEqual([{ views: 1 }]);
+  });
+});
+
+describe('upload guards', () => {
+  it('refuses a POST from another origin', async () => {
+    await arrange(561);
+    const response = await app.staffAs(STAFF.receiver).request(`${TEST_STAFF_ORIGIN}/staff-api/pickups`, {
+      method: 'POST', headers: { origin: 'https://elsewhere.example', 'content-type': 'application/json' }, body: JSON.stringify({ box: 'x', envelope_count: 1 }),
+    });
+    expect([response.status, await response.json()]).toEqual([403, { error: 'ERR_CSRF_REJECTED' }]);
+    expect(await app.sql('select id from pickups')).toEqual([]);
   });
 });

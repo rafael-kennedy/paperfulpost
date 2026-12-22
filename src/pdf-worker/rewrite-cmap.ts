@@ -1,5 +1,5 @@
 // A CMap (a font's /ToUnicode, or a composite font's /Encoding) rewritten
-// for the analysis copy (verify-09, V9-1). pdfjs expands every range of a
+// for the analysis copy. pdfjs expands every range of a
 // CMap into one map entry per code, so one line of a CMap could cost
 // seconds and gigabytes. We read the caller's CMap the way pdfjs's parser
 // does (parseCMap in pdfjs's cmap.js), keep only its mappings, and write a
@@ -13,7 +13,7 @@ import { readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worke
 // Codes mapped so far in the document, and the most it may map.
 export type CodeBudget = { used: number; readonly cap: number };
 // Bytes of kept font data in the document, and the most one stream and the
-// document may hold. The rewritten CMap is charged here (verify-10, V10-2).
+// document may hold. The rewritten CMap is charged here.
 export type DataBudget = { used: number; readonly cap: number; readonly perStream: number };
 
 // pdfjs merges a built-in CMap named by usecmap into the font's, one entry
@@ -25,7 +25,7 @@ const MAX_COMMAND_LENGTH = 128;
 const INTEGER = /^[+-]?\d{1,15}$/u;
 const BUILT_IN_NAME = /^[A-Za-z0-9._-]{1,64}$/u;
 // A CMap string is a code (at most 4 bytes) or a destination, which ISO
-// 32000-1, 9.10.3 limits to 512 bytes (verify-10, V10-2: a 2 MiB string
+// 32000-1, 9.10.3 limits to 512 bytes (a 2 MiB string
 // was held several times over as arrays). A longer token is refused before
 // it is decoded: a literal string's escapes take at most 4 bytes a byte.
 const MAX_CMAP_STRING_BYTES = 512;
@@ -188,7 +188,7 @@ function parseCidRange(parse: CMapParse): void {
 
 // The values of a bfrange's array, up to "]", written as they are read.
 // pdfjs maps one code to each of the first count and ignores the rest, so
-// a value past count is refused (verify-10, V10-2: 700,000 empty strings
+// a value past count is refused (700,000 empty strings
 // after a one-code range were all held); a value that is neither a string
 // nor an integer maps to nothing.
 function readArray(parse: CMapParse, count: number): string[] {

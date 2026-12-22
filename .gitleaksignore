@@ -14,3 +14,8 @@
 # curl -u "$PAPERFUL_KEY:": a shell variable in a docs example, no key.
 29e2e87223a1b44e7e309957cfcb5f93ced26561bedbb1ac83fce2bf477f85db:docs-site/quickstart.md:curl-auth-user:14
 afcebd1a1ad45a69df20b0c914086b8a66e3cac4d4b167c1ffaa49afec62a322:src/site/list-site-pages.ts:curl-auth-user:49
+
+# src/crypto/crypto-contract.test.ts RFC_SECRET: the published RFC 6238 TOTP test
+# vector secret ("12345678901234567890"), used to check our TOTP against the
+# RFC table. Not a key to anything.
+fdd0ac1f7ddb2cde1b6358c06c45194430f63d237ab651067572cbb552b07196:src/crypto/crypto-contract.test.ts:generic-api-key:25

@@ -8,14 +8,14 @@ import { runLogsTail } from './logs-command.ts';
 import { runLogin } from './login-command.ts';
 import { runTrigger } from './trigger-command.ts';
 
-const CLI_USAGE = `paperful: the paperfulpost command line (test mode)
+const CLI_USAGE = `paperfulpost: the command line (test mode)
 
-  paperful login [--key pfp_test_...] [--api-url URL]     store a test key (mode 0600)
-  paperful listen --forward-to http://localhost:PORT/path replay events to your handler, signed with a local secret
-  paperful trigger EVENT [--request sr_...] [--outcome signed|refused|rejected]
-                                                           make a test request and fire EVENT
-  paperful logs tail [--follow] [--limit N]                recent API calls
-  paperful events resend evt_...                           send an event again
+  paperfulpost login [--key pfp_test_...] [--api-url URL]     store a test key (mode 0600)
+  paperfulpost listen --forward-to http://localhost:PORT/path replay events to your handler, signed with a local secret
+  paperfulpost trigger EVENT [--request sr_...] [--outcome signed|refused|rejected]
+                                                               make a test request and fire EVENT
+  paperfulpost logs tail [--follow] [--limit N]                recent API calls
+  paperfulpost events resend evt_...                           send an event again
 
 Every command takes --api-key and --api-url; PAPERFUL_KEY and PAPERFUL_API_URL also work.`;
 
@@ -72,7 +72,7 @@ function isParseError(error: unknown): error is ParseError {
 }
 
 function describeParseError(error: ParseError): string {
-  if (error.code === 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL') return 'Unexpected argument. Run `paperful --help`.';
+  if (error.code === 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL') return 'Unexpected argument. Run `paperfulpost --help`.';
   return hideKeys(error.message);
 }
 

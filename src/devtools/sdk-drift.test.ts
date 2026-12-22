@@ -1,5 +1,5 @@
 // Generated artifacts come from the API's own route definitions and may
-// not drift (plan 0002, unit 16): openapi.json is checked in
+// not drift: openapi.json is checked in
 // openapi.test.ts; here the TypeScript SDK's types, the Python SDK's
 // generated package and the Rust SDK's types must equal a fresh render of
 // it, and the TypeScript
@@ -52,7 +52,7 @@ describe('the TypeScript package as published', () => {
     const build = spawnSync('pnpm', ['exec', 'tsc', '-p', 'packages/paperful/tsconfig.build.json', '--outDir', out], { encoding: 'utf8' });
     expect(build.status, build.stdout + build.stderr).toBe(0);
     const run = spawnSync(process.execPath, [join(out, 'cli-main.js'), '--help'], { encoding: 'utf8' });
-    expect([run.status, run.stdout.startsWith('paperful: the paperfulpost command line')]).toEqual([0, true]);
+    expect([run.status, run.stdout.startsWith('paperfulpost: the command line')]).toEqual([0, true]);
     expect(readFileSync(join(out, 'cli-main.js'), 'utf8').startsWith('#!/usr/bin/env node')).toBe(true);
   }, 60_000);
 });

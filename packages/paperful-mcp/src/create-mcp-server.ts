@@ -5,8 +5,8 @@
 // (open-confined-pdf.ts).
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { PaperfulError } from 'paperful/errors';
-import type { CreateQuoteParams, CreateSignatureRequestParams, Paperful } from 'paperful';
+import { PaperfulError } from 'paperfulpost/errors';
+import type { CreateQuoteParams, CreateSignatureRequestParams, Paperful } from 'paperfulpost';
 import { openConfinedPDF, type ConfinedPDF } from './open-confined-pdf.ts';
 
 const signerSchema = z.object({
@@ -73,7 +73,7 @@ export type MCPServerOptions = {
 };
 
 // PAPERFUL_MCP_FILES_DIR from the environment, with no default: unset or
-// empty is undefined, which turns file_path off (verify-35, V35-4). A
+// empty is undefined, which turns file_path off. A
 // default such as the working directory would let a client that starts
 // the server in a project folder hand that folder to the model.
 export function readFilesDirectory(env: Readonly<Record<string, string | undefined>>): string | undefined {
@@ -82,7 +82,7 @@ export function readFilesDirectory(env: Readonly<Record<string, string | undefin
 }
 
 export function createMCPServer(client: Paperful, options: MCPServerOptions): McpServer {
-  const server = new McpServer({ name: 'paperful', version: '0.1.0' });
+  const server = new McpServer({ name: 'paperfulpost-mcp', version: '0.1.0' });
 
   // Both creates take the PDF the same three ways (file, file_path, or a
   // quote's page_count) and close what they opened.

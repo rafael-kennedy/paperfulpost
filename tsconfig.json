@@ -22,11 +22,11 @@
       "@scripts/*": ["./scripts/*"],
       "@sdk/*": ["./packages/paperful/src/*"],
       "@mcp/*": ["./packages/paperful-mcp/src/*"],
-      "paperful": ["./packages/paperful/src/paperful-client.ts"],
-      "paperful/errors": ["./packages/paperful/src/paperful-error.ts"],
-      "paperful/webhooks": ["./packages/paperful/src/verify-webhook.ts"],
-      "paperful/node": ["./packages/paperful/src/upload-from-path.ts"]
+      "paperfulpost": ["./packages/paperful/src/paperful-client.ts"],
+      "paperfulpost/errors": ["./packages/paperful/src/paperful-error.ts"],
+      "paperfulpost/webhooks": ["./packages/paperful/src/verify-webhook.ts"],
+      "paperfulpost/node": ["./packages/paperful/src/upload-from-path.ts"]
     }
   },
-  "include": ["src", "scripts", "*.ts", "e2e"]
+  "include": ["src", "scripts", "*.ts", "e2e", "sdk-repo/*.ts", "sdk-repo/scripts/*.ts"]
 }

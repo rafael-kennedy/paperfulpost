@@ -1,4 +1,4 @@
-// One attempt of one delivery (plan 0002, unit 4). The attempt is claimed
+// One attempt of one delivery. The attempt is claimed
 // in the database first, so a duplicate or late queue message sends
 // nothing; the body is built from the event's sealed snapshot, signed in
 // the vault with the endpoint's secret (Standard Webhooks), and sent
@@ -15,7 +15,7 @@ import { queryRows } from '@/database/database-contract';
 import { AppError, createAppError } from '@/errors/app-error';
 import { openEventSnapshot } from '@/events/events-contract';
 import { safeFetch } from '@/fetch/fetch-contract';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { buildWebhookBody, PAYLOAD_STYLES, type ClaimedEvent } from '@/webhooks/build-webhook-body';
 import { MAX_DELIVERY_ATTEMPTS, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
 import { runAsQueue, type WebhookDeps } from '@/webhooks/webhook-deps';
@@ -35,6 +35,7 @@ const claimSchema = z.object({
   request_id: z.string().nullable(), api_version: z.string(), event_created_at: z.coerce.date(), snapshot_sealed: z.string().nullable(),
   request_data_key_wrapped: z.string().nullable(), request_key_version: z.number().int().nullable(), endpoint_id: z.string(), url: z.string(),
   payload_style: z.enum(PAYLOAD_STYLES), static_ip: z.boolean(), secret_wrapped: z.string(), secret_key_version: z.number().int(),
+  previous_secret_wrapped: z.string().nullable(), previous_key_version: z.number().int().nullable(),
 });
 type Claim = z.infer<typeof claimSchema>;
 
@@ -60,10 +61,16 @@ function toClaimedEvent(claim: Claim): ClaimedEvent {
 async function buildSignedRequest(deps: WebhookDeps, claim: Claim): Promise<{ readonly headers: Record<string, string>; readonly body: string }> {
   const body = buildWebhookBody(claim.payload_style, toClaimedEvent(claim), await openSnapshot(deps, claim));
   const timestamp = Math.floor(deps.clock.now().getTime() / 1000);
-  const signature = await deps.vault.signWebhook({
-    endpoint: { accountID: claim.account_id, mode: claim.mode, subjectID: claim.endpoint_id }, secretWrapped: claim.secret_wrapped,
-    keyVersion: claim.secret_key_version, message: { id: claim.event_id, timestamp, body },
-  });
+  const endpoint = { accountID: claim.account_id, mode: claim.mode, subjectID: claim.endpoint_id };
+  const message = { id: claim.event_id, timestamp, body };
+  // During a rotation's overlap both secrets sign, as Standard Webhooks
+  // allows: space-separated signatures, any one of which verifies.
+  const secrets = [{ secretWrapped: claim.secret_wrapped, keyVersion: claim.secret_key_version }];
+  if (claim.previous_secret_wrapped !== null && claim.previous_key_version !== null) {
+    secrets.push({ secretWrapped: claim.previous_secret_wrapped, keyVersion: claim.previous_key_version });
+  }
+  const signatures = await Promise.all(secrets.map(async (secret) => deps.vault.signWebhook({ endpoint, ...secret, message })));
+  const signature = signatures.join(' ');
   return {
     body,
     headers: {

@@ -1,15 +1,15 @@
-// Idempotency-Key (api.md; plan 0006, Idempotency): optional on the wire,
+// Idempotency-Key (api.md, Idempotency): optional on the wire,
 // scoped to the key's account and mode by RLS, kept 24 hours. A replay with
 // the same request returns the saved response, which never holds signer_url,
 // pdf_url or an endpoint secret; a different request with the same key is
 // 409 idempotency_key_reused. Saved responses about a request hold its
-// metadata, so they are sealed under that request's key (R1-9), bound to
+// metadata, so they are sealed under that request's key, bound to
 // their own row. Responses about nothing personal (files, endpoints, quotes)
 // are stored as plain JSON. Failed requests save nothing, as Stripe does.
 //
 // A route whose work must never run twice (a create, a cancel, a signer
 // link rotation) binds the claim to its object inside its own commit
-// transaction (V4-1). From then on the claim is never taken over or
+// transaction. From then on the claim is never taken over or
 // deleted: a retry that finds it without a saved response renders the
 // object as it is now, saves that and answers it as a replay. A claim with
 // neither a response nor an object answers idempotency_key_in_use until
@@ -21,13 +21,15 @@ import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import type { AppTransaction } from '@/database/database-contract';
+import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
+import type { MarkerStore } from '@/events/events-contract';
 import { createAppError, createParamError } from '@/errors/app-error';
 import { idempotencyKeysTable } from '@/idempotency/idempotency-schema';
 import type { SealingContext, VaultClient } from '@/vault/vault-contract';
 import { DAY } from '@/clock/clock-contract';
 
 const KEY_TTL_MS = DAY;
-// A claim with no saved response and no bound object is a lease (V3-10):
+// A claim with no saved response and no bound object is a lease:
 // if the isolate dies before the work commits, a retry after this long
 // takes the key over instead of getting idempotency_key_in_use for 24
 // hours. Nothing of the first attempt committed, or its bind would have
@@ -35,12 +37,12 @@ const KEY_TTL_MS = DAY;
 const CLAIM_LEASE_MS = 60 * 1000;
 const PLAIN_PREFIX = 'json.';
 // request_delete_data overwrites a request's fingerprints with this prefix
-// and the claim's route (plan 0003, R2-4, V1-2): the body hash covered the
+// and the claim's route: the body hash covered the
 // signer's name and address, the route holds none. It can never equal a
 // real SHA-256 hex digest.
 const DELETED_PREFIX = 'deleted:';
-// Expired rows of the key's account and mode removed per claim (plan 0003,
-// R4-5): bounded, so a claim stays fast, and no cron is needed.
+// Expired rows of the key's account and mode removed per claim: bounded, so a
+// claim stays fast, and no cron is needed.
 const EXPIRED_CLEANUP_LIMIT = 20;
 
 export function readIdempotencyKey(header: string | undefined): string | null {
@@ -74,6 +76,8 @@ export type IdempotencyScope<Body> = {
   readonly owner: { readonly accountID: string; readonly mode: Mode; readonly now: Date };
   readonly transact: <T>(work: (tx: AppTransaction) => Promise<T>) => Promise<T>;
   readonly vault: VaultClient;
+  // The DEADLINES marker store, for each key's deletion at its expiry.
+  readonly deadlines: MarkerStore;
   readonly responseSchema: z.ZodType<Body>;
   // The object as it is now, without one-time values: for a claim bound to
   // an object whose response was never saved, and for a saved response
@@ -114,7 +118,10 @@ async function claimKey<Body>(scope: IdempotencyScope<Body>, key: string): Promi
       createdAt: scope.owner.now, expiresAt: new Date(scope.owner.now.getTime() + KEY_TTL_MS),
     }).onConflictDoNothing().returning({ id: idempotencyKeysTable.id });
     const claimed = inserted[0]?.id;
-    if (claimed !== undefined) return { claimed };
+    if (claimed !== undefined) {
+      await putDeadlineMarker(scope.deadlines, { dueAt: new Date(scope.owner.now.getTime() + KEY_TTL_MS), granularity: 'day' }, scope.owner.now);
+      return { claimed };
+    }
     const rows = await tx.select({
       id: idempotencyKeysTable.id, requestSHA256: idempotencyKeysTable.requestSHA256, responseStatus: idempotencyKeysTable.responseStatus,
       requestID: idempotencyKeysTable.requestID, responseSealed: idempotencyKeysTable.responseSealed,
@@ -202,8 +209,8 @@ export async function runIdempotent<Body>(scope: IdempotencyScope<Body>, status:
   try {
     outcome = await work(bindClaimTo(claim.claimed));
   } catch (error) {
-    // Once bound, the work committed: the claim stays so a retry replays it
-    // (V4-2). Only a claim whose work never committed is freed.
+    // Once bound, the work committed: the claim stays so a retry replays it.
+    // Only a claim whose work never committed is freed.
     await scope.transact(async (tx) => tx.delete(idempotencyKeysTable).where(and(eq(idempotencyKeysTable.id, claim.claimed), isNull(idempotencyKeysTable.requestID))));
     throw error;
   }

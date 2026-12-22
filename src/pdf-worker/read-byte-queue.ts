@@ -2,7 +2,7 @@
 // consumed, refilled from the stream on demand, so the survey holds at
 // most the item it is reading (an object, an xref section, or a stream's
 // data it keeps), never the whole file. Bytes it skips are dropped as
-// they arrive. Chunk sizes are the caller's (verify-21, V21-4), so no
+// they arrive. Chunk sizes are the caller's, so no
 // operation copies more than the bytes it hands on: chunks are joined
 // only when an item needs contiguous bytes, and then only as many as it
 // asks for, and kept stream data is copied once into its own buffer.
@@ -36,7 +36,7 @@ export type ByteQueue = {
 
 const EMPTY = new Uint8Array(0);
 
-// Horspool's search (verify-24, V24-5): the byte under the marker's last
+// Horspool's search: the byte under the marker's last
 // position says how far the marker can move, so a run of bytes that
 // repeat its start (95 MB of "e") costs one comparison a byte, not a
 // call per byte.
@@ -144,7 +144,7 @@ function finishFound(found: Found): { readonly length: number; readonly bytes: U
 // searched in a small window: the marker's index in the head, or -1 when
 // none starts there, so the head can be consumed whole. Joining the head
 // with a marker's length of what follows instead consumed only that much
-// at a time (verify-24, V24-5). null: no next chunk, a head long enough
+// at a time. null: no next chunk, a head long enough
 // to search, or a next chunk too short, which the caller joins.
 function findAcrossBoundary(chunks: Chunks, marker: Uint8Array): number | null {
   const next = chunks.list[chunks.first + 1];

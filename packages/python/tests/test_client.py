@@ -5,7 +5,7 @@ test in the repository's src/devtools folder."""
 import httpx
 import pytest
 
-from paperful import Paperful, PaperfulConnectionError, PaperfulError
+from paperfulpost import Paperful, PaperfulConnectionError, PaperfulError
 
 EVENT_ERROR = {"error": {"type": "api_error", "code": "internal_error", "message": "try again", "param": None, "doc_url": "https://docs.example.test/e", "request_id": "req_1"}}
 REQUEST = {
@@ -109,7 +109,7 @@ def test_a_large_upload_is_read_in_chunks(tmp_path):
             produced.append(1)
             yield b"x" * (1024 * 1024)
 
-    from paperful._multipart import UploadSource, create_multipart_body
+    from paperfulpost._multipart import UploadSource, create_multipart_body
 
     body, _content_type = create_multipart_body([("a", "b")], UploadSource("big.pdf", chunks, False))
     widest = consumed = 0

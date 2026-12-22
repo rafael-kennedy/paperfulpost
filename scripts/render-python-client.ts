@@ -1,6 +1,6 @@
 // The Python SDK's generated package, rendered from openapi.json by
 // openapi-python-client (run through uv, the SDK's own toolchain). pnpm
-// sdks:generate writes it to packages/python/src/paperful/_generated; the
+// sdks:generate writes it to packages/python/src/paperfulpost/_generated; the
 // SDK's generated-types test renders it again into a temporary directory
 // and fails on any difference.
 //
@@ -13,7 +13,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 
-export const PYTHON_CLIENT_PATH = 'packages/python/src/paperful/_generated';
+export const PYTHON_CLIENT_PATH = 'packages/python/src/paperfulpost/_generated';
 const PYTHON_PROJECT = 'packages/python';
 
 const objectSchema = z.record(z.string(), z.unknown());

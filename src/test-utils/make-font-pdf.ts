@@ -1,4 +1,4 @@
-// Synthetic PDFs with embedded fonts, for the analysis copy (verify-09):
+// Synthetic PDFs with embedded fonts, for the analysis copy:
 // a TrueType program (/FontFile2) and a CFF program (/FontFile3) built
 // byte by byte, each glyph a plain box, so a test can show that text and
 // positions do not depend on the program the copy drops. The programs
@@ -206,7 +206,7 @@ export function makeFontPDF(kind: EmbeddedFontKind, texts: readonly EmbeddedText
 }
 
 // A CFF program of glyphCount glyphs, each calling a chain of ten global
-// subroutines, each of which calls the next ten times (verify-09, V9-2):
+// subroutines, each of which calls the next ten times:
 // a few hundred bytes that cost pdfjs seconds a glyph to validate.
 export function makeNestedSubroutineCFF(glyphCount: number): Uint8Array {
   const subroutines = Array.from({ length: 10 }, (_, index) => (index === 9 ? new Uint8Array([11]) : new Uint8Array([...Array.from({ length: 10 }, () => [index + 33, 29]).flat(), 11])));

@@ -14,18 +14,33 @@ export type SQLRunner = {
 
 // Canonical SQL definitions, applied in this order after every migration
 // run. Policies first need the identity helpers; feature functions and
-// triggers then need app_audit. The dev intake's grants and policies come
+// triggers then need app_audit. The intake's grants and policies come
 // last, since they name the other features' tables and functions.
 export const DEFINITION_FILES = [
   'src/database/identity-helpers.sql',
   'src/database/base-policies.sql',
   'src/database/account-policies.sql',
+  'src/staff/staff-functions.sql',
   'src/accounts/accounts-functions.sql',
+  'src/billing/billing-functions.sql',
+  'src/auth/auth-functions.sql',
+  'src/legal/legal-functions.sql',
+  'src/tasks/tasks-functions.sql',
+  'src/payments/payments-functions.sql',
   'src/requests/requests-functions.sql',
+  'src/mail/mail-functions.sql',
+  'src/deadlines/deadlines-functions.sql',
+  'src/postal/postal-functions.sql',
   'src/signer/signer-functions.sql',
   'src/webhooks/webhooks-functions.sql',
   'src/custody/custody-functions.sql',
   'src/intake/intake-functions.sql',
+  'src/intake/intake-check-functions.sql',
+  'src/originals/originals-functions.sql',
+  'src/receipts/receipts-functions.sql',
+  'src/admin/admin-functions.sql',
+  'src/account-close/account-close-functions.sql',
+  'src/deadlines/retention-functions.sql',
 ] as const;
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');

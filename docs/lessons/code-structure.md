@@ -23,7 +23,7 @@ the dev runner fix (B5) has none, since it only changes a local script.
 | A client hanging up mid-body crashed the relay process; an over-size body got 401 | `src/relay/relay-server.ts` | `void (async () => ...)()` with no catch. A fire-and-forget promise has no one to report to. |
 | `signer_resolve` returned six columns no caller read to the public role | `src/signer/signer-functions.sql` | A function result grew with each feature and nothing pinned it. |
 | One crashed dev session let the others overwrite its exit code with 0 | `scripts/run-dev.mjs` | Shutdown handlers all wrote the same variable. |
-| `Retry-After: nan` crashed the Python SDK's sleep | `packages/python/src/paperful/_transport.py` | The TypeScript SDK had the guard; the port did not. |
+| `Retry-After: nan` crashed the Python SDK's sleep | `packages/python/src/paperfulpost/_transport.py` | The TypeScript SDK had the guard; the port did not. |
 
 Lesson: the bugs were not in the hard code (the pdf parsers, the vault).
 They were where one path was a near copy of another, or where an
@@ -181,6 +181,10 @@ that anything uses it. Point examples at code on a production path.
 - `OH_DEBUG` survived from the template this repo started from. It is
   now `PFP_DEBUG`.
 
+Note, 2026-12-20: plan 0006 went further. No IDs stay in comments, not
+even for security controls; `git blame` and the commit's `Plan:` trailer
+carry the trace. See part 2, section 12.
+
 Lesson: a comment is code that no test runs. Keep it short enough that
 the person changing the code below it will also change it.
 
@@ -200,6 +204,112 @@ the person changing the code below it will also change it.
 - Every config dedupe was checked by its effect, not its text: `eslint
   --print-config` for 21 sample files resolved identically before and
   after.
+
+# Part 2: coupling and context
+
+Plan 0006 asked a different question of the same code: how much must a
+developer hold in their head to make one fix? Part 1 removed second ways
+of doing things. Part 2 moved boundaries. Behavior, the schema and
+`openapi.json` did not change. `docs/lessons/request-walkthrough.md`
+follows one request through the result.
+
+## 9. A folder named for a layer collects everything
+
+`src/server/` held 18 files: the API's entry point, helpers only route
+files use, security headers every Worker needs, and the log call
+everything needs. Any Worker that wanted headers imported from the same
+folder as the API's middleware, so nothing could say "the webhooks
+Worker must not pull in the API".
+
+It grew because "server" is true of all of it. A name that is true of
+everything decides nothing.
+
+What was done: four folders by who may import them. `src/api/` (the
+shell, a leaf), `src/api-kit/` (for route files), `src/http/` and
+`src/logging/` (shared). Three lint rules hold the lines, and one of
+them runs on the graph a bundler sees, with type-only imports erased.
+
+Lesson: name a folder for its importers, then make the tool check it.
+
+## 10. Passing the request object passes everything
+
+Operations such as `createSignatureRequest` took Hono's context `c`.
+Through it they could reach every dependency, every header and the
+response. To learn what an operation used, you read all of it. To test
+one, you built a web request.
+
+It grew because `c` is what a route handler is given, and forwarding it
+is one word.
+
+What was done: operations take an `AccountScope<K>`. `K` lists the
+dependencies the file uses, in one line near its top. The key inside the
+scope is a branded type only `authenticateAPIKey` is meant to produce
+(a literal does not type-check, and lint refuses a cast), so "this
+caller was authenticated" is a fact the type checker carries. Lint keeps
+Hono types and the whole dependency bag out of operation files.
+
+Tradeoff: one more type to learn, and a `Scope` line to edit when an
+operation gains a dependency. In return the signature is the
+documentation, and it cannot go stale.
+
+Lesson: a parameter that can reach everything documents nothing.
+
+## 11. One contract, two jobs
+
+`files-contract.ts` was 434 lines doing two things: receiving a PDF as a
+stream, and reading stored files back. They share a table and little
+else. A fix to download links meant scrolling past the stream meter.
+
+What was done: `src/uploads/` owns receiving, `src/files/` owns files at
+rest. A test written first pins the storage key and sealing context of
+every document a request stores, from literals, so the split could not
+quietly change where bytes live or what key opens them.
+
+Two ideas were dropped in review, and the reasons are worth more than
+the ideas:
+
+- A helper for "commit, then queue the events". Seven sites looked
+  alike. Only three were. At the other four a cleanup step sits between
+  the commit and the enqueue on purpose. A helper would have left two
+  patterns or reordered steps after a commit.
+- A `src/documents/` feature for sealing. The sealing calls are written
+  inline with their contexts, and could not move without rewriting them,
+  which is the one thing a move must not do to cryptographic bindings.
+
+Lesson: before extracting, read every site. "Looks the same" is a
+hypothesis.
+
+## 12. Comments addressed to the wrong reader
+
+About 870 comment lines in about 250 files cited a plan, unit, review
+finding or decision ("plan 0002, unit 4, R1-25"; "not in plan A").
+Each told an auditor where a line came from. None told a maintainer
+anything without the plan archive open, and phrases like "plan B" meant
+"not built yet" only to someone who knew the roadmap.
+
+They grew because agents wrote the code from plans and cited their
+source, and part 1 kept the ones on security controls.
+
+What was done, at Rafael's direction: all of them are gone or rewritten
+as the reason in words. The trace survives in `git blame` and each
+commit's `Plan:` trailer. Moves and comment rewrites are separate
+commits listed in `.git-blame-ignore-revs`, so blame skips them. A lint
+check refuses new IDs. The comment-only commit was checked by comparing
+the code tokens of every file before and after.
+
+Lesson: write a comment for the person changing the code under it. The
+audit trail belongs to version control, which keeps it without anyone
+maintaining it.
+
+## 13. Process notes, part 2
+
+- The plan took four review rounds. Round 1 found eight major problems,
+  mostly claims of "these N sites are the same" that reading the sites
+  disproved. The design that shipped is smaller than the first draft.
+- Each move was two commits: one that only moves, one that follows with
+  imports. The first is ignorable in blame; the second is reviewable.
+- dependency-cruiser cannot filter a reachability rule by dependency
+  type, so the bundle rule lives in a second small config.
 
 ## Follow-ups, not done here
 
@@ -221,5 +331,17 @@ Approved by Rafael on 2026-12-20:
 2. `docs/process/README.md`, Execute: when a feature lands, remove
    options, parameters and result columns that no production caller uses.
 
-The comments guidance (headers say what and why, no plan IDs) is handled
-by a separate change to rule 24.
+The comments guidance is rule 24, reworded by Rafael on 2026-12-21:
+comment only what the code cannot say for itself. The ban on plan IDs
+is a lint check, listed in the Enforcement table.
+
+Proposed from part 2, for Rafael. None of these are in effect.
+
+1. `docs/architecture/conventions.md`: "Operations take an
+   `AccountScope` naming their dependencies. Hono types stay in route
+   files." Lint already enforces it; the rule text would say why.
+2. `docs/architecture/conventions.md`: "Before extracting a helper from
+   N similar sites, list the N sites and what sits between their steps
+   in the plan."
+3. `docs/process/README.md`: "A move is two commits: move only, then
+   imports. Move-only commits go in `.git-blame-ignore-revs`."

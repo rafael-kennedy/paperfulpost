@@ -17,7 +17,7 @@ The secret is `whsec_` plus base64, shown once when the endpoint is created. A c
 Verify the raw body, not re-serialized JSON, and reject timestamps more than 5 minutes off.
 
 ```ts
-import { createPaperful } from 'paperful';
+import { createPaperful } from 'paperfulpost';
 const pf = createPaperful(process.env.PAPERFUL_KEY!, { webhookSecret: process.env.PAPERFUL_WEBHOOK_SECRET });
 
 app.post('/webhooks/paperful', express.raw({ type: 'application/json' }), async (req, res) => {
@@ -31,7 +31,7 @@ app.post('/webhooks/paperful', express.raw({ type: 'application/json' }), async 
 event = pf.webhooks.verify(request.get_data(), request.headers)  # raises PaperfulWebhookError
 ```
 
-`PaperfulWebhookError.reason` is one of `missing_headers`, `timestamp_invalid`, `timestamp_outside_tolerance`, `secret_invalid`, `no_matching_signature`, `body_invalid`. To rotate a secret, pass both while you switch (`secret: [old, new]`). To test your handler, `createWebhookHeaders(secret, { id, timestamp, body })` (`paperful/webhooks`) makes headers it will accept.
+`PaperfulWebhookError.reason` is one of `missing_headers`, `timestamp_invalid`, `timestamp_outside_tolerance`, `secret_invalid`, `no_matching_signature`, `body_invalid`. To rotate a secret, pass both while you switch (`secret: [old, new]`). To test your handler, `createWebhookHeaders(secret, { id, timestamp, body })` (`paperfulpost/webhooks`) makes headers it will accept.
 
 ## Payload styles
 
@@ -39,11 +39,11 @@ Each endpoint picks `rich` (default: the event with a snapshot of the request in
 
 ## Events
 
-`signature_request.created`, `.updated`, `.requires_action`, `.completed`, `.canceled`, `.expired`, `original.disposed`, `balance.low`, `account.suspended`. Filter with `enabled_events` on the endpoint (`["*"]` for all).
+`signature_request.created`, `.updated`, `.requires_action`, `.completed`, `.canceled`, `.expired`, `.corrected`, `original.disposed`, `balance.low`, `account.suspended`. `signature_request.corrected` fires when staff correct a check entry that changes a signature field's `result` or the request's status; the snapshot holds the corrected values. Filter with `enabled_events` on the endpoint (`["*"]` for all).
 
 ## Delivery and retries
 
-Respond with a 2xx within 10 seconds. Failures retry at 1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours, then every 12 hours for up to 3 days (11 attempts), then the delivery is marked failed. Resend any event with `POST /v1/events/{id}/resend` or `paperful events resend`. Events are kept 30 days and listable at `GET /v1/events`, so polling works without any endpoint.
+Respond with a 2xx within 10 seconds. Failures retry at 1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours, then every 12 hours for up to 3 days (11 attempts), then the delivery is marked failed. Resend any event with `POST /v1/events/{id}/resend` or `paperfulpost events resend`. Events are kept 30 days and listable at `GET /v1/events`, so polling works without any endpoint.
 
 ## Polling
 

@@ -1,0 +1,73 @@
+# Checks every pull request and every push to main: the packages build, pass
+# their tests, pack with nothing missing or extra, and the locked
+# dependencies have no known high advisory. Read-only: no secrets, no
+# registry token, no caches.
+# tests: src/devtools/release-workflow.test.ts in the private repository.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# bash -eo pipefail: a failed command in a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.11.32
+          enable-cache: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-22
+        with:
+          toolchain: 1.97.0
+      # pnpm from corepack, which checks the hash in package.json.
+      - name: Install
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile --ignore-scripts
+      # The MCP package imports the SDK from its dist/.
+      - name: TypeScript
+        run: |
+          pnpm build:sdk
+          pnpm typecheck
+          pnpm test
+      # The project itself is never installed (pytest reads src/), so no
+      # build backend runs outside build-constraints.txt.
+      - name: Python
+        working-directory: packages/python
+        run: |
+          uv sync --frozen --no-install-project --no-build
+          uv run --frozen --no-sync pytest
+      - name: Rust
+        run: cargo test --locked --manifest-path packages/rust/Cargo.toml
+      - name: Dependency audit
+        run: |
+          pnpm audit --audit-level high
+          (cd packages/python && uv run --frozen --no-sync pip-audit)
+          curl -sSfL -o "$RUNNER_TEMP/cargo-audit.tgz" https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz
+          echo "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP" --strip-components=1 cargo-audit-x86_64-unknown-linux-musl-v0.23.0/cargo-audit
+          "$RUNNER_TEMP/cargo-audit" audit --file packages/rust/Cargo.lock
+      - name: Package contents
+        run: node packages/tools/check-packages.mjs "$RUNNER_TEMP/packages"

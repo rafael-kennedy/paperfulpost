@@ -1,5 +1,5 @@
 // @critical @devtools: the SDK, the CLI and embedSigner against the full
-// local stack (pnpm dev; plan 0002, unit 16, Tests). A test request is
+// local stack (pnpm dev). A test request is
 // created from a file on disk through the SDK, polled, advanced and its
 // webhook (delivered to the local receiver) verified with the SDK; the CLI
 // triggers an event, replays it to a local handler under its printed local
@@ -15,8 +15,8 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { z } from 'zod';
-import { createPaperful } from 'paperful';
-import { uploadFromPath } from 'paperful/node';
+import { createPaperful } from 'paperfulpost';
+import { uploadFromPath } from 'paperfulpost/node';
 
 const API = 'http://localhost:8787';
 const RECEIVER = 'http://localhost:8790/received';

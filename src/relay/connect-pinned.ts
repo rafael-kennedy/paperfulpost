@@ -1,4 +1,4 @@
-// The static IP relay's Node connector (plan 0002, unit 4, R2-14), the
+// The static IP relay's Node connector, the
 // RelayConnector that relay-guard.ts leaves to its host. It opens TLS to
 // the one address the guard checked, never resolving the name again (the
 // lookup it gives Node refuses to run), and sends the endpoint's host name

@@ -9,7 +9,7 @@ import { createPGliteRunner } from '@/test-utils/test-database';
 
 // Every login role that is, directly or through other roles, a member of
 // the dev-only roles; superusers are members of every role and are left
-// out (verify-20, V20-7).
+// out.
 const DEV_ROLE_LOGINS = `
   with recursive members(member) as (
     select m.member from pg_auth_members m where m.roleid in ('pfp_intake_dev'::regrole, 'pfp_admin_dev'::regrole)
@@ -27,18 +27,18 @@ describe('dev-only roles', () => {
       await applyDatabase(runner, { local: false });
       expect(await runner.query(DEV_ROLE_LOGINS)).toEqual([]);
       await applyRoles(runner, { local: true });
-      expect(await runner.query(DEV_ROLE_LOGINS)).toEqual([{ name: 'pfp_admin_dev_login' }, { name: 'pfp_intake_dev_login' }]);
+      expect(await runner.query(DEV_ROLE_LOGINS)).toEqual([{ name: 'pfp_admin_dev_login' }]);
     } finally {
       await pg.close();
     }
   }, 60_000);
 });
 
-// The 30 s session limits for the application logins only (verify-35,
-// V35-1). In production a CREATEROLE login, not a superuser, creates the
-// roles and runs migrations; Postgres 16 grants it each role it creates
-// with admin option. Breaks when that owner gets the limits (a long
-// migration statement would be cancelled) or a pfp_*_login loses them.
+// The 30 s session limits for the application logins only. In production a
+// CREATEROLE login, not a superuser, creates the roles and runs migrations;
+// Postgres 16 grants it each role it creates with admin option. Breaks when
+// that owner gets the limits (a long migration statement would be cancelled)
+// or a pfp_*_login loses them.
 describe('login session limits', () => {
   it('bound every pfp_*_login and not the CREATEROLE owner that created the roles', async () => {
     const pg = new PGlite();
@@ -56,7 +56,7 @@ describe('login session limits', () => {
       const limits = ['idle_in_transaction_session_timeout=30s', 'statement_timeout=30s'];
       expect(rows.map((row) => [row.login, [...(row.settings ?? [])].sort()])).toEqual([
         ['migration_owner', []],
-        ...['pfp_admin_dev_login', 'pfp_app_login', 'pfp_intake_dev_login', 'pfp_public_login', 'pfp_purge_login', 'pfp_queue_webhooks_login'].map((login) => [login, limits]),
+        ...['pfp_admin_dev_login', 'pfp_app_login', 'pfp_auth_login', 'pfp_deadlines_login', 'pfp_provider_login', 'pfp_public_login', 'pfp_purge_login', 'pfp_queue_webhooks_login', 'pfp_staff_login'].map((login) => [login, limits]),
       ]);
     } finally {
       await pg.close();
@@ -77,7 +77,7 @@ describe('migrations', () => {
       expect(left[0]?.n).toBe(0);
       await applyMigrations(runner);
       const tables = await runner.query<{ n: number }>(`select count(*)::int as n from pg_tables where schemaname = 'public' and tablename <> '__migrations'`);
-      expect(tables[0]?.n).toBe(21);
+      expect(tables[0]?.n).toBe(43);
     } finally {
       await pg.close();
     }

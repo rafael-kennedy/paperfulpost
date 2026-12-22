@@ -1,26 +1,25 @@
 // The pdf Worker's routes, reached only through a service binding (its
 // Wrangler config has no route and workers_dev off). Each route is one
 // PDFWorkerClient method in pdf-worker-contract.ts. A refusal answers with
-// its code and param; the API puts its own param for the PDF. Unit 3's
-// stamping is the third route: it inspects the caller's original again
+// its code and param; the API puts its own param for the PDF. Stamping
+// is the third route: it inspects the caller's original again
 // through the same bounded loader, reads its text and resolves its fields
-// as /fields does, and draws the stamped PDF, in the same isolation
-// (Deviations).
+// as /fields does, and draws the stamped PDF, in the same isolation.
 import { Hono, type Context } from 'hono';
 import { AppError, createAppError, createParamError } from '@/errors/app-error';
 import { inspectPDF, loadScanPDF } from '@/pdf-worker/inspect-pdf';
 import {
-  decodeSkeletonBundle, PDF_FIELDS_HEADER, PDF_PARAM, PDF_PUSHES_HEADER, PDF_SCAN_HEADER, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readPushesHeader, readRequestedFieldsHeader,
+  decodeSkeletonBundle, PDF_FIELDS_HEADER, PDF_MATRICES_HEADER, PDF_PARAM, PDF_PUSHES_HEADER, PDF_SCAN_HEADER, PDF_STAMP_HEADER, PDF_WORKER_PATHS, readPushesHeader, readRequestedFieldsHeader,
   readScanHeader, readStampHeader,
   SURVEY_ANSWER_TYPE, TAIL_TYPE,
 } from '@/pdf-worker/pdf-worker-contract';
 import { readCheckedLayout } from '@/pdf-worker/read-pdf-layout';
 import { resolveSignatureFields } from '@/pdf-worker/resolve-signature-fields';
 import { stampIncremental } from '@/pdf-worker/stamp-incremental';
-import { readRewritePushes, stampPDF } from '@/pdf-worker/stamp-pdf';
+import { readRewritePushes, stampPDF, type StampedOutput } from '@/pdf-worker/stamp-pdf';
 import { surveyPDF } from '@/pdf-worker/survey-pdf';
 import { buildScanResult, type ScanSource } from '@/pdf-worker/build-scan-result';
-import { respondToError } from '@/server/http-security';
+import { respondToError } from '@/http/http-contract';
 import { MAX_SCAN_BYTES } from '@/files/files-shared';
 import { concatBytes } from '@/bytes/bytes-contract';
 
@@ -29,8 +28,8 @@ async function readPDFBody(c: Context): Promise<Uint8Array> {
   return new Uint8Array(await c.req.arrayBuffer());
 }
 
-// A returned scan's files, read no further than the upload cap allows
-// (verify-20, V20-3): a longer body is refused before it is all held.
+// A returned scan's files, read no further than the upload cap allows: a
+// longer body is refused before it is all held.
 async function readScanBody(c: Context): Promise<Uint8Array> {
   if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
   if (Number(c.req.header('content-length') ?? 0) > MAX_SCAN_BYTES) throw createParamError('ERR_FILE_TOO_LARGE', PDF_PARAM);
@@ -56,7 +55,7 @@ function respondToPDFError(error: unknown, c: Context): Response {
 }
 
 // A drawing failure that is not a refusal is the file's, for us.
-async function drawOrRefuse(draw: () => Promise<Uint8Array>): Promise<Uint8Array> {
+async function drawOrRefuse<T>(draw: () => Promise<T>): Promise<T> {
   try {
     return await draw();
   } catch (error) {
@@ -69,6 +68,13 @@ function respondBinary(bytes: Uint8Array, type: string): Response {
   return new Response(new Uint8Array(bytes), { status: 200, headers: { 'content-type': type } });
 }
 
+// A stamp answer: the bytes, with each caller page's transform beside them.
+function respondStamped(stamped: StampedOutput, type: string): Response {
+  const response = respondBinary(stamped.bytes, type);
+  response.headers.set(PDF_MATRICES_HEADER, JSON.stringify(stamped.matrices));
+  return response;
+}
+
 export function createPDFApp() {
   const app = new Hono();
   app.onError((error, c) => respondToPDFError(error, c));
@@ -77,8 +83,8 @@ export function createPDFApp() {
   // A file admitted here is stamped by the full rewrite, which needs the
   // states pdf.js pops past each page's form (stamp-pdf.ts), and none is
   // stamped that pdf.js would not draw its stamp on: refused here first,
-  // at upload (verify-25, V25-2, V25-4), and again at /fields, whose
-  // answer carries the pushes /stamp draws with (verify-26, V26-3).
+  // at upload, and again at /fields, whose
+  // answer carries the pushes /stamp draws with.
   app.post(PDF_WORKER_PATHS.inspect, async (c) => {
     const checked = await inspectPDF(await readPDFBody(c));
     await readRewritePushes(checked);
@@ -97,11 +103,10 @@ export function createPDFApp() {
     const pushes = readPushesHeader(c.req.header(PDF_PUSHES_HEADER));
     const { checked, layout } = await readCheckedLayout(await readPDFBody(c));
     const fields = resolveSignatureFields(layout, instructions.requested);
-    return respondBinary(await drawOrRefuse(async () => stampPDF({ checked, layout, fields, instructions }, pushes)), 'application/pdf');
+    return respondStamped(await drawOrRefuse(async () => stampPDF({ checked, layout, fields, instructions }, pushes)), 'application/pdf');
   });
 
-  // Plan 0002, Revision: streaming upload and incremental stamping. The
-  // survey reads the upload as it streams; the skeleton routes read the
+  // The survey reads the upload as it streams; the skeleton routes read the
   // bundle the survey made, never the caller's original.
   app.post(PDF_WORKER_PATHS.survey, async (c) => {
     if (c.req.raw.body === null) throw createAppError('ERR_INVALID_REQUEST');
@@ -121,10 +126,10 @@ export function createPDFApp() {
     const { pageMap, skeleton } = decodeSkeletonBundle(await readPDFBody(c));
     const { checked, layout } = await readCheckedLayout(skeleton);
     const fields = resolveSignatureFields(layout, instructions.requested);
-    return respondBinary(await drawOrRefuse(async () => stampIncremental({ checked, layout, fields, instructions, pageMap })), TAIL_TYPE);
+    return respondStamped(await drawOrRefuse(async () => stampIncremental({ checked, layout, fields, instructions, pageMap })), TAIL_TYPE);
   });
 
-  // A returned scan (unit 5p): its page count, then its result file.
+  // A returned scan: its page count, then its result file.
   app.post(PDF_WORKER_PATHS.scanInspect, async (c) => c.json({ pageCount: (await loadScanPDF(await readPDFBody(c))).getPageCount() }));
 
   app.post(PDF_WORKER_PATHS.scanResult, async (c) => {

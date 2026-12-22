@@ -1,8 +1,8 @@
-// Form controls, from OnlyHuman's src/ui/form-controls.tsx (plan 0002,
-// unit 5p): the text input and labelled field as they are there, and the
-// file field taking several files for the dev intake. Only what plan A
-// uses is copied.
-import type { InputHTMLAttributes, ReactNode } from 'react';
+// Form controls, from OnlyHuman's src/ui/form-controls.tsx: the text input
+// and labelled field as they are there, the checkbox field for the auth
+// pages' legal documents, and the file field taking several files for the
+// dev intake. Only what this repo uses is copied.
+import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
 import { useId } from 'react';
 import { joinClassNames } from '@/ui/class-names';
 
@@ -20,6 +20,10 @@ export type FieldProps = {
   readonly children: (ids: { id: string; describedBy: string | undefined; invalid: boolean }) => ReactNode;
 };
 
+export function SelectInput({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return <select className={joinClassNames(CONTROL, className)} {...props} />;
+}
+
 // A labelled control with its hint and error wired for screen readers.
 export function Field({ label, hint, error, children }: FieldProps) {
   const id = useId();
@@ -32,6 +36,16 @@ export function Field({ label, hint, error, children }: FieldProps) {
       {hint === undefined ? null : <p id={hintID} className="text-sm text-ink-soft">{hint}</p>}
       {children({ id, describedBy, invalid: errorID !== undefined })}
       {errorID === undefined ? null : <p id={errorID} className="text-sm text-ink-red">{error}</p>}
+    </div>
+  );
+}
+
+export function CheckboxField({ label, checked, onChange }: { label: ReactNode; checked: boolean; onChange: (checked: boolean) => void }) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-2">
+      <input id={id} type="checkbox" className="mt-1 size-4 accent-ink" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <label htmlFor={id}>{label}</label>
     </div>
   );
 }

@@ -4,13 +4,12 @@
 //! the API types generated from `openapi.json` ([`types`]): resource
 //! methods named as the TypeScript and Python SDKs name them,
 //! auto-pagination as a `Stream`, retries with one idempotency key per
-//! call, streamed uploads, webhook verification and test helpers. Plan
-//! 0002, Unit 16 addendum: Rust SDK.
+//! call, streamed uploads, webhook verification and test helpers.
 //!
 //! ```no_run
-//! use paperful::{Paperful, Upload, metadata, types};
+//! use paperfulpost::{Paperful, Upload, metadata, types};
 //!
-//! # async fn run() -> Result<(), paperful::Error> {
+//! # async fn run() -> Result<(), paperfulpost::Error> {
 //! let pf = Paperful::new(std::env::var("PAPERFUL_KEY").unwrap_or_default())?;
 //! let request = pf
 //!     .signature_requests()

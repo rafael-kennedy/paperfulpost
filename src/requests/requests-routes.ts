@@ -5,7 +5,7 @@ import { createAppError, createParamError } from '@/errors/app-error';
 import { advanceSignatureRequest } from '@/requests/advance-signature-request';
 import type { WalkTarget } from '@/requests/plan-advance-walk';
 import { readStatusDetails, REQUEST_OUTCOMES, REQUEST_STATUSES, type RequestStatus } from '@/requests/requests-shared';
-import { readPDFUploadBody, runWithUpload } from '@/files/files-contract';
+import { readPDFUploadBody, runWithUpload } from '@/uploads/uploads-contract';
 import { RATE_LIMIT_RULES, enforceRateLimit } from '@/rate-limits/rate-limits-contract';
 import { cancelSignatureRequest } from '@/requests/cancel-signature-request';
 import { createQuote } from '@/requests/create-quote';
@@ -14,16 +14,20 @@ import { deleteRequestData } from '@/requests/delete-request-data';
 import { listSignatureRequests, readMetadataFilters, retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import { rotateSignerLinks } from '@/requests/rotate-signer-links';
 import {
-  createRequestBodySchema, listRequestsQuerySchema, metadataBodySchema, quoteBodySchema, quoteSchema, signatureRequestSchema,
+  createRequestBodySchema, extendOriginalBodySchema, listRequestsQuerySchema, metadataBodySchema, quoteBodySchema, quoteSchema, releaseOriginalBodySchema,
+  signatureRequestSchema,
 } from '@/requests/signature-request-schemas';
+import { extendOriginal } from '@/requests/extend-original';
+import { requestOriginalRelease } from '@/requests/release-original';
 import { updateRequestMetadata } from '@/requests/update-request-metadata';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
-import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/server/api-schemas';
-import { createRouteApp } from '@/server/create-route-app';
-import { runIdempotentRoute } from '@/server/run-idempotent-route';
+import { readPrincipal, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
+import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
+import { createRouteApp } from '@/api-kit/create-route-app';
+import { runIdempotentRoute } from '@/api-kit/run-idempotent-route';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { readRequestSealing } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
+import type { SealingContext } from '@/vault/vault-contract';
 
 const TAG = ['Signature requests'];
 const requestParams = idParamsSchema('sr');
@@ -67,11 +71,25 @@ function actionRoute(action: string, docs: { readonly operationId: string; reado
   });
 }
 
-const cancelRoute = actionRoute('cancel', { operationId: 'cancelSignatureRequest', summary: 'Cancel a signature request', description: 'Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee, which settles. Only while awaiting the signer or requiring action. A request that expires with nothing returned is refunded the same way.' });
+const cancelRoute = actionRoute('cancel', { operationId: 'cancelSignatureRequest', summary: 'Cancel a signature request', description: 'Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee, which settles. Only while awaiting the signer or requiring action; a mailed request at status_detail printing only once the printer has accepted its letter (until then cancel answers request_not_cancelable; retry in a few minutes). A request that expires with nothing returned is refunded the same way.' });
 const signerLinkRoute = actionRoute('signer_link', { operationId: 'createSignerLink', summary: 'Issue new signer links', description: 'Returns new signer_url and pdf_url and revokes the previous ones.' });
-const deleteDataRoute = actionRoute('delete_data', { operationId: 'deleteSignatureRequestData', summary: 'Delete a request\'s data', description: 'Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open. The custody record stays.' });
-const extendOriginalRoute = actionRoute('extend_original', { operationId: 'extendOriginal', summary: 'Extend the hold on the original', description: 'Not available yet.' });
-const releaseOriginalRoute = actionRoute('release_original', { operationId: 'releaseOriginal', summary: 'Release the original by mail', description: 'Not available yet.' });
+const deleteDataRoute = actionRoute('delete_data', { operationId: 'deleteSignatureRequestData', summary: 'Delete a request\'s data', description: 'Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open, and 409 legal_hold while it is under legal hold. The custody record stays.' });
+function bodyActionRoute(action: string, docs: { readonly operationId: string; readonly summary: string; readonly description: string; readonly body: z.ZodType }) {
+  return createRoute({
+    method: 'post', path: `/v1/signature_requests/{id}/${action}`, tags: TAG, operationId: docs.operationId, summary: docs.summary, description: docs.description,
+    request: { params: requestParams, body: { required: true, content: { 'application/json': { schema: docs.body } } } },
+    responses: { 200: jsonResponse('The signature request.', signatureRequestSchema), ...ERROR_RESPONSES },
+  });
+}
+
+const extendOriginalRoute = bodyActionRoute('extend_original', {
+  operationId: 'extendOriginal', summary: 'Extend the hold on the original', body: extendOriginalBodySchema,
+  description: 'Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged as a hold_extension line, by the year begun at the hold price. The whole hold from receipt stays within 2555 days.',
+});
+const releaseOriginalRoute = bodyActionRoute('release_original', {
+  operationId: 'releaseOriginal', summary: 'Release the original by mail', body: releaseOriginalBodySchema,
+  description: 'Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The release waits in result.original.release until the account user confirms it in the dashboard (with a fresh password or authenticator check), which charges the release line. A new request replaces one not yet confirmed.',
+});
 
 const metadataRoute = createRoute({
   method: 'post', path: '/v1/signature_requests/{id}/metadata', tags: TAG, operationId: 'updateSignatureRequestMetadata', summary: 'Update metadata',
@@ -124,24 +142,38 @@ const quoteRoute = createRoute({
 });
 
 // The request as it is now, without links, sealed under its own key: what
-// a replay shows when the saved response is missing (V4-1) or deleted.
+// a replay shows when the saved response is missing or deleted.
 async function renderRequest(c: APIContext, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
-  const body = await retrieveSignatureRequest(c, requestID);
-  const sealing = await runAccountTransaction(c, async (tx) => readRequestSealing(tx, requestID));
+  const body = await retrieveSignatureRequest(readAccountScope(c), requestID);
+  const sealing = await runAccountTransaction(readAccountScope(c), async (tx) => readRequestSealing(tx, requestID));
   return { body, savedBody: body, sealing };
+}
+
+// The key a request's saved response is sealed under.
+async function readSavedSealing(c: APIContext, requestID: string): Promise<SealingContext> {
+  const sealing = await runAccountTransaction(readAccountScope(c), async (tx) => readRequestSealing(tx, requestID));
+  if (sealing === null) throw createAppError('ERR_INTERNAL');
+  return sealing;
 }
 
 // Every action on one request shares this: a replay returns the saved
 // response, and a request whose data was deleted is shown as it is now.
 async function runRequestAction(c: APIContext, requestID: string, action: (bind: BindClaim) => Promise<IdempotentOutcome<SignatureRequestObject>>): Promise<SignatureRequestObject> {
   return runIdempotentRoute(c, {
-    body: { requestID }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (id) => renderRequest(c, id),
+    body: { requestID }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (id) => renderRequest(c, id), readSealing: async (id) => readSavedSealing(c, id),
   }, action);
 }
 
-async function refuseUntilLater(c: APIContext, requestID: string): Promise<never> {
-  await retrieveSignatureRequest(c, requestID);
-  throw createAppError('ERR_NOT_AVAILABLE_YET');
+// An action with a body: the body is part of what a replay must match.
+async function runRequestBodyAction(c: APIContext, action: { readonly requestID: string; readonly body: object }, work: (bind: BindClaim) => Promise<SealingContext | null>): Promise<SignatureRequestObject> {
+  const { requestID } = action;
+  return runIdempotentRoute(c, {
+    body: { requestID, ...action.body }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (id) => renderRequest(c, id), readSealing: async (id) => readSavedSealing(c, id),
+  }, async (bind) => {
+    const sealing = await work(bind);
+    const view = await retrieveSignatureRequest(readAccountScope(c), requestID);
+    return { body: view, savedBody: view, sealing };
+  });
 }
 
 export function createRequestsRoutes() {
@@ -150,51 +182,61 @@ export function createRequestsRoutes() {
     const body = await readPDFUploadBody(c, { schema: createRequestBodySchema, store: true });
     const created = await runWithUpload(c.var.deps, body.upload, async (claim) => runIdempotentRoute(c, {
       body: body.input, uploadSHA256: body.upload?.sha256 ?? null,
-      responseSchema: signatureRequestSchema, status: 201, renderCurrent: async (id) => renderRequest(c, id),
+      responseSchema: signatureRequestSchema, status: 201, renderCurrent: async (id) => renderRequest(c, id), readSealing: async (id) => readSavedSealing(c, id),
     }, async (bind) => {
       claim();
-      return createSignatureRequest(c, body, bind);
+      return createSignatureRequest(readAccountScope(c), body, bind);
     }));
     return c.json(created, 201);
   });
   app.openapi(listRequestsRoute, async (c) => {
-    await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readAPIKey(c).accountID);
+    await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readPrincipal(c).accountID);
     const query = c.req.valid('query');
-    const listed = await listSignatureRequests(c, { page: query, filters: query, metadata: readMetadataFilters(c.req.queries()) });
+    const listed = await listSignatureRequests(readAccountScope(c), { page: query, filters: query, metadata: readMetadataFilters(c.req.queries()) });
     return c.json({ object: 'list' as const, ...listed }, 200);
   });
-  app.openapi(retrieveRequestRoute, async (c) => c.json(await retrieveSignatureRequest(c, c.req.valid('param').id), 200));
+  app.openapi(retrieveRequestRoute, async (c) => c.json(await retrieveSignatureRequest(readAccountScope(c), c.req.valid('param').id), 200));
   app.openapi(cancelRoute, async (c) => {
     const { id } = c.req.valid('param');
-    return c.json(await runRequestAction(c, id, async (bind) => cancelSignatureRequest(c, id, bind)), 200);
+    return c.json(await runRequestAction(c, id, async (bind) => cancelSignatureRequest(readAccountScope(c), id, bind)), 200);
   });
   app.openapi(signerLinkRoute, async (c) => {
     const { id } = c.req.valid('param');
-    return c.json(await runRequestAction(c, id, async (bind) => rotateSignerLinks(c, id, bind)), 200);
+    return c.json(await runRequestAction(c, id, async (bind) => rotateSignerLinks(readAccountScope(c), id, bind)), 200);
   });
   // Not bound: delete_data commits before it removes the stored objects, and
-  // a retry must run it again to finish a failed remove (V3-4). Running it
+  // a retry must run it again to finish a failed remove. Running it
   // twice is harmless.
   app.openapi(deleteDataRoute, async (c) => {
     const { id } = c.req.valid('param');
-    return c.json(await runRequestAction(c, id, async () => deleteRequestData(c, id)), 200);
+    return c.json(await runRequestAction(c, id, async () => deleteRequestData(readAccountScope(c), id)), 200);
   });
   app.openapi(metadataRoute, async (c) => {
     const { id } = c.req.valid('param');
     const { metadata } = c.req.valid('json');
     return c.json(await runIdempotentRoute(c, {
-      body: { requestID: id, metadata }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (requestID) => renderRequest(c, requestID),
-    }, async () => updateRequestMetadata(c, id, metadata)), 200);
+      body: { requestID: id, metadata }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (requestID) => renderRequest(c, requestID), readSealing: async (requestID) => readSavedSealing(c, requestID),
+    }, async () => updateRequestMetadata(readAccountScope(c), id, metadata)), 200);
   });
-  app.openapi(extendOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));
-  app.openapi(releaseOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));
+  app.openapi(extendOriginalRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const body = extendOriginalBodySchema.parse(c.req.valid('json'));
+    return c.json(await runRequestBodyAction(c, { requestID: id, body },
+      async (bind) => extendOriginal(readAccountScope(c), { requestID: id, days: body.hold_days }, bind)), 200);
+  });
+  app.openapi(releaseOriginalRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const body = releaseOriginalBodySchema.parse(c.req.valid('json'));
+    return c.json(await runRequestBodyAction(c, { requestID: id, body },
+      async (bind) => requestOriginalRelease(readAccountScope(c), { requestID: id, to: body.to }, bind)), 200);
+  });
   app.openapi(advanceRoute, async (c) => {
     const target = readAdvanceTarget(c.req.valid('json'));
-    return c.json(await advanceSignatureRequest(c, c.req.valid('param').id, target), 200);
+    return c.json(await advanceSignatureRequest(readAccountScope(c), c.req.valid('param').id, target), 200);
   });
   app.openapi(quoteRoute, async (c) => {
     const body = await readPDFUploadBody(c, { schema: quoteBodySchema, store: false });
-    return c.json(await createQuote(c, body), 200);
+    return c.json(await createQuote(readAccountScope(c), body), 200);
   });
   return app;
 }
