@@ -38,7 +38,7 @@ class SignatureRequestMetadataUpdate:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.metadata import Metadata
+        from ..models.metadata import Metadata # noqa: PLC0415
         metadata = self.metadata.to_dict()
 
 
@@ -54,7 +54,7 @@ class SignatureRequestMetadataUpdate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.metadata import Metadata
+        from ..models.metadata import Metadata # noqa: PLC0415
         d = dict(src_dict)
         metadata = Metadata.from_dict(d.pop("metadata"))
 

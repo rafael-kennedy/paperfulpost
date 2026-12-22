@@ -48,7 +48,7 @@ class Balance:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.balance_settled import BalanceSettled
+        from ..models.balance_settled import BalanceSettled # noqa: PLC0415
         object_ = self.object_.value
 
         livemode = self.livemode
@@ -79,7 +79,7 @@ class Balance:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.balance_settled import BalanceSettled
+        from ..models.balance_settled import BalanceSettled # noqa: PLC0415
         d = dict(src_dict)
         object_ = BalanceObject(d.pop("object"))
 

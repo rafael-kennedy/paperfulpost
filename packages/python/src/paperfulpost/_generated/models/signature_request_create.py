@@ -79,12 +79,12 @@ class SignatureRequestCreate:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.metadata import Metadata
-        from ..models.signature_field_anchor import SignatureFieldAnchor
-        from ..models.signature_field_rect import SignatureFieldRect
-        from ..models.signature_request_create_original_type_0 import SignatureRequestCreateOriginalType0
-        from ..models.signature_request_create_original_type_1 import SignatureRequestCreateOriginalType1
-        from ..models.signature_request_create_signer import SignatureRequestCreateSigner
+        from ..models.metadata import Metadata # noqa: PLC0415
+        from ..models.signature_field_anchor import SignatureFieldAnchor # noqa: PLC0415
+        from ..models.signature_field_rect import SignatureFieldRect # noqa: PLC0415
+        from ..models.signature_request_create_original_type_0 import SignatureRequestCreateOriginalType0 # noqa: PLC0415
+        from ..models.signature_request_create_original_type_1 import SignatureRequestCreateOriginalType1 # noqa: PLC0415
+        from ..models.signature_request_create_signer import SignatureRequestCreateSigner # noqa: PLC0415
         signer = self.signer.to_dict()
 
         file = self.file
@@ -189,12 +189,12 @@ class SignatureRequestCreate:
 
 
     def to_multipart(self) -> types.RequestFiles:
-        from ..models.metadata import Metadata
-        from ..models.signature_field_anchor import SignatureFieldAnchor
-        from ..models.signature_field_rect import SignatureFieldRect
-        from ..models.signature_request_create_original_type_0 import SignatureRequestCreateOriginalType0
-        from ..models.signature_request_create_original_type_1 import SignatureRequestCreateOriginalType1
-        from ..models.signature_request_create_signer import SignatureRequestCreateSigner
+        from ..models.metadata import Metadata # noqa: PLC0415
+        from ..models.signature_field_anchor import SignatureFieldAnchor # noqa: PLC0415
+        from ..models.signature_field_rect import SignatureFieldRect # noqa: PLC0415
+        from ..models.signature_request_create_original_type_0 import SignatureRequestCreateOriginalType0 # noqa: PLC0415
+        from ..models.signature_request_create_original_type_1 import SignatureRequestCreateOriginalType1 # noqa: PLC0415
+        from ..models.signature_request_create_signer import SignatureRequestCreateSigner # noqa: PLC0415
         files: types.RequestFiles = []
 
         files.append(("signer", (None, json.dumps( self.signer.to_dict()).encode(), "application/json")))
@@ -287,12 +287,12 @@ class SignatureRequestCreate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.metadata import Metadata
-        from ..models.signature_field_anchor import SignatureFieldAnchor
-        from ..models.signature_field_rect import SignatureFieldRect
-        from ..models.signature_request_create_original_type_0 import SignatureRequestCreateOriginalType0
-        from ..models.signature_request_create_original_type_1 import SignatureRequestCreateOriginalType1
-        from ..models.signature_request_create_signer import SignatureRequestCreateSigner
+        from ..models.metadata import Metadata # noqa: PLC0415
+        from ..models.signature_field_anchor import SignatureFieldAnchor # noqa: PLC0415
+        from ..models.signature_field_rect import SignatureFieldRect # noqa: PLC0415
+        from ..models.signature_request_create_original_type_0 import SignatureRequestCreateOriginalType0 # noqa: PLC0415
+        from ..models.signature_request_create_original_type_1 import SignatureRequestCreateOriginalType1 # noqa: PLC0415
+        from ..models.signature_request_create_signer import SignatureRequestCreateSigner # noqa: PLC0415
         d = dict(src_dict)
         signer = SignatureRequestCreateSigner.from_dict(d.pop("signer"))
 

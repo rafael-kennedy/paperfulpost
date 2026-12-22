@@ -3,7 +3,7 @@ name = "paperfulpost"
 version = "0.1.0"
 description = "Python SDK for the paperfulpost API: have a person sign a PDF on paper and follow it to the result."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["paperfulpost", "signature", "wet-ink", "signing", "sdk", "webhooks"]
@@ -19,9 +19,8 @@ Repository = "https://github.com/rafael-kennedy/paperfulpost-sdks"
 
 [dependency-groups]
 dev = [
-  # 0.29 and later generate code that imports httpx2 and typing.Self: neither
-  # is in this package's dependencies or on its oldest Python.
-  "openapi-python-client>=0.28,<0.29",
+  # 0.30 generates code that imports httpx2, which this package does not depend on.
+  "openapi-python-client>=0.29.1,<0.30",
   "pytest>=8",
   "pip-audit>=2.7",
 ]

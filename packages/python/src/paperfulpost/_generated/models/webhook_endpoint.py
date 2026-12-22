@@ -57,7 +57,7 @@ class WebhookEndpoint:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.metadata import Metadata
+        from ..models.metadata import Metadata # noqa: PLC0415
         id = self.id
 
         object_ = self.object_.value
@@ -100,7 +100,7 @@ class WebhookEndpoint:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.metadata import Metadata
+        from ..models.metadata import Metadata # noqa: PLC0415
         d = dict(src_dict)
         id = d.pop("id")
 

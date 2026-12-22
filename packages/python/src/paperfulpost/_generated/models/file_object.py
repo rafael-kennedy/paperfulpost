@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class FileObject(str, Enum):
+class FileObject(StrEnum):
     FILE = "file"
 
     def __str__(self) -> str:

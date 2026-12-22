@@ -9,7 +9,6 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 from ..models.custody_event_actor import CustodyEventActor
-from dateutil.parser import isoparse
 from typing import cast
 import datetime
 
@@ -62,8 +61,8 @@ class CustodyEvent:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.custody_correction_type_0 import CustodyCorrectionType0
-        from ..models.custody_event_details import CustodyEventDetails
+        from ..models.custody_correction_type_0 import CustodyCorrectionType0 # noqa: PLC0415
+        from ..models.custody_event_details import CustodyEventDetails # noqa: PLC0415
         seq = self.seq
 
         type_ = self.type_
@@ -114,14 +113,14 @@ class CustodyEvent:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.custody_correction_type_0 import CustodyCorrectionType0
-        from ..models.custody_event_details import CustodyEventDetails
+        from ..models.custody_correction_type_0 import CustodyCorrectionType0 # noqa: PLC0415
+        from ..models.custody_event_details import CustodyEventDetails # noqa: PLC0415
         d = dict(src_dict)
         seq = d.pop("seq")
 
         type_ = d.pop("type")
 
-        created = isoparse(d.pop("created"))
+        created = datetime.datetime.fromisoformat(d.pop("created"))
 
 
 

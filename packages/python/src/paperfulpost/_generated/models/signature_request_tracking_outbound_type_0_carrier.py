@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class SignatureRequestTrackingOutboundType0Carrier(str, Enum):
+class SignatureRequestTrackingOutboundType0Carrier(StrEnum):
     USPS = "usps"
 
     def __str__(self) -> str:

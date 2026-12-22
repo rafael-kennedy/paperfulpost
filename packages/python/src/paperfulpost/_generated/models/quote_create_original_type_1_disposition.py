@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class QuoteCreateOriginalType1Disposition(str, Enum):
+class QuoteCreateOriginalType1Disposition(StrEnum):
     HOLD = "hold"
 
     def __str__(self) -> str:

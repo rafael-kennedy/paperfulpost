@@ -41,7 +41,7 @@ class ListRequestLogsResponse200:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.request_log import RequestLog
+        from ..models.request_log import RequestLog # noqa: PLC0415
         object_ = self.object_.value
 
         data = []
@@ -68,7 +68,7 @@ class ListRequestLogsResponse200:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.request_log import RequestLog
+        from ..models.request_log import RequestLog # noqa: PLC0415
         d = dict(src_dict)
         object_ = ListRequestLogsResponse200Object(d.pop("object"))
 

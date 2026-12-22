@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class QuoteObject(str, Enum):
+class QuoteObject(StrEnum):
     QUOTE = "quote"
 
     def __str__(self) -> str:

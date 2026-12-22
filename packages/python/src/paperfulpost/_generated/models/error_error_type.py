@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class ErrorErrorType(str, Enum):
+class ErrorErrorType(StrEnum):
     API_ERROR = "api_error"
     AUTHENTICATION_ERROR = "authentication_error"
     BALANCE_ERROR = "balance_error"

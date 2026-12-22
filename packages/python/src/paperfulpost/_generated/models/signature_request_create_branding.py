@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class SignatureRequestCreateBranding(str, Enum):
+class SignatureRequestCreateBranding(StrEnum):
     STANDARD = "standard"
     UNBRANDED = "unbranded"
 

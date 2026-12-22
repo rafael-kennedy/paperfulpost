@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class SignatureRequestCreateDelivery(str, Enum):
+class SignatureRequestCreateDelivery(StrEnum):
     EMAIL = "email"
     LINK = "link"
     MAIL = "mail"

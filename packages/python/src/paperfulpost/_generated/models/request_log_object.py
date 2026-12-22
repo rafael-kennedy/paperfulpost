@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class RequestLogObject(str, Enum):
+class RequestLogObject(StrEnum):
     REQUEST_LOG = "request_log"
 
     def __str__(self) -> str:

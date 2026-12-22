@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class QuoteCreateBranding(str, Enum):
+class QuoteCreateBranding(StrEnum):
     STANDARD = "standard"
     UNBRANDED = "unbranded"
 

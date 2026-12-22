@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class SignatureRequestObject(str, Enum):
+class SignatureRequestObject(StrEnum):
     SIGNATURE_REQUEST = "signature_request"
 
     def __str__(self) -> str:

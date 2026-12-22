@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class CustodyTimelineObject(str, Enum):
+class CustodyTimelineObject(StrEnum):
     CUSTODY_TIMELINE = "custody_timeline"
 
     def __str__(self) -> str:

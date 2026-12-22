@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class CustodyEventActor(str, Enum):
+class CustodyEventActor(StrEnum):
     ACCOUNT = "account"
     CARRIER = "carrier"
     STAFF = "staff"

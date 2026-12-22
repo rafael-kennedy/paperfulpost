@@ -36,7 +36,7 @@ class EventData:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.event_data_object_type_0 import EventDataObjectType0
+        from ..models.event_data_object_type_0 import EventDataObjectType0 # noqa: PLC0415
         object_: dict[str, Any] | None
         if isinstance(self.object_, EventDataObjectType0):
             object_ = self.object_.to_dict()
@@ -56,7 +56,7 @@ class EventData:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.event_data_object_type_0 import EventDataObjectType0
+        from ..models.event_data_object_type_0 import EventDataObjectType0 # noqa: PLC0415
         d = dict(src_dict)
         def _parse_object_(data: object) -> EventDataObjectType0 | None:
             if data is None:

@@ -20,8 +20,7 @@ T = TypeVar("T", bound="SignatureRequestMetadata")
 
 @_attrs_define
 class SignatureRequestMetadata:
-    """ 
-     """
+    
 
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

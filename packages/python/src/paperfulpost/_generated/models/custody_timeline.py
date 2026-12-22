@@ -47,7 +47,7 @@ class CustodyTimeline:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.custody_event import CustodyEvent
+        from ..models.custody_event import CustodyEvent # noqa: PLC0415
         object_ = self.object_.value
 
         signature_request = self.signature_request
@@ -86,7 +86,7 @@ class CustodyTimeline:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.custody_event import CustodyEvent
+        from ..models.custody_event import CustodyEvent # noqa: PLC0415
         d = dict(src_dict)
         object_ = CustodyTimelineObject(d.pop("object"))
 

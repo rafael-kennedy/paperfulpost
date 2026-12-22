@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class SignatureRequestResultType0AttestationType1(str, Enum):
+class SignatureRequestResultType0AttestationType1(StrEnum):
     ALTERNATIVE_METHOD = "alternative_method"
     NO_SIGN_OF_PRINTING = "no_sign_of_printing"
     PRINTED = "printed"

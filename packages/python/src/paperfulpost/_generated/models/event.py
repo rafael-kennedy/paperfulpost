@@ -49,7 +49,7 @@ class Event:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.event_data import EventData
+        from ..models.event_data import EventData # noqa: PLC0415
         id = self.id
 
         object_ = self.object_.value
@@ -83,7 +83,7 @@ class Event:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.event_data import EventData
+        from ..models.event_data import EventData # noqa: PLC0415
         d = dict(src_dict)
         id = d.pop("id")
 

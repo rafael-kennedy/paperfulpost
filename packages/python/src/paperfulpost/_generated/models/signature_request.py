@@ -89,13 +89,13 @@ class SignatureRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.price import Price
-        from ..models.signature_request_metadata import SignatureRequestMetadata
-        from ..models.signature_request_options import SignatureRequestOptions
-        from ..models.signature_request_result_type_0 import SignatureRequestResultType0
-        from ..models.signature_request_signature_fields_item import SignatureRequestSignatureFieldsItem
-        from ..models.signature_request_signer import SignatureRequestSigner
-        from ..models.signature_request_tracking import SignatureRequestTracking
+        from ..models.price import Price # noqa: PLC0415
+        from ..models.signature_request_metadata import SignatureRequestMetadata # noqa: PLC0415
+        from ..models.signature_request_options import SignatureRequestOptions # noqa: PLC0415
+        from ..models.signature_request_result_type_0 import SignatureRequestResultType0 # noqa: PLC0415
+        from ..models.signature_request_signature_fields_item import SignatureRequestSignatureFieldsItem # noqa: PLC0415
+        from ..models.signature_request_signer import SignatureRequestSigner # noqa: PLC0415
+        from ..models.signature_request_tracking import SignatureRequestTracking # noqa: PLC0415
         id = self.id
 
         object_ = self.object_.value
@@ -182,13 +182,13 @@ class SignatureRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.price import Price
-        from ..models.signature_request_metadata import SignatureRequestMetadata
-        from ..models.signature_request_options import SignatureRequestOptions
-        from ..models.signature_request_result_type_0 import SignatureRequestResultType0
-        from ..models.signature_request_signature_fields_item import SignatureRequestSignatureFieldsItem
-        from ..models.signature_request_signer import SignatureRequestSigner
-        from ..models.signature_request_tracking import SignatureRequestTracking
+        from ..models.price import Price # noqa: PLC0415
+        from ..models.signature_request_metadata import SignatureRequestMetadata # noqa: PLC0415
+        from ..models.signature_request_options import SignatureRequestOptions # noqa: PLC0415
+        from ..models.signature_request_result_type_0 import SignatureRequestResultType0 # noqa: PLC0415
+        from ..models.signature_request_signature_fields_item import SignatureRequestSignatureFieldsItem # noqa: PLC0415
+        from ..models.signature_request_signer import SignatureRequestSigner # noqa: PLC0415
+        from ..models.signature_request_tracking import SignatureRequestTracking # noqa: PLC0415
         d = dict(src_dict)
         id = d.pop("id")
 

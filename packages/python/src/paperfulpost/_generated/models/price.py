@@ -48,7 +48,7 @@ class Price:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.price_lines_item import PriceLinesItem
+        from ..models.price_lines_item import PriceLinesItem # noqa: PLC0415
         currency = self.currency.value
 
         total = self.total
@@ -75,7 +75,7 @@ class Price:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.price_lines_item import PriceLinesItem
+        from ..models.price_lines_item import PriceLinesItem # noqa: PLC0415
         d = dict(src_dict)
         currency = PriceCurrency(d.pop("currency"))
 

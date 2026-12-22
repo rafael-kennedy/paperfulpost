@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class WebhookEndpointObject(str, Enum):
+class WebhookEndpointObject(StrEnum):
     WEBHOOK_ENDPOINT = "webhook_endpoint"
 
     def __str__(self) -> str:

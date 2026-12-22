@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class SignatureRequestResultType0OriginalState(str, Enum):
+class SignatureRequestResultType0OriginalState(StrEnum):
     DESTROYED = "destroyed"
     HELD = "held"
     PENDING = "pending"

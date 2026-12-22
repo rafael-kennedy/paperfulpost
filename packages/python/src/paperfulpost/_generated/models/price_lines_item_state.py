@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class PriceLinesItemState(str, Enum):
+class PriceLinesItemState(StrEnum):
     REFUNDABLE = "refundable"
     REFUNDED = "refunded"
     SETTLED = "settled"

@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class QuoteCreateKeepEnvelopeImageType1(str, Enum):
+class QuoteCreateKeepEnvelopeImageType1(StrEnum):
     FALSE = "false"
     TRUE = "true"
 

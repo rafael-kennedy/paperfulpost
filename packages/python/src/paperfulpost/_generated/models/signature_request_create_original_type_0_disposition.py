@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class SignatureRequestCreateOriginalType0Disposition(str, Enum):
+class SignatureRequestCreateOriginalType0Disposition(StrEnum):
     DESTROY = "destroy"
 
     def __str__(self) -> str:

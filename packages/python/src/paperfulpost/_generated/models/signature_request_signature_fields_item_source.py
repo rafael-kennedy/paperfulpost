@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class SignatureRequestSignatureFieldsItemSource(str, Enum):
+class SignatureRequestSignatureFieldsItemSource(StrEnum):
     ANCHOR = "anchor"
     APPENDED = "appended"
     RECT = "rect"

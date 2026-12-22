@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class ErrorErrorCode(str, Enum):
+class ErrorErrorCode(StrEnum):
     ACCOUNT_CLOSED = "account_closed"
     ACCOUNT_FROZEN = "account_frozen"
     ADDRESS_UNDELIVERABLE = "address_undeliverable"

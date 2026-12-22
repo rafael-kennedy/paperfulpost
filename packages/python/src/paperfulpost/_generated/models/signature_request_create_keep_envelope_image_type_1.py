@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
-class SignatureRequestCreateKeepEnvelopeImageType1(str, Enum):
+class SignatureRequestCreateKeepEnvelopeImageType1(StrEnum):
     FALSE = "false"
     TRUE = "true"
 

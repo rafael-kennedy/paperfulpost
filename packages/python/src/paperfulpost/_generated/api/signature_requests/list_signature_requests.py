@@ -12,7 +12,6 @@ from ...models.error import Error
 from ...models.list_signature_requests_response_200 import ListSignatureRequestsResponse200
 from ...models.list_signature_requests_status import ListSignatureRequestsStatus
 from ...types import UNSET, Unset
-from dateutil.parser import isoparse
 from typing import cast
 import datetime
 

@@ -721,6 +721,14 @@ Unit 4 (`sdk-repo/` scaffolding):
   export of `sdk-repo/*.config.ts`, so the public `vitest.config.ts` is
   typechecked and linted here.
 
+- Orchestrator, after unit 4: pip-audit flagged two locked Python dev
+  dependencies (filelock 4.1.0, openapi-python-client 0.28.4). The fixed
+  generator, 0.29.1, needs Python 3.11 and emits `StrEnum`, so the package
+  now requires Python 3.11 or later (3.10 reached end of life in October
+  2026). The generator pin is `>=0.29.1,<0.30`; 0.30 still imports httpx2.
+  Regenerated `_generated`; pip-audit, pytest and the wheel import test on
+  the floor Python pass.
+
 ## Token actuals
 
 _Appended after completion._

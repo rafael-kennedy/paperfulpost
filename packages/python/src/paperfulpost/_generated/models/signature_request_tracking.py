@@ -37,7 +37,7 @@ class SignatureRequestTracking:
 
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.signature_request_tracking_outbound_type_0 import SignatureRequestTrackingOutboundType0
+        from ..models.signature_request_tracking_outbound_type_0 import SignatureRequestTrackingOutboundType0 # noqa: PLC0415
         outbound: dict[str, Any] | None
         if isinstance(self.outbound, SignatureRequestTrackingOutboundType0):
             outbound = self.outbound.to_dict()
@@ -57,7 +57,7 @@ class SignatureRequestTracking:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.signature_request_tracking_outbound_type_0 import SignatureRequestTrackingOutboundType0
+        from ..models.signature_request_tracking_outbound_type_0 import SignatureRequestTrackingOutboundType0 # noqa: PLC0415
         d = dict(src_dict)
         def _parse_outbound(data: object) -> None | SignatureRequestTrackingOutboundType0:
             if data is None:
