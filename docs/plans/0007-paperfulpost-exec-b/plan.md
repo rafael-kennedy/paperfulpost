@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Approved |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude (Opus 5.5) |
 | Date | 2026-12-21 |
@@ -1684,13 +1684,24 @@ Verification round 2 fixes (`verify-02.md`):
 
 ## Token actuals
 
-_Appended after completion._
+Recorded by the orchestrator. Figures are the harness-reported total tokens of each unit's agent run (the harness does not split input, output and cache reads, so the Ratio column compares totals against the estimate). Planning, four ASR rounds, revisions and two verification rounds ran as separate agents of about 100k to 300k each and are not itemized.
 
-Estimate and ratio use input (incl. cache writes) plus output. Cache
-reads are recorded separately. See `docs/process/planning.md`.
-
-| # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
+| # | Unit | Estimate | Total reported | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| B10a | B10a | see Work units | 153,426 | not reported | see note | harness agent usage |
+| B1 | B1 | see Work units | 322,878 | not reported | see note | harness agent usage |
+| B8 | B8 | see Work units | 299,551 | not reported | see note | harness agent usage |
+| B2 | B2 | see Work units | 383,728 | not reported | see note | harness agent usage |
+| B3 | B3 | see Work units | 54,229 | not reported | see note | harness agent usage |
+| B7 | B7 | see Work units | 321,524 | not reported | see note | harness agent usage |
+| B4 | B4 | see Work units | 155,391 | not reported | see note | harness agent usage |
+| B5 | B5 | see Work units | 307,502 | not reported | see note | harness agent usage |
+| B9 | B9 | see Work units | 95,383 | not reported | see note | harness agent usage |
+| B6a | B6a | see Work units | 239,689 | not reported | see note | harness agent usage |
+| B6b | B6b | see Work units | 294,290 | not reported | see note | harness agent usage |
+| B10b | B10b | see Work units | 272,511 | not reported | see note | harness agent usage |
+| B11 | B11 | see Work units | 253,824 | not reported | see note | harness agent usage |
+| B13a+B13b | B13a+B13b | see Work units | 286,588 | not reported | see note | harness agent usage |
 
 ## Retrospective
 

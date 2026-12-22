@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Approved |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-21 |
@@ -1841,13 +1841,25 @@ Verification round 2 fixes (`verify-02.md`):
 
 ## Token actuals
 
-_Appended after completion._
+Recorded by the orchestrator. Figures are the harness-reported total tokens of each unit's agent run (the harness does not split input, output and cache reads, so the Ratio column compares totals against the estimate). Planning, four ASR rounds, revisions and two verification rounds ran as separate agents of about 100k to 300k each and are not itemized.
 
-Estimate and ratio use input (incl. cache writes) plus output. Cache reads are
-recorded separately. See `docs/process/planning.md`.
-
-| # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
+| # | Unit | Estimate | Total reported | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| C0 | C0 | see Work units | 314,727 | not reported | see note | harness agent usage |
+| C1 | C1 | see Work units | 249,839 | not reported | see note | harness agent usage |
+| C2 | C2 | see Work units | 153,590 | not reported | see note | harness agent usage |
+| C3 | C3 | see Work units | 325,040 | not reported | see note | harness agent usage |
+| C4 | C4 | see Work units | 267,188 | not reported | see note | harness agent usage |
+| C5 | C5 | see Work units | 227,216 | not reported | see note | harness agent usage |
+| C6 | C6 | see Work units | 336,092 | not reported | see note | harness agent usage |
+| C7 | C7 | see Work units | 265,010 | not reported | see note | harness agent usage |
+| C7b | C7b | see Work units | 340,038 | not reported | see note | harness agent usage |
+| C12 | C12 | see Work units | 52,717 | not reported | see note | harness agent usage |
+| C8 | C8 | see Work units | 182,881 | not reported | see note | harness agent usage |
+| C9 | C9 | see Work units | 214,708 | not reported | see note | harness agent usage |
+| C10 | C10 | see Work units | 275,747 | not reported | see note | harness agent usage |
+| C11 | C11 | see Work units | 259,191 | not reported | see note | harness agent usage |
+| C13 | C13 | see Work units | 286,998 | not reported | see note | harness agent usage |
 
 ## Retrospective
 
