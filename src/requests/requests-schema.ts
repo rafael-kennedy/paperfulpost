@@ -65,6 +65,9 @@ export const requestsTable = pgTable('requests', {
   // removes the object like the stamped PDF.
   letterObjectKey: text('letter_object_key'),
   mailTrackingID: text('mail_tracking_id'),
+  // The digits of the Intelligent Mail barcode printed on the cover sheet;
+  // IV-MTR names the returned envelope by them.
+  imbDigits: text('imb_digits'),
   apiVersion: text('api_version').notNull(),
   expiresAt: timestamp('expires_at', timestamps).notNull(),
   receivedAt: timestamp('received_at', timestamps),
@@ -113,6 +116,7 @@ export const requestsTable = pgTable('requests', {
   check('requests_scan_retention', sql`${t.scanRetentionDays} between 30 and 2555`),
   check('requests_stamped_layout', sql`${t.stampedLayout} = 'whole' or (${t.stampedLayout} = 'incremental' and ${t.fileID} is not null)`),
   check('requests_page_count', sql`${t.pageCount} between 1 and 30`),
+  check('requests_imb', sql`${t.imbDigits} is null or (${t.mode} = 'live' and ${t.imbDigits} ~ '^[0-9]{20,31}$')`),
   // Only a mailed request has a letter or a tracking ID.
   check('requests_letter', sql`(${t.letterObjectKey} is null and ${t.mailTrackingID} is null) or ${t.delivery} in ('mail', 'mail_with_return_envelope')`),
   // Deleted data leaves no personal data, no links and no index HMACs.
@@ -164,6 +168,7 @@ export const requestsClassified = classifyTable(requestsTable, {
   resultScanFileID: { classification: 'internal' },
   letterObjectKey: { classification: 'internal' },
   mailTrackingID: { classification: 'internal' },
+  imbDigits: { classification: 'internal' },
   apiVersion: { classification: 'internal' },
   expiresAt: { classification: 'internal' },
   receivedAt: { classification: 'internal' },

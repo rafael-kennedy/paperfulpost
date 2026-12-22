@@ -60,6 +60,7 @@
   "files_resolve_download": "pfp_public",
   "files_resolve_result_scan": "pfp_public",
   "files_resolve_staff_link": "pfp_public",
+  "imb_serial_take": "pfp_app",
   "ledger_append": "pfp_app",
   "legal_accept": "pfp_app",
   "legal_current_documents": "pfp_app",

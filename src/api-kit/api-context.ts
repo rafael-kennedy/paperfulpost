@@ -3,6 +3,7 @@
 // as: an API key, or a dashboard session. Identity is never passed to the
 // database: only the key's or session token's HMAC is, and the database
 // derives the account and mode from it.
+import type { ImbSettings } from '@/postal/postal-contract';
 import type { ReceiptKeySets } from '@/receipts/receipts-shared';
 import type { Context } from 'hono';
 import type { BlobStore } from '@/blobs/blobs-contract';
@@ -69,6 +70,9 @@ export type APIDeps = {
   readonly providerDatabase: AppDatabase;
   // Stripe (or the fake) and the webhook signing secret, per mode.
   readonly payments: PaymentsConfig;
+  // What a live cover sheet's Intelligent Mail barcode is built from; null
+  // until there is a Mailer ID.
+  readonly imb: ImbSettings | null;
   // The DEADLINES KV namespace, for deadline markers.
   readonly deadlines: MarkerStore;
   // The receipt public keys published at /.well-known/: committed in

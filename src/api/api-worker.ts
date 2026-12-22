@@ -26,6 +26,7 @@ import {
   type PostalAddress,
 } from '@/mail/mail-contract';
 import type { TaskMessage } from '@/tasks/tasks-contract';
+import { readImbSettings } from '@/postal/postal-contract';
 import { readEmailProvider } from '@/email/email-contract';
 import { consumeTask, readTaskRetryDelaySeconds, sweepTasks } from '@/api/consume-task';
 import { createBindingQueue } from '@/queues/queues-contract';
@@ -115,6 +116,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     publicDatabase: publicDatabase.database,
     providerDatabase: providerDatabase.database,
     payments: readPaymentsConfig(env, appEnv, appOrigin),
+    imb: readImbSettings({ mailerID: env['USPS_MAILER_ID'], serviceTypeID: env['USPS_SERVICE_TYPE_ID'], routingCode: env['USPS_ROUTING_CODE'] }),
     deadlines: readDeadlineMarkerStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put'))),
     alertOperator: createWorkerAlertSender(env),
     receiptKeySets: readReceiptKeySets(env, appEnv),

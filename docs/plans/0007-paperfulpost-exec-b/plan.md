@@ -1616,6 +1616,17 @@ _Filled during execution._ Recorded at plan time:
 
 - Orchestrator, after B11: pfp-api also takes the custom domain `api.paperfulpost.com`, because openapi.json, the SDK default base URLs, the docs examples and the receipt guide all name it. The Worker does not check its host, and the dashboard session cookie is host-only on app, so the api host serves key-authenticated calls only.
 
+- B13a: built before decision B4 holds (the launch scope is full
+  self-serve), dormant until `USPS_MAILER_ID` is set. The barcode also
+  needs `USPS_SERVICE_TYPE_ID` (no default, since a wrong one prints
+  untraceable mail) and takes an optional `USPS_ROUTING_CODE`; barcode ID
+  is `00`; only live requests get one. All three are put on `pfp-api` by
+  the secrets script. `requests.imb_digits` holds every printed digit, not
+  the serial alone (`imb_serial` in the table), so a later change of
+  service type or routing code cannot lose a piece in IV-MTR. The session
+  cannot reach USPS, so the four specification examples in the test were
+  checked against two independent encoders, not the PDF of USPS-B-3200.
+
 ## Token actuals
 
 _Appended after completion._

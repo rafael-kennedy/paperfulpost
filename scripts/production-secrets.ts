@@ -63,6 +63,10 @@ export const PRODUCTION_SECRETS: readonly ProductionSecret[] = [
   { name: 'LOB_API_KEY_LIVE', workers: ['api'], source: 'vendor', escrow: 'Kept by Lob.', check: matches(/^live_\w+$/u) },
   { name: 'LOB_WEBHOOK_SECRET_TEST', workers: ['api'], source: 'vendor', escrow: 'Kept by Lob.' },
   { name: 'LOB_WEBHOOK_SECRET_LIVE', workers: ['api'], source: 'vendor', escrow: 'Kept by Lob.' },
+  // All blank until USPS has given us a Mailer ID: no barcode and no pull.
+  { name: 'USPS_MAILER_ID', workers: ['api'], source: 'operator', escrow: 'Not a credential.', check: matches(/^(\d{6}|\d{9})$/u) },
+  { name: 'USPS_SERVICE_TYPE_ID', workers: ['api'], source: 'operator', escrow: 'Not a credential.', check: matches(/^\d{3}$/u) },
+  { name: 'USPS_ROUTING_CODE', workers: ['api'], source: 'operator', escrow: 'Not a credential.', check: matches(/^(\d{5}|\d{9}|\d{11})$/u) },
   {
     name: 'OPERATOR_ALERT_EMAIL', workers: ['api', 'auth', 'webhooks', 'deadlines', 'staff'], source: 'operator', escrow: 'Not a credential.',
     check: (value) => z.email().safeParse(value).success,

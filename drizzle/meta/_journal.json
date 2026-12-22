@@ -148,6 +148,13 @@
       "when": 1797915224085,
       "tag": "0020_account_close",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797927277530,
+      "tag": "0021_postal_barcode",
+      "breakpoints": true
     }
   ]
 }

@@ -38,6 +38,7 @@ import { ALERT_LETTER_BUDGET } from '@/ops-alerts/ops-alerts-shared';
 import { readRequestSnapshot, type TransitionDeps } from '@/requests/requests-contract';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import type { AccountIndexKey, SealingContext } from '@/vault/vault-contract';
+import { buildReturnBarcode, takeImbSerial, type ReturnBarcode } from '@/postal/postal-contract';
 import { DAY } from '@/clock/clock-contract';
 import { isMailedDelivery } from '@/requests/requests-shared';
 import { readPriceOptions } from '@/requests/read-price-options';
@@ -45,7 +46,7 @@ import { enqueueTasks, insertSendLetterTask, type TaskMessage } from '@/tasks/ta
 import { planSignerEmail, readSignerEmailSender, sendSignerEmail, takeSignerEmailSlot, type SignerEmailPlan, type SignerEmailSender } from '@/requests/send-signer-email';
 
 // What this file reaches besides the database and the clock.
-type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'verifyAddress' | 'alertOperator' | 'queue' | 'tasks' | 'secrets' | 'deadlines' | 'email'>;
+type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'verifyAddress' | 'alertOperator' | 'queue' | 'tasks' | 'secrets' | 'deadlines' | 'email' | 'imb'>;
 
 // 50 test requests per account per UTC day.
 const TEST_DAILY_CREATE_LIMIT = 50;
@@ -116,6 +117,7 @@ type Written = {
   readonly stampedObjectKey: string;
   readonly stampedLayout: 'whole' | 'incremental';
   readonly signerEmail: SignerEmailPlan | null;
+  readonly imbDigits: string | null;
 };
 
 function statusDetailFor(delivery: CreateRequestInput['delivery']): string {
@@ -152,7 +154,7 @@ async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps & Pick
     holdDays: input.original.disposition === 'hold' ? input.original.hold_days : null, scanRetentionDays: input.scan_retention_days,
     keepEnvelopeImage: input.keep_envelope_image, fileID: written.fileID, webhookEndpointID: input.webhook_endpoint ?? null,
     pageCount: written.pageCount, stampedObjectKey: written.stampedObjectKey, stampedLayout: written.stampedLayout, dataKeyWrapped: written.sealing.dataKeyWrapped, keyVersion: written.sealing.keyVersion,
-    ...written.links, ...written.signer.columns, ...readSignerPlace(input.signer, mode), apiVersion: API_VERSION,
+    imbDigits: written.imbDigits, ...written.links, ...written.signer.columns, ...readSignerPlace(input.signer, mode), apiVersion: API_VERSION,
     expiresAt, createdAt: now, updatedAt: now,
   });
   await tx.insert(signatureFieldsTable).values(buildFieldRows(written.fields, owner));
@@ -241,6 +243,13 @@ function placePageCodes(pageCodes: IssuedPageCodes, stamp: { readonly matrices: 
 
 const IDENTITY_MATRIX: StampMatrix = [1, 0, 0, 1, 0, 0];
 
+// A live cover sheet gets a fresh barcode once we have a Mailer ID.
+async function takeReturnBarcode(scope: Scope): Promise<ReturnBarcode | null> {
+  const { imb } = scope.deps;
+  if (imb === null || scope.principal.mode !== 'live') return null;
+  return buildReturnBarcode(imb, await runAccountTransaction(scope, takeImbSerial));
+}
+
 // The stamped PDF, from the pdf Worker: the whole stamped PDF, or the tail
 // appended to the original. The pages returned are the document's and any
 // appended signature page.
@@ -250,12 +259,16 @@ async function stampDocument(scope: Scope, request: { readonly requestID: string
   const { input, document } = request;
   const returnedPages = document.pageCount + (document.fields[0]?.source === 'appended' ? 1 : 0);
   const pageCodes = await issuePageCodes(deps, { requestID: request.requestID, accountID: key.accountID, mode: key.mode, branding: input.branding, returnedPages });
-  const instructions = { mode: key.mode, branding: input.branding, requested: input.signature_fields ?? [], codes: pageCodes.codes, reference: pageCodes.reference };
+  const barcode = await takeReturnBarcode(scope);
+  const instructions = {
+    mode: key.mode, branding: input.branding, requested: input.signature_fields ?? [], codes: pageCodes.codes, reference: pageCodes.reference,
+    ...(barcode === null ? {} : { imbBars: barcode.bars }),
+  };
   const { basis } = document;
   const answer = basis.kind === 'incremental'
     ? await deps.pdf.stampSkeleton(basis.bundle, { instructions, param: 'file' })
     : await deps.pdf.stampPDF(basis.bytes, { instructions, pushes: document.pushes, param: 'file' });
-  return { pageCodes: placePageCodes(pageCodes, { matrices: answer.matrices, pageCount: document.pageCount }), stamped: answer.bytes };
+  return { pageCodes: placePageCodes(pageCodes, { matrices: answer.matrices, pageCount: document.pageCount }), stamped: answer.bytes, imbDigits: barcode?.digits ?? null };
 }
 
 // The pages that go in the envelope: the caller's, and the signature page
@@ -314,7 +327,7 @@ async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) 
   checkBalanceCovers(preflight.available, { mode: key.mode, price });
   await verifyLiveAddressee(scope, input);
   const requestID = createPublicID('sr');
-  const { pageCodes, stamped } = await stampDocument(scope, { requestID, input, document });
+  const { pageCodes, stamped, imbDigits } = await stampDocument(scope, { requestID, input, document });
   const subject = { accountID: key.accountID, mode: key.mode, subjectID: requestID };
   const sealing: SealingContext = { ...subject, ...(await deps.vault.createDataKey(subject)) };
   const signer = await sealSignerAndMetadata(deps.vault, { sealing, indexKey: preflight.indexKey }, input);
@@ -325,7 +338,7 @@ async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) 
   if (fileID === undefined) throw createAppError('ERR_INTERNAL');
   const written: Written = {
     requestID, input, sealing, signer, links: issued.columns, price, pageCount: document.pageCount, fields: document.fields, fileID, newFile: document.newFile, pageCodes,
-    stampedObjectKey, stampedLayout: document.basis.kind, signerEmail,
+    stampedObjectKey, stampedLayout: document.basis.kind, signerEmail, imbDigits,
   };
   return { written, issued };
 }

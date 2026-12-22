@@ -133,7 +133,7 @@ export async function startStamping(source: StampSource, at: { readonly total: n
 
 // The cover sheet, first in every stamped document.
 export function addCover(stamping: Stamping): PDFPage {
-  const cover = addCoverSheet(stamping.document, { fonts: stamping.fonts, logo: stamping.blackLogo });
+  const cover = addCoverSheet(stamping.document, { fonts: stamping.fonts, logo: stamping.blackLogo, imbBars: stamping.instructions.imbBars ?? null });
   finishPage(stamping, cover, null);
   return cover;
 }

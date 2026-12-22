@@ -71,6 +71,7 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
     addressHMAC: mailed ? generateOpaqueText(rng) : null,
     metadataSealed: rng.chance(0.7) ? `v1.${generateOpaqueText(rng, 90)}` : null,
     resultScanFileID: null,
+    imbDigits: null,
     letterObjectKey: null,
     mailTrackingID: null,
     apiVersion: '2027-01-15',

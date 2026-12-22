@@ -15,6 +15,7 @@ import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { ScenarioDeps } from '@/seed/scenarios/scenario-builders';
 import { createAPIApp } from '@/api/create-api-app';
 import type { APIDeps } from '@/api-kit/api-context';
+import type { ImbSettings } from '@/postal/postal-contract';
 import { createAuthApp } from '@/auth/create-auth-app';
 import { fakeBotCheck } from '@/bot-check/bot-check-contract';
 import { createCapturingEmailProvider } from '@/email/email-contract';
@@ -95,13 +96,13 @@ const TEST_MAIL_FROM = { name: 'Synthetic Returns', line1: 'PO Box 1', city: 'Te
 
 // The provider deps of an API app that never takes a payment or sends a
 // letter: the concurrency suite's apps.
-export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'providerDatabase' | 'payments' | 'deadlines' | 'alertOperator' | 'tasks' | 'lobWebhookSecrets' | 'receiptKeySets' | 'email'> {
+export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'providerDatabase' | 'payments' | 'deadlines' | 'alertOperator' | 'tasks' | 'lobWebhookSecrets' | 'receiptKeySets' | 'email' | 'imb'> {
   return {
     email: createCapturingEmailProvider(),
     receiptKeySets: { live: [], test: [] },
     providerDatabase: database, deadlines: createMemoryMarkerStore(), alertOperator: async () => false,
     payments: { providers: { test: null, live: null }, webhookSecrets: { test: null, live: null } },
-    tasks: { sendBatch: async () => undefined }, lobWebhookSecrets: { test: null, live: null },
+    tasks: { sendBatch: async () => undefined }, lobWebhookSecrets: { test: null, live: null }, imb: null,
   };
 }
 
@@ -245,6 +246,8 @@ async function setupApp() {
     }),
   });
   const receiptKeySets = await readTestReceiptKeySets();
+  // Null, as before USPS gives us a Mailer ID, unless a test sets it.
+  const imb: { settings: ImbSettings | null } = { settings: null };
   const api = createAPIApp({
     resolveDeps: () => ({
       receiptKeySets,
@@ -253,7 +256,7 @@ async function setupApp() {
       queue, outboxMarker, secrets: TEST_API_SECRETS, mail, tasks, lobWebhookSecrets: TEST_LOB_WEBHOOK_SECRETS,
       verifyAddress: createLobAddressVerifier('live_fake', fetcher.fetch), email: apiEmail,
       providerDatabase: db, deadlines, alertOperator: async (code) => operatorAlerts.push(code),
-      payments,
+      payments, imb: imb.settings,
     }),
   });
   // The webhooks Worker's database, counting every query it sends, so a
@@ -399,6 +402,7 @@ async function setupApp() {
     // The DEADLINES KV namespace the API and auth Workers write deadline
     // markers to, and the deadlines Worker's hourly pass over it.
     deadlines,
+    imb,
     deadlinePass: { deps: deadlinePassDeps, opens: deadlineOpens, run: async () => runDeadlinePass(deadlinePassDeps) },
     rateLimiter,
     fetcher,
@@ -477,6 +481,7 @@ async function setupApp() {
       deadlines.counts.writes = 0;
       deadlines.refuseWrites = false;
       deadlines.failWrites = false;
+      imb.settings = null;
       authEmail.sent.length = 0;
       apiEmail.sent.length = 0;
       operatorAlerts.length = 0;

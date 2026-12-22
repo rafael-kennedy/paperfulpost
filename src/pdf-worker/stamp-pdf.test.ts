@@ -8,6 +8,7 @@ import { createPageCode } from '@/crypto/crypto-contract';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient, type StampInstructions } from '@/pdf-worker/pdf-worker-contract';
 import { formatReference } from '@/pdf-worker/stamp-sheets';
+import { encodeImb } from '@/postal/encode-imb';
 import { COLLIDING_NAMES, HOSTILE_STRINGS, makeCollidingNamesPDF, makeCornerPDF, makeHostilePDF, makePDF, makePlainPDF } from '@/test-utils/make-documents';
 import { countDarkPixels } from '@/test-utils/count-dark-pixels';
 import { makeRawPDF } from '@/test-utils/make-font-pdf';
@@ -249,5 +250,35 @@ describe('the stamped PDF', () => {
     const sheet = readPageContents(stamped, stamped.getPage(3)).join('\n').toUpperCase();
     const hex = Array.from(formatReference(reference), (character) => character.charCodeAt(0).toString(16).padStart(2, '0')).join('').toUpperCase();
     expect(sheet).toContain(hex);
+  });
+});
+
+// Each black rectangle no wider than a barcode bar on the cover sheet, left
+// to right.
+function readThinBars(contents: readonly string[]): { x: number; y: number; height: number }[] {
+  const bar = /1 0 0 1 ([\d.]+) ([\d.]+) cm\n(?:1 0 0 1 0 0 cm\n)*0 0 m\n0 ([\d.]+) l\n([\d.]+) [\d.]+ l/gu;
+  return contents.flatMap((content) => [...content.matchAll(bar)])
+    .filter((match) => Number(match[4]) < 2)
+    .map((match) => ({ x: Number(match[1]), y: Number(match[2]), height: Number(match[3]) }))
+    .sort((a, b) => a.x - b.x);
+}
+
+describe('the cover sheet barcode', () => {
+  it('draws each bar with its own reach above and below the tracker', async () => {
+    const bars = encodeImb({ trackingCode: '00040123456000000001', routingCode: '40403' });
+    const stamped = await stamp(makePlainPDF(1), { codes: codes(2), mode: 'live', imbBars: bars });
+    const drawn = readThinBars(readPageContents(stamped, stamped.getPage(0)));
+    const bottom = Math.min(...drawn.map((rect) => rect.y));
+    const top = Math.max(...drawn.map((rect) => rect.y + rect.height));
+    const shapes = drawn.map((rect) => {
+      const descends = rect.y - bottom < 0.01;
+      const ascends = top - (rect.y + rect.height) < 0.01;
+      if (descends) return ascends ? 'F' : 'D';
+      return ascends ? 'A' : 'T';
+    });
+    expect(shapes.join('')).toBe(bars);
+    // USPS-B-3200: a full bar is 0.125 to 0.165 inch.
+    expect((top - bottom) / 72).toBeGreaterThan(0.125);
+    expect((top - bottom) / 72).toBeLessThan(0.165);
   });
 });
