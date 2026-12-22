@@ -26,6 +26,8 @@ import { openSnapshot, seedBaseline } from '@/test-utils/test-database';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 import { importAESKey, type VaultKeys } from '@/vault/vault-crypto';
+import { importReceiptSigningKey } from '@/vault/sign-receipt';
+import { toReceiptPublicKey, type ReceiptKeySets } from '@/receipts/receipts-shared';
 import type { DeadlinePassDeps } from '@/deadlines/deadline-pass-deps';
 import { runDeadlinePass } from '@/deadlines/run-deadline-pass';
 import { createMemoryMarkerStore } from '@/events/events-contract';
@@ -93,8 +95,9 @@ const TEST_MAIL_FROM = { name: 'Synthetic Returns', line1: 'PO Box 1', city: 'Te
 
 // The provider deps of an API app that never takes a payment or sends a
 // letter: the concurrency suite's apps.
-export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'providerDatabase' | 'payments' | 'deadlines' | 'alertOperator' | 'tasks' | 'lobWebhookSecrets'> {
+export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'providerDatabase' | 'payments' | 'deadlines' | 'alertOperator' | 'tasks' | 'lobWebhookSecrets' | 'receiptKeySets'> {
   return {
+    receiptKeySets: { live: [], test: [] },
     providerDatabase: database, deadlines: createMemoryMarkerStore(), alertOperator: async () => false,
     payments: { providers: { test: null, live: null }, webhookSecrets: { test: null, live: null } },
     tasks: { sendBatch: async () => undefined }, lobWebhookSecrets: { test: null, live: null },
@@ -113,12 +116,39 @@ export async function fetchTestAssets(request: Request): Promise<Response> {
   return new Response('not found', { status: 404 });
 }
 
+// An Ed25519 key from a fixed low-entropy seed, as the JWK the receipt
+// key secrets hold: the seed wrapped as PKCS#8 (RFC 8410), exported once.
+const PKCS8_ED25519_PREFIX = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+
+async function createTestReceiptJWK(fill: number): Promise<{ x: string; d: string }> {
+  const pkcs8 = Uint8Array.from([...PKCS8_ED25519_PREFIX, ...new Uint8Array(32).fill(fill)]);
+  const key = await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'Ed25519' }, true, ['sign']);
+  const jwk = await crypto.subtle.exportKey('jwk', key);
+  if (jwk.x === undefined || jwk.d === undefined) throw new TypeError('Ed25519 JWK export without x or d');
+  return { x: jwk.x, d: jwk.d };
+}
+
+const TEST_RECEIPT_KEY_FILLS = { live: 5, test: 6 } as const;
+
+// The key sets the API publishes in tests: the public halves of the test
+// vault's receipt keys.
+async function readTestReceiptKeySets(): Promise<ReceiptKeySets> {
+  return {
+    live: [await toReceiptPublicKey('live', (await createTestReceiptJWK(TEST_RECEIPT_KEY_FILLS.live)).x)],
+    test: [await toReceiptPublicKey('test', (await createTestReceiptJWK(TEST_RECEIPT_KEY_FILLS.test)).x)],
+  };
+}
+
 export async function importTestVaultKeys(fills: { document: number; account: number; webhook: number }): Promise<VaultKeys> {
   return {
     documentKEK: await importAESKey(testKey(fills.document)),
     accountKeyKEK: await importAESKey(testKey(fills.account)),
     webhookSecretKEK: await importAESKey(testKey(fills.webhook)),
     accountSecretKEK: await importAESKey(testKey(4)),
+    receiptKeys: {
+      live: await importReceiptSigningKey('live', await createTestReceiptJWK(TEST_RECEIPT_KEY_FILLS.live)),
+      test: await importReceiptSigningKey('test', await createTestReceiptJWK(TEST_RECEIPT_KEY_FILLS.test)),
+    },
   };
 }
 
@@ -198,8 +228,10 @@ async function setupApp() {
       rateLimiter, alertOperator: async (code) => operatorAlerts.push(code), assets: fetchTestAssets, secrets: TEST_AUTH_SECRETS, deadlines,
     }),
   });
+  const receiptKeySets = await readTestReceiptKeySets();
   const api = createAPIApp({
     resolveDeps: () => ({
+      receiptKeySets,
       auth: async (request) => auth.fetch(request), appEnv: 'test',
       database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
       queue, outboxMarker, secrets: TEST_API_SECRETS, mail, tasks, lobWebhookSecrets: TEST_LOB_WEBHOOK_SECRETS,

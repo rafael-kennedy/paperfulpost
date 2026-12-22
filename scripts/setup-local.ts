@@ -5,6 +5,7 @@
 import { mkdir } from 'node:fs/promises';
 import { applyDatabase } from '@/database/apply-database';
 import { encodeBase64URL, generateRandomToken } from '@/crypto/crypto-contract';
+import { receiptPrivateKeySchema, toReceiptPublicKey } from '@/receipts/receipts-shared';
 import { LOCAL_STAFF_EMAIL } from '@/seed/scenarios/seed-local-staff';
 import {
   createClientRunner, openSuperuserClient, readLocalDatabaseName, readDevVars, WORKER_NAMES, writeDevVars, type WorkerName,
@@ -28,6 +29,20 @@ const existing: Record<string, string> = {};
 for (const worker of WORKER_NAMES) Object.assign(existing, await readDevVars(worker));
 const aesKey = (): string => encodeBase64URL(crypto.getRandomValues(new Uint8Array(32)));
 const secret = (name: string, make: () => string): string => existing[name] ?? make();
+// Local receipt keys, one per mode, as the private JWK the vault reads.
+const receiptKey = async (name: string): Promise<string> => {
+  const kept = existing[name];
+  if (kept !== undefined) return kept;
+  const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const jwk = receiptPrivateKeySchema.parse(await crypto.subtle.exportKey('jwk', pair.privateKey));
+  return JSON.stringify(jwk);
+};
+const receiptKeyLive = await receiptKey('RECEIPT_KEY_LIVE');
+const receiptKeyTest = await receiptKey('RECEIPT_KEY_TEST');
+const publicReceiptKeys = JSON.stringify({
+  live: [await toReceiptPublicKey('live', receiptPrivateKeySchema.parse(JSON.parse(receiptKeyLive)).x)],
+  test: [await toReceiptPublicKey('test', receiptPrivateKeySchema.parse(JSON.parse(receiptKeyTest)).x)],
+});
 const secrets = {
   API_KEY_PEPPER: secret('API_KEY_PEPPER', () => generateRandomToken()),
   SIGNER_LINK_PEPPER: secret('SIGNER_LINK_PEPPER', () => generateRandomToken()),
@@ -44,10 +59,12 @@ const secrets = {
   EMAIL_TOKEN_PEPPER: secret('EMAIL_TOKEN_PEPPER', () => generateRandomToken()),
   SIGNUP_LINK_KEY: secret('SIGNUP_LINK_KEY', aesKey),
   STRIPE_WEBHOOK_SECRET_TEST: secret('STRIPE_WEBHOOK_SECRET_TEST', () => `whsec_local_${generateRandomToken()}`),
+  RECEIPT_KEY_LIVE: receiptKeyLive,
+  RECEIPT_KEY_TEST: receiptKeyTest,
 };
 const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
   api: ['API_KEY_PEPPER', 'SIGNER_LINK_PEPPER', 'SIGNER_SESSION_KEY', 'FILES_LINK_SIGNING_KEY', 'PAGE_CODE_PEPPER', 'SESSION_PEPPER', 'STRIPE_WEBHOOK_SECRET_TEST'],
-  vault: ['DOCUMENT_KEK', 'ACCOUNT_KEY_KEK', 'WEBHOOK_SECRET_KEK', 'ACCOUNT_SECRET_KEK'],
+  vault: ['DOCUMENT_KEK', 'ACCOUNT_KEY_KEK', 'WEBHOOK_SECRET_KEK', 'ACCOUNT_SECRET_KEK', 'RECEIPT_KEY_LIVE', 'RECEIPT_KEY_TEST'],
   files: ['SIGNER_LINK_PEPPER', 'FILES_LINK_SIGNING_KEY', 'STAFF_FILES_LINK_KEY'],
   webhooks: [],
   staff: ['PAGE_CODE_PEPPER', 'STAFF_FILES_LINK_KEY'],
@@ -60,7 +77,7 @@ const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
 // staff Worker signs every local request in as the seeded staff member
 // instead of checking an Access JWT.
 const extra: Record<WorkerName, Record<string, string>> = {
-  api: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' }, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' },
+  api: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com', RECEIPT_PUBLIC_KEYS: publicReceiptKeys }, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' },
   staff: { DEV_STAFF_EMAIL: LOCAL_STAFF_EMAIL, DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
   auth: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
   deadlines: {},

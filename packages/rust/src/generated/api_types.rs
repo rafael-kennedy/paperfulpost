@@ -149,6 +149,225 @@ impl BalanceSettled {
         ::std::default::Default::default()
     }
 }
+///`CustodyCorrection`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(transparent)]
+pub struct CustodyCorrection(pub ::std::option::Option<CustodyCorrectionInner>);
+impl ::std::ops::Deref for CustodyCorrection {
+    type Target = ::std::option::Option<CustodyCorrectionInner>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<CustodyCorrection>
+for ::std::option::Option<CustodyCorrectionInner> {
+    fn from(value: CustodyCorrection) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::option::Option<CustodyCorrectionInner>>
+for CustodyCorrection {
+    fn from(value: ::std::option::Option<CustodyCorrectionInner>) -> Self {
+        Self(value)
+    }
+}
+///`CustodyCorrectionInner`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct CustodyCorrectionInner {
+    pub field: ::std::string::String,
+    pub previous: ::std::string::String,
+    ///miskeyed, wrong_page_match, wrong_field_result, wrong_postmark or other.
+    pub reason: ::std::string::String,
+    pub value: ::std::string::String,
+}
+impl CustodyCorrectionInner {
+    pub fn builder() -> builder::CustodyCorrectionInner {
+        ::std::default::Default::default()
+    }
+}
+///`CustodyEvent`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Eq, PartialEq)]
+pub struct CustodyEvent {
+    ///account: your key or dashboard; staff: one of our staff; carrier: the mail carrier's tracking; system: paperfulpost itself.
+    pub actor: CustodyEventActor,
+    pub correction: CustodyCorrection,
+    ///For a correction, the seq of the entry it corrects. That entry stays as it was.
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub corrects_seq: ::std::option::Option<i64>,
+    pub created: ::std::string::String,
+    ///IDs, codes and results the entry recorded. Never personal data or scan content; hashes only for traceability accounts.
+    pub details: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    ///Traceability accounts only: SHA-256 of prev_hash and the entry (see the receipt verification guide).
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub hash: ::std::option::Option<::std::string::String>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub prev_hash: ::std::option::Option<::std::string::String>,
+    ///The staff role that acted (receiver, verifier, attester, custodian or admin); null for other actors.
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub role: ::std::option::Option<::std::string::String>,
+    ///Position in the request's chain, from 1.
+    pub seq: i64,
+    #[serde(rename = "type")]
+    pub type_: ::std::string::String,
+}
+impl CustodyEvent {
+    pub fn builder() -> builder::CustodyEvent {
+        ::std::default::Default::default()
+    }
+}
+///account: your key or dashboard; staff: one of our staff; carrier: the mail carrier's tracking; system: paperfulpost itself.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum CustodyEventActor {
+    #[serde(rename = "account")]
+    Account,
+    #[serde(rename = "staff")]
+    Staff,
+    #[serde(rename = "carrier")]
+    Carrier,
+    #[serde(rename = "system")]
+    System,
+}
+impl ::std::convert::TryFrom<&str> for CustodyEventActor {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CustodyEventActor {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for CustodyEventActor {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Account => f.write_str("account"),
+            Self::Staff => f.write_str("staff"),
+            Self::Carrier => f.write_str("carrier"),
+            Self::System => f.write_str("system"),
+        }
+    }
+}
+impl ::std::str::FromStr for CustodyEventActor {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "account" => Ok(Self::Account),
+            "staff" => Ok(Self::Staff),
+            "carrier" => Ok(Self::Carrier),
+            "system" => Ok(Self::System),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`CustodyTimeline`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Eq, PartialEq)]
+pub struct CustodyTimeline {
+    pub events: ::std::vec::Vec<CustodyEvent>,
+    pub livemode: bool,
+    pub object: CustodyTimelineObject,
+    ///Traceability accounts only: the signed receipt (a compact JWS), once the request is final.
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub receipt: ::std::option::Option<::std::string::String>,
+    ///Signed addenda for entries after the receipt, oldest first.
+    pub receipt_addenda: ::std::vec::Vec<::std::string::String>,
+    pub signature_request: ::std::string::String,
+}
+impl CustodyTimeline {
+    pub fn builder() -> builder::CustodyTimeline {
+        ::std::default::Default::default()
+    }
+}
+///`CustodyTimelineObject`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum CustodyTimelineObject {
+    #[serde(rename = "custody_timeline")]
+    CustodyTimeline,
+}
+impl ::std::convert::TryFrom<&str> for CustodyTimelineObject {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CustodyTimelineObject {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for CustodyTimelineObject {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::CustodyTimeline => f.write_str("custody_timeline"),
+        }
+    }
+}
+impl ::std::str::FromStr for CustodyTimelineObject {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "custody_timeline" => Ok(Self::CustodyTimeline),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 ///`Error`
 #[derive(
     ::serde::Deserialize,
@@ -326,6 +545,8 @@ pub enum ErrorErrorCode {
     InternalError,
     #[serde(rename = "delivery_mismatch")]
     DeliveryMismatch,
+    #[serde(rename = "receipt_mode_mismatch")]
+    ReceiptModeMismatch,
     #[serde(rename = "document_unavailable")]
     DocumentUnavailable,
 }
@@ -408,6 +629,7 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::ServiceMisconfigured => f.write_str("service_misconfigured"),
             Self::InternalError => f.write_str("internal_error"),
             Self::DeliveryMismatch => f.write_str("delivery_mismatch"),
+            Self::ReceiptModeMismatch => f.write_str("receipt_mode_mismatch"),
             Self::DocumentUnavailable => f.write_str("document_unavailable"),
         }
     }
@@ -476,6 +698,7 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "service_misconfigured" => Ok(Self::ServiceMisconfigured),
             "internal_error" => Ok(Self::InternalError),
             "delivery_mismatch" => Ok(Self::DeliveryMismatch),
+            "receipt_mode_mismatch" => Ok(Self::ReceiptModeMismatch),
             "document_unavailable" => Ok(Self::DocumentUnavailable),
             _ => Err("invalid value".into()),
         }
@@ -3157,7 +3380,9 @@ pub struct SignatureRequestResult {
     pub original: SignatureRequestResultOriginal,
     pub outcome: SignatureRequestResultOutcome,
     pub postmark: (),
-    pub receipt: (),
+    ///Traceability accounts only: the signed custody receipt, a compact JWS (EdDSA) to verify against the published key set of the request's mode; null otherwise or until the request is final. Test receipts say livemode false and verify only against the test keys.
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub receipt: ::std::option::Option<::std::string::String>,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub received_at: ::std::option::Option<::std::string::String>,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
@@ -4574,6 +4799,424 @@ pub mod builder {
             Self {
                 all_time: Ok(value.all_time),
                 current_month: Ok(value.current_month),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct CustodyCorrectionInner {
+        field: ::std::result::Result<::std::string::String, ::std::string::String>,
+        previous: ::std::result::Result<::std::string::String, ::std::string::String>,
+        reason: ::std::result::Result<::std::string::String, ::std::string::String>,
+        value: ::std::result::Result<::std::string::String, ::std::string::String>,
+    }
+    impl ::std::default::Default for CustodyCorrectionInner {
+        fn default() -> Self {
+            Self {
+                field: Err("no value supplied for field".to_string()),
+                previous: Err("no value supplied for previous".to_string()),
+                reason: Err("no value supplied for reason".to_string()),
+                value: Err("no value supplied for value".to_string()),
+            }
+        }
+    }
+    impl CustodyCorrectionInner {
+        pub fn field<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.field = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for field: {e}"));
+            self
+        }
+        pub fn previous<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.previous = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for previous: {e}")
+                });
+            self
+        }
+        pub fn reason<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.reason = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for reason: {e}"));
+            self
+        }
+        pub fn value<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.value = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for value: {e}"));
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<CustodyCorrectionInner>
+    for super::CustodyCorrectionInner {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: CustodyCorrectionInner,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                field: value.field?,
+                previous: value.previous?,
+                reason: value.reason?,
+                value: value.value?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::CustodyCorrectionInner> for CustodyCorrectionInner {
+        fn from(value: super::CustodyCorrectionInner) -> Self {
+            Self {
+                field: Ok(value.field),
+                previous: Ok(value.previous),
+                reason: Ok(value.reason),
+                value: Ok(value.value),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct CustodyEvent {
+        actor: ::std::result::Result<super::CustodyEventActor, ::std::string::String>,
+        correction: ::std::result::Result<
+            super::CustodyCorrection,
+            ::std::string::String,
+        >,
+        corrects_seq: ::std::result::Result<
+            ::std::option::Option<i64>,
+            ::std::string::String,
+        >,
+        created: ::std::result::Result<::std::string::String, ::std::string::String>,
+        details: ::std::result::Result<
+            ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+            ::std::string::String,
+        >,
+        hash: ::std::result::Result<
+            ::std::option::Option<::std::string::String>,
+            ::std::string::String,
+        >,
+        prev_hash: ::std::result::Result<
+            ::std::option::Option<::std::string::String>,
+            ::std::string::String,
+        >,
+        role: ::std::result::Result<
+            ::std::option::Option<::std::string::String>,
+            ::std::string::String,
+        >,
+        seq: ::std::result::Result<i64, ::std::string::String>,
+        type_: ::std::result::Result<::std::string::String, ::std::string::String>,
+    }
+    impl ::std::default::Default for CustodyEvent {
+        fn default() -> Self {
+            Self {
+                actor: Err("no value supplied for actor".to_string()),
+                correction: Err("no value supplied for correction".to_string()),
+                corrects_seq: Err("no value supplied for corrects_seq".to_string()),
+                created: Err("no value supplied for created".to_string()),
+                details: Err("no value supplied for details".to_string()),
+                hash: Err("no value supplied for hash".to_string()),
+                prev_hash: Err("no value supplied for prev_hash".to_string()),
+                role: Err("no value supplied for role".to_string()),
+                seq: Err("no value supplied for seq".to_string()),
+                type_: Err("no value supplied for type_".to_string()),
+            }
+        }
+    }
+    impl CustodyEvent {
+        pub fn actor<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::CustodyEventActor>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.actor = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for actor: {e}"));
+            self
+        }
+        pub fn correction<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::CustodyCorrection>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.correction = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for correction: {e}")
+                });
+            self
+        }
+        pub fn corrects_seq<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<i64>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.corrects_seq = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for corrects_seq: {e}")
+                });
+            self
+        }
+        pub fn created<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.created = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for created: {e}")
+                });
+            self
+        }
+        pub fn details<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<
+                ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+            >,
+            T::Error: ::std::fmt::Display,
+        {
+            self.details = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for details: {e}")
+                });
+            self
+        }
+        pub fn hash<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.hash = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for hash: {e}"));
+            self
+        }
+        pub fn prev_hash<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.prev_hash = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for prev_hash: {e}")
+                });
+            self
+        }
+        pub fn role<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.role = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for role: {e}"));
+            self
+        }
+        pub fn seq<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<i64>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.seq = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for seq: {e}"));
+            self
+        }
+        pub fn type_<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.type_ = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for type_: {e}"));
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<CustodyEvent> for super::CustodyEvent {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: CustodyEvent,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                actor: value.actor?,
+                correction: value.correction?,
+                corrects_seq: value.corrects_seq?,
+                created: value.created?,
+                details: value.details?,
+                hash: value.hash?,
+                prev_hash: value.prev_hash?,
+                role: value.role?,
+                seq: value.seq?,
+                type_: value.type_?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::CustodyEvent> for CustodyEvent {
+        fn from(value: super::CustodyEvent) -> Self {
+            Self {
+                actor: Ok(value.actor),
+                correction: Ok(value.correction),
+                corrects_seq: Ok(value.corrects_seq),
+                created: Ok(value.created),
+                details: Ok(value.details),
+                hash: Ok(value.hash),
+                prev_hash: Ok(value.prev_hash),
+                role: Ok(value.role),
+                seq: Ok(value.seq),
+                type_: Ok(value.type_),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct CustodyTimeline {
+        events: ::std::result::Result<
+            ::std::vec::Vec<super::CustodyEvent>,
+            ::std::string::String,
+        >,
+        livemode: ::std::result::Result<bool, ::std::string::String>,
+        object: ::std::result::Result<
+            super::CustodyTimelineObject,
+            ::std::string::String,
+        >,
+        receipt: ::std::result::Result<
+            ::std::option::Option<::std::string::String>,
+            ::std::string::String,
+        >,
+        receipt_addenda: ::std::result::Result<
+            ::std::vec::Vec<::std::string::String>,
+            ::std::string::String,
+        >,
+        signature_request: ::std::result::Result<
+            ::std::string::String,
+            ::std::string::String,
+        >,
+    }
+    impl ::std::default::Default for CustodyTimeline {
+        fn default() -> Self {
+            Self {
+                events: Err("no value supplied for events".to_string()),
+                livemode: Err("no value supplied for livemode".to_string()),
+                object: Err("no value supplied for object".to_string()),
+                receipt: Err("no value supplied for receipt".to_string()),
+                receipt_addenda: Err(
+                    "no value supplied for receipt_addenda".to_string(),
+                ),
+                signature_request: Err(
+                    "no value supplied for signature_request".to_string(),
+                ),
+            }
+        }
+    }
+    impl CustodyTimeline {
+        pub fn events<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::vec::Vec<super::CustodyEvent>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.events = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for events: {e}"));
+            self
+        }
+        pub fn livemode<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<bool>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.livemode = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for livemode: {e}")
+                });
+            self
+        }
+        pub fn object<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::CustodyTimelineObject>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.object = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for object: {e}"));
+            self
+        }
+        pub fn receipt<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.receipt = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for receipt: {e}")
+                });
+            self
+        }
+        pub fn receipt_addenda<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::vec::Vec<::std::string::String>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.receipt_addenda = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for receipt_addenda: {e}")
+                });
+            self
+        }
+        pub fn signature_request<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.signature_request = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for signature_request: {e}")
+                });
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<CustodyTimeline> for super::CustodyTimeline {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: CustodyTimeline,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                events: value.events?,
+                livemode: value.livemode?,
+                object: value.object?,
+                receipt: value.receipt?,
+                receipt_addenda: value.receipt_addenda?,
+                signature_request: value.signature_request?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::CustodyTimeline> for CustodyTimeline {
+        fn from(value: super::CustodyTimeline) -> Self {
+            Self {
+                events: Ok(value.events),
+                livemode: Ok(value.livemode),
+                object: Ok(value.object),
+                receipt: Ok(value.receipt),
+                receipt_addenda: Ok(value.receipt_addenda),
+                signature_request: Ok(value.signature_request),
             }
         }
     }
@@ -7516,7 +8159,10 @@ pub mod builder {
             ::std::string::String,
         >,
         postmark: ::std::result::Result<(), ::std::string::String>,
-        receipt: ::std::result::Result<(), ::std::string::String>,
+        receipt: ::std::result::Result<
+            ::std::option::Option<::std::string::String>,
+            ::std::string::String,
+        >,
         received_at: ::std::result::Result<
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
@@ -7592,7 +8238,7 @@ pub mod builder {
         }
         pub fn receipt<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<()>,
+            T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
             T::Error: ::std::fmt::Display,
         {
             self.receipt = value
@@ -7649,7 +8295,7 @@ pub mod builder {
                 original: Ok(value.original),
                 outcome: Ok(value.outcome),
                 postmark: Ok(()),
-                receipt: Ok(()),
+                receipt: Ok(value.receipt),
                 received_at: Ok(value.received_at),
                 scan: Ok(value.scan),
             }

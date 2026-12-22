@@ -18,6 +18,7 @@ export type WebhookEndpoint = Schemas['WebhookEndpoint'];
 export type PaperfulEvent = Schemas['Event'];
 export type Balance = Schemas['Balance'];
 export type RequestLog = Schemas['RequestLog'];
+export type CustodyTimeline = Schemas['CustodyTimeline'];
 
 type WithUpload<T> = Omit<T, 'file'> & { readonly file?: UploadInput };
 export type CreateSignatureRequestParams = WithUpload<Schemas['SignatureRequestCreate']>;
@@ -84,6 +85,7 @@ function createSignatureRequests(send: Send) {
     // Issues new signer_url and pdf_url and revokes the old ones.
     issueSignerLink: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/signer_link`, options),
     deleteData: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/delete_data`, options),
+    custodyTimeline: async (id: string): Promise<CustodyTimeline> => send<CustodyTimeline>({ method: 'GET', path: `/v1/signature_requests/${idSegment(id)}/custody_events` }),
     updateMetadata: async (id: string, metadata: Schemas['SignatureRequestMetadataUpdate']['metadata'], options?: RequestOptions): Promise<SignatureRequest> =>
       post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/metadata`, options, { metadata }),
   };

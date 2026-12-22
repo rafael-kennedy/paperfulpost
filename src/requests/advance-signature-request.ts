@@ -3,7 +3,9 @@
 // status and outcome through the shared transition, one step at a time, in
 // one transaction, so it writes the custody entries, charge changes,
 // events and outbox rows the real path will. Reaching completed fills
-// result with a synthetic scan file_. Live keys get 404 (the route does
+// result with a synthetic scan file_ and, for a traceability account, a
+// receipt signed with the test key (a test request has no paper, so
+// completed is final). Live keys get 404 (the route does
 // not exist in live mode), and a test key never sees a live request.
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -22,6 +24,7 @@ import type { AppTransaction } from '@/database/database-contract';
 import { runAccountTransaction, type AccountScope } from '@/api-kit/api-context';
 import { enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 import { openJSONField, type VaultClient } from '@/vault/vault-contract';
+import { issueReceipt } from '@/receipts/receipts-contract';
 
 // What this file reaches besides the database and the clock.
 type Scope = AccountScope<keyof TransitionDeps | 'blobs' | 'queue'>;
@@ -80,6 +83,7 @@ async function runWalk(scope: Scope, advance: Advance, scan: StoredFile | null):
       const resultScan = step.status === 'completed' && usedScan ? { resultScanFileID: scan.fileID } : {};
       recorded.push(await transitionSignatureRequest(tx, deps, { ...step, requestID, source: 'test_helper', ...resultScan }));
     }
+    if (steps.some((step) => step.status === 'completed')) await issueReceipt(tx, deps.vault, { requestID, mode: key.mode });
     return { recorded, usedScan };
   });
 }

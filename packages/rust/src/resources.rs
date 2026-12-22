@@ -344,6 +344,11 @@ impl SignatureRequests {
         self.0.send(Call::new(Method::POST, &["v1", "signature_requests", id, "delete_data"])).await
     }
 
+    /// Every custody entry; hashes, the receipt and its addenda for traceability accounts.
+    pub async fn custody_timeline(self, id: &str) -> Result<types::CustodyTimeline, Error> {
+        self.0.send(Call::new(Method::GET, &["v1", "signature_requests", id, "custody_events"])).await
+    }
+
     pub async fn update_metadata(self, id: &str, metadata: types::Metadata) -> Result<types::SignatureRequest, Error> {
         let params = types::SignatureRequestMetadataUpdate { metadata };
         self.0.send(json_call(Method::POST, &["v1", "signature_requests", id, "metadata"], &params)?).await

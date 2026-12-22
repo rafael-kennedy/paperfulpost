@@ -29,6 +29,7 @@ import { createDashboardAPIApp } from '@/dashboard-api/create-dashboard-api-app'
 import { createFakeCheckoutRoutes } from '@/payments/fake-checkout-routes';
 import { createStripeWebhookRoutes } from '@/payments/stripe-webhook-routes';
 import { createLobWebhookRoutes } from '@/mail/lob-webhook-routes';
+import { createCustodyRoutes, createReceiptKeySetRoutes } from '@/receipts/receipts-routes';
 
 function buildOpenAPIInfo() {
   return {
@@ -109,7 +110,9 @@ export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) =>
   app.route('/', createStripeWebhookRoutes());
   app.route('/', createLobWebhookRoutes());
   app.route('/', createFakeCheckoutRoutes());
+  app.route('/', createReceiptKeySetRoutes());
   app.route('/', createRequestsRoutes());
+  app.route('/', createCustodyRoutes());
   app.route('/', createFilesRoutes());
   app.route('/', createWebhookEndpointsRoutes());
   app.route('/', createEventsRoutes());

@@ -44,6 +44,8 @@ import { generateAttestation } from '@/intake/generate-attestation';
 import { generateSplitIntake } from '@/intake/generate-intake';
 import { staffTable } from '@/staff/staff-schema';
 import { generateStaff } from '@/staff/generate-staff';
+import { receiptAddendaTable, receiptsTable } from '@/receipts/receipts-schema';
+import { generateReceipt, generateReceiptAddendum } from '@/receipts/generate-receipt';
 
 const app = useTestApp();
 
@@ -72,6 +74,8 @@ async function fillMode(context: ScenarioContext, account: SeededAccount, mode: 
   const intake = generateSplitIntake({}, context.rng);
   await insertGeneratedRow(context.sql, intakesTable, intake);
   await insertGeneratedRow(context.sql, attestationsTable, generateAttestation({ ...owner, requestID: request.requestID, intakeID: intake.id, staffID: attester.id }, context.rng));
+  await insertGeneratedRow(context.sql, receiptsTable, generateReceipt({ ...owner, requestID: request.requestID }, context.rng));
+  await insertGeneratedRow(context.sql, receiptAddendaTable, generateReceiptAddendum({ ...owner, requestID: request.requestID }, context.rng));
   return request.requestID;
 }
 
@@ -279,8 +283,8 @@ describe('identity and account isolation', () => {
       where n.nspname = 'public' and p.proname not like 'app\\_%' and has_function_privilege('pfp_app', p.oid, 'execute')
         and pg_get_function_identity_arguments(p.oid) ~ 'p_[a-z_]*id ' order by 1`);
     expect(functions.map((row) => row.name)).toEqual([
-      'api_key_revoke', 'custody_append', 'event_resend', 'ledger_append', 'request_delete_data', 'request_object_removed', 'spend_counter_take',
-      'top_up_attach_session', 'webhook_endpoint_rotate_secret',
+      'api_key_revoke', 'custody_append', 'event_resend', 'ledger_append', 'receipt_addendum_payload', 'receipt_addendum_record', 'receipt_payload',
+      'receipt_record', 'request_delete_data', 'request_object_removed', 'spend_counter_take', 'top_up_attach_session', 'webhook_endpoint_rotate_secret',
     ]);
     // Keys and endpoint secrets: only the identity's own account and mode.
     const sessionA = { session: { tokenHMAC: world.sessionA, mode: 'test' } };
@@ -329,6 +333,18 @@ describe('identity and account isolation', () => {
     expect((await append(world.b.testKey.hmac, world.requestA)).code).toBe('ERR_NOT_FOUND');
     expect((await append(world.a.testKey.hmac, world.requestB)).code).toBe('ERR_NOT_FOUND');
     expect((await append(world.a.testKey.hmac, world.requestA)).code).toBeNull();
+    // Receipts: built and recorded only for the key's own account and mode.
+    const head = 'a'.repeat(64);
+    const receiptCalls = [
+      'select * from receipt_payload($1)', 'select * from receipt_addendum_payload($1)',
+      `select receipt_record($1, 'a.b.c', '${head}')`, `select receipt_addendum_record($1, 1, 'a.b.c', '${head}')`,
+    ];
+    for (const text of receiptCalls) {
+      const call = async (hmac: string, requestID: string) => app.callAs({ role: 'pfp_app', apiKeyHMAC: hmac, text, params: [requestID] });
+      expect((await call(world.b.testKey.hmac, world.requestA)).code, text).toBe('ERR_NOT_FOUND');
+      expect((await call(world.liveKeyA.hmac, world.requestA)).code, text).toBe('ERR_NOT_FOUND');
+      expect((await call(world.a.testKey.hmac, world.requestB)).code, text).toBe('ERR_NOT_FOUND');
+    }
     const deleteData = async (hmac: string, requestID: string) => app.callAs({
       role: 'pfp_app', apiKeyHMAC: hmac, text: 'select * from request_delete_data($1)', params: [requestID],
     });

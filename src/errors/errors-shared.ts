@@ -94,6 +94,9 @@ export const ERR_LIVE_NOT_READY = 'ERR_LIVE_NOT_READY';
 // New requests, charges, keys and top-ups for an account held by a
 // dispute or a staff suspension, in both modes.
 export const ERR_ACCOUNT_FROZEN = 'ERR_ACCOUNT_FROZEN';
+// A receipt payload whose livemode disagrees with the mode of the key asked
+// to sign it: a bug, never a caller error.
+export const ERR_RECEIPT_MODE_MISMATCH = 'ERR_RECEIPT_MODE_MISMATCH';
 
 // The public error types (api.md, Errors), plus rate_limit_error
 // for test_mode_daily_limit and rate_limited.
@@ -164,6 +167,7 @@ export const PUBLIC_ERROR_CODES = {
   ERR_CONFIG_INVALID: { status: 500, type: 'api_error', code: 'service_misconfigured', message: 'The service is misconfigured. Retry later; we have been alerted.' },
   ERR_INTERNAL: { status: 500, type: 'api_error', code: 'internal_error', message: 'Something went wrong on our side. It is safe to retry.' },
   ERR_DELIVERY_ACCOUNT_MISMATCH: { status: 500, type: 'api_error', code: 'delivery_mismatch', message: 'A webhook delivery was refused by an internal check. It is safe to retry.' },
+  ERR_RECEIPT_MODE_MISMATCH: { status: 500, type: 'api_error', code: 'receipt_mode_mismatch', message: 'A receipt was refused by an internal check. Contact support with the request ID.' },
   ERR_VAULT_OPEN_FAILED: { status: 500, type: 'api_error', code: 'document_unavailable', message: 'A stored document or field could not be opened. Contact support with the request ID.' },
 } as const satisfies Record<string, { status: number; type: (typeof PUBLIC_ERROR_TYPES)[number]; code: string; message: string }>;
 

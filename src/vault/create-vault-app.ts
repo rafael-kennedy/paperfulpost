@@ -7,8 +7,9 @@ import { createAppError } from '@/errors/app-error';
 import { respondToError, validateRequest } from '@/http/http-contract';
 import {
   accountIndexKeySchema, fieldMapSchema, indexLabelSchema, sealingContextSchema, sealingSubjectSchema, readDocumentContextHeader, vaultSubjectSchema,
-  totpCheckSchema, VAULT_CONTEXT_HEADER, webhookSignatureRequestSchema,
+  receiptSignRequestSchema, totpCheckSchema, VAULT_CONTEXT_HEADER, webhookSignatureRequestSchema,
 } from '@/vault/vault-contract';
+import { signReceipt } from '@/vault/sign-receipt';
 import {
   computeIndexHMACs, createAccountIndexKey, createDataKey, createOpenTransform, createSealTransform, issueTOTPSecret, issueWebhookSecret,
   openFields, sealFields, signWebhook, verifyTOTP, type VaultKeys,
@@ -90,6 +91,9 @@ export function createVaultApp(options: { readonly resolveKeys: () => Promise<Va
 
   app.post('/totp-checks', validateRequest('json', totpCheckSchema), async (c) =>
     c.json({ step: await verifyTOTP(await options.resolveKeys(), c.req.valid('json')) }));
+
+  app.post('/receipt-signatures', validateRequest('json', receiptSignRequestSchema), async (c) =>
+    c.json({ jws: await signReceipt((await options.resolveKeys()).receiptKeys, c.req.valid('json')) }));
 
   return app;
 }

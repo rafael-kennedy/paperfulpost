@@ -33,7 +33,9 @@ class SignatureRequestResultType0:
             received_at (None | str):
             postmark (None):
             scan (None | str):
-            receipt (None):
+            receipt (None | str): Traceability accounts only: the signed custody receipt, a compact JWS (EdDSA) to verify
+                against the published key set of the request's mode; null otherwise or until the request is final. Test receipts
+                say livemode false and verify only against the test keys.
             original (SignatureRequestResultType0Original):
             attestation (None | SignatureRequestResultType0AttestationType1 |
                 SignatureRequestResultType0AttestationType2Type1 | SignatureRequestResultType0AttestationType3Type1): The
@@ -45,7 +47,7 @@ class SignatureRequestResultType0:
     received_at: None | str
     postmark: None
     scan: None | str
-    receipt: None
+    receipt: None | str
     original: SignatureRequestResultType0Original
     attestation: None | SignatureRequestResultType0AttestationType1 | SignatureRequestResultType0AttestationType2Type1 | SignatureRequestResultType0AttestationType3Type1
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -66,6 +68,7 @@ class SignatureRequestResultType0:
         scan: None | str
         scan = self.scan
 
+        receipt: None | str
         receipt = self.receipt
 
         original = self.original.to_dict()
@@ -124,7 +127,13 @@ class SignatureRequestResultType0:
         scan = _parse_scan(d.pop("scan"))
 
 
-        receipt = d.pop("receipt")
+        def _parse_receipt(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        receipt = _parse_receipt(d.pop("receipt"))
+
 
         original = SignatureRequestResultType0Original.from_dict(d.pop("original"))
 

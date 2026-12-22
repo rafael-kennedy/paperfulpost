@@ -165,7 +165,7 @@ export const signatureRequestSchema = z.object({
     received_at: z.string().nullable(),
     postmark: z.null(),
     scan: z.string().nullable(),
-    receipt: z.null(),
+    receipt: z.string().nullable().openapi({ description: 'Traceability accounts only: the signed custody receipt, a compact JWS (EdDSA) to verify against the published key set of the request\'s mode; null otherwise or until the request is final. Test receipts say livemode false and verify only against the test keys.' }),
     original: z.object({ disposition: z.enum(['destroy', 'hold']), held_until: z.string().nullable() }),
     attestation: z.enum(ATTESTATION_OUTCOMES).nullable().openapi({ description: 'The attester\'s finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.' }),
   }).nullable(),

@@ -70,6 +70,7 @@ begin
     'staff:' || app_current_staff_id(),
     case when app_current_provider_request_id() is not null then 'provider:lob' end,
     case when app_current_deadline_request_id() is not null then 'system:deadlines' end);
+  v_row.role := case when v_row.actor like 'staff:%' then nullif(current_setting('pfp.staff_role', true), '') end;
   v_row.body := p_body;
   v_row.prev_hash := coalesce(v_last.hash, repeat('0', 64));
   v_row.created_at := app_now();

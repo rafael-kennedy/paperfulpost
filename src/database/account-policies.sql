@@ -12,7 +12,7 @@ begin
     'api_keys', 'embed_origins', 'requests', 'signature_fields', 'page_codes', 'files', 'events', 'event_outbox',
     'webhook_endpoints', 'webhook_deliveries', 'idempotency_keys', 'custody_events', 'request_charges',
     'metadata_index', 'request_logs', 'ledger_entries', 'account_balances', 'top_ups', 'outbound_events', 'task_outbox',
-    'attestations'
+    'attestations', 'receipts', 'receipt_addenda'
   ] loop
     execute format(
       'create policy account_mode_isolation on %I to pfp_app
@@ -45,7 +45,7 @@ grant select (id, account_id, mode, url, secret_key_version, payload_style, enab
   on webhook_endpoints to pfp_app;
 grant insert, update on webhook_endpoints to pfp_app;
 
-grant select on embed_origins, custody_events, webhook_deliveries, attestations to pfp_app;
+grant select on embed_origins, custody_events, webhook_deliveries, attestations, receipts, receipt_addenda to pfp_app;
 grant select, insert on signature_fields, page_codes, event_outbox, request_logs, task_outbox to pfp_app;
 -- Money is read here and written only by definer functions: ledger_append
 -- for the ledger and its cached balance, the payment functions for top-ups.

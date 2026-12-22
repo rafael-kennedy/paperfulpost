@@ -14,6 +14,7 @@ from urllib.parse import quote
 import httpx
 
 from ._generated.models.balance import Balance
+from ._generated.models.custody_timeline import CustodyTimeline
 from ._generated.models.event import Event
 from ._generated.models.file import File
 from ._generated.models.quote import Quote
@@ -97,6 +98,10 @@ class SignatureRequests(_Resource):
 
     def delete_data(self, request_id: str) -> SignatureRequest:
         return SignatureRequest.from_dict(self._transport.request("POST", f"/v1/signature_requests/{_id(request_id)}/delete_data"))
+
+    def custody_timeline(self, request_id: str) -> CustodyTimeline:
+        """Every custody entry; hashes, the receipt and its addenda for traceability accounts."""
+        return CustodyTimeline.from_dict(self._transport.request("GET", f"/v1/signature_requests/{_id(request_id)}/custody_events"))
 
     def update_metadata(self, request_id: str, metadata: Mapping[str, Any]) -> SignatureRequest:
         body = self._transport.request("POST", f"/v1/signature_requests/{_id(request_id)}/metadata", json={"metadata": dict(metadata)})

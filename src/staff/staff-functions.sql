@@ -12,19 +12,24 @@
 -- staff member is refused everything. A role name outside the five is a
 -- programming error.
 create or replace function app_require_staff_role(variadic p_roles text[]) returns text
-language plpgsql stable security definer set search_path = public, pg_temp as $$
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_staff text := app_current_staff_id();
+  v_role text;
 begin
   if cardinality(p_roles) = 0
     or exists (select 1 from unnest(p_roles) r where r not in ('receiver', 'verifier', 'attester', 'custodian', 'admin')) then
     perform app_raise('ERR_INTERNAL');
   end if;
-  if v_staff is null or not exists (
-    select 1 from staff_roles g where g.staff_id = v_staff and g.role = any(p_roles) and g.revoked_at is null
-  ) then
+  select r.role into v_role from unnest(p_roles) with ordinality as r(role, position)
+  where v_staff is not null and exists (select 1 from staff_roles g where g.staff_id = v_staff and g.role = r.role and g.revoked_at is null)
+  order by r.position limit 1;
+  if v_role is null then
     perform app_raise('ERR_STAFF_ROLE_REQUIRED');
   end if;
+  -- The role this check let the staff member act in, the first of those
+  -- asked for that they hold: their custody entries record it.
+  perform set_config('pfp.staff_role', v_role, true);
   return v_staff;
 end
 $$;

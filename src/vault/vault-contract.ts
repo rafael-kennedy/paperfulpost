@@ -73,6 +73,13 @@ export const totpCheckSchema = z.object({
 });
 export type TOTPCheck = z.infer<typeof totpCheckSchema>;
 
+// A receipt or addendum payload to sign with the named mode's key. The
+// vault refuses one whose livemode disagrees with that mode.
+export const receiptSignRequestSchema = z.object({
+  mode: z.enum(MODES), kind: z.enum(['receipt', 'addendum']), payload: z.record(z.string(), z.unknown()),
+});
+export type ReceiptSignRequest = z.infer<typeof receiptSignRequestSchema>;
+
 export const VAULT_CONTEXT_HEADER = 'x-vault-context';
 
 // The sealing context travels as JSON in one header, beside a streamed body.
@@ -105,6 +112,8 @@ export type VaultClient = {
   // A new TOTP secret: shown once to the account user, stored sealed.
   readonly issueTOTPSecret: (userID: string) => Promise<{ secret: string; secretSealed: string; keyVersion: number }>;
   readonly verifyTOTP: (check: TOTPCheck) => Promise<number | null>;
+  // A compact JWS of the payload under the mode's receipt key.
+  readonly signReceipt: (request: ReceiptSignRequest) => Promise<string>;
 };
 
 const errorBodySchema = z.object({ error: z.string() });
@@ -159,6 +168,7 @@ export function createVaultClient(fetcher: (request: Request) => Promise<Respons
     issueTOTPSecret: async (userID) =>
       postJSON('/totp-secrets', { userID }, z.object({ secret: z.string(), secretSealed: z.string(), keyVersion: z.number() })),
     verifyTOTP: async (check) => (await postJSON('/totp-checks', check, z.object({ step: z.number().nullable() }))).step,
+    signReceipt: async (request) => (await postJSON('/receipt-signatures', request, z.object({ jws: z.string() }))).jws,
   };
 }
 

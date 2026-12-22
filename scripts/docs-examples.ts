@@ -78,6 +78,12 @@ while let Some(request) = requests.try_next().await? {
     python: `pf.signature_requests.update_metadata("sr_2MqT8wY4hFz", {"stage": "filed"})`,
     rust: `pf.signature_requests().update_metadata("sr_2MqT8wY4hFz", paperful::metadata([("stage", "filed")])).await?;`,
   },
+  retrieveCustodyTimeline: {
+    curl: get('/v1/signature_requests/sr_2MqT8wY4hFz/custody_events'),
+    typescript: `const timeline = await pf.signatureRequests.custodyTimeline('sr_2MqT8wY4hFz');`,
+    python: `timeline = pf.signature_requests.custody_timeline("sr_2MqT8wY4hFz")`,
+    rust: `let timeline = pf.signature_requests().custody_timeline("sr_2MqT8wY4hFz").await?;`,
+  },
   extendOriginal: {
     curl: post('/v1/signature_requests/sr_2MqT8wY4hFz/extend_original'),
     typescript: '// Not in the SDK yet: the API answers not_available_yet.',

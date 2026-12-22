@@ -25,6 +25,7 @@ import { createTopUpRoutes } from '@/payments/top-up-routes';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { createRequestLogsRoutes } from '@/request-logs/request-logs-routes';
 import { createRequestsRoutes } from '@/requests/requests-routes';
+import { createCustodyRoutes } from '@/receipts/receipts-routes';
 import { createWebhookDashboardRoutes } from '@/webhooks/webhook-dashboard-routes';
 import { createWebhookEndpointsRoutes } from '@/webhooks/webhook-endpoints-routes';
 import type { APIHonoEnv } from '@/api-kit/api-context';
@@ -56,6 +57,7 @@ export function createDashboardAPIApp() {
   const app = new Hono<APIHonoEnv>();
   app.use('/:mode/*', authenticateDashboard());
   app.route('/:mode', createRequestsRoutes());
+  app.route('/:mode', createCustodyRoutes());
   app.route('/:mode', createFilesRoutes());
   app.route('/:mode', createWebhookEndpointsRoutes());
   app.route('/:mode', createEventsRoutes());

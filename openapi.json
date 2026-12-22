@@ -290,7 +290,11 @@
                 ]
               },
               "receipt": {
-                "type": "null"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Traceability accounts only: the signed custody receipt, a compact JWS (EdDSA) to verify against the published key set of the request's mode; null otherwise or until the request is final. Test receipts say livemode false and verify only against the test keys."
               },
               "original": {
                 "type": "object",
@@ -528,6 +532,7 @@
                   "service_misconfigured",
                   "internal_error",
                   "delivery_mismatch",
+                  "receipt_mode_mismatch",
                   "document_unavailable"
                 ]
               },
@@ -1243,6 +1248,152 @@
         },
         "required": [
           "signer"
+        ]
+      },
+      "CustodyTimeline": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": [
+              "custody_timeline"
+            ]
+          },
+          "signature_request": {
+            "type": "string"
+          },
+          "livemode": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustodyEvent"
+            }
+          },
+          "receipt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Traceability accounts only: the signed receipt (a compact JWS), once the request is final."
+          },
+          "receipt_addenda": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Signed addenda for entries after the receipt, oldest first."
+          }
+        },
+        "required": [
+          "object",
+          "signature_request",
+          "livemode",
+          "events",
+          "receipt",
+          "receipt_addenda"
+        ]
+      },
+      "CustodyEvent": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "description": "Position in the request's chain, from 1."
+          },
+          "type": {
+            "type": "string",
+            "example": "content.checked"
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "string",
+            "enum": [
+              "account",
+              "staff",
+              "carrier",
+              "system"
+            ],
+            "description": "account: your key or dashboard; staff: one of our staff; carrier: the mail carrier's tracking; system: paperfulpost itself."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The staff role that acted (receiver, verifier, attester, custodian or admin); null for other actors."
+          },
+          "corrects_seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "For a correction, the seq of the entry it corrects. That entry stays as it was."
+          },
+          "correction": {
+            "$ref": "#/components/schemas/CustodyCorrection"
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "IDs, codes and results the entry recorded. Never personal data or scan content; hashes only for traceability accounts."
+          },
+          "hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Traceability accounts only: SHA-256 of prev_hash and the entry (see the receipt verification guide)."
+          },
+          "prev_hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "seq",
+          "type",
+          "created",
+          "actor",
+          "role",
+          "corrects_seq",
+          "correction",
+          "details",
+          "hash",
+          "prev_hash"
+        ]
+      },
+      "CustodyCorrection": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "previous": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "miskeyed, wrong_page_match, wrong_field_result, wrong_postmark or other."
+          }
+        },
+        "required": [
+          "field",
+          "value",
+          "previous",
+          "reason"
         ]
       },
       "File": {
@@ -2311,6 +2462,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Quote"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A request error. See error.code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Our error; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/signature_requests/{id}/custody_events": {
+      "get": {
+        "tags": [
+          "Signature requests"
+        ],
+        "operationId": "retrieveCustodyTimeline",
+        "summary": "Retrieve the custody timeline",
+        "description": "Every custody entry of the request, oldest first: what happened, when, who acted and in which staff role, and each correction beside the entry it corrects. Traceability accounts also get each entry's hash, the signed receipt once the request is final, and signed addenda for later entries.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^sr_[A-Za-z0-9]{1,64}$",
+              "example": "sr_2MqT8wY4hFz"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The custody timeline.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustodyTimeline"
                 }
               }
             }

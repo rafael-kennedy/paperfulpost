@@ -1423,6 +1423,38 @@ _Filled during execution._ Recorded at plan time:
   Playwright, webhook deliveries did not arrive within the poll in two
   runs (devtools and loop alike), which is the local queue start, not the
   intake.
+- B7: the timeline is one `custody_timeline` object (events, then
+  `receipt` and `receipt_addenda`), not a paged list: a chain is short
+  and a verifier needs it whole. Each event shows the actor kind
+  (account, staff, carrier, system), the staff role, `corrects_seq` and
+  the correction; `details` drops hash keys without `traceability`.
+  Custody rows now record the staff role: `app_require_staff_role`
+  (now volatile) sets `pfp.staff_role` to the first asked role the staff
+  member holds, and `app_custody_append_request` writes it for staff
+  actors. SDKs gain `custodyTimeline` / `custody_timeline`.
+- B7: `receipts` and `receipt_addenda` also carry `through_seq` (and
+  addenda `final_hash` and `created_at`), so an addendum knows where the
+  last one ended. The payload holds every custody row with the columns
+  its hash covers, the scans with SHA-256, the outcome and
+  `one_person_several_roles`; postmark, IMb and the signer email HMAC
+  are not in it yet (their sources are B13 and later).
+- B7: only test mode builds receipts today, in `advance` to `completed`
+  (a test request has no paper, so completed is final). `requests.closed_at`
+  is B4's, so B4 calls `issueReceipt` when a request closes and adds the
+  closed check to `receipt_payload`, and B4 and B9 call
+  `signReceiptAddendum` after their post-close custody entries;
+  `delete_data` already does. The receipt functions are granted to
+  `pfp_app` only; staff and deadlines callers need their own grants.
+- B7: key sets are served by the API Worker from the committed
+  `src/receipts/receipt-public-keys.json` (empty until R8) in
+  production, and locally from `RECEIPT_PUBLIC_KEYS`, which
+  `pnpm setup:local` writes beside the vault's `RECEIPT_KEY_LIVE` and
+  `RECEIPT_KEY_TEST` (each a private Ed25519 JWK). A key ID is its mode
+  plus its RFC 7638 thumbprint, and the key set schema refuses a live
+  key that is also in the test set. An unset receipt key refuses that
+  mode's receipts (`service_misconfigured`), so a traceability test
+  account's advance to `completed` fails until R8 sets
+  `RECEIPT_KEY_TEST`.
 
 ## Token actuals
 

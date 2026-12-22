@@ -77,7 +77,7 @@ describe('migrations', () => {
       expect(left[0]?.n).toBe(0);
       await applyMigrations(runner);
       const tables = await runner.query<{ n: number }>(`select count(*)::int as n from pg_tables where schemaname = 'public' and tablename <> '__migrations'`);
-      expect(tables[0]?.n).toBe(38);
+      expect(tables[0]?.n).toBe(40);
     } finally {
       await pg.close();
     }

@@ -102,30 +102,45 @@ async function readAttestations(tx: AppTransaction, requestIDs: readonly string[
   }));
 }
 
+const receiptRowSchema = z.object({ request_id: z.string(), jws: z.string() });
+
+// The signed receipt of each request that has one (traceability accounts,
+// once final).
+async function readReceipts(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, string>> {
+  if (requestIDs.length === 0) return new Map();
+  const rows = await queryRows(tx, sql`select request_id, jws from receipts
+    where request_id in (${sql.join(requestIDs.map((id) => sql`${id}`), sql`, `)})`);
+  return new Map(rows.map((raw) => {
+    const row = receiptRowSchema.parse(raw);
+    return [row.request_id, row.jws];
+  }));
+}
+
 export type RequestChildren = {
   readonly prices: ReadonlyMap<string, Price>;
   readonly fields: ReadonlyMap<string, FieldObject[]>;
   readonly outbound: ReadonlyMap<string, TrackingEvent[]>;
   readonly attestations: ReadonlyMap<string, AttestationOutcome>;
+  readonly receipts: ReadonlyMap<string, string>;
 };
 
 export async function readRequestChildren(tx: AppTransaction, requestIDs: readonly string[]): Promise<RequestChildren> {
   return {
     prices: await readRequestPrices(tx, requestIDs), fields: await readFields(tx, requestIDs), outbound: await readOutboundEvents(tx, requestIDs),
-    attestations: await readAttestations(tx, requestIDs),
+    attestations: await readAttestations(tx, requestIDs), receipts: await readReceipts(tx, requestIDs),
   };
 }
 
-function buildResult(record: RequestRecord, attestation: AttestationOutcome | null): SignatureRequestObject['result'] {
+function buildResult(record: RequestRecord, children: RequestChildren): SignatureRequestObject['result'] {
   if (record.status !== 'completed' || record.outcome === null) return null;
   return {
     outcome: record.outcome,
     received_at: record.receivedAt === null ? null : toISO(record.receivedAt),
     postmark: null,
     scan: record.resultScanFileID,
-    receipt: null,
+    receipt: children.receipts.get(record.id) ?? null,
     original: { disposition: record.disposition, held_until: null },
-    attestation,
+    attestation: children.attestations.get(record.id) ?? null,
   };
 }
 
@@ -159,7 +174,7 @@ export async function serializeSignatureRequest(vault: VaultClient, record: Requ
     signature_fields: extra.children.fields.get(record.id) ?? [],
     tracking: { outbound: isMailedDelivery(record.delivery) ? { carrier: 'usps', events: extra.children.outbound.get(record.id) ?? [] } : null },
     price: toPriceObject(price),
-    result: buildResult(record, extra.children.attestations.get(record.id) ?? null),
+    result: buildResult(record, extra.children),
     webhook_endpoint: record.webhookEndpointID,
     expires_at: toISO(record.expiresAt),
     data_deleted: record.dataDeletedAt !== null,

@@ -3,6 +3,7 @@
 // as: an API key, or a dashboard session. Identity is never passed to the
 // database: only the key's or session token's HMAC is, and the database
 // derives the account and mode from it.
+import type { ReceiptKeySets } from '@/receipts/receipts-shared';
 import type { Context } from 'hono';
 import type { BlobStore } from '@/blobs/blobs-contract';
 import type { Clock } from '@/clock/clock-contract';
@@ -67,6 +68,9 @@ export type APIDeps = {
   readonly payments: PaymentsConfig;
   // The DEADLINES KV namespace, for deadline markers.
   readonly deadlines: MarkerStore;
+  // The receipt public keys published at /.well-known/: committed in
+  // src/receipts/receipt-public-keys.json for deploys.
+  readonly receiptKeySets: ReceiptKeySets;
   // Never throws: an alert is a side effect of work already done.
   readonly alertOperator: (code: AlertCode, ids: AlertIDs) => Promise<unknown>;
   readonly secrets: {

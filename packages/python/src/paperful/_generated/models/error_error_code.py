@@ -39,6 +39,7 @@ class ErrorErrorCode(StrEnum):
     PDF_TOO_MANY_PAGES = "pdf_too_many_pages"
     PDF_UNPROCESSABLE = "pdf_unprocessable"
     RATE_LIMITED = "rate_limited"
+    RECEIPT_MODE_MISMATCH = "receipt_mode_mismatch"
     REQUEST_DATA_DELETED = "request_data_deleted"
     REQUEST_NOT_CANCELABLE = "request_not_cancelable"
     REQUEST_OPEN = "request_open"

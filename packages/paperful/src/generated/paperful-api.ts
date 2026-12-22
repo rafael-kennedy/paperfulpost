@@ -198,6 +198,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/signature_requests/{id}/custody_events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve the custody timeline
+         * @description Every custody entry of the request, oldest first: what happened, when, who acted and in which staff role, and each correction beside the entry it corrects. Traceability accounts also get each entry's hash, the signed receipt once the request is final, and signed addenda for later entries.
+         */
+        get: operations["retrieveCustodyTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/files": {
         parameters: {
             query?: never;
@@ -430,7 +450,8 @@ export interface components {
                 received_at: string | null;
                 postmark: null;
                 scan: string | null;
-                receipt: null;
+                /** @description Traceability accounts only: the signed custody receipt, a compact JWS (EdDSA) to verify against the published key set of the request's mode; null otherwise or until the request is final. Test receipts say livemode false and verify only against the test keys. */
+                receipt: string | null;
                 original: {
                     /** @enum {string} */
                     disposition: "destroy" | "hold";
@@ -473,7 +494,7 @@ export interface components {
                 /** @enum {string} */
                 type: "invalid_request_error" | "authentication_error" | "balance_error" | "rate_limit_error" | "api_error";
                 /** @enum {string} */
-                code: "parameter_invalid" | "parameter_missing" | "resource_missing" | "route_not_found" | "unsupported_media_type" | "api_version_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "not_available_yet" | "feature_unavailable" | "endpoint_limit_reached" | "embed_origin_limit_reached" | "setting_invalid" | "address_undeliverable" | "page_limit_for_return_envelope" | "request_open" | "request_not_cancelable" | "transition_invalid" | "request_data_deleted" | "links_unavailable" | "file_not_pdf" | "file_too_large" | "file_already_used" | "pdf_encrypted" | "pdf_too_many_pages" | "pdf_unprocessable" | "pdf_rewrite_too_large" | "signature_field_not_found" | "url_refused" | "url_fetch_failed" | "custody_body_invalid" | "api_key_missing" | "invalid_api_key" | "live_mode_unavailable" | "file_link_invalid" | "csrf_rejected" | "live_not_ready" | "account_frozen" | "staff_access_refused" | "staff_role_required" | "staff_claim_refused" | "staff_claim_required" | "checks_incomplete" | "link_invalid" | "mfa_state_invalid" | "not_signed_in" | "sign_in_failed" | "second_factor_invalid" | "bot_check_failed" | "step_up_required" | "terms_unavailable" | "insufficient_balance" | "outbound_capacity" | "test_mode_daily_limit" | "rate_limited" | "service_misconfigured" | "internal_error" | "delivery_mismatch" | "document_unavailable";
+                code: "parameter_invalid" | "parameter_missing" | "resource_missing" | "route_not_found" | "unsupported_media_type" | "api_version_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "not_available_yet" | "feature_unavailable" | "endpoint_limit_reached" | "embed_origin_limit_reached" | "setting_invalid" | "address_undeliverable" | "page_limit_for_return_envelope" | "request_open" | "request_not_cancelable" | "transition_invalid" | "request_data_deleted" | "links_unavailable" | "file_not_pdf" | "file_too_large" | "file_already_used" | "pdf_encrypted" | "pdf_too_many_pages" | "pdf_unprocessable" | "pdf_rewrite_too_large" | "signature_field_not_found" | "url_refused" | "url_fetch_failed" | "custody_body_invalid" | "api_key_missing" | "invalid_api_key" | "live_mode_unavailable" | "file_link_invalid" | "csrf_rejected" | "live_not_ready" | "account_frozen" | "staff_access_refused" | "staff_role_required" | "staff_claim_refused" | "staff_claim_required" | "checks_incomplete" | "link_invalid" | "mfa_state_invalid" | "not_signed_in" | "sign_in_failed" | "second_factor_invalid" | "bot_check_failed" | "step_up_required" | "terms_unavailable" | "insufficient_balance" | "outbound_capacity" | "test_mode_daily_limit" | "rate_limited" | "service_misconfigured" | "internal_error" | "delivery_mismatch" | "receipt_mode_mismatch" | "document_unavailable";
                 message: string;
                 param: string | null;
                 doc_url: string;
@@ -648,6 +669,49 @@ export interface components {
             webhook_endpoint?: string;
             metadata?: components["schemas"]["Metadata"];
         };
+        CustodyTimeline: {
+            /** @enum {string} */
+            object: "custody_timeline";
+            signature_request: string;
+            livemode: boolean;
+            events: components["schemas"]["CustodyEvent"][];
+            /** @description Traceability accounts only: the signed receipt (a compact JWS), once the request is final. */
+            receipt: string | null;
+            /** @description Signed addenda for entries after the receipt, oldest first. */
+            receipt_addenda: string[];
+        };
+        CustodyEvent: {
+            /** @description Position in the request's chain, from 1. */
+            seq: number;
+            /** @example content.checked */
+            type: string;
+            /** Format: date-time */
+            created: string;
+            /**
+             * @description account: your key or dashboard; staff: one of our staff; carrier: the mail carrier's tracking; system: paperfulpost itself.
+             * @enum {string}
+             */
+            actor: "account" | "staff" | "carrier" | "system";
+            /** @description The staff role that acted (receiver, verifier, attester, custodian or admin); null for other actors. */
+            role: string | null;
+            /** @description For a correction, the seq of the entry it corrects. That entry stays as it was. */
+            corrects_seq: number | null;
+            correction: components["schemas"]["CustodyCorrection"];
+            /** @description IDs, codes and results the entry recorded. Never personal data or scan content; hashes only for traceability accounts. */
+            details: {
+                [key: string]: unknown;
+            };
+            /** @description Traceability accounts only: SHA-256 of prev_hash and the entry (see the receipt verification guide). */
+            hash: string | null;
+            prev_hash: string | null;
+        };
+        CustodyCorrection: {
+            field: string;
+            value: string;
+            previous: string;
+            /** @description miskeyed, wrong_page_match, wrong_field_result, wrong_postmark or other. */
+            reason: string;
+        } | null;
         File: {
             id: string;
             /** @enum {string} */
@@ -1213,6 +1277,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Quote"];
+                };
+            };
+            /** @description A request error. See error.code. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Our error; safe to retry. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    retrieveCustodyTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The custody timeline. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustodyTimeline"];
                 };
             };
             /** @description A request error. See error.code. */

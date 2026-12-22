@@ -30,6 +30,8 @@ import {
 import type { TaskMessage } from '@/tasks/tasks-contract';
 import { consumeTask, readTaskRetryDelaySeconds, sweepTasks } from '@/api/consume-task';
 import { createBindingQueue } from '@/queues/queues-contract';
+import { receiptKeySetsSchema, type ReceiptKeySets } from '@/receipts/receipts-shared';
+import committedReceiptKeys from '@/receipts/receipt-public-keys.json';
 import type { WebhookMessage } from '@/webhooks/webhooks-contract';
 
 type Fetcher = { fetch: (request: Request) => Promise<Response> };
@@ -92,6 +94,16 @@ function createAlertSender(env: WorkerEnv): (code: AlertCode, ids: AlertIDs) => 
   };
 }
 
+// Deploys publish the committed key sets; local runs publish the local
+// vault's public halves, which pnpm setup:local writes to .dev.vars as
+// RECEIPT_PUBLIC_KEYS.
+function readReceiptKeySets(env: WorkerEnv, appEnv: AppEnvName): ReceiptKeySets {
+  if (appEnv === 'production') return receiptKeySetsSchema.parse(committedReceiptKeys);
+  const local = readOptionalSecret(env['RECEIPT_PUBLIC_KEYS']);
+  if (local === null) return { live: [], test: [] };
+  return receiptKeySetsSchema.parse(JSON.parse(local));
+}
+
 function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => void): APIDeps {
   const appEnv = readAppEnvName(env['APP_ENV']);
   const database = openPostgresDatabase(readHyperdriveURL(env, 'DB_APP'));
@@ -116,6 +128,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     payments: readPaymentsConfig(env, appEnv, appOrigin),
     deadlines: readDeadlineMarkerStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put'))),
     alertOperator: createAlertSender(env),
+    receiptKeySets: readReceiptKeySets(env, appEnv),
     assets: async (request) => assets.fetch(request),
     vault: vaultClient,
     pdf: createPDFWorkerClient(async (request) => pdf.fetch(request)),

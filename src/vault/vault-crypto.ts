@@ -4,6 +4,8 @@ import { decodeBase64URL, encodeBase64, encodeBase64URL, generateTOTPSecret, sig
 import { createAppError } from '@/errors/app-error';
 import type { DocumentSealingContext, IndexLabel, SealingSubject, TOTPCheck, VaultContext, VaultSubject } from '@/vault/vault-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
+import type { Mode } from '@/accounts/accounts-shared';
+import type { ReceiptSigningKey } from '@/vault/sign-receipt';
 
 // WebCrypto AES-GCM does not stream, so documents are sealed in 64 KB
 // chunks, each with its index and a final flag in the associated data:
@@ -23,6 +25,8 @@ export type VaultKeys = {
   readonly accountKeyKEK: CryptoKey;
   readonly webhookSecretKEK: CryptoKey;
   readonly accountSecretKEK: CryptoKey;
+  // Each mode's receipt signing key; null refuses that mode's receipts.
+  readonly receiptKeys: Readonly<Record<Mode, ReceiptSigningKey | null>>;
 };
 
 const encoder = new TextEncoder();

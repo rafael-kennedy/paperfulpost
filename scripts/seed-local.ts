@@ -29,6 +29,7 @@ if (apiKeyPepper === undefined || signerLinkPepper === undefined || documentKEK 
 const keys = {
   documentKEK: await importAESKey(documentKEK), accountKeyKEK: await importAESKey(accountKeyKEK), webhookSecretKEK: await importAESKey(webhookSecretKEK),
   accountSecretKEK: await importAESKey(accountSecretKEK),
+  receiptKeys: { live: null, test: null },
 };
 const vaultApp = createVaultApp({ resolveKeys: async () => keys });
 

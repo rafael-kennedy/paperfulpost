@@ -1,0 +1,48 @@
+// Signed receipts and addenda for traceability accounts. Each runs inside
+// the caller's transaction, under whichever role may act on the request:
+// the database builds the payload from the custody chain, the vault signs
+// it with the key of the request's mode, and the database records the JWS
+// while the chain is still locked at the head the payload names.
+import { sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { MODES, type Mode } from '@/accounts/accounts-shared';
+import { createAppError } from '@/errors/app-error';
+import { queryRows, type AppTransaction } from '@/database/database-contract';
+import type { VaultClient } from '@/vault/vault-contract';
+
+const payloadSchema = z.object({ final_hash: z.string() }).loose();
+const receiptRowSchema = z.object({ mode: z.enum(MODES), payload: payloadSchema });
+const addendumRowSchema = receiptRowSchema.extend({ seq: z.number().int() });
+
+// The request's mode as the caller knows it, independently of the
+// payload: the vault signs only if the two agree.
+export type ReceiptOwner = { readonly requestID: string; readonly mode: Mode };
+
+function requireMode(owner: ReceiptOwner, rowMode: Mode): void {
+  if (rowMode !== owner.mode) throw createAppError('ERR_RECEIPT_MODE_MISMATCH');
+}
+
+// The receipt of a completed request of a traceability account, once.
+// Answers whether one was written now.
+export async function issueReceipt(tx: AppTransaction, vault: VaultClient, owner: ReceiptOwner): Promise<boolean> {
+  const [raw] = await queryRows(tx, sql`select mode, payload from receipt_payload(${owner.requestID})`);
+  if (raw === undefined) return false;
+  const row = receiptRowSchema.parse(raw);
+  requireMode(owner, row.mode);
+  const jws = await vault.signReceipt({ mode: owner.mode, kind: 'receipt', payload: row.payload });
+  await tx.execute(sql`select receipt_record(${owner.requestID}, ${jws}, ${row.payload.final_hash})`);
+  return true;
+}
+
+// One addendum for the custody entries appended since the receipt or the
+// last addendum; nothing without a receipt or without new entries. Call
+// it after appending to a request that may already have its receipt.
+export async function signReceiptAddendum(tx: AppTransaction, vault: VaultClient, owner: ReceiptOwner): Promise<boolean> {
+  const [raw] = await queryRows(tx, sql`select mode, seq, payload from receipt_addendum_payload(${owner.requestID})`);
+  if (raw === undefined) return false;
+  const row = addendumRowSchema.parse(raw);
+  requireMode(owner, row.mode);
+  const jws = await vault.signReceipt({ mode: owner.mode, kind: 'addendum', payload: row.payload });
+  await tx.execute(sql`select receipt_addendum_record(${owner.requestID}, ${row.seq}, ${jws}, ${row.payload.final_hash})`);
+  return true;
+}
