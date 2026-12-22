@@ -659,6 +659,21 @@ Unit 1 (rename):
   `Paperful-Version` and signer link headers, and the `paperful:` signer
   page messages.
 
+Unit 2 (publishable manifests):
+
+- Built on the recommended options of open decisions 1 and 2 (public
+  repository `rafael-kennedy/paperfulpost-sdks`, MIT for `packages/`), which
+  are unanswered. The LICENSE files name the copyright holder `paperfulpost`;
+  Rafael confirms or changes it with decision 2.
+- `npm-shrinkwrap.json` is derived offline from `pnpm-lock.yaml` by
+  `pnpm mcp:shrinkwrap` (npm cannot resolve a tree that holds the unpublished
+  SDK), so its `paperfulpost` entry has no integrity hash. New dev dependency
+  `yaml`, already in the lockfile, to read the pnpm lockfile.
+- `packages/python/.gitignore` is new: hatchling always adds the nearest
+  `.gitignore` to the sdist, and without one it would ship the repository's.
+- `server.json` is at `packages/paperful-mcp/server.json`, outside the npm
+  tarball.
+
 ## Token actuals
 
 _Appended after completion._

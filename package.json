@@ -23,6 +23,7 @@
     "simulate:scan": "node scripts/simulate-scan.ts",
     "openapi:emit": "node --import ./scripts/register-alias.mjs scripts/emit-openapi.ts",
     "sdks:generate": "node scripts/generate-sdks.ts",
+    "mcp:shrinkwrap": "node scripts/generate-mcp-shrinkwrap.ts",
     "paperfulpost": "node packages/paperful/src/cli-main.ts",
     "docs:build": "node scripts/build-docs.ts",
     "docs:dev": "vitepress dev docs-site",
@@ -97,6 +98,7 @@
     "vitepress": "^1.6.4",
     "vitest": "^5.1.2",
     "wrangler": "^4.173.0",
+    "yaml": "^2.9.1",
     "zxing-wasm": "3.1.9"
   }
 }
