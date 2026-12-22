@@ -65,7 +65,8 @@ begin
     (account_id = app_current_account_id() and mode = app_current_mode())
     or app_current_staff_id() is not null
     or (id = app_current_open_intake_request_id() and mode = 'test')
-    or id = app_current_provider_request_id());
+    or id = app_current_provider_request_id()
+    or id = app_current_deadline_request_id());
   if v_request.id is null then
     perform app_raise('ERR_NOT_FOUND');
   end if;
@@ -83,7 +84,8 @@ begin
   v_row.type := p_type;
   v_row.actor := coalesce('api_key:' || app_current_api_key_id(), 'account_user:' || app_current_account_user_id(),
     'staff:' || app_current_staff_id(), 'intake_dev:' || app_current_intake_id(),
-    case when app_current_provider_request_id() is not null then 'provider:lob' end);
+    case when app_current_provider_request_id() is not null then 'provider:lob' end,
+    case when app_current_deadline_request_id() is not null then 'system:deadlines' end);
   v_row.body := p_body;
   v_row.prev_hash := coalesce(v_last.hash, repeat('0', 64));
   v_row.created_at := app_now();
@@ -113,4 +115,4 @@ begin
 end
 $$;
 
-grant execute on function custody_append(text, text, jsonb) to pfp_app, pfp_provider;
+grant execute on function custody_append(text, text, jsonb) to pfp_app, pfp_provider, pfp_deadlines;

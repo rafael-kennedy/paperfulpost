@@ -8,7 +8,7 @@ import { DEFINITION_FILES } from '@/database/apply-database';
 
 const app = useTestApp();
 
-const REQUEST_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_intake_dev', 'pfp_purge', 'pfp_auth', 'pfp_provider', 'pfp_staff'];
+const REQUEST_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_intake_dev', 'pfp_purge', 'pfp_auth', 'pfp_provider', 'pfp_staff', 'pfp_deadlines'];
 const ROLES_PARAM = `{${REQUEST_ROLES.join(',')}}`;
 
 const ISOLATION = '((account_id = app_current_account_id()) AND (mode = app_current_mode()))';
@@ -41,6 +41,11 @@ const DIRECT_WRITE_ALLOWLIST = [
   'pfp_provider UPDATE request_charges',
   ...['canceled_at', 'completed_at', 'outcome', 'pdf_token_hmac', 'received_at', 'signer_link_hmac', 'signer_token_hmac',
     'status', 'status_detail', 'updated_at'].map((column) => `pfp_provider UPDATE requests.${column}`),
+  // The deadlines pass, held by its policies to the one due request
+  // deadline_request_bind bound: the shared transition's writes.
+  'pfp_deadlines INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_deadlines INSERT events.${column}`), 'pfp_deadlines UPDATE request_charges',
+  ...['canceled_at', 'completed_at', 'outcome', 'pdf_token_hmac', 'received_at', 'signer_link_hmac', 'signer_token_hmac',
+    'status', 'status_detail', 'updated_at'].map((column) => `pfp_deadlines UPDATE requests.${column}`),
 ];
 
 // app_ helpers a request role may call directly: the identity reads its
@@ -48,6 +53,9 @@ const DIRECT_WRITE_ALLOWLIST = [
 const HELPER_GRANTS: Record<string, string> = {
   app_current_account_id: 'pfp_app',
   app_current_account_user_id: 'pfp_app',
+  app_current_deadline_request_account_id: 'pfp_deadlines',
+  app_current_deadline_request_id: 'pfp_deadlines',
+  app_current_deadline_request_mode: 'pfp_deadlines',
   app_current_api_key_id: 'pfp_app',
   app_current_intake_account_id: 'pfp_intake_dev',
   app_current_intake_id: 'pfp_intake_dev',
@@ -60,7 +68,7 @@ const HELPER_GRANTS: Record<string, string> = {
   app_current_provider_request_mode: 'pfp_provider',
   app_current_session_id: 'pfp_app',
   app_live_mode_enabled: 'pfp_app',
-  app_now: 'pfp_app,pfp_intake_dev,pfp_provider',
+  app_now: 'pfp_app,pfp_deadlines,pfp_intake_dev,pfp_provider',
 };
 
 // The staff_* definer functions that may skip app_require_staff_role, each
@@ -210,7 +218,7 @@ describe('database catalog', () => {
     const readable = await app.sql<{ grant: string }>(`
       select r.role || ' ' || c.table_name || '.' || c.column_name as grant
       from information_schema.columns c
-      cross join (values ('pfp_app'), ('pfp_public'), ('pfp_queue_webhooks'), ('pfp_intake_dev'), ('pfp_provider')) r(role)
+      cross join (values ('pfp_app'), ('pfp_public'), ('pfp_queue_webhooks'), ('pfp_intake_dev'), ('pfp_provider'), ('pfp_deadlines')) r(role)
       where c.table_schema = 'public' and c.column_name in ('key_hmac', 'signer_token_hmac', 'signer_link_hmac', 'pdf_token_hmac', 'secret_wrapped',
           'previous_secret_wrapped', 'token_hmac', 'password_hash', 'mfa_secret_sealed', 'mfa_last_step', 'recovery_code_hmacs', 'pending_email_sealed')
         and has_column_privilege(r.role, format('public.%I', c.table_name), c.column_name, 'select')`);

@@ -14,7 +14,7 @@ begin
     execute format('alter table %I.%I enable row level security', t.schemaname, t.tablename);
     execute format('alter table %I.%I force row level security', t.schemaname, t.tablename);
     execute format('revoke all on %I.%I from public', t.schemaname, t.tablename);
-    foreach r in array array['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_intake_dev', 'pfp_purge', 'pfp_auth', 'pfp_provider', 'pfp_staff'] loop
+    foreach r in array array['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_intake_dev', 'pfp_purge', 'pfp_auth', 'pfp_provider', 'pfp_staff', 'pfp_deadlines'] loop
       execute format('revoke all on %I.%I from %I', t.schemaname, t.tablename, r);
     end loop;
     execute format('grant select, insert, update, delete on %I.%I to definer_owner', t.schemaname, t.tablename);
@@ -23,7 +23,7 @@ begin
 end
 $$;
 
-grant usage on schema public to pfp_app, pfp_public, pfp_queue_webhooks, pfp_admin_dev, pfp_intake_dev, pfp_purge, pfp_auth, pfp_provider, pfp_staff, definer_owner;
+grant usage on schema public to pfp_app, pfp_public, pfp_queue_webhooks, pfp_admin_dev, pfp_intake_dev, pfp_purge, pfp_auth, pfp_provider, pfp_staff, pfp_deadlines, definer_owner;
 
 -- The custody chain and the audit log are append-only to every role,
 -- definer functions included. Only the purge role deletes, past

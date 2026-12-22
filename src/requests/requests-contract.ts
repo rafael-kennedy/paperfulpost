@@ -48,7 +48,7 @@ export async function readRequestSealing(tx: AppTransaction, requestID: string):
 // return, and staff and mail work will call it for theirs, so a test request
 // moves exactly as a live one: the same row change, custody entry, charge
 // change and event.
-type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff' | 'mail';
+type TransitionSource = 'caller' | 'test_helper' | 'intake' | 'staff' | 'mail' | 'deadline';
 
 export type RequestStep = {
   readonly requestID: string;
