@@ -1673,6 +1673,15 @@ Verification round 1 fixes (`verify-01.md`):
 - V1-4 (a custodian who also holds a viewing role can view documents on a
   file-step claim) is left as built; accepted for Rafael's review.
 
+Verification round 2 fixes (`verify-02.md`):
+
+- V2-1: when an unfinished intake is dropped at 90 days, each request it
+  had matched gets an `intake.match_dropped` custody entry (with the
+  intake ID), appended as `system:deadlines`. The 90-day retention test
+  sent its crops for a file index the intake did not have, so it matched
+  no page; it now matches one, which also showed that the dropped path
+  needed the request bound for its custody entry.
+
 ## Token actuals
 
 _Appended after completion._

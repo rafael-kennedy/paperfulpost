@@ -288,6 +288,7 @@ create or replace function retention_intake_apply(p_intake_id text) returns tabl
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_intake intakes;
+  v_request requests;
   v_envelope boolean;
 begin
   select * into v_intake from intakes where id = p_intake_id for update;
@@ -296,8 +297,17 @@ begin
   end if;
   -- A scan never finished in 90 days follows the unmatched path: its
   -- matches (no split made a derived scan of them) and claim are dropped,
-  -- and it leaves the work list.
+  -- and it leaves the work list. Each matched request's chain says so, as
+  -- its earlier entries say a page of it was matched.
   if v_intake.state = 'open' and app_intake_upload_due(v_intake) <= app_now() then
+    for v_request in select * from requests r
+      where r.id in (select p.request_id from intake_pages p where p.intake_id = v_intake.id and p.request_id is not null)
+      order by r.id for update
+    loop
+      perform set_config('pfp.deadline_request', v_request.id, true);
+      perform app_custody_append_request(v_request, 'intake.match_dropped', jsonb_build_object('intake_id', v_intake.id));
+    end loop;
+    perform set_config('pfp.deadline_request', '', true);
     delete from intake_pages where intake_id = v_intake.id;
     if v_intake.assigned_to is not null then
       perform app_audit('AUDIT_STAFF_INTAKE_RELEASED', 'intake', v_intake.id, null, null, jsonb_build_object('holder', v_intake.assigned_to));

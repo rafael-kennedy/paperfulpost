@@ -190,7 +190,8 @@ describe('intake retention', () => {
     const { live } = await arrange(9108);
     const stamped = await createStamped(live);
     const intake = await open([stamped.pdf]);
-    await callStaff(STAFF.receiver, `/intakes/${intake}/match`, { crops: await cropsFor(stamped, 1) });
+    const matched = await callStaff(STAFF.receiver, `/intakes/${intake}/match`, { crops: await cropsFor(stamped, 0) });
+    expect(matched.status, JSON.stringify(matched.body)).toBe(200);
     const arrived = app.clock.now().getTime();
     await passAt(arrived + 89 * DAY);
     expect(intakeObjects(intake).length).toBeGreaterThan(1);
@@ -199,6 +200,9 @@ describe('intake retention', () => {
     expect(await app.sql('select state, assigned_to, sources, envelope_object_key, return_address_sealed, data_key_wrapped from intakes where id = $1', [intake]))
       .toEqual([{ state: 'unmatched', assigned_to: null, sources: [], envelope_object_key: null, return_address_sealed: null, data_key_wrapped: null }]);
     expect((await callStaff(STAFF.everyone, '/intakes')).body).toEqual({ data: [] });
+    const types = await custodyTypes(stamped.id);
+    expect(types).toContain('intake.page_matched');
+    expect(types.at(-1)).toBe('intake.match_dropped');
   });
 });
 
