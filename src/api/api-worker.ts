@@ -7,8 +7,13 @@ import { systemClock } from '@/clock/clock-contract';
 import { openPostgresDatabase } from '@/database/database-contract';
 import { createR2BlobStore } from '@/blobs/blobs-contract';
 import {
-  hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readRequiredSecret, readRequiredURL, readWorkerEnv, type WorkerEnv,
+  hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readOptionalSecret, readRequiredSecret, readRequiredURL, readWorkerEnv, type AppEnvName,
+  type WorkerEnv,
 } from '@/env/env-contract';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
+import { readOperatorAlertDeps, sendOperatorAlert, type AlertIDs } from '@/ops-alerts/ops-alerts-contract';
+import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
+import { createFakePaymentProvider, createStripePaymentProvider, type PaymentsConfig } from '@/payments/payments-contract';
 import { readRateLimitBindings } from '@/rate-limits/rate-limits-contract';
 import type { APIDeps } from '@/api-kit/api-context';
 import { createAPIApp } from '@/api/create-api-app';
@@ -21,12 +26,48 @@ import type { WebhookMessage } from '@/webhooks/webhooks-contract';
 
 type Fetcher = { fetch: (request: Request) => Promise<Response> };
 
+const fetchStripe = async (request: Request): Promise<Response> => fetch(request);
+
+// Local runs use the fake Checkout for test mode and have no live mode;
+// deploys use Stripe with each mode's secret key. A mode whose key or
+// webhook secret is unset refuses top-ups and webhooks.
+function readPaymentsConfig(env: WorkerEnv, appEnv: AppEnvName, appOrigin: string): PaymentsConfig {
+  const webhookSecrets = { test: readOptionalSecret(env['STRIPE_WEBHOOK_SECRET_TEST']), live: readOptionalSecret(env['STRIPE_WEBHOOK_SECRET_LIVE']) };
+  if (appEnv !== 'production') return { providers: { test: createFakePaymentProvider(appOrigin), live: null }, webhookSecrets: { test: webhookSecrets.test, live: null } };
+  const testKey = readOptionalSecret(env['STRIPE_SECRET_KEY_TEST']);
+  const liveKey = readOptionalSecret(env['STRIPE_SECRET_KEY_LIVE']);
+  return {
+    providers: {
+      test: testKey === null ? null : createStripePaymentProvider(testKey, fetchStripe),
+      live: liveKey === null ? null : createStripePaymentProvider(liveKey, fetchStripe),
+    },
+    webhookSecrets,
+  };
+}
+
+// Read when an alert is sent, so a Worker without the alert settings still
+// serves every request; a missing setting is logged.
+function createAlertSender(env: WorkerEnv): (code: AlertCode, ids: AlertIDs) => Promise<boolean> {
+  return async (code, ids) => {
+    try {
+      return await sendOperatorAlert(readOperatorAlertDeps(env, { fetcher: async (request) => fetch(request), clock: systemClock }), code, ids);
+    } catch (error) {
+      logEvent({ level: 'error', code: 'ERR_CONFIG_INVALID', path: 'operator_alert' });
+      logDebugCause(error);
+      return false;
+    }
+  };
+}
+
 function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => void): APIDeps {
   const appEnv = readAppEnvName(env['APP_ENV']);
   const database = openPostgresDatabase(readHyperdriveURL(env, 'DB_APP'));
   onClose(database.close);
   const publicDatabase = openPostgresDatabase(readHyperdriveURL(env, 'DB_PUBLIC'));
   onClose(publicDatabase.close);
+  const providerDatabase = openPostgresDatabase(readHyperdriveURL(env, 'DB_PROVIDER'));
+  onClose(providerDatabase.close);
+  const appOrigin = readRequiredURL(env['APP_ORIGIN']);
   const assets = readBinding<Fetcher>(env, 'ASSETS', hasMethods('fetch'));
   const vault = readBinding<Fetcher>(env, 'VAULT', hasMethods('fetch'));
   const pdf = readBinding<Fetcher>(env, 'PDF', hasMethods('fetch'));
@@ -37,6 +78,10 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     appEnv,
     database: database.database,
     publicDatabase: publicDatabase.database,
+    providerDatabase: providerDatabase.database,
+    payments: readPaymentsConfig(env, appEnv, appOrigin),
+    deadlines: createKVMarkerStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put'))),
+    alertOperator: createAlertSender(env),
     assets: async (request) => assets.fetch(request),
     vault: vaultClient,
     pdf: createPDFWorkerClient(async (request) => pdf.fetch(request)),
@@ -45,11 +90,11 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     // Test mode only: live mode will need a real mail provider.
     mail: createFakeMailProvider({ vault: vaultClient, blobs }),
     clock: systemClock,
-    rateLimiter: readRateLimitBindings(env, ['RL_API_CONNECTION', 'RL_API_KEY', 'RL_API_POLLING', 'RL_SIGNER_CONNECTION', 'RL_DASHBOARD_SESSION']),
+    rateLimiter: readRateLimitBindings(env, ['RL_API_CONNECTION', 'RL_API_KEY', 'RL_API_POLLING', 'RL_SIGNER_CONNECTION', 'RL_DASHBOARD_SESSION', 'RL_PROVIDER_WEBHOOK']),
     fetcher: async (request) => fetch(request),
     queue: createBindingQueue<WebhookMessage>(readBinding(env, 'WEBHOOK_QUEUE', hasMethods('sendBatch'))),
     outboxMarker: createKVMarkerStore(readBinding(env, 'OUTBOX_STATE', hasMethods('get', 'put'))),
-    origins: { app: readRequiredURL(env['APP_ORIGIN']), files: readRequiredURL(env['FILES_ORIGIN']) },
+    origins: { app: appOrigin, files: readRequiredURL(env['FILES_ORIGIN']) },
     secrets: {
       apiKeyPepper: readRequiredSecret(env['API_KEY_PEPPER']),
       signerLinkPepper: readRequiredSecret(env['SIGNER_LINK_PEPPER']),

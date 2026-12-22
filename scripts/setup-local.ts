@@ -42,9 +42,10 @@ const secrets = {
   SESSION_PEPPER: secret('SESSION_PEPPER', () => generateRandomToken()),
   EMAIL_TOKEN_PEPPER: secret('EMAIL_TOKEN_PEPPER', () => generateRandomToken()),
   SIGNUP_LINK_KEY: secret('SIGNUP_LINK_KEY', aesKey),
+  STRIPE_WEBHOOK_SECRET_TEST: secret('STRIPE_WEBHOOK_SECRET_TEST', () => `whsec_local_${generateRandomToken()}`),
 };
 const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
-  api: ['API_KEY_PEPPER', 'SIGNER_LINK_PEPPER', 'SIGNER_SESSION_KEY', 'FILES_LINK_SIGNING_KEY', 'PAGE_CODE_PEPPER', 'SESSION_PEPPER'],
+  api: ['API_KEY_PEPPER', 'SIGNER_LINK_PEPPER', 'SIGNER_SESSION_KEY', 'FILES_LINK_SIGNING_KEY', 'PAGE_CODE_PEPPER', 'SESSION_PEPPER', 'STRIPE_WEBHOOK_SECRET_TEST'],
   vault: ['DOCUMENT_KEK', 'ACCOUNT_KEY_KEK', 'WEBHOOK_SECRET_KEK', 'ACCOUNT_SECRET_KEK'],
   files: ['SIGNER_LINK_PEPPER', 'FILES_LINK_SIGNING_KEY'],
   webhooks: [],
@@ -58,7 +59,7 @@ const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
 // staff Worker signs every local request in as the seeded staff member
 // instead of checking an Access JWT.
 const extra: Record<WorkerName, Record<string, string>> = {
-  api: {}, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' }, 'intake-dev': {},
+  api: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' }, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' }, 'intake-dev': {},
   staff: { DEV_STAFF_EMAIL: LOCAL_STAFF_EMAIL, DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
   auth: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
 };

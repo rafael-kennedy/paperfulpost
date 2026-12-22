@@ -17,6 +17,9 @@ import type { WebhookQueue } from '@/webhooks/webhooks-contract';
 import type { AppEnvName } from '@/env/env-contract';
 import type { AuthenticatedKey } from '@/api-kit/authenticate-api-key';
 import type { AuthenticatedSession } from '@/api-kit/authenticate-session';
+import type { PaymentsConfig } from '@/payments/payments-contract';
+import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
+import type { AlertIDs } from '@/ops-alerts/ops-alerts-contract';
 
 export type APIDeps = {
   // Names the session cookie: without the __Host- prefix only locally.
@@ -47,6 +50,15 @@ export type APIDeps = {
   // The auth Worker (AUTH service binding), which answers every /auth/*
   // request: its pages and its calls.
   readonly auth: (request: Request) => Promise<Response>;
+  // The Stripe webhook's connection, as pfp_provider: it reaches top-ups
+  // and the ledger only through the stripe_* definer functions.
+  readonly providerDatabase: AppDatabase;
+  // Stripe (or the fake) and the webhook signing secret, per mode.
+  readonly payments: PaymentsConfig;
+  // The DEADLINES KV namespace, for deadline markers.
+  readonly deadlines: MarkerStore;
+  // Never throws: an alert is a side effect of work already done.
+  readonly alertOperator: (code: AlertCode, ids: AlertIDs) => Promise<unknown>;
   readonly secrets: {
     readonly apiKeyPepper: string; readonly signerLinkPepper: string; readonly signerSessionKey: string; readonly filesLinkSigningKey: string;
     // Page codes and hints: their own key, shared only with the

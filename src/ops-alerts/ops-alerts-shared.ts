@@ -2,5 +2,11 @@
 export const ALERT_AUTH_EMAIL_BUDGET = 'ALERT_AUTH_EMAIL_BUDGET';
 export const ALERT_SIGNER_EMAIL_BUDGET = 'ALERT_SIGNER_EMAIL_BUDGET';
 export const ALERT_STAFF_ADMIN_BOUND = 'ALERT_STAFF_ADMIN_BOUND';
+// Live mode only: a refund to card that Stripe reported failed (owed back
+// by hand), and a refund not made by close (made from the Stripe
+// dashboard, which the runbook bars).
+export const ALERT_STRIPE_REFUND_FAILED = 'ALERT_STRIPE_REFUND_FAILED';
+export const ALERT_STRIPE_REFUND_UNKNOWN = 'ALERT_STRIPE_REFUND_UNKNOWN';
 
-export type AlertCode = typeof ALERT_AUTH_EMAIL_BUDGET | typeof ALERT_SIGNER_EMAIL_BUDGET | typeof ALERT_STAFF_ADMIN_BOUND;
+export type AlertCode = typeof ALERT_AUTH_EMAIL_BUDGET | typeof ALERT_SIGNER_EMAIL_BUDGET | typeof ALERT_STAFF_ADMIN_BOUND
+  | typeof ALERT_STRIPE_REFUND_FAILED | typeof ALERT_STRIPE_REFUND_UNKNOWN;

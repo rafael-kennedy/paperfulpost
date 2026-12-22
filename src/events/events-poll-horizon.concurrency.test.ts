@@ -19,7 +19,7 @@ import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import { seedAccount, type SeededAccount } from '@/seed/scenarios/scenario-builders';
 import { createAPIApp } from '@/api/create-api-app';
 import { openRaceDatabase, type RaceDatabase } from '@/test-utils/concurrency-database';
-import { fetchTestAssets, importTestVaultKeys, TEST_API_SECRETS, TEST_ORIGINS } from '@/test-utils/setup-app';
+import { createUnusedPaymentDeps, fetchTestAssets, importTestVaultKeys, TEST_API_SECRETS, TEST_ORIGINS } from '@/test-utils/setup-app';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 
@@ -46,6 +46,7 @@ async function buildAPI(database: AppDatabase = race.openDatabase('pfp_app_login
       pdf: createPDFWorkerClient(async () => new Response(null, { status: 500 })), auth: async () => new Response(null, { status: 500 }),
       rateLimiter: createMemoryRateLimiter(() => systemClock.now()), fetcher: async () => new Response(null, { status: 500 }),
       appEnv: 'test', origins: TEST_ORIGINS, queue: { sendBatch: async () => undefined }, secrets: TEST_API_SECRETS, mail: createFakeMailProvider({ vault, blobs }),
+      ...createUnusedPaymentDeps(database),
     }),
   });
   return { api, deps: { vault, clock: systemClock, outboxMarker } };

@@ -49,6 +49,11 @@
       "binding": "DB_PUBLIC",
       "id": "00000000000000000000000000000002",
       "localConnectionString": "postgres://pfp_public_login:local@localhost:5432/paperfulpost"
+    },
+    {
+      "binding": "DB_PROVIDER",
+      "id": "00000000000000000000000000000017",
+      "localConnectionString": "postgres://pfp_provider_login:local@localhost:5432/paperfulpost"
     }
   ],
   "services": [
@@ -69,6 +74,14 @@
     {
       "binding": "OUTBOX_STATE",
       "id": "00000000000000000000000000000004"
+    },
+    {
+      "binding": "DEADLINES",
+      "id": "00000000000000000000000000000018"
+    },
+    {
+      "binding": "OPS_ALERTS",
+      "id": "00000000000000000000000000000015"
     }
   ],
   "queues": {
@@ -124,6 +137,14 @@
       "simple": {
         "limit": 250,
         "period": 10
+      }
+    },
+    {
+      "name": "RL_PROVIDER_WEBHOOK",
+      "namespace_id": "2007",
+      "simple": {
+        "limit": 600,
+        "period": 60
       }
     }
   ],

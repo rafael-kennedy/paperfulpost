@@ -64,7 +64,16 @@
   "staff_bind_subject": "pfp_staff",
   "staff_record_access_refused": "pfp_staff",
   "staff_record_sign_in": "pfp_staff",
+  "stripe_checkout_completed": "pfp_provider",
+  "stripe_checkout_expired": "pfp_provider",
+  "stripe_dispute_closed": "pfp_provider",
+  "stripe_dispute_created": "pfp_provider",
+  "stripe_dispute_funds": "pfp_provider",
+  "stripe_event_claim": "pfp_provider",
+  "stripe_refund_updated": "pfp_provider",
   "task_mark_dispatched": "pfp_provider",
   "task_outbox_pending": "pfp_provider",
+  "top_up_attach_session": "pfp_app",
+  "top_up_create": "pfp_app",
   "webhook_endpoint_rotate_secret": "pfp_app"
 }

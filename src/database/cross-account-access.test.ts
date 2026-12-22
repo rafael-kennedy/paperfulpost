@@ -270,7 +270,7 @@ describe('identity and account isolation', () => {
         and pg_get_function_identity_arguments(p.oid) ~ 'p_[a-z_]*id ' order by 1`);
     expect(functions.map((row) => row.name)).toEqual([
       'api_key_revoke', 'custody_append', 'event_resend', 'ledger_append', 'request_delete_data', 'request_object_removed', 'spend_counter_take',
-      'webhook_endpoint_rotate_secret',
+      'top_up_attach_session', 'webhook_endpoint_rotate_secret',
     ]);
     // Keys and endpoint secrets: only the identity's own account and mode.
     const sessionA = { session: { tokenHMAC: world.sessionA, mode: 'test' } };
@@ -286,6 +286,14 @@ describe('identity and account isolation', () => {
     expect((await rotate(sessionB, await endpointOf(world.a.accountID))).code).toBe('ERR_NOT_FOUND');
     expect((await rotate(world.b.testKey.hmac, await endpointOf(world.a.accountID))).code).toBe('ERR_NOT_FOUND');
     expect((await rotate(sessionA, await endpointOf(world.a.accountID))).code).toBeNull();
+    // A pending top-up's Checkout Session: only the session's own account.
+    await app.sql(`insert into top_ups (id, account_id, mode, amount_cents) values ('tu_crossaccount', $1, 'test', 2500)`, [world.a.accountID]);
+    const attach = async (identity: Identity) => app.callAs({
+      role: 'pfp_app', ...asSettings(identity), text: `select top_up_attach_session('tu_crossaccount', 'cs_test_crossaccount')`,
+    });
+    expect((await attach(sessionB)).code).toBe('ERR_NOT_FOUND');
+    expect((await attach(world.a.testKey.hmac)).code).toBe('ERR_NOT_FOUND');
+    expect((await attach(sessionA)).code).toBeNull();
     // Ledger and spend counters: only the key's own account and mode.
     const charge = async (hmac: string, accountID: string, mode: string, requestID: string) => app.callAs({
       role: 'pfp_app', apiKeyHMAC: hmac, text: `select * from ledger_append($1, $2, 'charge', -200, $3, null, null, null)`, params: [accountID, mode, requestID],

@@ -23,6 +23,13 @@ export const METRIC_EMAIL_REFUSED = 'METRIC_EMAIL_REFUSED';
 // An operator alert, and whether it was sent, was a repeat within the
 // hour, or failed.
 export const METRIC_OPERATOR_ALERT = 'METRIC_OPERATOR_ALERT';
+// A signed Stripe webhook event that changed nothing, by why: its
+// signature or mode failed, it repeated, or it named something we do not
+// hold or a different amount or currency.
+export const METRIC_STRIPE_EVENT_REFUSED = 'METRIC_STRIPE_EVENT_REFUSED';
+
+export type StripeEventRefusal = 'signature' | 'mode' | 'duplicate' | 'unknown_top_up' | 'session_mismatch' | 'amount_mismatch'
+  | 'currency_mismatch' | 'unknown_payment' | 'not_paid';
 
 export type StaffJWTRefusal = 'missing' | 'malformed' | 'algorithm' | 'unknown_key' | 'signature' | 'audience' | 'issuer' | 'expired' | 'not_yet_valid' | 'claims';
 
@@ -33,7 +40,8 @@ export type LogEvent =
   | { readonly level: 'info'; readonly metric: typeof METRIC_STAFF_JWT_REFUSED; readonly reason: StaffJWTRefusal }
   | { readonly level: 'info'; readonly metric: typeof METRIC_STAFF_ADMIN_BOUND }
   | { readonly level: 'info'; readonly metric: typeof METRIC_EMAIL_REFUSED; readonly budget: 'auth' | 'signer'; readonly reason: 'connection_limited' | 'account_limited' | 'budget_exhausted' }
-  | { readonly level: 'info'; readonly metric: typeof METRIC_OPERATOR_ALERT; readonly code: AlertCode; readonly outcome: 'sent' | 'repeat' | 'failed' };
+  | { readonly level: 'info'; readonly metric: typeof METRIC_OPERATOR_ALERT; readonly code: AlertCode; readonly outcome: 'sent' | 'repeat' | 'failed' }
+  | { readonly level: 'info'; readonly metric: typeof METRIC_STRIPE_EVENT_REFUSED; readonly reason: StripeEventRefusal };
 
 export function logEvent(event: LogEvent): void {
   const line = JSON.stringify(event);

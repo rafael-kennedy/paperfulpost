@@ -14,7 +14,7 @@ import { createAPIApp } from '@/api/create-api-app';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { openRaceDatabase, type RaceDatabase, waitForLockWait } from '@/test-utils/concurrency-database';
-import { fetchTestAssets, importTestVaultKeys, TEST_API_SECRETS, TEST_ORIGINS } from '@/test-utils/setup-app';
+import { createUnusedPaymentDeps, fetchTestAssets, importTestVaultKeys, TEST_API_SECRETS, TEST_ORIGINS } from '@/test-utils/setup-app';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 
@@ -63,6 +63,7 @@ describe('metadata update racing delete_data', () => {
         rateLimiter: createMemoryRateLimiter(() => new Date()), fetcher: async () => Promise.reject(new TypeError('no network')), origins: TEST_ORIGINS,
         appEnv: 'test', queue: { sendBatch: async () => undefined }, outboxMarker: createMemoryMarkerStore(), secrets: TEST_API_SECRETS,
         mail: createFakeMailProvider({ vault: gated.vault, blobs: createMemoryBlobStore() }), auth: async () => new Response(null, { status: 500 }),
+        ...createUnusedPaymentDeps(race.openDatabase('pfp_provider_login')),
       }),
     });
     const post = async (path: string, body?: unknown) => api.request(`https://api.paperfulpost.test${path}`, {

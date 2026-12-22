@@ -26,6 +26,8 @@ import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { respondToAPIError } from '@/api-kit/respond-to-api-error';
 import { createWebhookEndpointsRoutes } from '@/webhooks/webhook-endpoints-routes';
 import { createDashboardAPIApp } from '@/dashboard-api/create-dashboard-api-app';
+import { createFakeCheckoutRoutes } from '@/payments/fake-checkout-routes';
+import { createStripeWebhookRoutes } from '@/payments/stripe-webhook-routes';
 
 function buildOpenAPIInfo() {
   return {
@@ -101,6 +103,9 @@ export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) =>
   app.use('/v1/*', authenticate());
   // The dashboard's calls, as its signed-in session (its own shell).
   app.route('/dashboard/api', createDashboardAPIApp());
+  // Stripe's signed webhooks, and the fake Checkout page outside production.
+  app.route('/', createStripeWebhookRoutes());
+  app.route('/', createFakeCheckoutRoutes());
   app.route('/', createRequestsRoutes());
   app.route('/', createFilesRoutes());
   app.route('/', createWebhookEndpointsRoutes());

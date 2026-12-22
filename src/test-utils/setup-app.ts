@@ -13,6 +13,7 @@ import { runInTransaction, type AppDatabase, type AppTransaction, type DBRole } 
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { ScenarioDeps } from '@/seed/scenarios/scenario-builders';
 import { createAPIApp } from '@/api/create-api-app';
+import type { APIDeps } from '@/api-kit/api-context';
 import { createAuthApp } from '@/auth/create-auth-app';
 import { fakeBotCheck } from '@/bot-check/bot-check-contract';
 import { createCapturingEmailProvider } from '@/email/email-contract';
@@ -25,6 +26,7 @@ import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 import { importAESKey, type VaultKeys } from '@/vault/vault-crypto';
 import { createMemoryMarkerStore } from '@/events/events-contract';
+import { createStripePaymentProvider } from '@/payments/payments-contract';
 import { createFakeMailProvider } from '@/mail/mail-contract';
 import { createIntakeDevApp } from '@/intake/create-intake-dev-app';
 import { createQRDecoder } from '@/intake/decode-qr-crop';
@@ -73,6 +75,18 @@ export const TEST_API_SECRETS = {
   pageCodePepper: TEST_SECRETS.pageCodePepper,
   sessionPepper: TEST_AUTH_SECRETS.sessionPepper,
 } as const;
+
+// Each mode's Stripe webhook signing secret in tests.
+export const TEST_STRIPE_WEBHOOK_SECRETS = { test: `whsec_test_${'0'.repeat(24)}`, live: `whsec_live_${'0'.repeat(24)}` } as const;
+
+// The payment deps of an API app that never takes a payment: the
+// concurrency suite's apps.
+export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'providerDatabase' | 'payments' | 'deadlines' | 'alertOperator'> {
+  return {
+    providerDatabase: database, deadlines: createMemoryMarkerStore(), alertOperator: async () => false,
+    payments: { providers: { test: null, live: null }, webhookSecrets: { test: null, live: null } },
+  };
+}
 
 // The signer page's built HTML stands in for Vite's output in tests; the
 // routes serve it as they would the real one.
@@ -153,6 +167,7 @@ async function setupApp() {
   const fetcher = createFakeFetcher();
   const queue = createTimedQueue<WebhookMessage>(clock);
   const outboxMarker = createMemoryMarkerStore();
+  const deadlines = createMemoryMarkerStore();
   // The auth Worker, which the API app reaches for /auth/*, as the AUTH
   // binding does. Its email and operator alerts are kept in memory.
   const authEmail = createCapturingEmailProvider();
@@ -168,6 +183,13 @@ async function setupApp() {
       auth: async (request) => auth.fetch(request), appEnv: 'test',
       database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
       queue, outboxMarker, secrets: TEST_API_SECRETS, mail: createFakeMailProvider({ vault, blobs }),
+      // Stripe is the real client over the fake fetcher: a test answers
+      // api.stripe.com itself.
+      providerDatabase: db, deadlines, alertOperator: async (code) => operatorAlerts.push(code),
+      payments: {
+        providers: { test: createStripePaymentProvider('sk_test_fake', fetcher.fetch), live: createStripePaymentProvider('sk_live_fake', fetcher.fetch) },
+        webhookSecrets: TEST_STRIPE_WEBHOOK_SECRETS,
+      },
     }),
   });
   // The webhooks Worker's database, counting every query it sends, so a
@@ -236,13 +258,16 @@ async function setupApp() {
     // The public API app (with the signer page) and what it reaches
     // beyond the database; the files app serves pdf_url and download links.
     api,
-    // The auth Worker's app, its sent email and its operator alerts.
+    // The auth Worker's app, its sent email and the operator alerts of it
+    // and of the API.
     auth,
     authEmail,
     operatorAlerts,
     files,
     intake,
     blobs,
+    // The DEADLINES KV namespace the API writes deadline markers to.
+    deadlines,
     rateLimiter,
     fetcher,
     // Superuser access for arranging state and asserting on it. Never used
@@ -310,6 +335,9 @@ async function setupApp() {
       outboxMarker.counts.reads = 0;
       outboxMarker.counts.writes = 0;
       outboxMarker.refuseWrites = false;
+      deadlines.values.clear();
+      deadlines.counts.reads = 0;
+      deadlines.counts.writes = 0;
       authEmail.sent.length = 0;
       operatorAlerts.length = 0;
       webhookQueries.count = 0;

@@ -23,6 +23,13 @@ export function readRequiredSecret(raw: unknown): string {
   return parsed.data;
 }
 
+// A secret that may be left unset (a vendor not yet configured): null when
+// absent or empty, and refused when set but too short to be one.
+export function readOptionalSecret(raw: unknown): string | null {
+  if (raw === undefined || raw === '') return null;
+  return readRequiredSecret(raw);
+}
+
 // Worker env objects: bindings and strings. Read only through these helpers,
 // the one boundary for env access (rule 17).
 export type WorkerEnv = Readonly<Record<string, unknown>>;

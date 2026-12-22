@@ -166,11 +166,12 @@ const thresholdRowSchema = z.object({ low_balance_cents: z.number().int().nullab
 // balance.low, once per crossing: when an append takes available from at
 // or above the account's threshold to below it. Later debits below the
 // threshold record nothing until a credit lifts it back. No threshold, no
-// event.
-async function recordBalanceLow(
+// event. Every debit path calls it with its append's outcome: charges
+// here, disputes from the Stripe webhook, refunds to card from close.
+export async function recordBalanceLow(
   tx: AppTransaction,
   deps: EventDeps,
-  append: { readonly accountID: string; readonly mode: Mode; readonly outcome: LedgerAppendOutcome },
+  append: { readonly accountID: string; readonly mode: Mode; readonly outcome: Pick<LedgerAppendOutcome, 'availableBefore' | 'availableAfter'> },
 ): Promise<RecordedEvent | null> {
   const { availableBefore, availableAfter } = append.outcome;
   if (availableAfter >= availableBefore) return null;

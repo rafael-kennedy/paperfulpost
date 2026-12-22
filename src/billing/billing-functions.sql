@@ -21,7 +21,9 @@ create trigger ledger_entries_append_only before update or delete on ledger_entr
 -- and changes nothing, so a retried provider path writes once. A credit
 -- to a closed account also writes a close_account task row, whose ID is
 -- returned for the caller to send after commit, so late money goes back
--- to the card.
+-- to the card; refund_to_card_failed does not, because the provider path
+-- writes its refund_owed in the same transaction and nothing is left to
+-- refund.
 -- A charge for a frozen account raises ERR_ACCOUNT_FROZEN in either mode,
 -- and a live charge for an account not past the go-live gate ERR_LIVE_NOT_READY
 -- (src/legal/legal-functions.sql); the owner arranging state in tests and
@@ -94,7 +96,8 @@ begin
   update account_balances b set available_cents = b.available_cents + v_effect, updated_at = app_now()
   where b.account_id = p_account_id and b.mode = p_mode;
 
-  if v_effect > 0 and exists (select 1 from accounts a where a.id = p_account_id and a.close_state = 'closed') then
+  if v_effect > 0 and p_kind <> 'refund_to_card_failed'
+    and exists (select 1 from accounts a where a.id = p_account_id and a.close_state = 'closed') then
     insert into task_outbox (account_id, mode, task, subject_id, created_at, enqueued_at)
     values (p_account_id, p_mode, 'close_account', p_account_id, app_now(), app_now())
     returning id into v_task;

@@ -33,6 +33,9 @@ const DIRECT_WRITE_ALLOWLIST = [
   'pfp_intake_dev INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_intake_dev INSERT events.${column}`), 'pfp_intake_dev INSERT files', 'pfp_intake_dev UPDATE request_charges',
   ...['canceled_at', 'completed_at', 'outcome', 'pdf_token_hmac', 'received_at', 'result_scan_file_id', 'signer_link_hmac', 'signer_token_hmac',
     'status', 'status_detail', 'updated_at'].map((column) => `pfp_intake_dev UPDATE requests.${column}`),
+  // The Stripe webhook, held by its policies to the account and mode of
+  // the one top-up its stripe_* function bound: balance.low events.
+  'pfp_provider INSERT event_outbox', ...EVENT_INSERT_COLUMNS.map((column) => `pfp_provider INSERT events.${column}`),
 ];
 
 // app_ helpers a request role may call directly: the identity reads its
@@ -45,9 +48,11 @@ const HELPER_GRANTS: Record<string, string> = {
   app_current_intake_id: 'pfp_intake_dev',
   app_current_open_intake_request_id: 'pfp_intake_dev',
   app_current_mode: 'pfp_app',
+  app_current_provider_account_id: 'pfp_provider',
+  app_current_provider_mode: 'pfp_provider',
   app_current_session_id: 'pfp_app',
   app_live_mode_enabled: 'pfp_app',
-  app_now: 'pfp_app,pfp_intake_dev',
+  app_now: 'pfp_app,pfp_intake_dev,pfp_provider',
 };
 
 // The staff_* definer functions that may skip app_require_staff_role, each

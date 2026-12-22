@@ -1499,6 +1499,57 @@ C5 (charging):
   dashboard route outside `openapi.json`, with `available_after_cents`
   per entry and spreadsheet formulas neutralized in the note column.
 
+C6 (Stripe):
+
+- The `refund_owed` admin task is the live `refund_owed` ledger entry
+  itself (keyed by the failed refund's ID), which plan B's B5 lists, plus
+  `ALERT_STRIPE_REFUND_FAILED`; no separate task table. A refund not
+  made by close (no `pfp_top_up_id` metadata and no `refund_to_card`
+  entry) alerts `ALERT_STRIPE_REFUND_UNKNOWN`, live only.
+- `pfp_provider` writes `balance.low` through `recordBalanceLow` (now
+  exported from the billing contract) under RLS policies scoped to the one
+  top-up its `stripe_*` function bound (`pfp.provider_top_up`): select of
+  `accounts (id, low_balance_cents)`, select and insert on `events`,
+  insert on `event_outbox`. Only dispute debits record it; a failed
+  refund's pair nets to zero.
+- `putDeadlineMarker` did not exist; C6 adds its narrow writer side in
+  `src/deadlines/deadlines-contract.ts` (hourly and daily keys, read
+  first, a rate-limited put counts as written). The per-isolate memo and
+  the deadlines Worker stay with plan B's B8. The webhook puts a daily
+  marker for each `provider_events` row (90 days) and an hourly one 30
+  days after a live lost dispute.
+- `ledger_append` no longer writes a `close_account` task for
+  `refund_to_card_failed`: its `refund_owed` lands in the same
+  transaction, so close is not reopened. `top_ups.refunded_cents` is left
+  as close set it on a failed refund.
+- Top-ups are dashboard routes, `GET` and `POST
+  /dashboard/api/{mode}/top_ups` (`{amount_cents}` within
+  `top_up_minimum_cents` and `top_up_maximum_cents`, answering
+  `checkout_url`); Checkout returns to `/balance?mode=&top_up=&checkout=`.
+  `top_up_create` and `top_up_attach_session` act only for a session.
+- The fake Checkout is `/dev/fake_checkout` on the api Worker (there is no
+  devtools Worker), refused in production; it signs its event with the
+  test webhook secret and runs the real check.
+- Stripe secrets are optional, so a deploy without them refuses only
+  that mode's top-ups and webhooks: `STRIPE_SECRET_KEY_TEST`,
+  `STRIPE_SECRET_KEY_LIVE`, `STRIPE_WEBHOOK_SECRET_TEST`,
+  `STRIPE_WEBHOOK_SECRET_LIVE` on `pfp-api`. Locally test mode uses the
+  fake provider and live mode has none.
+- A bad signature, stale timestamp or `livemode` that does not match the
+  path answers `400 parameter_invalid` (no new public code) and logs
+  `METRIC_STRIPE_EVENT_REFUSED`; the hourly operator alert on signature
+  failures is not built.
+- A dispute closed before its `created` event opens and clears its own
+  freeze row, so a late `created` cannot freeze again (two audit rows).
+- A top-up credited to a closed account leaves its `close_account` task
+  row to the task sweep (the api Worker has no tasks producer in its
+  deps yet).
+- The api Worker's local block gains `DB_PROVIDER`, `DEADLINES`,
+  `OPS_ALERTS` and `RL_PROVIDER_WEBHOOK`; `pnpm setup:local` writes
+  `STRIPE_WEBHOOK_SECRET_TEST`, `DEV_MAILBOX_ORIGIN` and
+  `OPERATOR_ALERT_EMAIL` to its `.dev.vars`. Alerts read their settings
+  when sent, so a Worker without them still serves requests.
+
 ## Token actuals
 
 _Appended after completion._
