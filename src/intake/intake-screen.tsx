@@ -3,10 +3,14 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { readCopy } from '@/copy/copy-shared';
+import { AttestStep } from '@/intake/attest-step';
+import { CorrectionPanel } from '@/intake/correction-panel';
+import { FileStep } from '@/intake/file-step';
 import { intakeAPI, type IntakeState } from '@/intake/intake-api-client';
 import { MatchStep } from '@/intake/match-step';
 import { CheckStep } from '@/intake/request-check';
 import { SplitReviewStep } from '@/intake/split-review-step';
+import type { StaffRole } from '@/staff/staff-shared';
 import { Button } from '@/ui/button';
 import { Notice } from '@/ui/notice';
 
@@ -15,6 +19,7 @@ type State =
   | { readonly kind: 'open'; readonly intake: IntakeState }
   | { readonly kind: 'finished'; readonly outcome: string }
   | { readonly kind: 'submitted'; readonly step: string | null }
+  | { readonly kind: 'closed'; readonly intakeState: string }
   | { readonly kind: 'error'; readonly code: string };
 
 type StepProps = { readonly intake: IntakeState; readonly onState: (state: State) => void };
@@ -46,8 +51,19 @@ function StepForm({ intake, onState }: StepProps) {
         </div>
       );
     case 'attest':
+      return (
+        <div className="grid gap-3">
+          <AttestStep intake={intake} onChange={onChange} />
+          <SubmitStep intake={intake} onState={onState} />
+        </div>
+      );
     case 'file':
-      return <SubmitStep intake={intake} onState={onState} />;
+      return (
+        <div className="grid gap-3">
+          <FileStep intakeID={intake.id} onClosed={(intakeState) => onState({ kind: 'closed', intakeState })} />
+          <SubmitStep intake={intake} onState={onState} />
+        </div>
+      );
     case null:
       return null;
   }
@@ -66,7 +82,13 @@ function Finished({ intakeID, outcome, onState }: { readonly intakeID: string; r
   );
 }
 
-function ClaimedIntake({ intakeID }: { readonly intakeID: string }) {
+// Corrections are offered once a claimed intake is past its scan.
+function Corrections({ intake, roles, onState }: StepProps & { readonly roles: readonly StaffRole[] }) {
+  if (!roles.includes('verifier') || intake.step === 'scan' || intake.step === 'split_review' || intake.step === null) return null;
+  return <CorrectionPanel intake={intake} onChange={(changed) => onState({ kind: 'open', intake: changed })} />;
+}
+
+function ClaimedIntake({ intakeID, roles }: { readonly intakeID: string; readonly roles: readonly StaffRole[] }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
   useEffect(() => {
     void intakeAPI.read(intakeID).then((answer) => setState(answer.kind === 'ok' ? { kind: 'open', intake: answer.value } : { kind: 'error', code: answer.code }));
@@ -78,6 +100,8 @@ function ClaimedIntake({ intakeID }: { readonly intakeID: string }) {
       return <Notice tone="danger">{readCopy('COPY_INTAKE_ERROR', { code: state.code })}</Notice>;
     case 'finished':
       return <Finished intakeID={intakeID} outcome={state.outcome} onState={setState} />;
+    case 'closed':
+      return <p role="status">{readCopy('COPY_STAFF_INTAKE_CLOSED', { state: state.intakeState })}</p>;
     case 'submitted':
       return <p role="status">{readCopy('COPY_INTAKE_SUBMITTED', { step: state.step ?? '' })}</p>;
     case 'open':
@@ -88,17 +112,18 @@ function ClaimedIntake({ intakeID }: { readonly intakeID: string }) {
             <p key={request.request_id}>{readCopy('COPY_INTAKE_REQUEST', { request: request.request_id, missing: request.missing_pages })}</p>
           ))}
           <StepForm intake={state.intake} onState={setState} />
+          <Corrections intake={state.intake} roles={roles} onState={setState} />
         </div>
       );
   }
 }
 
-export function IntakeScreen() {
+export function IntakeScreen({ roles }: { readonly roles: readonly StaffRole[] }) {
   const { id = '' } = useParams();
   return (
     <section className="grid gap-3">
       <h2 className="text-xl">{id}</h2>
-      <ClaimedIntake key={id} intakeID={id} />
+      <ClaimedIntake key={id} intakeID={id} roles={roles} />
       <Link className="underline" to="/">{readCopy('COPY_STAFF_NAV_WORK')}</Link>
     </section>
   );

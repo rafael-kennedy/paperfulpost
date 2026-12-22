@@ -1,12 +1,12 @@
 // The scan step: each scan page with what it matched, a typed hint for a
 // page whose QR code did not decode, and finishing the scan.
-import { useState } from 'react';
 import { readCopy } from '@/copy/copy-shared';
-import { DocumentViewButton } from '@/intake/document-view';
 import { intakeAPI, type IntakeState } from '@/intake/intake-api-client';
 import { Button } from '@/ui/button';
 import { Field, TextInput } from '@/ui/form-controls';
 import { Notice } from '@/ui/notice';
+import { DocumentViewButton } from '@/web/document-view-button';
+import { useState } from 'react';
 
 type StepProps = { readonly intake: IntakeState; readonly onChange: (intake: IntakeState) => void };
 

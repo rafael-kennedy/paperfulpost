@@ -1,12 +1,12 @@
 // Split review: an envelope whose pages belong to more than one account or
 // mode is split only after a second person has looked at which pages go to
 // which request.
-import { useState } from 'react';
 import { readCopy } from '@/copy/copy-shared';
-import { DocumentViewButton } from '@/intake/document-view';
 import { intakeAPI, type IntakeState } from '@/intake/intake-api-client';
 import { Button } from '@/ui/button';
 import { Notice } from '@/ui/notice';
+import { DocumentViewButton } from '@/web/document-view-button';
+import { useState } from 'react';
 
 export function SplitReviewStep({ intake, onSplit }: { readonly intake: IntakeState; readonly onSplit: (outcome: string) => void }) {
   const [busy, setBusy] = useState(false);

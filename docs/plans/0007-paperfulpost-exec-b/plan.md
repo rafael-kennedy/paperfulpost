@@ -1580,3 +1580,17 @@ reads are recorded separately. See `docs/process/planning.md`.
 
 _Required if any ratio exceeds 1.5. See
 `docs/process/token-retrospective.md`._
+- B6b: the check sheet gains, per page and field, `seq` (the custody
+  entry a correction names, `app_intake_check_seq`), which no route gave
+  a re-opened verifier.
+- B6b: the check screens fetch the derived scan and the stamped PDF from
+  the files origin, so the console's CSP gains that origin in
+  `connect-src`; the sandboxed renderer draws the named pages to PNGs
+  (new `draw` message) and converts the field rectangles through each
+  page's viewport. The console's calls all go through
+  `src/web/staff-api.ts`.
+- B6b: a shred witness and an admin's account, request and intake IDs are
+  typed by hand (no staff list outside admin, no account or request
+  search); the console shows each member their own staff ID.
+- B6b: the file step's screen is in `src/intake/`, beside the other steps
+  of a claimed intake; `e2e/staff-console.e2e.ts` (smoke) is added here.

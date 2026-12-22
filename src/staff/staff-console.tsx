@@ -23,6 +23,7 @@ function SignedInStaff({ call }: { call: StaffMemberCall | null }) {
   return (
     <div className="grid gap-1">
       <p>{readCopy('COPY_STAFF_SIGNED_IN_AS', { email: call.staff.email })}</p>
+      <p className="text-ink-soft">{readCopy('COPY_STAFF_ID', { id: call.staff.staff_id })}</p>
       <p className="text-ink-soft">{roles.length === 0 ? readCopy('COPY_STAFF_NO_ROLES') : readCopy('COPY_STAFF_ROLES', { roles: roles.join(', ') })}</p>
     </div>
   );
