@@ -13,6 +13,7 @@ import {
   SIGNATURE_FIELD_RESULTS, SIGNATURE_FIELD_SOURCES,
 } from '@/requests/requests-shared';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
+import { RELEASE_STATES } from '@/originals/originals-shared';
 import { openMetadataField, type SealingContext, type VaultClient } from '@/vault/vault-contract';
 
 export function toRequestSealing(row: { readonly id: string; readonly accountID: string; readonly mode: Mode; readonly dataKeyWrapped: string; readonly keyVersion: number }): SealingContext {
@@ -116,19 +117,47 @@ async function readReceipts(tx: AppTransaction, requestIDs: readonly string[]): 
   }));
 }
 
+type OriginalObject = NonNullable<SignatureRequestObject['result']>['original'];
+type OriginalRecord = Pick<OriginalObject, 'held_until' | 'release'> & { readonly state: Exclude<OriginalObject['state'], 'pending'> };
+
+const originalRowSchema = z.object({
+  request_id: z.string(), status: z.enum(['held', 'destroyed', 'released']), hold_until: z.coerce.date().nullable(),
+  release_id: z.string().nullable(), release_status: z.enum(RELEASE_STATES).nullable(), tracking_number: z.string().nullable(),
+});
+
+// The paper's state once a custodian has it: in a sleeve (until when, for
+// a hold), shredded or released, and the release asked for.
+async function readOriginals(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, OriginalRecord>> {
+  if (requestIDs.length === 0) return new Map();
+  const rows = await queryRows(tx, sql`select request_id, status, hold_until, release_id, release_status, tracking_number from originals
+    where request_id in (${sql.join(requestIDs.map((id) => sql`${id}`), sql`, `)})`);
+  return new Map(rows.map((raw) => {
+    const row = originalRowSchema.parse(raw);
+    const release = row.release_id === null || row.release_status === null ? null : { id: row.release_id, status: row.release_status, tracking_number: row.tracking_number };
+    return [row.request_id, { state: row.status, held_until: row.hold_until === null ? null : toISO(row.hold_until), release }];
+  }));
+}
+
 export type RequestChildren = {
   readonly prices: ReadonlyMap<string, Price>;
   readonly fields: ReadonlyMap<string, FieldObject[]>;
   readonly outbound: ReadonlyMap<string, TrackingEvent[]>;
   readonly attestations: ReadonlyMap<string, AttestationOutcome>;
   readonly receipts: ReadonlyMap<string, string>;
+  readonly originals: ReadonlyMap<string, OriginalRecord>;
 };
 
 export async function readRequestChildren(tx: AppTransaction, requestIDs: readonly string[]): Promise<RequestChildren> {
   return {
     prices: await readRequestPrices(tx, requestIDs), fields: await readFields(tx, requestIDs), outbound: await readOutboundEvents(tx, requestIDs),
-    attestations: await readAttestations(tx, requestIDs), receipts: await readReceipts(tx, requestIDs),
+    attestations: await readAttestations(tx, requestIDs), receipts: await readReceipts(tx, requestIDs), originals: await readOriginals(tx, requestIDs),
   };
+}
+
+function buildOriginal(record: RequestRecord, children: RequestChildren): OriginalObject {
+  const original = children.originals.get(record.id);
+  if (original === undefined) return { disposition: record.disposition, state: 'pending', held_until: null, release: null };
+  return { disposition: record.disposition, ...original };
 }
 
 function buildResult(record: RequestRecord, children: RequestChildren): SignatureRequestObject['result'] {
@@ -139,7 +168,7 @@ function buildResult(record: RequestRecord, children: RequestChildren): Signatur
     postmark: null,
     scan: record.resultScanFileID,
     receipt: children.receipts.get(record.id) ?? null,
-    original: { disposition: record.disposition, held_until: null },
+    original: buildOriginal(record, children),
     attestation: children.attestations.get(record.id) ?? null,
   };
 }

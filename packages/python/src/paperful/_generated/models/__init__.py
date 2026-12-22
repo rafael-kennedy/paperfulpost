@@ -33,6 +33,9 @@ from .list_signature_requests_status import ListSignatureRequestsStatus
 from .list_webhook_endpoints_response_200 import ListWebhookEndpointsResponse200
 from .list_webhook_endpoints_response_200_object import ListWebhookEndpointsResponse200Object
 from .metadata import Metadata
+from .original_extend import OriginalExtend
+from .original_release import OriginalRelease
+from .original_release_to import OriginalReleaseTo
 from .price import Price
 from .price_currency import PriceCurrency
 from .price_lines_item import PriceLinesItem
@@ -84,6 +87,9 @@ from .signature_request_result_type_0_attestation_type_2_type_1 import Signature
 from .signature_request_result_type_0_attestation_type_3_type_1 import SignatureRequestResultType0AttestationType3Type1
 from .signature_request_result_type_0_original import SignatureRequestResultType0Original
 from .signature_request_result_type_0_original_disposition import SignatureRequestResultType0OriginalDisposition
+from .signature_request_result_type_0_original_release_type_0 import SignatureRequestResultType0OriginalReleaseType0
+from .signature_request_result_type_0_original_release_type_0_status import SignatureRequestResultType0OriginalReleaseType0Status
+from .signature_request_result_type_0_original_state import SignatureRequestResultType0OriginalState
 from .signature_request_result_type_0_outcome import SignatureRequestResultType0Outcome
 from .signature_request_signature_fields_item import SignatureRequestSignatureFieldsItem
 from .signature_request_signature_fields_item_kind import SignatureRequestSignatureFieldsItemKind
@@ -145,6 +151,9 @@ __all__ = (
     "ListWebhookEndpointsResponse200",
     "ListWebhookEndpointsResponse200Object",
     "Metadata",
+    "OriginalExtend",
+    "OriginalRelease",
+    "OriginalReleaseTo",
     "Price",
     "PriceCurrency",
     "PriceLinesItem",
@@ -196,6 +205,9 @@ __all__ = (
     "SignatureRequestResultType0AttestationType3Type1",
     "SignatureRequestResultType0Original",
     "SignatureRequestResultType0OriginalDisposition",
+    "SignatureRequestResultType0OriginalReleaseType0",
+    "SignatureRequestResultType0OriginalReleaseType0Status",
+    "SignatureRequestResultType0OriginalState",
     "SignatureRequestResultType0Outcome",
     "SignatureRequestSignatureFieldsItem",
     "SignatureRequestSignatureFieldsItemKind",

@@ -116,6 +116,17 @@ export function priceRelease(list: ReadonlyMap<string, number>): Price {
   return toPrice(lines);
 }
 
+// An extension of a held original: the hold price by the year begun, as
+// at create, on a hold_extension line of its own (a hold may be extended
+// more than once). It settles on hold_filed like the hold: the paper is
+// already in its sleeve, so the caller settles it at once.
+export function priceHoldExtension(list: ReadonlyMap<string, number>, days: number): Price {
+  const unit = list.get('hold');
+  if (unit === undefined) return toPrice([]);
+  const quantity = Math.ceil(days / HOLD_DAYS_PER_YEAR);
+  return toPrice([{ code: 'hold_extension', quantity, unitAmount: unit, amount: unit * quantity, state: 'refundable', settlesOn: 'hold_filed' }]);
+}
+
 function toPrice(lines: PriceLine[]): Price {
   lines.sort((a, b) => (a.code < b.code ? -1 : 1));
   return { currency: 'usd', total: lines.reduce((sum, line) => sum + line.amount, 0), lines };

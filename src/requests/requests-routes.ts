@@ -14,8 +14,11 @@ import { deleteRequestData } from '@/requests/delete-request-data';
 import { listSignatureRequests, readMetadataFilters, retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import { rotateSignerLinks } from '@/requests/rotate-signer-links';
 import {
-  createRequestBodySchema, listRequestsQuerySchema, metadataBodySchema, quoteBodySchema, quoteSchema, signatureRequestSchema,
+  createRequestBodySchema, extendOriginalBodySchema, listRequestsQuerySchema, metadataBodySchema, quoteBodySchema, quoteSchema, releaseOriginalBodySchema,
+  signatureRequestSchema,
 } from '@/requests/signature-request-schemas';
+import { extendOriginal } from '@/requests/extend-original';
+import { requestOriginalRelease } from '@/requests/release-original';
 import { updateRequestMetadata } from '@/requests/update-request-metadata';
 import { readPrincipal, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
@@ -71,8 +74,22 @@ function actionRoute(action: string, docs: { readonly operationId: string; reado
 const cancelRoute = actionRoute('cancel', { operationId: 'cancelSignatureRequest', summary: 'Cancel a signature request', description: 'Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee, which settles. Only while awaiting the signer or requiring action. A request that expires with nothing returned is refunded the same way.' });
 const signerLinkRoute = actionRoute('signer_link', { operationId: 'createSignerLink', summary: 'Issue new signer links', description: 'Returns new signer_url and pdf_url and revokes the previous ones.' });
 const deleteDataRoute = actionRoute('delete_data', { operationId: 'deleteSignatureRequestData', summary: 'Delete a request\'s data', description: 'Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open. The custody record stays.' });
-const extendOriginalRoute = actionRoute('extend_original', { operationId: 'extendOriginal', summary: 'Extend the hold on the original', description: 'Not available yet.' });
-const releaseOriginalRoute = actionRoute('release_original', { operationId: 'releaseOriginal', summary: 'Release the original by mail', description: 'Not available yet.' });
+function bodyActionRoute(action: string, docs: { readonly operationId: string; readonly summary: string; readonly description: string; readonly body: z.ZodType }) {
+  return createRoute({
+    method: 'post', path: `/v1/signature_requests/{id}/${action}`, tags: TAG, operationId: docs.operationId, summary: docs.summary, description: docs.description,
+    request: { params: requestParams, body: { required: true, content: { 'application/json': { schema: docs.body } } } },
+    responses: { 200: jsonResponse('The signature request.', signatureRequestSchema), ...ERROR_RESPONSES },
+  });
+}
+
+const extendOriginalRoute = bodyActionRoute('extend_original', {
+  operationId: 'extendOriginal', summary: 'Extend the hold on the original', body: extendOriginalBodySchema,
+  description: 'Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged as a hold_extension line, by the year begun at the hold price. The whole hold from receipt stays within 2555 days.',
+});
+const releaseOriginalRoute = bodyActionRoute('release_original', {
+  operationId: 'releaseOriginal', summary: 'Release the original by mail', body: releaseOriginalBodySchema,
+  description: 'Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The release waits in result.original.release until the account user confirms it in the dashboard (with a fresh password or authenticator check), which charges the release line. A new request replaces one not yet confirmed.',
+});
 
 const metadataRoute = createRoute({
   method: 'post', path: '/v1/signature_requests/{id}/metadata', tags: TAG, operationId: 'updateSignatureRequestMetadata', summary: 'Update metadata',
@@ -147,9 +164,16 @@ async function runRequestAction(c: APIContext, requestID: string, action: (bind:
   }, action);
 }
 
-async function refuseUntilLater(c: APIContext, requestID: string): Promise<never> {
-  await retrieveSignatureRequest(readAccountScope(c), requestID);
-  throw createAppError('ERR_NOT_AVAILABLE_YET');
+// An action with a body: the body is part of what a replay must match.
+async function runRequestBodyAction(c: APIContext, action: { readonly requestID: string; readonly body: object }, work: (bind: BindClaim) => Promise<SealingContext | null>): Promise<SignatureRequestObject> {
+  const { requestID } = action;
+  return runIdempotentRoute(c, {
+    body: { requestID, ...action.body }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (id) => renderRequest(c, id), readSealing: async (id) => readSavedSealing(c, id),
+  }, async (bind) => {
+    const sealing = await work(bind);
+    const view = await retrieveSignatureRequest(readAccountScope(c), requestID);
+    return { body: view, savedBody: view, sealing };
+  });
 }
 
 export function createRequestsRoutes() {
@@ -194,8 +218,18 @@ export function createRequestsRoutes() {
       body: { requestID: id, metadata }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (requestID) => renderRequest(c, requestID), readSealing: async (requestID) => readSavedSealing(c, requestID),
     }, async () => updateRequestMetadata(readAccountScope(c), id, metadata)), 200);
   });
-  app.openapi(extendOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));
-  app.openapi(releaseOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));
+  app.openapi(extendOriginalRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const body = extendOriginalBodySchema.parse(c.req.valid('json'));
+    return c.json(await runRequestBodyAction(c, { requestID: id, body },
+      async (bind) => extendOriginal(readAccountScope(c), { requestID: id, days: body.hold_days }, bind)), 200);
+  });
+  app.openapi(releaseOriginalRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const body = releaseOriginalBodySchema.parse(c.req.valid('json'));
+    return c.json(await runRequestBodyAction(c, { requestID: id, body },
+      async (bind) => requestOriginalRelease(readAccountScope(c), { requestID: id, to: body.to }, bind)), 200);
+  });
   app.openapi(advanceRoute, async (c) => {
     const target = readAdvanceTarget(c.req.valid('json'));
     return c.json(await advanceSignatureRequest(readAccountScope(c), c.req.valid('param').id, target), 200);

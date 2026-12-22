@@ -6,6 +6,7 @@ import {
   ATTESTATION_OUTCOMES, BRANDING_STYLES, DELIVERY_METHODS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_RESULTS, SIGNATURE_FIELD_SOURCES,
 } from '@/requests/requests-shared';
 import { metadataSchema, prefixedIDSchema } from '@/api-kit/api-schemas';
+import { ORIGINAL_STATES, RELEASE_STATES } from '@/originals/originals-shared';
 
 // Multipart sends every value as a string, so these accept "true", "false"
 // and numeric strings beside the JSON types.
@@ -111,6 +112,16 @@ export const metadataBodySchema = z.object({ metadata: metadataSchema }).openapi
   description: 'Merged into the stored metadata: each key given replaces its value, and a key set to null is removed.',
 });
 
+export const extendOriginalBodySchema = z.object({
+  hold_days: z.number().int().min(30).max(2555).openapi({ description: 'Days to add to held_until.' }),
+}).openapi('OriginalExtend');
+
+export const releaseOriginalBodySchema = z.object({
+  to: addressSchema.extend({ name: z.string().trim().min(1).max(200) }).openapi({
+    description: 'Who receives the original, at a US address. Sealed under the request\'s key and deleted 90 days after the release.',
+  }),
+}).openapi('OriginalRelease');
+
 const priceSchema = z.object({
   currency: z.literal('usd'),
   total: z.number().int(),
@@ -166,7 +177,16 @@ export const signatureRequestSchema = z.object({
     postmark: z.null(),
     scan: z.string().nullable(),
     receipt: z.string().nullable().openapi({ description: 'Traceability accounts only: the signed custody receipt, a compact JWS (EdDSA) to verify against the published key set of the request\'s mode; null otherwise or until the request is final. Test receipts say livemode false and verify only against the test keys.' }),
-    original: z.object({ disposition: z.enum(['destroy', 'hold']), held_until: z.string().nullable() }),
+    original: z.object({
+      disposition: z.enum(['destroy', 'hold']),
+      state: z.enum(ORIGINAL_STATES).openapi({ description: 'pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded before a witness); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.' }),
+      held_until: z.string().nullable().openapi({ description: 'For a hold, the end of the hold; extend it before then with extend_original.' }),
+      release: z.object({
+        id: z.string(),
+        status: z.enum(RELEASE_STATES).openapi({ description: 'pending until the account user confirms it in the dashboard; confirmed until we mail it; mailed with a tracking number.' }),
+        tracking_number: z.string().nullable().openapi({ description: 'USPS Priority Mail tracking, once mailed.' }),
+      }).nullable().openapi({ description: 'The release asked for with release_original, if any.' }),
+    }),
     attestation: z.enum(ATTESTATION_OUTCOMES).nullable().openapi({ description: 'The attester\'s finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.' }),
   }).nullable(),
   webhook_endpoint: z.string().nullable(),

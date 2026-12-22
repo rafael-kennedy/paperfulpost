@@ -25,8 +25,12 @@ const CALLS: readonly Call[] = [
   { name: 'rotate signer link', method: 'post', path: (o) => `/v1/signature_requests/${o.open}/signer_link`, ownerStatus: 200 },
   { name: 'cancel', method: 'post', path: (o) => `/v1/signature_requests/${o.open}/cancel`, ownerStatus: 200 },
   { name: 'delete data', method: 'post', path: (o) => `/v1/signature_requests/${o.done}/delete_data`, ownerStatus: 200 },
-  { name: 'extend original', method: 'post', path: (o) => `/v1/signature_requests/${o.done}/extend_original`, ownerStatus: 400 },
-  { name: 'release original', method: 'post', path: (o) => `/v1/signature_requests/${o.done}/release_original`, ownerStatus: 400 },
+  // The owner's own request has no original in a sleeve yet: 409.
+  { name: 'extend original', method: 'post', path: (o) => `/v1/signature_requests/${o.done}/extend_original`, json: () => ({ hold_days: 30 }), ownerStatus: 409 },
+  {
+    name: 'release original', method: 'post', path: (o) => `/v1/signature_requests/${o.done}/release_original`,
+    json: () => ({ to: { name: 'Test Receiver', line1: '1 Synthetic Way', city: 'Testville', state: 'KY', postal_code: '40403' } }), ownerStatus: 409,
+  },
   { name: 'retrieve file', method: 'get', path: (o) => `/v1/files/${o.file}`, ownerStatus: 200 },
   { name: 'retrieve endpoint', method: 'get', path: (o) => `/v1/webhook_endpoints/${o.endpoint}`, ownerStatus: 200 },
   { name: 'update endpoint', method: 'post', path: (o) => `/v1/webhook_endpoints/${o.endpoint}`, json: () => ({ enabled_events: ['signature_request.completed'] }), ownerStatus: 200 },

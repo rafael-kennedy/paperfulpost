@@ -88,6 +88,11 @@ function createSignatureRequests(send: Send) {
     custodyTimeline: async (id: string): Promise<CustodyTimeline> => send<CustodyTimeline>({ method: 'GET', path: `/v1/signature_requests/${idSegment(id)}/custody_events` }),
     updateMetadata: async (id: string, metadata: Schemas['SignatureRequestMetadataUpdate']['metadata'], options?: RequestOptions): Promise<SignatureRequest> =>
       post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/metadata`, options, { metadata }),
+    extendOriginal: async (id: string, params: Schemas['OriginalExtend'], options?: RequestOptions): Promise<SignatureRequest> =>
+      post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/extend_original`, options, params),
+    // Returns at once; the release waits for confirmation with a fresh sign-in in the dashboard.
+    releaseOriginal: async (id: string, params: Schemas['OriginalRelease'], options?: RequestOptions): Promise<SignatureRequest> =>
+      post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/release_original`, options, params),
   };
 }
 

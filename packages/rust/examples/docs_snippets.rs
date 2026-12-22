@@ -63,12 +63,26 @@ mod snippets {
     }
 
     async fn snippet_8(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        // Not in the SDK yet: the API answers not_available_yet.
+        use paperful::types::OriginalExtend;
+
+        pf.signature_requests()
+            .extend_original("sr_2MqT8wY4hFz", OriginalExtend::builder().hold_days(365))
+            .await?;
         Ok(())
     }
 
     async fn snippet_9(pf: paperful::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        // Not in the SDK yet: the API answers not_available_yet.
+        use paperful::types::{OriginalRelease, OriginalReleaseTo};
+
+        let to = OriginalReleaseTo::builder()
+            .name("Avery Quinn")
+            .line1("100 Example St")
+            .city("Springfield")
+            .state("IL")
+            .postal_code("62701");
+        pf.signature_requests()
+            .release_original("sr_2MqT8wY4hFz", OriginalRelease::builder().to(to))
+            .await?;
         Ok(())
     }
 

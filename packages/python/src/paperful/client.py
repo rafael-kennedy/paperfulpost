@@ -107,6 +107,15 @@ class SignatureRequests(_Resource):
         body = self._transport.request("POST", f"/v1/signature_requests/{_id(request_id)}/metadata", json={"metadata": dict(metadata)})
         return SignatureRequest.from_dict(body)
 
+    def extend_original(self, request_id: str, *, hold_days: int) -> SignatureRequest:
+        body = self._transport.request("POST", f"/v1/signature_requests/{_id(request_id)}/extend_original", json={"hold_days": hold_days})
+        return SignatureRequest.from_dict(body)
+
+    def release_original(self, request_id: str, *, to: Mapping[str, Any]) -> SignatureRequest:
+        """The release waits for confirmation with a fresh sign-in in the dashboard."""
+        body = self._transport.request("POST", f"/v1/signature_requests/{_id(request_id)}/release_original", json={"to": dict(to)})
+        return SignatureRequest.from_dict(body)
+
 
 class Quotes(_Resource):
     def create(self, *, signer: Mapping[str, Any], file: Any = None, page_count: int | None = None, **options: Any) -> Quote:

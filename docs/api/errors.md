@@ -54,11 +54,23 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 
 409, `invalid_request_error`. A request with this Idempotency-Key is still running. Retry after it finishes.
 
-<a id="not_available_yet"></a>
+<a id="original_not_held"></a>
 
-## not_available_yet
+## original_not_held
 
-400, `invalid_request_error`. This action is not available yet. It ships in a later release.
+409, `invalid_request_error`. The original is not held in a sleeve: the request is not done yet, has no hold, or its paper was shredded or released. Retrieve the request and check result.original.
+
+<a id="hold_ended"></a>
+
+## hold_ended
+
+409, `invalid_request_error`. The hold has ended, so it can no longer be extended. Extend a hold before result.original.held_until.
+
+<a id="original_release_exists"></a>
+
+## original_release_exists
+
+409, `invalid_request_error`. A release of this original was already confirmed. Retrieve the request and check result.original.release.
 
 <a id="feature_unavailable"></a>
 

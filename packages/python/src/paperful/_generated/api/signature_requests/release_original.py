@@ -9,6 +9,7 @@ from ...types import Response, UNSET
 from ... import errors
 
 from ...models.error import Error
+from ...models.original_release import OriginalRelease
 from ...models.signature_request import SignatureRequest
 from typing import cast
 
@@ -16,9 +17,12 @@ from typing import cast
 
 def _get_kwargs(
     id: str,
+    *,
+    body: OriginalRelease,
 
 ) -> dict[str, Any]:
-    
+    headers: dict[str, Any] = {}
+
 
     
 
@@ -29,7 +33,11 @@ def _get_kwargs(
         "url": "/v1/signature_requests/{id}/release_original".format(id=quote(str(id), safe=""),),
     }
 
+    _kwargs["json"] = body.to_dict()
 
+    headers["Content-Type"] = "application/json"
+
+    _kwargs["headers"] = headers
     return _kwargs
 
 
@@ -75,14 +83,19 @@ def sync_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    body: OriginalRelease,
 
 ) -> Response[Error | SignatureRequest]:
     """ Release the original by mail
 
-     Not available yet.
+     Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The
+    release waits in result.original.release until the account user confirms it in the dashboard (with a
+    fresh password or authenticator check), which charges the release line. A new request replaces one
+    not yet confirmed.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
+        body (OriginalRelease):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -95,6 +108,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         id=id,
+body=body,
 
     )
 
@@ -108,14 +122,19 @@ def sync(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    body: OriginalRelease,
 
 ) -> Error | SignatureRequest | None:
     """ Release the original by mail
 
-     Not available yet.
+     Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The
+    release waits in result.original.release until the account user confirms it in the dashboard (with a
+    fresh password or authenticator check), which charges the release line. A new request replaces one
+    not yet confirmed.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
+        body (OriginalRelease):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -129,6 +148,7 @@ def sync(
     return sync_detailed(
         id=id,
 client=client,
+body=body,
 
     ).parsed
 
@@ -136,14 +156,19 @@ async def asyncio_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    body: OriginalRelease,
 
 ) -> Response[Error | SignatureRequest]:
     """ Release the original by mail
 
-     Not available yet.
+     Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The
+    release waits in result.original.release until the account user confirms it in the dashboard (with a
+    fresh password or authenticator check), which charges the release line. A new request replaces one
+    not yet confirmed.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
+        body (OriginalRelease):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -156,6 +181,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         id=id,
+body=body,
 
     )
 
@@ -169,14 +195,19 @@ async def asyncio(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    body: OriginalRelease,
 
 ) -> Error | SignatureRequest | None:
     """ Release the original by mail
 
-     Not available yet.
+     Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The
+    release waits in result.original.release until the account user confirms it in the dashboard (with a
+    fresh password or authenticator check), which charges the release line. A new request replaces one
+    not yet confirmed.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
+        body (OriginalRelease):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -190,5 +221,6 @@ async def asyncio(
     return (await asyncio_detailed(
         id=id,
 client=client,
+body=body,
 
     )).parsed

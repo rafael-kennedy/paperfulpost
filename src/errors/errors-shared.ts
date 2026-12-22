@@ -19,8 +19,13 @@ export const ERR_API_KEY_INVALID = 'ERR_API_KEY_INVALID';
 export const ERR_API_VERSION_INVALID = 'ERR_API_VERSION_INVALID';
 export const ERR_IDEMPOTENCY_KEY_REUSED = 'ERR_IDEMPOTENCY_KEY_REUSED';
 export const ERR_IDEMPOTENCY_KEY_IN_USE = 'ERR_IDEMPOTENCY_KEY_IN_USE';
-// Routes that exist but are not built yet (extend_original, release_original).
-export const ERR_NOT_AVAILABLE_YET = 'ERR_NOT_AVAILABLE_YET';
+// extend_original and release_original on a request whose paper is not in
+// a sleeve: not filed yet, not a closed request, shredded or released.
+export const ERR_ORIGINAL_NOT_HELD = 'ERR_ORIGINAL_NOT_HELD';
+// extend_original once held_until has passed.
+export const ERR_HOLD_ENDED = 'ERR_HOLD_ENDED';
+// release_original when a release was already confirmed or mailed.
+export const ERR_ORIGINAL_RELEASE_EXISTS = 'ERR_ORIGINAL_RELEASE_EXISTS';
 export const ERR_FEATURE_UNAVAILABLE = 'ERR_FEATURE_UNAVAILABLE';
 export const ERR_TEST_MODE_DAILY_LIMIT = 'ERR_TEST_MODE_DAILY_LIMIT';
 // A live charge larger than the account's available balance.
@@ -117,7 +122,9 @@ export const PUBLIC_ERROR_CODES = {
   ERR_API_VERSION_INVALID: { status: 400, type: 'invalid_request_error', code: 'api_version_invalid', message: 'Paperful-Version must be a released version. The current version is 2027-01-15.' },
   ERR_IDEMPOTENCY_KEY_REUSED: { status: 409, type: 'invalid_request_error', code: 'idempotency_key_reused', message: 'This Idempotency-Key was used with a different request. Use a new key for a new request.' },
   ERR_IDEMPOTENCY_KEY_IN_USE: { status: 409, type: 'invalid_request_error', code: 'idempotency_key_in_use', message: 'A request with this Idempotency-Key is still running. Retry after it finishes.' },
-  ERR_NOT_AVAILABLE_YET: { status: 400, type: 'invalid_request_error', code: 'not_available_yet', message: 'This action is not available yet. It ships in a later release.' },
+  ERR_ORIGINAL_NOT_HELD: { status: 409, type: 'invalid_request_error', code: 'original_not_held', message: 'The original is not held in a sleeve: the request is not done yet, has no hold, or its paper was shredded or released. Retrieve the request and check result.original.' },
+  ERR_HOLD_ENDED: { status: 409, type: 'invalid_request_error', code: 'hold_ended', message: 'The hold has ended, so it can no longer be extended. Extend a hold before result.original.held_until.' },
+  ERR_ORIGINAL_RELEASE_EXISTS: { status: 409, type: 'invalid_request_error', code: 'original_release_exists', message: 'A release of this original was already confirmed. Retrieve the request and check result.original.release.' },
   ERR_FEATURE_UNAVAILABLE: { status: 400, type: 'invalid_request_error', code: 'feature_unavailable', message: 'This option needs a feature your account does not have. Choose another option or contact support.' },
   ERR_ENDPOINT_LIMIT_REACHED: { status: 400, type: 'invalid_request_error', code: 'endpoint_limit_reached', message: 'This account has 16 webhook endpoints in this mode. Delete one before adding another.' },
   ERR_EMBED_ORIGIN_LIMIT_REACHED: { status: 400, type: 'invalid_request_error', code: 'embed_origin_limit_reached', message: 'This account has 10 embed origins in this mode. Remove one before adding another.' },

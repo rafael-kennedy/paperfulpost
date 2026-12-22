@@ -445,8 +445,12 @@ pub enum ErrorErrorCode {
     IdempotencyKeyReused,
     #[serde(rename = "idempotency_key_in_use")]
     IdempotencyKeyInUse,
-    #[serde(rename = "not_available_yet")]
-    NotAvailableYet,
+    #[serde(rename = "original_not_held")]
+    OriginalNotHeld,
+    #[serde(rename = "hold_ended")]
+    HoldEnded,
+    #[serde(rename = "original_release_exists")]
+    OriginalReleaseExists,
     #[serde(rename = "feature_unavailable")]
     FeatureUnavailable,
     #[serde(rename = "endpoint_limit_reached")]
@@ -577,7 +581,9 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::ApiVersionInvalid => f.write_str("api_version_invalid"),
             Self::IdempotencyKeyReused => f.write_str("idempotency_key_reused"),
             Self::IdempotencyKeyInUse => f.write_str("idempotency_key_in_use"),
-            Self::NotAvailableYet => f.write_str("not_available_yet"),
+            Self::OriginalNotHeld => f.write_str("original_not_held"),
+            Self::HoldEnded => f.write_str("hold_ended"),
+            Self::OriginalReleaseExists => f.write_str("original_release_exists"),
             Self::FeatureUnavailable => f.write_str("feature_unavailable"),
             Self::EndpointLimitReached => f.write_str("endpoint_limit_reached"),
             Self::EmbedOriginLimitReached => f.write_str("embed_origin_limit_reached"),
@@ -648,7 +654,9 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "api_version_invalid" => Ok(Self::ApiVersionInvalid),
             "idempotency_key_reused" => Ok(Self::IdempotencyKeyReused),
             "idempotency_key_in_use" => Ok(Self::IdempotencyKeyInUse),
-            "not_available_yet" => Ok(Self::NotAvailableYet),
+            "original_not_held" => Ok(Self::OriginalNotHeld),
+            "hold_ended" => Ok(Self::HoldEnded),
+            "original_release_exists" => Ok(Self::OriginalReleaseExists),
             "feature_unavailable" => Ok(Self::FeatureUnavailable),
             "endpoint_limit_reached" => Ok(Self::EndpointLimitReached),
             "embed_origin_limit_reached" => Ok(Self::EmbedOriginLimitReached),
@@ -1077,6 +1085,78 @@ for Metadata {
         value: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     ) -> Self {
         Self(value)
+    }
+}
+///`OriginalExtend`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct OriginalExtend {
+    ///Days to add to held_until.
+    pub hold_days: i64,
+}
+impl OriginalExtend {
+    pub fn builder() -> builder::OriginalExtend {
+        ::std::default::Default::default()
+    }
+}
+///`OriginalRelease`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct OriginalRelease {
+    pub to: OriginalReleaseTo,
+}
+impl OriginalRelease {
+    pub fn builder() -> builder::OriginalRelease {
+        ::std::default::Default::default()
+    }
+}
+///Who receives the original, at a US address. Sealed under the request's key and deleted 90 days after the release.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct OriginalReleaseTo {
+    pub city: ::std::string::String,
+    pub line1: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub line2: ::std::option::Option<::std::string::String>,
+    pub name: ::std::string::String,
+    pub postal_code: ::std::string::String,
+    pub state: ::std::string::String,
+}
+impl OriginalReleaseTo {
+    pub fn builder() -> builder::OriginalReleaseTo {
+        ::std::default::Default::default()
     }
 }
 ///Charged at create, in cents. A line stays refundable until its settles_on event. pages settles when the first return is received; creation_fee (part of the pages price, not added to it) settles on caller_end: a return, a caller cancel or an expiry. outbound_letter, outbound_page and return_envelope settle once the letter is mailed; attestation when the attestation is done; hold when the original is filed. A cancel or an expiry with nothing returned refunds every other line still refundable. A request we end (the letter was rejected for mailing, or staff canceled it) refunds every line, the creation fee included. amount may differ from quantity times unit_amount (the minimum, and the creation fee carved out of pages). total excludes refunded lines.
@@ -3467,8 +3547,14 @@ impl ::std::str::FromStr for SignatureRequestResultAttestation {
 )]
 pub struct SignatureRequestResultOriginal {
     pub disposition: SignatureRequestResultOriginalDisposition,
+    ///For a hold, the end of the hold; extend it before then with extend_original.
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub held_until: ::std::option::Option<::std::string::String>,
+    ///The release asked for with release_original, if any.
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub release: ::std::option::Option<SignatureRequestResultOriginalRelease>,
+    ///pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded before a witness); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
+    pub state: SignatureRequestResultOriginalState,
 }
 impl SignatureRequestResultOriginal {
     pub fn builder() -> builder::SignatureRequestResultOriginal {
@@ -3527,6 +3613,155 @@ impl ::std::str::FromStr for SignatureRequestResultOriginalDisposition {
         match value {
             "destroy" => Ok(Self::Destroy),
             "hold" => Ok(Self::Hold),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///The release asked for with release_original, if any.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct SignatureRequestResultOriginalRelease {
+    pub id: ::std::string::String,
+    ///pending until the account user confirms it in the dashboard; confirmed until we mail it; mailed with a tracking number.
+    pub status: SignatureRequestResultOriginalReleaseStatus,
+    ///USPS Priority Mail tracking, once mailed.
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub tracking_number: ::std::option::Option<::std::string::String>,
+}
+impl SignatureRequestResultOriginalRelease {
+    pub fn builder() -> builder::SignatureRequestResultOriginalRelease {
+        ::std::default::Default::default()
+    }
+}
+///pending until the account user confirms it in the dashboard; confirmed until we mail it; mailed with a tracking number.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum SignatureRequestResultOriginalReleaseStatus {
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "confirmed")]
+    Confirmed,
+    #[serde(rename = "mailed")]
+    Mailed,
+}
+impl ::std::convert::TryFrom<&str> for SignatureRequestResultOriginalReleaseStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for SignatureRequestResultOriginalReleaseStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for SignatureRequestResultOriginalReleaseStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Pending => f.write_str("pending"),
+            Self::Confirmed => f.write_str("confirmed"),
+            Self::Mailed => f.write_str("mailed"),
+        }
+    }
+}
+impl ::std::str::FromStr for SignatureRequestResultOriginalReleaseStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "pending" => Ok(Self::Pending),
+            "confirmed" => Ok(Self::Confirmed),
+            "mailed" => Ok(Self::Mailed),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded before a witness); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum SignatureRequestResultOriginalState {
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "held")]
+    Held,
+    #[serde(rename = "destroyed")]
+    Destroyed,
+    #[serde(rename = "released")]
+    Released,
+}
+impl ::std::convert::TryFrom<&str> for SignatureRequestResultOriginalState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for SignatureRequestResultOriginalState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for SignatureRequestResultOriginalState {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Pending => f.write_str("pending"),
+            Self::Held => f.write_str("held"),
+            Self::Destroyed => f.write_str("destroyed"),
+            Self::Released => f.write_str("released"),
+        }
+    }
+}
+impl ::std::str::FromStr for SignatureRequestResultOriginalState {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "pending" => Ok(Self::Pending),
+            "held" => Ok(Self::Held),
+            "destroyed" => Ok(Self::Destroyed),
+            "released" => Ok(Self::Released),
             _ => Err("invalid value".into()),
         }
     }
@@ -5792,6 +6027,199 @@ pub mod builder {
                 file: Ok(value.file),
                 metadata: Ok(value.metadata),
                 purpose: Ok(value.purpose),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct OriginalExtend {
+        hold_days: ::std::result::Result<i64, ::std::string::String>,
+    }
+    impl ::std::default::Default for OriginalExtend {
+        fn default() -> Self {
+            Self {
+                hold_days: Err("no value supplied for hold_days".to_string()),
+            }
+        }
+    }
+    impl OriginalExtend {
+        pub fn hold_days<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<i64>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.hold_days = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for hold_days: {e}")
+                });
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<OriginalExtend> for super::OriginalExtend {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: OriginalExtend,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                hold_days: value.hold_days?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::OriginalExtend> for OriginalExtend {
+        fn from(value: super::OriginalExtend) -> Self {
+            Self {
+                hold_days: Ok(value.hold_days),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct OriginalRelease {
+        to: ::std::result::Result<super::OriginalReleaseTo, ::std::string::String>,
+    }
+    impl ::std::default::Default for OriginalRelease {
+        fn default() -> Self {
+            Self {
+                to: Err("no value supplied for to".to_string()),
+            }
+        }
+    }
+    impl OriginalRelease {
+        pub fn to<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::OriginalReleaseTo>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.to = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for to: {e}"));
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<OriginalRelease> for super::OriginalRelease {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: OriginalRelease,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self { to: value.to? })
+        }
+    }
+    impl ::std::convert::From<super::OriginalRelease> for OriginalRelease {
+        fn from(value: super::OriginalRelease) -> Self {
+            Self { to: Ok(value.to) }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct OriginalReleaseTo {
+        city: ::std::result::Result<::std::string::String, ::std::string::String>,
+        line1: ::std::result::Result<::std::string::String, ::std::string::String>,
+        line2: ::std::result::Result<
+            ::std::option::Option<::std::string::String>,
+            ::std::string::String,
+        >,
+        name: ::std::result::Result<::std::string::String, ::std::string::String>,
+        postal_code: ::std::result::Result<::std::string::String, ::std::string::String>,
+        state: ::std::result::Result<::std::string::String, ::std::string::String>,
+    }
+    impl ::std::default::Default for OriginalReleaseTo {
+        fn default() -> Self {
+            Self {
+                city: Err("no value supplied for city".to_string()),
+                line1: Err("no value supplied for line1".to_string()),
+                line2: Ok(::std::default::Default::default()),
+                name: Err("no value supplied for name".to_string()),
+                postal_code: Err("no value supplied for postal_code".to_string()),
+                state: Err("no value supplied for state".to_string()),
+            }
+        }
+    }
+    impl OriginalReleaseTo {
+        pub fn city<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.city = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for city: {e}"));
+            self
+        }
+        pub fn line1<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.line1 = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for line1: {e}"));
+            self
+        }
+        pub fn line2<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.line2 = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for line2: {e}"));
+            self
+        }
+        pub fn name<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.name = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for name: {e}"));
+            self
+        }
+        pub fn postal_code<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.postal_code = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for postal_code: {e}")
+                });
+            self
+        }
+        pub fn state<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.state = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for state: {e}"));
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<OriginalReleaseTo> for super::OriginalReleaseTo {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: OriginalReleaseTo,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                city: value.city?,
+                line1: value.line1?,
+                line2: value.line2?,
+                name: value.name?,
+                postal_code: value.postal_code?,
+                state: value.state?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::OriginalReleaseTo> for OriginalReleaseTo {
+        fn from(value: super::OriginalReleaseTo) -> Self {
+            Self {
+                city: Ok(value.city),
+                line1: Ok(value.line1),
+                line2: Ok(value.line2),
+                name: Ok(value.name),
+                postal_code: Ok(value.postal_code),
+                state: Ok(value.state),
             }
         }
     }
@@ -8311,12 +8739,22 @@ pub mod builder {
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
         >,
+        release: ::std::result::Result<
+            ::std::option::Option<super::SignatureRequestResultOriginalRelease>,
+            ::std::string::String,
+        >,
+        state: ::std::result::Result<
+            super::SignatureRequestResultOriginalState,
+            ::std::string::String,
+        >,
     }
     impl ::std::default::Default for SignatureRequestResultOriginal {
         fn default() -> Self {
             Self {
                 disposition: Err("no value supplied for disposition".to_string()),
                 held_until: Err("no value supplied for held_until".to_string()),
+                release: Err("no value supplied for release".to_string()),
+                state: Err("no value supplied for state".to_string()),
             }
         }
     }
@@ -8345,6 +8783,30 @@ pub mod builder {
                 });
             self
         }
+        pub fn release<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<
+                ::std::option::Option<super::SignatureRequestResultOriginalRelease>,
+            >,
+            T::Error: ::std::fmt::Display,
+        {
+            self.release = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for release: {e}")
+                });
+            self
+        }
+        pub fn state<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::SignatureRequestResultOriginalState>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.state = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for state: {e}"));
+            self
+        }
     }
     impl ::std::convert::TryFrom<SignatureRequestResultOriginal>
     for super::SignatureRequestResultOriginal {
@@ -8355,6 +8817,8 @@ pub mod builder {
             Ok(Self {
                 disposition: value.disposition?,
                 held_until: value.held_until?,
+                release: value.release?,
+                state: value.state?,
             })
         }
     }
@@ -8364,6 +8828,88 @@ pub mod builder {
             Self {
                 disposition: Ok(value.disposition),
                 held_until: Ok(value.held_until),
+                release: Ok(value.release),
+                state: Ok(value.state),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct SignatureRequestResultOriginalRelease {
+        id: ::std::result::Result<::std::string::String, ::std::string::String>,
+        status: ::std::result::Result<
+            super::SignatureRequestResultOriginalReleaseStatus,
+            ::std::string::String,
+        >,
+        tracking_number: ::std::result::Result<
+            ::std::option::Option<::std::string::String>,
+            ::std::string::String,
+        >,
+    }
+    impl ::std::default::Default for SignatureRequestResultOriginalRelease {
+        fn default() -> Self {
+            Self {
+                id: Err("no value supplied for id".to_string()),
+                status: Err("no value supplied for status".to_string()),
+                tracking_number: Err("no value supplied for tracking_number".to_string()),
+            }
+        }
+    }
+    impl SignatureRequestResultOriginalRelease {
+        pub fn id<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.id = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for id: {e}"));
+            self
+        }
+        pub fn status<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<
+                super::SignatureRequestResultOriginalReleaseStatus,
+            >,
+            T::Error: ::std::fmt::Display,
+        {
+            self.status = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for status: {e}"));
+            self
+        }
+        pub fn tracking_number<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.tracking_number = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for tracking_number: {e}")
+                });
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<SignatureRequestResultOriginalRelease>
+    for super::SignatureRequestResultOriginalRelease {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: SignatureRequestResultOriginalRelease,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                id: value.id?,
+                status: value.status?,
+                tracking_number: value.tracking_number?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::SignatureRequestResultOriginalRelease>
+    for SignatureRequestResultOriginalRelease {
+        fn from(value: super::SignatureRequestResultOriginalRelease) -> Self {
+            Self {
+                id: Ok(value.id),
+                status: Ok(value.status),
+                tracking_number: Ok(value.tracking_number),
             }
         }
     }

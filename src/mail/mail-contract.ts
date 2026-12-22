@@ -296,7 +296,7 @@ export type AddressCheckDeps = {
 // Refuses a live address USPS cannot deliver to, within the account's and
 // the platform's verification budgets. Test mode does not call this: every
 // verification is paid for.
-export async function verifyAddress(deps: AddressCheckDeps, address: PostalAddress): Promise<void> {
+export async function verifyAddress(deps: AddressCheckDeps, address: PostalAddress, param = 'signer.address'): Promise<void> {
   if (deps.verifier === null) throw createAppError('ERR_CONFIG_INVALID');
   const slot = await deps.takeSlot();
   if (!slot.taken) {
@@ -304,7 +304,7 @@ export async function verifyAddress(deps: AddressCheckDeps, address: PostalAddre
     throw createAppError('ERR_OUTBOUND_CAPACITY');
   }
   if (slot.alertDue) await deps.alertOperator(ALERT_VERIFICATION_BUDGET, {});
-  if ((await deps.verifier(address)) === 'undeliverable') throw createParamError('ERR_ADDRESS_UNDELIVERABLE', 'signer.address');
+  if ((await deps.verifier(address)) === 'undeliverable') throw createParamError('ERR_ADDRESS_UNDELIVERABLE', param);
 }
 
 export type OutboundEvent = {

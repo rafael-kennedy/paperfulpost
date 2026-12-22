@@ -306,16 +306,62 @@
                       "hold"
                     ]
                   },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "held",
+                      "destroyed",
+                      "released"
+                    ],
+                    "description": "pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded before a witness); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released."
+                  },
                   "held_until": {
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "description": "For a hold, the end of the hold; extend it before then with extend_original."
+                  },
+                  "release": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "pending",
+                          "confirmed",
+                          "mailed"
+                        ],
+                        "description": "pending until the account user confirms it in the dashboard; confirmed until we mail it; mailed with a tracking number."
+                      },
+                      "tracking_number": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "USPS Priority Mail tracking, once mailed."
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "status",
+                      "tracking_number"
+                    ],
+                    "description": "The release asked for with release_original, if any."
                   }
                 },
                 "required": [
                   "disposition",
-                  "held_until"
+                  "state",
+                  "held_until",
+                  "release"
                 ]
               },
               "attestation": {
@@ -482,7 +528,9 @@
                   "api_version_invalid",
                   "idempotency_key_reused",
                   "idempotency_key_in_use",
-                  "not_available_yet",
+                  "original_not_held",
+                  "hold_ended",
+                  "original_release_exists",
                   "feature_unavailable",
                   "endpoint_limit_reached",
                   "embed_origin_limit_reached",
@@ -959,6 +1007,68 @@
           "metadata"
         ],
         "description": "Merged into the stored metadata: each key given replaces its value, and a key set to null is removed."
+      },
+      "OriginalExtend": {
+        "type": "object",
+        "properties": {
+          "hold_days": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 2555,
+            "description": "Days to add to held_until."
+          }
+        },
+        "required": [
+          "hold_days"
+        ]
+      },
+      "OriginalRelease": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "object",
+            "properties": {
+              "line1": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "line2": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "city": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "state": {
+                "type": "string",
+                "pattern": "^[A-Z]{2}$"
+              },
+              "postal_code": {
+                "type": "string",
+                "pattern": "^\\d{5}(-\\d{4})?$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "line1",
+              "city",
+              "state",
+              "postal_code",
+              "name"
+            ],
+            "description": "Who receives the original, at a US address. Sealed under the request's key and deleted 90 days after the release."
+          }
+        },
+        "required": [
+          "to"
+        ]
       },
       "SignatureRequestAdvance": {
         "type": "object",
@@ -2268,7 +2378,7 @@
         ],
         "operationId": "extendOriginal",
         "summary": "Extend the hold on the original",
-        "description": "Not available yet.",
+        "description": "Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged as a hold_extension line, by the year begun at the hold price. The whole hold from receipt stays within 2555 days.",
         "parameters": [
           {
             "schema": {
@@ -2281,6 +2391,16 @@
             "in": "path"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OriginalExtend"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "The signature request.",
@@ -2322,7 +2442,7 @@
         ],
         "operationId": "releaseOriginal",
         "summary": "Release the original by mail",
-        "description": "Not available yet.",
+        "description": "Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The release waits in result.original.release until the account user confirms it in the dashboard (with a fresh password or authenticator check), which charges the release line. A new request replaces one not yet confirmed.",
         "parameters": [
           {
             "schema": {
@@ -2335,6 +2455,16 @@
             "in": "path"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OriginalRelease"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "The signature request.",

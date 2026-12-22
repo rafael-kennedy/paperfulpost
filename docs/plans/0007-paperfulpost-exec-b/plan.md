@@ -1455,6 +1455,40 @@ _Filled during execution._ Recorded at plan time:
   mode's receipts (`service_misconfigured`), so a traceability test
   account's advance to `completed` fails until R8 sets
   `RECEIPT_KEY_TEST`.
+- B4: a second hold line could not share `request_charges`'s unique
+  `(request_id, line)` index, so an extension charges its own
+  `hold_extension` line (hold price by the year begun) and the index is
+  now partial (`where line <> 'hold_extension'`). It settles at once
+  (the paper is already in its sleeve), and the whole hold from receipt
+  is capped at 2555 days, the create maximum.
+- B4: a release is mailed by a custodian by USPS Priority Mail with a
+  tracking number, not through Lob, so it takes no letter slot. The
+  account email on either outcome is not sent yet (it needs a template
+  and approved copy). Confirmation is
+  `POST /dashboard/api/{mode}/original_releases/{rel_id}/confirm`,
+  answering a minimal `original_release` object; a pending release
+  shows in `result.original.release`, and a new request replaces a
+  pending one. A live release checks the address with Lob first, as at
+  create; test mode refuses postal code `00000`.
+- B4: `result.original` is now `{disposition, state, held_until,
+  release}`; `ERR_NOT_AVAILABLE_YET` is gone, and the SDKs gain
+  `extendOriginal` / `extend_original` and `releaseOriginal` /
+  `release_original`. The operations live in `src/requests/` beside the
+  routes, since `src/api-kit/` is for the API's own folders.
+- B4: `originals` carries `bound_by` / `bound_xact` so a staff
+  transaction keeps its binding to the request after the intake (and
+  with it the claim) closes; `app_current_staff_request_id` accepts
+  either binding. `intake_pages.disposed_at` marks pages filed or
+  shredded, and an intake closes at its file step once none is left
+  (discarded, missing_page or completed), or on submit when nothing is
+  to file. An admin's correction assignment reopens a closed intake.
+- B4: `requests.closed_at` is set only for completed requests (a check
+  says so); canceled and expired requests never close, so their paper
+  is found by status for B9. Receipts now wait for `closed_at`; test
+  requests close at once on `advance` to completed.
+- B4: shredding a test page or a duplicate of a request that already
+  has a receipt and no original row adds no addendum; the original's
+  own changes do.
 
 ## Token actuals
 

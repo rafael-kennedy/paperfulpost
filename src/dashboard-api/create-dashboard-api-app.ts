@@ -21,6 +21,7 @@ import { createEventsRoutes } from '@/events/events-routes';
 import { createFilesRoutes } from '@/files/files-routes';
 import { checkCSRF, readSessionToken } from '@/http/http-contract';
 import { createLegalRoutes } from '@/legal/legal-routes';
+import { createOriginalReleaseRoutes } from '@/requests/original-release-routes';
 import { createTopUpRoutes } from '@/payments/top-up-routes';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { createRequestLogsRoutes } from '@/request-logs/request-logs-routes';
@@ -69,5 +70,6 @@ export function createDashboardAPIApp() {
   app.route('/:mode', createLegalRoutes());
   app.route('/:mode', createLedgerRoutes());
   app.route('/:mode', createTopUpRoutes());
+  app.route('/:mode', createOriginalReleaseRoutes());
   return app;
 }

@@ -353,6 +353,25 @@ impl SignatureRequests {
         let params = types::SignatureRequestMetadataUpdate { metadata };
         self.0.send(json_call(Method::POST, &["v1", "signature_requests", id, "metadata"], &params)?).await
     }
+
+    pub async fn extend_original<P>(self, id: &str, params: P) -> Result<types::SignatureRequest, Error>
+    where
+        P: TryInto<types::OriginalExtend>,
+        P::Error: Display,
+    {
+        let params: types::OriginalExtend = into_params(params)?;
+        self.0.send(json_call(Method::POST, &["v1", "signature_requests", id, "extend_original"], &params)?).await
+    }
+
+    /// The release waits for confirmation with a fresh sign-in in the dashboard.
+    pub async fn release_original<P>(self, id: &str, params: P) -> Result<types::SignatureRequest, Error>
+    where
+        P: TryInto<types::OriginalRelease>,
+        P::Error: Display,
+    {
+        let params: types::OriginalRelease = into_params(params)?;
+        self.0.send(json_call(Method::POST, &["v1", "signature_requests", id, "release_original"], &params)?).await
+    }
 }
 
 const QUOTES: &[&str] = &["v1", "quotes"];

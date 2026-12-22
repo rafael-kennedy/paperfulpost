@@ -129,7 +129,7 @@ export interface paths {
         put?: never;
         /**
          * Extend the hold on the original
-         * @description Not available yet.
+         * @description Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged as a hold_extension line, by the year begun at the hold price. The whole hold from receipt stays within 2555 days.
          */
         post: operations["extendOriginal"];
         delete?: never;
@@ -149,7 +149,7 @@ export interface paths {
         put?: never;
         /**
          * Release the original by mail
-         * @description Not available yet.
+         * @description Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The release waits in result.original.release until the account user confirms it in the dashboard (with a fresh password or authenticator check), which charges the release line. A new request replaces one not yet confirmed.
          */
         post: operations["releaseOriginal"];
         delete?: never;
@@ -455,7 +455,24 @@ export interface components {
                 original: {
                     /** @enum {string} */
                     disposition: "destroy" | "hold";
+                    /**
+                     * @description pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded before a witness); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
+                     * @enum {string}
+                     */
+                    state: "pending" | "held" | "destroyed" | "released";
+                    /** @description For a hold, the end of the hold; extend it before then with extend_original. */
                     held_until: string | null;
+                    /** @description The release asked for with release_original, if any. */
+                    release: {
+                        id: string;
+                        /**
+                         * @description pending until the account user confirms it in the dashboard; confirmed until we mail it; mailed with a tracking number.
+                         * @enum {string}
+                         */
+                        status: "pending" | "confirmed" | "mailed";
+                        /** @description USPS Priority Mail tracking, once mailed. */
+                        tracking_number: string | null;
+                    } | null;
                 };
                 /**
                  * @description The attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
@@ -494,7 +511,7 @@ export interface components {
                 /** @enum {string} */
                 type: "invalid_request_error" | "authentication_error" | "balance_error" | "rate_limit_error" | "api_error";
                 /** @enum {string} */
-                code: "parameter_invalid" | "parameter_missing" | "resource_missing" | "route_not_found" | "unsupported_media_type" | "api_version_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "not_available_yet" | "feature_unavailable" | "endpoint_limit_reached" | "embed_origin_limit_reached" | "setting_invalid" | "address_undeliverable" | "page_limit_for_return_envelope" | "request_open" | "request_not_cancelable" | "transition_invalid" | "request_data_deleted" | "links_unavailable" | "file_not_pdf" | "file_too_large" | "file_already_used" | "pdf_encrypted" | "pdf_too_many_pages" | "pdf_unprocessable" | "pdf_rewrite_too_large" | "signature_field_not_found" | "url_refused" | "url_fetch_failed" | "custody_body_invalid" | "api_key_missing" | "invalid_api_key" | "live_mode_unavailable" | "file_link_invalid" | "csrf_rejected" | "live_not_ready" | "account_frozen" | "staff_access_refused" | "staff_role_required" | "staff_claim_refused" | "staff_claim_required" | "checks_incomplete" | "link_invalid" | "mfa_state_invalid" | "not_signed_in" | "sign_in_failed" | "second_factor_invalid" | "bot_check_failed" | "step_up_required" | "terms_unavailable" | "insufficient_balance" | "outbound_capacity" | "test_mode_daily_limit" | "rate_limited" | "service_misconfigured" | "internal_error" | "delivery_mismatch" | "receipt_mode_mismatch" | "document_unavailable";
+                code: "parameter_invalid" | "parameter_missing" | "resource_missing" | "route_not_found" | "unsupported_media_type" | "api_version_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "original_not_held" | "hold_ended" | "original_release_exists" | "feature_unavailable" | "endpoint_limit_reached" | "embed_origin_limit_reached" | "setting_invalid" | "address_undeliverable" | "page_limit_for_return_envelope" | "request_open" | "request_not_cancelable" | "transition_invalid" | "request_data_deleted" | "links_unavailable" | "file_not_pdf" | "file_too_large" | "file_already_used" | "pdf_encrypted" | "pdf_too_many_pages" | "pdf_unprocessable" | "pdf_rewrite_too_large" | "signature_field_not_found" | "url_refused" | "url_fetch_failed" | "custody_body_invalid" | "api_key_missing" | "invalid_api_key" | "live_mode_unavailable" | "file_link_invalid" | "csrf_rejected" | "live_not_ready" | "account_frozen" | "staff_access_refused" | "staff_role_required" | "staff_claim_refused" | "staff_claim_required" | "checks_incomplete" | "link_invalid" | "mfa_state_invalid" | "not_signed_in" | "sign_in_failed" | "second_factor_invalid" | "bot_check_failed" | "step_up_required" | "terms_unavailable" | "insufficient_balance" | "outbound_capacity" | "test_mode_daily_limit" | "rate_limited" | "service_misconfigured" | "internal_error" | "delivery_mismatch" | "receipt_mode_mismatch" | "document_unavailable";
                 message: string;
                 param: string | null;
                 doc_url: string;
@@ -596,6 +613,21 @@ export interface components {
         /** @description Merged into the stored metadata: each key given replaces its value, and a key set to null is removed. */
         SignatureRequestMetadataUpdate: {
             metadata: components["schemas"]["Metadata"];
+        };
+        OriginalExtend: {
+            /** @description Days to add to held_until. */
+            hold_days: number;
+        };
+        OriginalRelease: {
+            /** @description Who receives the original, at a US address. Sealed under the request's key and deleted 90 days after the release. */
+            to: {
+                line1: string;
+                line2?: string;
+                city: string;
+                state: string;
+                postal_code: string;
+                name: string;
+            };
         };
         /** @description A later status. completed takes an outcome (default signed); processing defaults to received and canceled to by_staff; awaiting_signer and requires_action need a status_detail. */
         SignatureRequestAdvance: {
@@ -1141,7 +1173,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OriginalExtend"];
+            };
+        };
         responses: {
             /** @description The signature request. */
             200: {
@@ -1181,7 +1217,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OriginalRelease"];
+            };
+        };
         responses: {
             /** @description The signature request. */
             200: {

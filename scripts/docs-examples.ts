@@ -85,16 +85,35 @@ while let Some(request) = requests.try_next().await? {
     rust: `let timeline = pf.signature_requests().custody_timeline("sr_2MqT8wY4hFz").await?;`,
   },
   extendOriginal: {
-    curl: post('/v1/signature_requests/sr_2MqT8wY4hFz/extend_original'),
-    typescript: '// Not in the SDK yet: the API answers not_available_yet.',
-    python: '# Not in the SDK yet: the API answers not_available_yet.',
-    rust: `// Not in the SDK yet: the API answers not_available_yet.`,
+    curl: post('/v1/signature_requests/sr_2MqT8wY4hFz/extend_original', '{"hold_days":365}'),
+    typescript: `await pf.signatureRequests.extendOriginal('sr_2MqT8wY4hFz', { hold_days: 365 });`,
+    python: `pf.signature_requests.extend_original("sr_2MqT8wY4hFz", hold_days=365)`,
+    rust: `use paperful::types::OriginalExtend;
+
+pf.signature_requests()
+    .extend_original("sr_2MqT8wY4hFz", OriginalExtend::builder().hold_days(365))
+    .await?;`,
   },
   releaseOriginal: {
-    curl: post('/v1/signature_requests/sr_2MqT8wY4hFz/release_original'),
-    typescript: '// Not in the SDK yet: the API answers not_available_yet.',
-    python: '# Not in the SDK yet: the API answers not_available_yet.',
-    rust: `// Not in the SDK yet: the API answers not_available_yet.`,
+    curl: post('/v1/signature_requests/sr_2MqT8wY4hFz/release_original', '{"to":{"name":"Avery Quinn","line1":"100 Example St","city":"Springfield","state":"IL","postal_code":"62701"}}'),
+    typescript: `await pf.signatureRequests.releaseOriginal('sr_2MqT8wY4hFz', {
+  to: { name: 'Avery Quinn', line1: '100 Example St', city: 'Springfield', state: 'IL', postal_code: '62701' },
+});`,
+    python: `pf.signature_requests.release_original(
+    "sr_2MqT8wY4hFz",
+    to={"name": "Avery Quinn", "line1": "100 Example St", "city": "Springfield", "state": "IL", "postal_code": "62701"},
+)`,
+    rust: `use paperful::types::{OriginalRelease, OriginalReleaseTo};
+
+let to = OriginalReleaseTo::builder()
+    .name("Avery Quinn")
+    .line1("100 Example St")
+    .city("Springfield")
+    .state("IL")
+    .postal_code("62701");
+pf.signature_requests()
+    .release_original("sr_2MqT8wY4hFz", OriginalRelease::builder().to(to))
+    .await?;`,
   },
   advanceTestSignatureRequest: {
     curl: post('/v1/test_helpers/signature_requests/sr_2MqT8wY4hFz/advance', '{"status":"completed","outcome":"signed"}'),
