@@ -10,8 +10,10 @@
 // any other at once.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { DAY } from '@/clock/clock-contract';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import { queryRows } from '@/database/database-contract';
+import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
 import { createParamError } from '@/errors/app-error';
 import { MAX_PDF_PAGES } from '@/files/files-shared';
 import { checkCropSize } from '@/intake/decode-qr-crop';
@@ -86,9 +88,16 @@ export async function matchHint(call: StaffCall, intakeID: string, typed: TypedH
 
 const SCAN_OUTCOMES = ['split', 'split_review', 'unmatched'] as const;
 
+// An envelope that matched no page keeps its scan 90 days from arrival.
+const UNMATCHED_RETENTION_MS = 90 * DAY;
+
 export async function finishScan(call: StaffCall, intakeID: string): Promise<(typeof SCAN_OUTCOMES)[number]> {
-  const rows = await runStaffTransaction(call.deps, call.login, async (tx) => queryRows(tx, sql`select staff_intake_finish_scan(${intakeID}) as outcome`));
-  const { outcome } = z.object({ outcome: z.enum(SCAN_OUTCOMES) }).parse(rows[0]);
+  const { outcome } = await runStaffTransaction(call.deps, call.login, async (tx) => {
+    const finished = z.object({ outcome: z.enum(SCAN_OUTCOMES) }).parse((await queryRows(tx, sql`select staff_intake_finish_scan(${intakeID}) as outcome`))[0]);
+    const now = call.deps.clock.now();
+    if (finished.outcome === 'unmatched') await putDeadlineMarker(call.deps.deadlines, { dueAt: new Date(now.getTime() + UNMATCHED_RETENTION_MS), granularity: 'hour' }, now);
+    return finished;
+  });
   if (outcome === 'split') await splitIntake(call, intakeID);
   return outcome;
 }

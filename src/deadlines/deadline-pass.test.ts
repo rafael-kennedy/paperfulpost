@@ -32,8 +32,15 @@ async function createExpiring(client: TestClient): Promise<string> {
   return createRequestThroughAPI(client, { fields: { expires_in_days: '7' } });
 }
 
+// The markers of the week the expiry falls in: every pass also renews the
+// retention classes' markers (events, request logs, the 7-year rows),
+// which name later days.
 function markers(): string[] {
-  return [...app.deadlines.values.keys()].sort();
+  return [...app.deadlines.values.keys()].filter((key) => key < 'due:2026-01-13').sort();
+}
+
+function expiryRun(report: Awaited<ReturnType<typeof runDeadlinePass>>) {
+  return report?.classes.filter((run) => run.deadlineClass === 'request_expiry');
 }
 
 async function readStatus(id: string): Promise<string | undefined> {
@@ -71,7 +78,7 @@ describe('deadlines pass', () => {
     const id = await createExpiring(client);
     app.clock.set(new Date('2026-01-12T15:00:30Z'));
     const report = await app.deadlinePass.run();
-    expect(report?.classes).toEqual([{ deadlineClass: 'request_expiry', processed: 1, failed: 0, bounded: false }]);
+    expect(expiryRun(report)).toEqual([{ deadlineClass: 'request_expiry', processed: 1, failed: 0, bounded: false }]);
     expect(await readStatus(id)).toBe('expired');
     // Expiry keeps the creation fee and refunds every other line.
     const lines = await app.sql<{ settles_on: string; state: string }>('select settles_on, state from request_charges where request_id = $1 order by line', [id]);
@@ -86,7 +93,7 @@ describe('deadlines pass', () => {
     // marker after the pass listed its rows, so it stays one more pass.
     expect(markers()).toEqual([EXPIRY_HOUR]);
     app.clock.set(new Date('2026-01-12T16:00:10Z'));
-    expect((await app.deadlinePass.run())?.classes).toEqual([{ deadlineClass: 'request_expiry', processed: 0, failed: 0, bounded: false }]);
+    expect(expiryRun(await app.deadlinePass.run())).toEqual([{ deadlineClass: 'request_expiry', processed: 0, failed: 0, bounded: false }]);
     expect(markers()).toEqual([]);
     app.clock.advance(HOUR);
     const opens = app.deadlinePass.opens.count;
@@ -111,7 +118,7 @@ describe('deadlines pass', () => {
     app.setVaultInterceptor(async () => {
       throw createAppError('ERR_INTERNAL');
     });
-    expect((await app.deadlinePass.run())?.classes).toEqual([{ deadlineClass: 'request_expiry', processed: 1, failed: 1, bounded: false }]);
+    expect(expiryRun(await app.deadlinePass.run())).toEqual([{ deadlineClass: 'request_expiry', processed: 1, failed: 1, bounded: false }]);
     expect(await readStatus(id)).toBe('awaiting_signer');
     expect(markers()).toEqual(['due:2026-01-12T17']);
     app.setVaultInterceptor(null);

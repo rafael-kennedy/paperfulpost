@@ -2,19 +2,15 @@
 // or requires action moves to expired through the shared transition, one
 // request per transaction, which keeps the creation fee and refunds the
 // rest, as for any unreturned request, and records
-// signature_request.expired. A request that fails is logged and left due,
-// so the class's next marker names the next hour and the following pass
-// tries it again.
+// signature_request.expired.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { queryRows } from '@/database/database-contract';
-import { toAppError } from '@/errors/app-error';
-import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { transitionSignatureRequest } from '@/requests/requests-contract';
 import { enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 import { runAsDeadlines, type DeadlinePassDeps } from '@/deadlines/deadline-pass-deps';
+import { runDueSubjects, type DeadlineClassRun } from '@/deadlines/run-due-subjects';
 
-const dueSchema = z.object({ id: z.string() });
 const boundSchema = z.object({ bound: z.boolean() });
 
 async function expireRequest(deps: DeadlinePassDeps, requestID: string): Promise<void> {
@@ -27,17 +23,6 @@ async function expireRequest(deps: DeadlinePassDeps, requestID: string): Promise
   await enqueueOutboxRows(deps.queue, outboxIDs);
 }
 
-export async function expireDueRequests(deps: DeadlinePassDeps, limit: number): Promise<{ readonly processed: number; readonly failed: number }> {
-  const due = await runAsDeadlines(deps, async (tx) => queryRows(tx, sql`select id from deadline_expire_due(${limit})`));
-  let failed = 0;
-  for (const row of due) {
-    try {
-      await expireRequest(deps, dueSchema.parse(row).id);
-    } catch (error) {
-      failed += 1;
-      logEvent({ level: 'error', code: toAppError(error).code, queue: 'deadlines:request_expiry' });
-      logDebugCause(error);
-    }
-  }
-  return { processed: due.length, failed };
+export async function expireDueRequests(deps: DeadlinePassDeps, limit: number): Promise<DeadlineClassRun> {
+  return runDueSubjects(deps, { queue: 'deadlines:request_expiry', list: sql`select id from deadline_expire_due(${limit})` }, expireRequest);
 }

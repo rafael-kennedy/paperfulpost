@@ -30,6 +30,7 @@ export async function runIdempotentRoute<Body>(c: APIContext, route: IdempotentR
     owner: { accountID: key.accountID, mode: key.mode, now: deps.clock.now() },
     transact: async (transaction) => runAccountTransaction(readAccountScope(c), transaction),
     vault: deps.vault,
+    deadlines: deps.deadlines,
     responseSchema: route.responseSchema,
     renderCurrent: route.renderCurrent ?? (async () => Promise.reject(createAppError('ERR_INTERNAL'))),
     readSealing: route.readSealing,

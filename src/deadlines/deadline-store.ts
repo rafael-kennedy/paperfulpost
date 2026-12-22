@@ -4,7 +4,13 @@
 // marker keys put through it.
 import { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
-import type { MarkerStore } from '@/events/events-contract';
+
+// Declared here, not imported from events, because events writes deadline
+// markers and a type import back would close a dependency loop.
+export type MarkerStore = {
+  readonly get: (key: string) => Promise<string | null>;
+  readonly put: (key: string, value: string) => Promise<void>;
+};
 
 export type DeadlineStore = MarkerStore & {
   // Every key that starts with prefix, in key order.

@@ -6,8 +6,7 @@
 // aborts the work, so a deadline never exists without its marker. A
 // marker without a commit costs one empty pass.
 import { AppError, createAppError } from '@/errors/app-error';
-import type { MarkerStore } from '@/events/events-contract';
-import { readIsolateMarkerStore, readWrittenMarkerKeys } from '@/deadlines/deadline-store';
+import { readIsolateMarkerStore, readWrittenMarkerKeys, type MarkerStore } from '@/deadlines/deadline-store';
 import { readDeadlineMarkerKey, readHourStart, readMarkerKeyForHour, type Deadline } from '@/deadlines/read-deadline-marker-key';
 
 // A Worker's DEADLINES binding as a marker store that remembers, for its

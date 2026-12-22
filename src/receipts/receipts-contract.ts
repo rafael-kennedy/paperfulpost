@@ -17,25 +17,38 @@ const addendumRowSchema = receiptRowSchema.extend({ seq: z.number().int() });
 // The request's mode as the caller knows it, independently of the
 // payload: the vault signs only if the two agree. actingAs is staff for the
 // staff Worker's work on a bound request (its staff_* wrappers), account
-// otherwise.
+// otherwise; an addendum may also be signed for the deadlines pass's
+// deletion entries (its deadline_* wrappers).
 export type ReceiptOwner = { readonly requestID: string; readonly mode: Mode; readonly actingAs?: 'account' | 'staff' };
+export type AddendumOwner = Omit<ReceiptOwner, 'actingAs'> & { readonly actingAs?: 'account' | 'staff' | 'deadlines' };
 
 const RECEIPT_FUNCTIONS = {
   account: {
     payload: (id: string) => sql`select mode, payload from receipt_payload(${id})`,
     record: (id: string, jws: string, hash: string) => sql`select receipt_record(${id}, ${jws}, ${hash})`,
-    addendumPayload: (id: string) => sql`select mode, seq, payload from receipt_addendum_payload(${id})`,
-    addendumRecord: (id: string, seq: number, signed: { jws: string; hash: string }) => sql`select receipt_addendum_record(${id}, ${seq}, ${signed.jws}, ${signed.hash})`,
   },
   staff: {
     payload: (id: string) => sql`select mode, payload from staff_receipt_payload(${id})`,
     record: (id: string, jws: string, hash: string) => sql`select staff_receipt_record(${id}, ${jws}, ${hash})`,
-    addendumPayload: (id: string) => sql`select mode, seq, payload from staff_receipt_addendum_payload(${id})`,
-    addendumRecord: (id: string, seq: number, signed: { jws: string; hash: string }) => sql`select staff_receipt_addendum_record(${id}, ${seq}, ${signed.jws}, ${signed.hash})`,
   },
 } as const;
 
-function requireMode(owner: ReceiptOwner, rowMode: Mode): void {
+const ADDENDUM_FUNCTIONS = {
+  account: {
+    addendumPayload: (id: string) => sql`select mode, seq, payload from receipt_addendum_payload(${id})`,
+    addendumRecord: (id: string, seq: number, signed: { jws: string; hash: string }) => sql`select receipt_addendum_record(${id}, ${seq}, ${signed.jws}, ${signed.hash})`,
+  },
+  staff: {
+    addendumPayload: (id: string) => sql`select mode, seq, payload from staff_receipt_addendum_payload(${id})`,
+    addendumRecord: (id: string, seq: number, signed: { jws: string; hash: string }) => sql`select staff_receipt_addendum_record(${id}, ${seq}, ${signed.jws}, ${signed.hash})`,
+  },
+  deadlines: {
+    addendumPayload: (id: string) => sql`select mode, seq, payload from deadline_receipt_addendum_payload(${id})`,
+    addendumRecord: (id: string, seq: number, signed: { jws: string; hash: string }) => sql`select deadline_receipt_addendum_record(${id}, ${seq}, ${signed.jws}, ${signed.hash})`,
+  },
+} as const;
+
+function requireMode(owner: AddendumOwner, rowMode: Mode): void {
   if (rowMode !== owner.mode) throw createAppError('ERR_RECEIPT_MODE_MISMATCH');
 }
 
@@ -55,8 +68,8 @@ export async function issueReceipt(tx: AppTransaction, vault: VaultClient, owner
 // One addendum for the custody entries appended since the receipt or the
 // last addendum; nothing without a receipt or without new entries. Call
 // it after appending to a request that may already have its receipt.
-export async function signReceiptAddendum(tx: AppTransaction, vault: VaultClient, owner: ReceiptOwner): Promise<boolean> {
-  const functions = RECEIPT_FUNCTIONS[owner.actingAs ?? 'account'];
+export async function signReceiptAddendum(tx: AppTransaction, vault: VaultClient, owner: AddendumOwner): Promise<boolean> {
+  const functions = ADDENDUM_FUNCTIONS[owner.actingAs ?? 'account'];
   const [raw] = await queryRows(tx, functions.addendumPayload(owner.requestID));
   if (raw === undefined) return false;
   const row = addendumRowSchema.parse(raw);

@@ -49,7 +49,7 @@ async function buildAPI(database: AppDatabase = race.openDatabase('pfp_app_login
       ...createUnusedPaymentDeps(database),
     }),
   });
-  return { api, deps: { vault, clock: systemClock, outboxMarker } };
+  return { api, deps: { vault, clock: systemClock, outboxMarker, deadlines: createMemoryMarkerStore() } };
 }
 
 type API = ReturnType<typeof createAPIApp>;

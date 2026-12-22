@@ -46,7 +46,7 @@ async function logCall(c: APIContext): Promise<void> {
   const key = c.var.principal;
   if (key?.kind !== 'key') return;
   try {
-    await runAccountTransaction(readAccountScope(c), async (tx) => recordRequestLog(tx, {
+    await runAccountTransaction(readAccountScope(c), async (tx) => recordRequestLog(tx, c.var.deps.deadlines, {
       accountID: key.accountID, mode: key.mode, apiKeyID: key.keyID, method: c.req.method, url: c.req.url,
       status: c.res.status, requestRef: c.var.requestRef, at: c.var.deps.clock.now(),
     }));

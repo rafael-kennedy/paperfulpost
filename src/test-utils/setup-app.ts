@@ -257,20 +257,22 @@ async function setupApp() {
   // each time it opens its database, so a test can show an idle pass opens
   // none.
   const deadlineOpens = { count: 0 };
+  const deadlineStore = {
+    get: deadlines.get,
+    put: deadlines.put,
+    listKeys: async (prefix: string) => [...deadlines.values.keys()].filter((key) => key.startsWith(prefix)).sort(),
+    delete: async (key: string) => {
+      deadlines.values.delete(key);
+    },
+  };
   const deadlinePassDeps: DeadlinePassDeps = {
     openDatabase: () => {
       deadlineOpens.count += 1;
       return db;
     },
-    markers: {
-      get: deadlines.get,
-      put: deadlines.put,
-      listKeys: async (prefix) => [...deadlines.values.keys()].filter((key) => key.startsWith(prefix)).sort(),
-      delete: async (key) => {
-        deadlines.values.delete(key);
-      },
-    },
-    vault, queue, outboxMarker, clock,
+    // The purge login's connection, here the same database.
+    openPurgeDatabase: () => db,
+    markers: deadlineStore, deadlines: deadlineStore, vault, queue, outboxMarker, clock, blobs,
   };
   // Runs every queue message that is due by the test clock, as the
   // Worker's queue handler would, until none is left; a message whose
@@ -303,7 +305,7 @@ async function setupApp() {
   // with the Worker's retry delay, and past its last retry to the dead
   // letter queue, which nothing consumes.
   const taskDeps: TaskDeps = {
-    providerDatabase: db, vault, blobs, clock, outboxMarker, queue, mail, tasks, alertOperator: async (code) => operatorAlerts.push(code),
+    providerDatabase: db, vault, blobs, clock, outboxMarker, deadlines, queue, mail, tasks, alertOperator: async (code) => operatorAlerts.push(code),
   };
   const deadTasks: TaskMessage[] = [];
   const consumeTimedTask = async (message: TimedMessage<TaskMessage>): Promise<void> => {

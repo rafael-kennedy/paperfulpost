@@ -13,7 +13,8 @@ import { z } from 'zod';
 import { queryRows } from '@/database/database-contract';
 import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
 import { logEvent, METRIC_DEADLINE_CLASS_RUN } from '@/logging/logging-contract';
-import { DEADLINE_CLASS_NAMES, DEADLINE_CLASSES, type DeadlineClassName, type DeadlineClassRun } from '@/deadlines/deadline-classes';
+import { DEADLINE_CLASS_NAMES, DEADLINE_CLASSES, type DeadlineClassName } from '@/deadlines/deadline-classes';
+import type { DeadlineClassRun } from '@/deadlines/run-due-subjects';
 import { runAsDeadlines, type DeadlinePassDeps } from '@/deadlines/deadline-pass-deps';
 import { DEADLINE_MARKER_PREFIX, readHourStart, readMarkerKeyForHour } from '@/deadlines/read-deadline-marker-key';
 

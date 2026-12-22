@@ -1,11 +1,15 @@
 // The deadlines Worker (workers/deadlines/wrangler.jsonc): an hourly cron
 // and no route. It reaches the database through Hyperdrive as
-// pfp_deadlines, which may only call the deadline_* functions and touch the
-// one request deadline_request_bind binds; the vault through a service
-// binding (event snapshots); the DEADLINES KV namespace for its gate;
-// OUTBOX_STATE and the webhooks queue so expiry events are delivered.
+// pfp_deadlines, which may only call the deadline_* and retention_*
+// functions and touch the one request a bind function binds, and as
+// pfp_purge for the custody, audit and ledger rows past 7 years; the vault
+// through a service binding (event snapshots, receipt addenda); the
+// DEADLINES KV namespace for its gate; OUTBOX_STATE and the webhooks queue
+// so expiry and cancel events are delivered; the documents bucket for the
+// objects retention deletes.
+import { createR2BlobStore } from '@/blobs/blobs-contract';
 import { systemClock } from '@/clock/clock-contract';
-import { openPostgresDatabase, type OpenDatabase } from '@/database/database-contract';
+import { openPostgresDatabase, type AppDatabase, type OpenDatabase } from '@/database/database-contract';
 import { hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readWorkerEnv, type WorkerEnv } from '@/env/env-contract';
 import { toAppError } from '@/errors/app-error';
 import { createKVMarkerStore } from '@/events/events-contract';
@@ -19,23 +23,31 @@ import { runDeadlinePass } from '@/deadlines/run-deadline-pass';
 
 type Fetcher = { fetch: (request: Request) => Promise<Response> };
 
+// Opens one connection on first use and registers it for closing.
+function openOnce(databaseURL: string, onClose: (close: () => Promise<void>) => void): () => AppDatabase {
+  let opened: OpenDatabase | null = null;
+  return () => {
+    if (opened === null) {
+      opened = openPostgresDatabase(databaseURL);
+      onClose(opened.close);
+    }
+    return opened.database;
+  };
+}
+
 function readDeadlinePassDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => void): DeadlinePassDeps {
   readAppEnvName(env['APP_ENV']);
   const vault = readBinding<Fetcher>(env, 'VAULT', hasMethods('fetch'));
-  const databaseURL = readHyperdriveURL(env, 'DB_DEADLINES');
-  let opened: OpenDatabase | null = null;
+  const markers = readIsolateDeadlineStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put', 'list', 'delete')));
   return {
-    openDatabase: () => {
-      if (opened === null) {
-        opened = openPostgresDatabase(databaseURL);
-        onClose(opened.close);
-      }
-      return opened.database;
-    },
-    markers: readIsolateDeadlineStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put', 'list', 'delete'))),
+    openDatabase: openOnce(readHyperdriveURL(env, 'DB_DEADLINES'), onClose),
+    openPurgeDatabase: openOnce(readHyperdriveURL(env, 'DB_PURGE'), onClose),
+    markers,
+    deadlines: markers,
     vault: createVaultClient(async (request) => vault.fetch(request)),
     queue: createBindingQueue<WebhookMessage>(readBinding(env, 'WEBHOOK_QUEUE', hasMethods('sendBatch'))),
     outboxMarker: createKVMarkerStore(readBinding(env, 'OUTBOX_STATE', hasMethods('get', 'put'))),
+    blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete', 'createMultipartUpload'))),
     clock: systemClock,
   };
 }

@@ -3,7 +3,8 @@
 import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { refundChargesSettlingOn, refundOpenCharges, settleCharges } from '@/billing/billing-contract';
-import type { AppTransaction } from '@/database/database-contract';
+import { queryRows, type AppTransaction } from '@/database/database-contract';
+import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
 import { computeHMAC } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
 import { recordEvent, type EventDeps, type RecordedEvent } from '@/events/events-contract';
@@ -160,6 +161,17 @@ export async function readRequestSnapshot(tx: AppTransaction, vault: VaultClient
   return { sealing: toRequestSealing(record), snapshot };
 }
 
+const retentionDueSchema = z.object({ due: z.coerce.date().nullable() });
+
+// A request that ends starts its retention clocks (the deadlines pass
+// deletes its data 90 days on, at once for a closed account), so it puts
+// the marker for the first of them before its transaction commits.
+async function putRetentionMarker(tx: AppTransaction, deps: TransitionDeps, requestID: string): Promise<void> {
+  const [row] = await queryRows(tx, sql`select retention_request_next_due(${requestID}) as due`);
+  const { due } = retentionDueSchema.parse(row);
+  if (due !== null) await putDeadlineMarker(deps.deadlines, { dueAt: due, granularity: 'hour' }, deps.clock.now());
+}
+
 // One step, inside the caller's transaction, under the caller's key
 // (RLS holds it to that key's account and mode). Throws
 // ERR_TRANSITION_INVALID when the lifecycle does not allow it, and
@@ -175,6 +187,7 @@ export async function transitionSignatureRequest(tx: AppTransaction, deps: Trans
   await applyCharges(tx, step);
   const custody = { ...step.custody, source: step.source, status: step.status, status_detail: step.statusDetail, outcome: step.outcome };
   await tx.execute(sql`select custody_append(${requestID}, 'status.changed', ${JSON.stringify(custody)}::jsonb)`);
+  if (TERMINAL.includes(step.status)) await putRetentionMarker(tx, deps, requestID);
   const { sealing, snapshot } = await readRequestSnapshot(tx, deps.vault, requestID);
   return recordEvent(tx, deps, {
     type: EVENT_FOR_STATUS[step.status], owner: sealing, objectID: requestID, apiVersion: API_VERSION, request: { sealing, snapshot },

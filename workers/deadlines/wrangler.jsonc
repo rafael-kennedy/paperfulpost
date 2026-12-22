@@ -1,6 +1,7 @@
 // The deadlines Worker: an hourly cron and no route, no workers.dev or
 // preview URL. Each hour it lists the due: markers in DEADLINES and opens
-// a database connection, as pfp_deadlines_login, only when one is due.
+// a database connection, as pfp_deadlines_login (and pfp_purge_login for
+// rows past 7 years), only when one is due.
 // Top-level values are local only: APP_ENV is set by .dev.vars, and
 // env.production lists every binding again (environments inherit none).
 // Cron triggers do not fire in wrangler dev (run it with
@@ -31,6 +32,11 @@
       "binding": "DB_DEADLINES",
       "id": "00000000000000000000000000000019",
       "localConnectionString": "postgres://pfp_deadlines_login:local@localhost:5432/paperfulpost"
+    },
+    {
+      "binding": "DB_PURGE",
+      "id": "00000000000000000000000000000020",
+      "localConnectionString": "postgres://pfp_purge_login:local@localhost:5432/paperfulpost"
     }
   ],
   "services": [
@@ -57,6 +63,12 @@
       }
     ]
   },
+  "r2_buckets": [
+    {
+      "binding": "DOCUMENTS",
+      "bucket_name": "pfp-documents"
+    }
+  ],
   "env": {
     "production": {
       "name": "pfp-deadlines",

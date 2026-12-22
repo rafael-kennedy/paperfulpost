@@ -43,7 +43,7 @@ async function appendAsOwner(entry: LedgerEntryInput): Promise<void> {
 async function create(world: World, mode: Mode, rng: Rng): Promise<void> {
   const seeded = await seedRequest(world.context, world.account, { status: 'awaiting_signer', mode });
   await app.sql('delete from request_charges where request_id = $1', [seeded.requestID]);
-  const deps = { vault: app.vault, clock: app.clock, outboxMarker: app.webhooks.outboxMarker };
+  const deps = { vault: app.vault, clock: app.clock, outboxMarker: app.webhooks.outboxMarker, deadlines: app.deadlines };
   const charged = await asCaller(world, mode, async (tx) => {
     const price = priceRequest(await readPriceList(tx), {
       mode, pageCount: rng.integer(1, 30), branding: rng.pick(['standard', 'unbranded'] as const), attestation: rng.chance(0.5),
