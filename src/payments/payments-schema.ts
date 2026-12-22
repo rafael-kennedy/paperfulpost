@@ -19,6 +19,12 @@ export const topUpsTable = pgTable('top_ups', {
   status: text('status').notNull().default('pending'),
   disputeStatus: text('dispute_status'),
   refundedCents: integer('refunded_cents').notNull().default(0),
+  // A refund to card that account close has chosen and not yet recorded:
+  // its amount and the Stripe fee taken with it. Set before Stripe is
+  // called, so a retried close sends the same amount under the same
+  // idempotency key, and cleared when Stripe's answer is recorded.
+  closeRefundCents: integer('close_refund_cents'),
+  closeFeeCents: integer('close_fee_cents'),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
   paidAt: timestamp('paid_at', timestamps),
 }, (t) => [
@@ -31,6 +37,9 @@ export const topUpsTable = pgTable('top_ups', {
   check('top_ups_paid', sql`(${t.status} = 'paid') = (${t.paidAt} is not null) and (${t.status} <> 'paid' or ${t.paymentIntentID} is not null)`),
   check('top_ups_dispute_status', sql`${t.disputeStatus} is null or (${t.status} = 'paid' and ${t.disputeStatus} in ('open', 'won', 'warning_closed', 'lost'))`),
   check('top_ups_amounts', sql`${t.amountCents} > 0 and ${t.refundedCents} >= 0 and ${t.refundedCents} <= ${t.amountCents}`),
+  check('top_ups_close_refund', sql`(${t.closeRefundCents} is null) = (${t.closeFeeCents} is null)
+    and (${t.closeRefundCents} is null or (${t.status} = 'paid' and ${t.closeRefundCents} > 0 and ${t.closeFeeCents} >= 0
+      and ${t.refundedCents} + ${t.closeRefundCents} <= ${t.amountCents}))`),
 ]);
 
 export const topUpsClassified = classifyTable(topUpsTable, {
@@ -43,6 +52,8 @@ export const topUpsClassified = classifyTable(topUpsTable, {
   status: { classification: 'confidential' },
   disputeStatus: { classification: 'confidential' },
   refundedCents: { classification: 'confidential' },
+  closeRefundCents: { classification: 'confidential' },
+  closeFeeCents: { classification: 'confidential' },
   createdAt: { classification: 'internal' },
   paidAt: { classification: 'internal' },
 });

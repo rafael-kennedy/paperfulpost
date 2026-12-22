@@ -18,6 +18,8 @@ export function generateTopUp(overrides: Partial<TopUpRow> & { readonly accountI
     status: 'paid',
     disputeStatus: null,
     refundedCents: 0,
+    closeRefundCents: null,
+    closeFeeCents: null,
     createdAt,
     paidAt: new Date(createdAt.getTime() + rng.integer(30, 600) * 1000),
     ...overrides,

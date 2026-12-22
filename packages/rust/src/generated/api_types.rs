@@ -533,10 +533,14 @@ pub enum ErrorErrorCode {
     SecondFactorInvalid,
     #[serde(rename = "bot_check_failed")]
     BotCheckFailed,
+    #[serde(rename = "account_closed")]
+    AccountClosed,
     #[serde(rename = "step_up_required")]
     StepUpRequired,
     #[serde(rename = "terms_unavailable")]
     TermsUnavailable,
+    #[serde(rename = "export_too_large")]
+    ExportTooLarge,
     #[serde(rename = "insufficient_balance")]
     InsufficientBalance,
     #[serde(rename = "outbound_capacity")]
@@ -549,6 +553,8 @@ pub enum ErrorErrorCode {
     ServiceMisconfigured,
     #[serde(rename = "internal_error")]
     InternalError,
+    #[serde(rename = "export_failed")]
+    ExportFailed,
     #[serde(rename = "delivery_mismatch")]
     DeliveryMismatch,
     #[serde(rename = "receipt_mode_mismatch")]
@@ -629,14 +635,17 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::SignInFailed => f.write_str("sign_in_failed"),
             Self::SecondFactorInvalid => f.write_str("second_factor_invalid"),
             Self::BotCheckFailed => f.write_str("bot_check_failed"),
+            Self::AccountClosed => f.write_str("account_closed"),
             Self::StepUpRequired => f.write_str("step_up_required"),
             Self::TermsUnavailable => f.write_str("terms_unavailable"),
+            Self::ExportTooLarge => f.write_str("export_too_large"),
             Self::InsufficientBalance => f.write_str("insufficient_balance"),
             Self::OutboundCapacity => f.write_str("outbound_capacity"),
             Self::TestModeDailyLimit => f.write_str("test_mode_daily_limit"),
             Self::RateLimited => f.write_str("rate_limited"),
             Self::ServiceMisconfigured => f.write_str("service_misconfigured"),
             Self::InternalError => f.write_str("internal_error"),
+            Self::ExportFailed => f.write_str("export_failed"),
             Self::DeliveryMismatch => f.write_str("delivery_mismatch"),
             Self::ReceiptModeMismatch => f.write_str("receipt_mode_mismatch"),
             Self::DocumentUnavailable => f.write_str("document_unavailable"),
@@ -701,14 +710,17 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "sign_in_failed" => Ok(Self::SignInFailed),
             "second_factor_invalid" => Ok(Self::SecondFactorInvalid),
             "bot_check_failed" => Ok(Self::BotCheckFailed),
+            "account_closed" => Ok(Self::AccountClosed),
             "step_up_required" => Ok(Self::StepUpRequired),
             "terms_unavailable" => Ok(Self::TermsUnavailable),
+            "export_too_large" => Ok(Self::ExportTooLarge),
             "insufficient_balance" => Ok(Self::InsufficientBalance),
             "outbound_capacity" => Ok(Self::OutboundCapacity),
             "test_mode_daily_limit" => Ok(Self::TestModeDailyLimit),
             "rate_limited" => Ok(Self::RateLimited),
             "service_misconfigured" => Ok(Self::ServiceMisconfigured),
             "internal_error" => Ok(Self::InternalError),
+            "export_failed" => Ok(Self::ExportFailed),
             "delivery_mismatch" => Ok(Self::DeliveryMismatch),
             "receipt_mode_mismatch" => Ok(Self::ReceiptModeMismatch),
             "document_unavailable" => Ok(Self::DocumentUnavailable),

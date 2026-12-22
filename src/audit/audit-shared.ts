@@ -88,3 +88,12 @@ export const AUDIT_LEDGER_ADJUSTED = 'AUDIT_LEDGER_ADJUSTED';
 // users and profile deleted 30 days after the close, and its own row 7
 // years after it.
 export const AUDIT_ACCOUNT_DATA_DELETED = 'AUDIT_ACCOUNT_DATA_DELETED';
+
+// Account close and export (src/account-close/account-close-functions.sql).
+export const AUDIT_ACCOUNT_CLOSE_STARTED = 'AUDIT_ACCOUNT_CLOSE_STARTED';
+export const AUDIT_ACCOUNT_CLOSED = 'AUDIT_ACCOUNT_CLOSED';
+export const AUDIT_REFUND_TO_CARD = 'AUDIT_REFUND_TO_CARD';
+export const AUDIT_REFUND_REFUSED = 'AUDIT_REFUND_REFUSED';
+export const AUDIT_REFUND_OWED = 'AUDIT_REFUND_OWED';
+export const AUDIT_ACCOUNT_EXPORTED = 'AUDIT_ACCOUNT_EXPORTED';
+export const AUDIT_ACCOUNT_EXPORT_FAILED = 'AUDIT_ACCOUNT_EXPORT_FAILED';

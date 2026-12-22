@@ -1,6 +1,7 @@
 from enum import StrEnum
 
 class ErrorErrorCode(StrEnum):
+    ACCOUNT_CLOSED = "account_closed"
     ACCOUNT_FROZEN = "account_frozen"
     ADDRESS_UNDELIVERABLE = "address_undeliverable"
     API_KEY_MISSING = "api_key_missing"
@@ -13,6 +14,8 @@ class ErrorErrorCode(StrEnum):
     DOCUMENT_UNAVAILABLE = "document_unavailable"
     EMBED_ORIGIN_LIMIT_REACHED = "embed_origin_limit_reached"
     ENDPOINT_LIMIT_REACHED = "endpoint_limit_reached"
+    EXPORT_FAILED = "export_failed"
+    EXPORT_TOO_LARGE = "export_too_large"
     FEATURE_UNAVAILABLE = "feature_unavailable"
     FILE_ALREADY_USED = "file_already_used"
     FILE_LINK_INVALID = "file_link_invalid"

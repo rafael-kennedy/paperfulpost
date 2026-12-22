@@ -68,7 +68,8 @@ begin
   v_row.type := p_type;
   v_row.actor := coalesce('api_key:' || app_current_api_key_id(), 'account_user:' || app_current_account_user_id(),
     'staff:' || app_current_staff_id(),
-    case when app_current_provider_request_id() is not null then 'provider:lob' end,
+    case when app_current_provider_request_id() is not null then
+      case when current_setting('pfp.provider_close', true) = 'on' then 'system:close' else 'provider:lob' end end,
     case when app_current_deadline_request_id() is not null then 'system:deadlines' end);
   v_row.role := case when v_row.actor like 'staff:%' then nullif(current_setting('pfp.staff_role', true), '') end;
   v_row.body := p_body;

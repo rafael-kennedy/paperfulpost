@@ -457,6 +457,7 @@ begin
   delete from events e where e.account_id = p_account.id;
   delete from webhook_endpoints w where w.account_id = p_account.id;
   delete from task_outbox t where t.account_id = p_account.id;
+  delete from account_exports x where x.account_id = p_account.id;
   delete from idempotency_keys i where i.account_id = p_account.id;
   delete from request_logs l where l.account_id = p_account.id;
   delete from files f where f.account_id = p_account.id;
@@ -610,10 +611,32 @@ begin
     when 'top_ups_7y' then (select min(app_top_up_seven_year_due(t)) from top_ups t)
     when 'closed_accounts_7y' then (select min(app_account_seven_year_due(a)) from accounts a)
     when 'staff_emails_7y' then (select min(s.disabled_at) + interval '7 years' from staff s where s.email is not null)
+    when 'account_exports' then (select min(x.delete_due) from account_exports x where x.deleted_at is null)
   end;
 end
 $$;
 
+-- Account exports, a day after each was created: the stored object is
+-- removed by the Worker first, then the row forgets it.
+create or replace function retention_export_due(p_limit integer) returns table (id text, object_key text)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select x.id, x.object_key from account_exports x
+  where x.deleted_at is null and x.delete_due <= app_now()
+  order by x.delete_due, x.id
+  limit greatest(p_limit, 0)
+$$;
+
+create or replace function retention_export_object(p_id text) returns text
+language sql stable security definer set search_path = public, pg_temp as $$
+  select x.object_key from account_exports x where x.id = p_id and x.deleted_at is null and x.delete_due <= app_now()
+$$;
+
+create or replace function retention_export_removed(p_id text) returns void
+language sql volatile security definer set search_path = public, pg_temp as $$
+  update account_exports set deleted_at = app_now() where id = p_id and deleted_at is null and delete_due <= app_now()
+$$;
+
+grant execute on function retention_export_due(integer), retention_export_object(text), retention_export_removed(text) to pfp_deadlines;
 grant execute on function retention_request_due(integer), retention_request_cancel_bind(text), retention_request_apply(text),
   retention_request_object_removed(text, text), deadline_receipt_addendum_payload(text), deadline_receipt_addendum_record(text, integer, text, text),
   retention_intake_due(integer), retention_intake_apply(text), retention_intake_object_removed(text, text),

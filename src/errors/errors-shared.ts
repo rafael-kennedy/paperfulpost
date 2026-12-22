@@ -100,6 +100,13 @@ export const ERR_LIVE_NOT_READY = 'ERR_LIVE_NOT_READY';
 // New requests, charges, keys and top-ups for an account held by a
 // dispute or a staff suspension, in both modes.
 export const ERR_ACCOUNT_FROZEN = 'ERR_ACCOUNT_FROZEN';
+// A new request for an account that is closing or closed: its keys and
+// sessions were revoked by the close.
+export const ERR_ACCOUNT_CLOSED = 'ERR_ACCOUNT_CLOSED';
+// An account export past its size cap, and one that failed twice; close
+// goes ahead either way.
+export const ERR_EXPORT_TOO_LARGE = 'ERR_EXPORT_TOO_LARGE';
+export const ERR_EXPORT_FAILED = 'ERR_EXPORT_FAILED';
 // A receipt payload whose livemode disagrees with the mode of the key asked
 // to sign it: a bug, never a caller error.
 export const ERR_RECEIPT_MODE_MISMATCH = 'ERR_RECEIPT_MODE_MISMATCH';
@@ -167,14 +174,17 @@ export const PUBLIC_ERROR_CODES = {
   ERR_SIGN_IN_FAILED: { status: 401, type: 'authentication_error', code: 'sign_in_failed', message: 'The email or password is not right. Check both, or reset your password.' },
   ERR_SECOND_FACTOR_INVALID: { status: 401, type: 'authentication_error', code: 'second_factor_invalid', message: 'The authenticator code or recovery code is not right. Enter a current code.' },
   ERR_BOT_CHECK_FAILED: { status: 403, type: 'authentication_error', code: 'bot_check_failed', message: 'The browser check did not pass. Reload the page and try again.' },
+  ERR_ACCOUNT_CLOSED: { status: 401, type: 'authentication_error', code: 'account_closed', message: 'This account is closed, so its keys and sessions no longer work.' },
   ERR_STEP_UP_REQUIRED: { status: 403, type: 'authentication_error', code: 'step_up_required', message: 'Confirm your password, or your authenticator code if two-step sign-in is on, then retry within 10 minutes.' },
   ERR_TERMS_UNAVAILABLE: { status: 503, type: 'api_error', code: 'terms_unavailable', message: 'Sign up is not open yet because the terms are not published. Try again later.' },
+  ERR_EXPORT_TOO_LARGE: { status: 413, type: 'invalid_request_error', code: 'export_too_large', message: 'The export is larger than 1 GB. Download the ledger and requests separately, or contact support.' },
   ERR_INSUFFICIENT_BALANCE: { status: 402, type: 'balance_error', code: 'insufficient_balance', message: 'The live balance does not cover this request. Top up the balance in the dashboard and retry.' },
   ERR_OUTBOUND_CAPACITY: { status: 429, type: 'rate_limit_error', code: 'outbound_capacity', message: 'The mailing capacity for this month is used up. Nothing was charged. Use delivery link, or try again next month.' },
   ERR_TEST_MODE_DAILY_LIMIT: { status: 429, type: 'rate_limit_error', code: 'test_mode_daily_limit', message: 'This account created 50 test signature requests today (UTC). Try again tomorrow.' },
   ERR_RATE_LIMITED: { status: 429, type: 'rate_limit_error', code: 'rate_limited', message: 'Too many requests. Slow down and retry with backoff.' },
   ERR_CONFIG_INVALID: { status: 500, type: 'api_error', code: 'service_misconfigured', message: 'The service is misconfigured. Retry later; we have been alerted.' },
   ERR_INTERNAL: { status: 500, type: 'api_error', code: 'internal_error', message: 'Something went wrong on our side. It is safe to retry.' },
+  ERR_EXPORT_FAILED: { status: 503, type: 'api_error', code: 'export_failed', message: 'The export failed twice. You can still close the account; contact support for a copy of your data.' },
   ERR_DELIVERY_ACCOUNT_MISMATCH: { status: 500, type: 'api_error', code: 'delivery_mismatch', message: 'A webhook delivery was refused by an internal check. It is safe to retry.' },
   ERR_RECEIPT_MODE_MISMATCH: { status: 500, type: 'api_error', code: 'receipt_mode_mismatch', message: 'A receipt was refused by an internal check. Contact support with the request ID.' },
   ERR_VAULT_OPEN_FAILED: { status: 500, type: 'api_error', code: 'document_unavailable', message: 'A stored document or field could not be opened. Contact support with the request ID.' },

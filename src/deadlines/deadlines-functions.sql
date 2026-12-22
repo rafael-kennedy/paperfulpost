@@ -62,7 +62,7 @@ begin
   end if;
   if p_class in ('request_retention', 'intake_retention', 'hold_expiry', 'release_addresses', 'closed_account_users',
       'request_logs', 'events', 'idempotency_keys', 'sessions', 'email_tokens', 'provider_events',
-      'purge_custody', 'purge_audit', 'purge_ledger', 'requests_7y', 'top_ups_7y', 'closed_accounts_7y', 'staff_emails_7y') then
+      'purge_custody', 'purge_audit', 'purge_ledger', 'requests_7y', 'top_ups_7y', 'closed_accounts_7y', 'staff_emails_7y', 'account_exports') then
     return app_retention_next_due(p_class);
   end if;
   perform app_raise('ERR_INTERNAL');

@@ -246,6 +246,12 @@ HTTP 400, `invalid_request_error`. `delivery` is `mail_with_return_envelope` and
 
 403, `authentication_error`. This account is on hold, so it cannot start new requests, charges, keys or top-ups. Reads, cancel, delete_data, export and close still work. Contact support. A hold follows a card dispute or a staff suspension and applies in both modes.
 
+<a id="account_closed"></a>
+
+## account_closed
+
+401, `authentication_error`. This account is closed, so its keys and sessions no longer work. A request made while the close began is refused.
+
 <a id="staff_access_refused"></a>
 
 ## staff_access_refused
@@ -330,6 +336,12 @@ HTTP 400, `invalid_request_error`. `delivery` is `mail_with_return_envelope` and
 
 403, `authentication_error`. This download link is not valid or has expired. Download the document again from the signer page.
 
+<a id="export_too_large"></a>
+
+## export_too_large
+
+413, `invalid_request_error`. Dashboard only. The account export is larger than 1 GB. Download the ledger and requests separately, or contact support.
+
 <a id="insufficient_balance"></a>
 
 ## insufficient_balance
@@ -353,6 +365,12 @@ HTTP 429, `rate_limit_error`. The live letters or address verifications for this
 ## rate_limited
 
 429, `rate_limit_error`. Too many requests. Slow down and retry with backoff.
+
+<a id="export_failed"></a>
+
+## export_failed
+
+503, `api_error`. Dashboard only. The account export failed twice. You can still close the account; contact support for a copy of your data.
 
 <a id="service_misconfigured"></a>
 

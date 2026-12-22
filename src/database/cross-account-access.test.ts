@@ -37,6 +37,8 @@ import { outboundEventsTable } from '@/mail/mail-schema';
 import { generateOutboundEvent } from '@/mail/generate-outbound-event';
 import { topUpsTable } from '@/payments/payments-schema';
 import { generateTopUp } from '@/payments/generate-top-up';
+import { accountExportsTable } from '@/account-close/account-close-schema';
+import { generateAccountExport } from '@/account-close/generate-account-export';
 import { taskOutboxTable } from '@/tasks/tasks-schema';
 import { generateTaskRow } from '@/tasks/generate-task-row';
 import { attestationsTable, intakesTable } from '@/intake/intake-schema';
@@ -71,6 +73,7 @@ async function fillMode(context: ScenarioContext, account: SeededAccount, mode: 
   await insertGeneratedRow(context.sql, accountBalancesTable, generateAccountBalance(owner, context.rng));
   await insertGeneratedRow(context.sql, outboundEventsTable, generateOutboundEvent({ ...owner, requestID: request.requestID }, context.rng));
   await insertGeneratedRow(context.sql, taskOutboxTable, generateTaskRow({ ...owner, requestID: request.requestID }, context.rng));
+  await insertGeneratedRow(context.sql, accountExportsTable, generateAccountExport(owner, context.rng));
   const attester = generateStaff({}, context.rng);
   await insertGeneratedRow(context.sql, staffTable, attester);
   const intake = generateSplitIntake({}, context.rng);
@@ -286,7 +289,7 @@ describe('identity and account isolation', () => {
       where n.nspname = 'public' and p.proname not like 'app\\_%' and has_function_privilege('pfp_app', p.oid, 'execute')
         and pg_get_function_identity_arguments(p.oid) ~ 'p_[a-z_]*id ' order by 1`);
     expect(functions.map((row) => row.name)).toEqual([
-      'api_key_revoke', 'custody_append', 'event_resend', 'ledger_append', 'original_extend', 'original_release_confirm', 'original_release_create',
+      'account_export_end', 'api_key_revoke', 'custody_append', 'event_resend', 'ledger_append', 'original_extend', 'original_release_confirm', 'original_release_create',
       'receipt_addendum_payload', 'receipt_addendum_record', 'receipt_payload', 'receipt_record', 'request_close_without_paper', 'request_delete_data',
       'request_object_removed', 'retention_request_next_due', 'spend_counter_take', 'top_up_attach_session', 'webhook_endpoint_rotate_secret',
     ]);
@@ -313,6 +316,13 @@ describe('identity and account isolation', () => {
     // Keys and endpoint secrets: only the identity's own account and mode.
     const sessionA = { session: { tokenHMAC: world.sessionA, mode: 'test' } };
     const sessionB = { session: { tokenHMAC: world.sessionB, mode: 'test' } };
+    // Exports: only the session's own building export changes.
+    const [exportA] = await app.sql<{ id: string }>(`insert into account_exports (id, account_id, mode, status, object_key, delete_due)
+      values ('exp_crossaccount', $1, 'test', 'building', 'exports/crossaccount', $2) returning id`, [world.a.accountID, app.clock.now()]);
+    const endExport = async (identity: Identity) => app.callAs({ role: 'pfp_app', ...asSettings(identity), text: `select account_export_end($1, 'failed', null)`, params: [exportA?.id] });
+    expect((await endExport(sessionB)).code).toBe('ERR_NOT_FOUND');
+    expect((await endExport(world.a.testKey.hmac)).code).toBe('ERR_NOT_FOUND');
+    expect((await endExport(sessionA)).code).toBeNull();
     const revoke = async (identity: Identity, keyID: string) => app.callAs({ role: 'pfp_app', ...asSettings(identity), text: 'select api_key_revoke($1)', params: [keyID] });
     expect((await revoke(sessionB, world.a.testKey.id)).code).toBe('ERR_NOT_FOUND');
     expect((await revoke(sessionA, world.liveKeyA.id)).code).toBe('ERR_NOT_FOUND');

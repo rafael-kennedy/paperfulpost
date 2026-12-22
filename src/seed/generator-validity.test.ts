@@ -27,6 +27,8 @@ import { outboundEventsTable } from '@/mail/mail-schema';
 import { generateOutboundEvent } from '@/mail/generate-outbound-event';
 import { providerEventsTable, topUpsTable } from '@/payments/payments-schema';
 import { generatePendingTopUp, generateTopUp } from '@/payments/generate-top-up';
+import { accountExportsTable } from '@/account-close/account-close-schema';
+import { generateAccountExport, generateFailedAccountExport } from '@/account-close/generate-account-export';
 import { generateProviderEvent } from '@/payments/generate-provider-event';
 import { taskOutboxTable } from '@/tasks/tasks-schema';
 import { generateTaskRow } from '@/tasks/generate-task-row';
@@ -162,6 +164,9 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateSpendCounter account', table: spendCountersTable, build: (p, rng) => generateSpendCounter({ accountID: p.accountID }, rng) },
   { name: 'generateAuthFailureCounter', table: spendCountersTable, build: (p, rng) => generateAuthFailureCounter({ accountID: p.accountID }, rng) },
   { name: 'generateTopUp', table: topUpsTable, build: (p, rng) => generateTopUp({ accountID: p.accountID }, rng) },
+  { name: 'generateTopUp close refund pending', table: topUpsTable, build: (p, rng) => generateTopUp({ accountID: p.accountID, amountCents: 10000, closeRefundCents: 9000, closeFeeCents: 320 }, rng) },
+  { name: 'generateAccountExport', table: accountExportsTable, build: (p, rng) => generateAccountExport({ accountID: p.accountID }, rng) },
+  { name: 'generateFailedAccountExport', table: accountExportsTable, build: (p, rng) => generateFailedAccountExport({ accountID: p.accountID }, rng) },
   { name: 'generatePendingTopUp', table: topUpsTable, build: (p, rng) => generatePendingTopUp({ accountID: p.accountID }, rng) },
   { name: 'generateProviderEvent', table: providerEventsTable, build: (_p, rng) => generateProviderEvent({}, rng) },
   { name: 'generateOutboundEvent', table: outboundEventsTable, build: (p, rng) => generateOutboundEvent({ accountID: p.accountID, requestID: p.requestID }, rng) },
