@@ -12,25 +12,34 @@ import { MODES, type Mode } from '@/accounts/accounts-shared';
 import { readStreamBytes, streamBytes } from '@/bytes/bytes-contract';
 
 // The ciphertext's owner: account, mode and request. A file uploaded before
-// its request exists uses its own file ID as the subject.
+// its request exists uses its own file ID as the subject. An intake (one
+// returned envelope) belongs to no account and no mode until its pages are
+// matched, and may hold pages of several: it is sealed as account intake,
+// mode none, under its own ID.
+const SEALING_MODES = [...MODES, 'none'] as const;
 export type SealingSubject = { readonly accountID: string; readonly mode: Mode; readonly subjectID: string };
 export type SealingContext = SealingSubject & { readonly dataKeyWrapped: string; readonly keyVersion: number };
+// What the vault itself takes: a subject of any of those owners.
+export type VaultSubject = { readonly accountID: string; readonly mode: (typeof SEALING_MODES)[number]; readonly subjectID: string };
+export type VaultContext = VaultSubject & { readonly dataKeyWrapped: string; readonly keyVersion: number };
 // Which stored object a sealed document is: its kind
 // and the ID of its row or object key, so two documents sealed under one
 // request key cannot be swapped in storage and still open.
 // skeleton: the pdf Worker's skeleton bundle of an uploaded file, which
 // incremental stamping reads back at create.
-// intake_scan: a dev intake upload, sealed under its intake's key.
+// intake_scan: an intake's upload or envelope image, sealed under its
+// intake's key.
 const DOCUMENT_KINDS = ['original', 'stamped', 'result_scan', 'letter', 'skeleton', 'intake_scan'] as const;
 type DocumentRef = { readonly kind: (typeof DOCUMENT_KINDS)[number]; readonly objectID: string };
-export type DocumentSealingContext = SealingContext & { readonly document: DocumentRef };
+export type DocumentSealingContext = VaultContext & { readonly document: DocumentRef };
 export type AccountIndexKey = { readonly accountID: string; readonly indexKeyWrapped: string; readonly keyVersion: number };
 
 // The label's first element names its use.
 export type IndexLabel = readonly ['metadata', string, string] | readonly ['name', string] | readonly ['address', string];
 
 export const sealingSubjectSchema = z.object({ accountID: z.string().min(1), mode: z.enum(MODES), subjectID: z.string().min(1) });
-export const sealingContextSchema = sealingSubjectSchema.extend({ dataKeyWrapped: z.string().min(1), keyVersion: z.number().int() });
+export const vaultSubjectSchema = z.object({ accountID: z.string().min(1), mode: z.enum(SEALING_MODES), subjectID: z.string().min(1) });
+export const sealingContextSchema = vaultSubjectSchema.extend({ dataKeyWrapped: z.string().min(1), keyVersion: z.number().int() });
 const documentSealingContextSchema = sealingContextSchema.extend({
   document: z.object({ kind: z.enum(DOCUMENT_KINDS), objectID: z.string().min(1).max(256) }),
 });
@@ -80,14 +89,14 @@ export function readDocumentContextHeader(text: string): DocumentSealingContext 
 }
 
 export type VaultClient = {
-  readonly createDataKey: (subject: SealingSubject) => Promise<{ dataKeyWrapped: string; keyVersion: number }>;
+  readonly createDataKey: (subject: VaultSubject) => Promise<{ dataKeyWrapped: string; keyVersion: number }>;
   readonly sealDocument: (context: DocumentSealingContext, document: ReadableStream<Uint8Array>) => Promise<ReadableStream<Uint8Array>>;
   // The stream errors if the document was tampered with, truncated or
   // sealed for another subject or object; use its bytes only once it ends
   // cleanly.
   readonly openDocument: (context: DocumentSealingContext, sealed: ReadableStream<Uint8Array>) => Promise<ReadableStream<Uint8Array>>;
-  readonly sealFields: (context: SealingContext, fields: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
-  readonly openFields: (context: SealingContext, sealed: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
+  readonly sealFields: (context: VaultContext, fields: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
+  readonly openFields: (context: VaultContext, sealed: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
   readonly createAccountIndexKey: (accountID: string) => Promise<{ indexKeyWrapped: string; keyVersion: number }>;
   readonly computeIndexHMACs: (account: AccountIndexKey, labels: readonly IndexLabel[]) => Promise<string[]>;
   readonly issueWebhookSecret: (endpoint: SealingSubject) => Promise<{ secret: string; secretWrapped: string; keyVersion: number }>;

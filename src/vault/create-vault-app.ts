@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
 import { respondToError, validateRequest } from '@/http/http-contract';
 import {
-  accountIndexKeySchema, fieldMapSchema, indexLabelSchema, sealingContextSchema, sealingSubjectSchema, readDocumentContextHeader,
+  accountIndexKeySchema, fieldMapSchema, indexLabelSchema, sealingContextSchema, sealingSubjectSchema, readDocumentContextHeader, vaultSubjectSchema,
   totpCheckSchema, VAULT_CONTEXT_HEADER, webhookSignatureRequestSchema,
 } from '@/vault/vault-contract';
 import {
@@ -48,7 +48,7 @@ export function createVaultApp(options: { readonly resolveKeys: () => Promise<Va
   app.onError((error, c) => respondToError(error, c));
   app.notFound((c) => c.json({ error: 'ERR_NOT_FOUND' }, 404));
 
-  app.post('/data-keys', validateRequest('json', sealingSubjectSchema), async (c) =>
+  app.post('/data-keys', validateRequest('json', vaultSubjectSchema), async (c) =>
     c.json(await createDataKey(await options.resolveKeys(), c.req.valid('json'))));
 
   app.post('/documents/seal', validateRequest('header', contextHeaderSchema), async (c) => {
