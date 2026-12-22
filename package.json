@@ -13,6 +13,7 @@
     "setup:local": "node --import ./scripts/register-alias.mjs scripts/setup-local.ts",
     "db:seed": "node --import ./scripts/register-alias.mjs scripts/seed-local.ts",
     "admin": "node --import ./scripts/register-alias.mjs scripts/admin.ts",
+    "staff:grant": "node --import ./scripts/register-alias.mjs scripts/staff-grant.ts",
     "webhooks:receive": "node --import ./scripts/register-alias.mjs scripts/webhook-receiver.ts",
     "simulate:scan": "node scripts/simulate-scan.ts",
     "openapi:emit": "node --import ./scripts/register-alias.mjs scripts/emit-openapi.ts",

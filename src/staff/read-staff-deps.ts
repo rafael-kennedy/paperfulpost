@@ -52,6 +52,7 @@ function readIntakeBindings(env: WorkerEnv): Omit<StaffDeps, 'origin' | 'databas
     secrets: {
       pageCodePepper: readRequiredSecret(env['PAGE_CODE_PEPPER']),
       staffFilesLinkKey: readRequiredSecret(env['STAFF_FILES_LINK_KEY']),
+      apiKeyPepper: readRequiredSecret(env['API_KEY_PEPPER']),
     },
   };
 }

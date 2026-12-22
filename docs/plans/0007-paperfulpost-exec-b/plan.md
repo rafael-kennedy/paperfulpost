@@ -1489,6 +1489,40 @@ _Filled during execution._ Recorded at plan time:
 - B4: shredding a test page or a duplicate of a request that already
   has a receipt and no original row adds no addendum; the original's
   own changes do.
+- B5: `pfp_admin` holds `admin_set_account_feature`,
+  `admin_ledger_adjustment`, key revoke, origins and support contact, but
+  not `admin_create_account` or `admin_create_api_key` (the production
+  command refuses them, so the grant would only widen the role). Its
+  audit rows carry a new actor kind `admin` (migration 0018, down file
+  rewrites them as `system`), so production admin work is not recorded
+  as `admin_dev`.
+- B5: an admin's cancel and legal hold bind the request outside any
+  intake through `app_staff_admin_bind`, which writes
+  `AUDIT_STAFF_REQUEST_BOUND` naming the admin and the transaction ID;
+  `app_current_staff_request_id` counts `pfp.staff_admin_request` only
+  with that row, as B4's originals binding counts only with its
+  `bound_xact`. A staff cancel takes `status_detail` `by_staff` (fee
+  refunded) or `by_caller` (the account asked).
+- B5: the unmatched flow adds an admin claim on an unmatched intake
+  (`staff_claim_unmatched`, the work list's one-claim rule), admin views of
+  that intake's upload and envelope image only (`app_staff_may_view`, also
+  in `files_resolve_staff_link`), and `staff_unmatched_reopen`, which
+  sends the intake back to the scan step so a receiver matches it by hint
+  with the request ID found. The plan named only the search. The search
+  covers live requests only, runs as two transactions around the one
+  vault call (a new `/index-hmacs/accounts` route), and audits both
+  halves with the intake ID.
+- B5: `pnpm staff:grant <email> <role> [--production]` runs
+  `app_staff_grant_role` as `definer_owner` (`set local role`), locally as
+  the superuser and in production with `NEON_OWNER_URL`, so it needs the
+  owner to be able to set role `definer_owner`, which the deploy's
+  `alter function ... owner to definer_owner` already needs. An admin
+  cannot revoke their own admin role or clear their own subject.
+- B5: ledger adjustment reason codes are `billing_error`, `goodwill`,
+  `processor_fee`, `other`, at most $10,000 either way per entry;
+  suspension codes go only into the audit event. B5 builds the routes
+  under `/staff-api/admin/`; the screens are B6b's. The staff Worker now
+  holds `API_KEY_PEPPER` (local `.dev.vars` written by setup).
 
 ## Token actuals
 

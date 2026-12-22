@@ -1,15 +1,25 @@
-// pnpm admin: the dev admin command. Runs only
-// against the local database, connected as pfp_admin_dev_login, so every
-// write goes through the admin_ functions and their audit triggers.
+// pnpm admin: the admin command. By default it runs only against the
+// local database, connected as pfp_admin_dev_login. With --production it
+// connects with PFP_ADMIN_URL (the pfp_admin login, from Rafael's shell)
+// and refuses account:create and key:create, which need the vault's KEK
+// or the API key pepper: production accounts and keys come from sign up
+// or the staff console's "Create test account". No command ever asks for a
+// KEK or a pepper in production. Every write goes through the admin_
+// functions and their audit.
 //
-//   pnpm admin account:create <name>
-//   pnpm admin key:create <account_id> [name]
+//   pnpm admin account:create <name>                  (local only)
+//   pnpm admin key:create <account_id> [name]         (local only)
 //   pnpm admin key:revoke <key_id>
 //   pnpm admin origin:add <account_id> <test|live> <origin>
 //   pnpm admin origin:remove <account_id> <test|live> <origin>
 //   pnpm admin support:set <account_id> <mailto:...|https://...|none>
+//   pnpm admin feature:set <account_id> <traceability|email_delivery> <on|off>
+//   pnpm admin ledger:adjust <account_id> <test|live> <cents> <billing_error|goodwill|processor_fee|other>
+//
+// Add --production anywhere to run against production.
 import pg from 'pg';
 import { API_KEY_PREFIXES, MODES, parseEmbedOrigin, parseSupportContact, type Mode } from '@/accounts/accounts-shared';
+import { ACCOUNT_FEATURES, ADJUSTMENT_REASON_CODES } from '@/admin/admin-shared';
 import { computeHMAC, createPublicID, generateRandomToken } from '@/crypto/crypto-contract';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
@@ -26,16 +36,33 @@ function readMode(raw: string | undefined): Mode {
   return mode ?? fail('Mode must be test or live.');
 }
 
+const PRODUCTION_FLAG = '--production';
+const production = process.argv.includes(PRODUCTION_FLAG);
+const args = process.argv.slice(2).filter((arg) => arg !== PRODUCTION_FLAG);
+
 function argument(index: number, name: string): string {
-  return process.argv[index + 2] ?? fail(`Missing ${name}. See the usage at the top of scripts/admin.ts.`);
+  return args[index] ?? fail(`Missing ${name}. See the usage at the top of scripts/admin.ts.`);
 }
 
-// readSuperuserURL refuses any non-local host; the admin login replaces
-// the superuser's credentials.
-const url = new URL(readSuperuserURL(LOCAL_DATABASE_NAME));
-url.username = 'pfp_admin_dev_login';
-url.password = 'local';
-const client = new pg.Client({ connectionString: url.toString() });
+function readChoice<T extends string>(raw: string, choices: readonly T[], name: string): T {
+  return choices.find((choice) => choice === raw) ?? fail(`${name} must be one of ${choices.join(', ')}.`);
+}
+
+// Production: the pfp_admin login's URL from the shell, never a file.
+// Local: readSuperuserURL refuses any non-local host, and the admin login
+// replaces the superuser's credentials.
+function readConnectionString(): string {
+  if (production) {
+    const raw = process.env['PFP_ADMIN_URL'] ?? fail('Set PFP_ADMIN_URL (the pfp_admin login) in this shell to run with --production.');
+    const url = URL.parse(raw) ?? fail('PFP_ADMIN_URL is not a URL.');
+    if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') fail('PFP_ADMIN_URL must be a postgres:// URL.');
+    return raw;
+  }
+  const url = new URL(readSuperuserURL(LOCAL_DATABASE_NAME));
+  url.username = 'pfp_admin_dev_login';
+  url.password = 'local';
+  return url.toString();
+}
 
 async function call(text: string, params: readonly unknown[]): Promise<Record<string, unknown> | undefined> {
   const result = await client.query<Record<string, unknown>>(text, [...params]);
@@ -58,10 +85,26 @@ async function createKey(): Promise<void> {
   const pepper = (await readDevVars('api'))['API_KEY_PEPPER'] ?? fail('Run pnpm setup:local first.');
   const raw = `${API_KEY_PREFIXES.test}${generateRandomToken()}`;
   const row = await call('select admin_create_api_key($1, $2, $3, $4, $5) as id', [
-    argument(1, 'account_id'), 'test', process.argv[4] ?? 'Admin', await computeHMAC(pepper, raw), raw.slice(-4),
+    argument(1, 'account_id'), 'test', args[2] ?? 'Admin', await computeHMAC(pepper, raw), raw.slice(-4),
   ]);
   console.log(`Created test key ${String(row?.['id'])}: ${raw}`);
   console.log('It is shown once; only its HMAC is stored.');
+}
+
+async function setFeature(): Promise<void> {
+  const feature = readChoice(argument(2, 'feature'), ACCOUNT_FEATURES, 'The feature');
+  const on = readChoice(argument(3, 'on or off'), ['on', 'off'], 'The setting') === 'on';
+  await call('select admin_set_account_feature($1, $2, $3)', [argument(1, 'account_id'), feature, on]);
+  console.log(`Turned ${feature} ${on ? 'on' : 'off'}.`);
+}
+
+async function adjustLedger(): Promise<void> {
+  const mode = readMode(argument(2, 'mode'));
+  const cents = Number(argument(3, 'cents'));
+  if (!Number.isSafeInteger(cents) || cents === 0) fail('Cents must be a whole number other than 0, negative to take money away.');
+  const reason = readChoice(argument(4, 'reason_code'), ADJUSTMENT_REASON_CODES, 'The reason code');
+  const row = await call('select admin_ledger_adjustment($1, $2, $3, $4) as id', [argument(1, 'account_id'), mode, cents, reason]);
+  console.log(`Wrote ledger entry ${String(row?.['id'])} (${mode}).`);
 }
 
 async function changeOrigin(add: boolean): Promise<void> {
@@ -88,9 +131,19 @@ const commands: Record<string, () => Promise<void>> = {
   'origin:add': async () => changeOrigin(true),
   'origin:remove': async () => changeOrigin(false),
   'support:set': setSupportContact,
+  'feature:set': setFeature,
+  'ledger:adjust': adjustLedger,
 };
 
-const command = commands[process.argv[2] ?? ''] ?? fail(`Commands: ${Object.keys(commands).join(', ')}.`);
+// These hold a KEK or a pepper in this process, which production never does.
+const LOCAL_ONLY_COMMANDS = new Set(['account:create', 'key:create']);
+
+const name = args[0] ?? '';
+const command = commands[name] ?? fail(`Commands: ${Object.keys(commands).join(', ')}.`);
+if (production && LOCAL_ONLY_COMMANDS.has(name)) {
+  fail(`Refused: ${name} is local only. In production, create accounts and test keys on the staff console's "Create test account", or by sign up.`);
+}
+const client = new pg.Client({ connectionString: readConnectionString() });
 await client.connect();
 try {
   await command();

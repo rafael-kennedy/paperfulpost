@@ -45,7 +45,9 @@ export type StaffDeps = {
   readonly decodeQR: (png: Uint8Array) => Promise<string[]>;
   // The files origin, where the staff door (/s/) serves document views.
   readonly filesOrigin: string;
-  readonly secrets: { readonly pageCodePepper: string; readonly staffFilesLinkKey: string };
+  // apiKeyPepper hashes the test key of an account made on the admin's
+  // "Create test account" call, as the API Worker hashes every key.
+  readonly secrets: { readonly pageCodePepper: string; readonly staffFilesLinkKey: string; readonly apiKeyPepper: string };
 };
 
 // contentSecurityPolicy, when a route sets it, replaces the default policy

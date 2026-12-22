@@ -184,6 +184,7 @@ describe('staff Worker config', () => {
     FILES_ORIGIN: 'http://localhost:8789',
     PAGE_CODE_PEPPER: `local-page-code-pepper-${'0'.repeat(16)}`,
     STAFF_FILES_LINK_KEY: `local-staff-files-link-key-${'0'.repeat(16)}`,
+    API_KEY_PEPPER: `local-api-key-pepper-${'0'.repeat(16)}`,
   };
   it('uses DEV_STAFF_EMAIL only under APP_ENV local, and refuses to run with it anywhere else', async () => {
     const keys = { keys: createAccessKeyStore({ fetcher: app.fetcher.fetch, clock: app.clock }), decodeQR: app.staffIntakeDeps.decodeQR };

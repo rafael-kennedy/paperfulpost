@@ -335,7 +335,7 @@ async function setupApp() {
   // What the staff Worker reaches for the intake beyond its database.
   const staffIntakeDeps = {
     vault, pdf, blobs, queue, outboxMarker, deadlines, decodeQR, filesOrigin: TEST_ORIGINS.files,
-    secrets: { pageCodePepper: TEST_SECRETS.pageCodePepper, staffFilesLinkKey: TEST_SECRETS.staffFilesLinkKey },
+    secrets: { pageCodePepper: TEST_SECRETS.pageCodePepper, staffFilesLinkKey: TEST_SECRETS.staffFilesLinkKey, apiKeyPepper: TEST_SECRETS.apiKeyPepper },
   };
   const staffApps = new Map<string, ReturnType<typeof createStaffApp>>();
   const staffAs = (email: string): ReturnType<typeof createStaffApp> => {
@@ -421,7 +421,7 @@ async function setupApp() {
     // Returns the ERR code the database raised, or the rows. The admin
     // login role is accepted too, as the local admin command connects.
     callAs: async (call: {
-      role: DBRole | 'pfp_admin_dev_login'; apiKeyHMAC?: string | null; session?: { tokenHMAC: string; mode: string }; staffRequest?: string; staffSubject?: string;
+      role: DBRole | 'pfp_admin_dev_login' | 'pfp_admin'; apiKeyHMAC?: string | null; session?: { tokenHMAC: string; mode: string }; staffRequest?: string; staffSubject?: string;
       commit?: boolean; text: string; params?: unknown[];
     }): Promise<CallOutcome> => {
       await pg.exec('begin');

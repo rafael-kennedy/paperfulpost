@@ -12,6 +12,7 @@ import { createAppError } from '@/errors/app-error';
 import { checkCSRF, respondToError, securityHeaders } from '@/http/http-contract';
 import { logEvent, METRIC_STAFF_JWT_REFUSED } from '@/logging/logging-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
+import { createStaffAdminRoutes } from '@/admin/admin-contract';
 import { createStaffIntakeRoutes } from '@/intake/intake-contract';
 import { createStaffOriginalsRoutes } from '@/originals/originals-contract';
 import { signInStaff } from '@/staff/sign-in-staff';
@@ -76,6 +77,7 @@ export function createStaffApp(options: { readonly resolveDeps: (c: StaffContext
   app.get(`${STAFF_API_PATH}/me`, (c) => c.json(c.var.staff satisfies StaffMember));
   app.route('/', createStaffIntakeRoutes());
   app.route('/', createStaffOriginalsRoutes());
+  app.route('/', createStaffAdminRoutes());
 
   app.notFound(() => {
     throw createAppError('ERR_NOT_FOUND');
