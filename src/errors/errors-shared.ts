@@ -40,6 +40,7 @@ export const ERR_PAGE_LIMIT_FOR_RETURN_ENVELOPE = 'ERR_PAGE_LIMIT_FOR_RETURN_ENV
 // the platform's cap, are used up.
 export const ERR_OUTBOUND_CAPACITY = 'ERR_OUTBOUND_CAPACITY';
 export const ERR_REQUEST_OPEN = 'ERR_REQUEST_OPEN';
+export const ERR_LEGAL_HOLD = 'ERR_LEGAL_HOLD';
 export const ERR_REQUEST_NOT_CANCELABLE = 'ERR_REQUEST_NOT_CANCELABLE';
 // A test helper advance to a status the request cannot reach from its
 // current one.
@@ -132,6 +133,7 @@ export const PUBLIC_ERROR_CODES = {
   ERR_ADDRESS_UNDELIVERABLE: { status: 400, type: 'invalid_request_error', code: 'address_undeliverable', message: 'USPS cannot deliver to signer.address. Check line1 and postal_code.' },
   ERR_PAGE_LIMIT_FOR_RETURN_ENVELOPE: { status: 400, type: 'invalid_request_error', code: 'page_limit_for_return_envelope', message: 'The return envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet. Use delivery mail, or send fewer pages.' },
   ERR_REQUEST_OPEN: { status: 409, type: 'invalid_request_error', code: 'request_open', message: 'The signature request is still open. Cancel it, or wait until it is completed or expired, before deleting its data.' },
+  ERR_LEGAL_HOLD: { status: 409, type: 'invalid_request_error', code: 'legal_hold', message: 'The signature request is under legal hold, so its data cannot be deleted until the hold is released.' },
   ERR_REQUEST_NOT_CANCELABLE: { status: 409, type: 'invalid_request_error', code: 'request_not_cancelable', message: 'Only a request awaiting its signer or needing action can be canceled.' },
   ERR_TRANSITION_INVALID: { status: 409, type: 'invalid_request_error', code: 'transition_invalid', message: 'The request cannot move to that status from its current one. Retrieve it and choose a later status.' },
   ERR_REQUEST_DATA_DELETED: { status: 409, type: 'invalid_request_error', code: 'request_data_deleted', message: 'The data of this request was deleted, so it cannot be changed.' },

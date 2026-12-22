@@ -80,7 +80,7 @@ def sync_detailed(
     """ Delete a request's data
 
      Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is
-    open. The custody record stays.
+    open, and 409 legal_hold while it is under legal hold. The custody record stays.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -114,7 +114,7 @@ def sync(
     """ Delete a request's data
 
      Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is
-    open. The custody record stays.
+    open, and 409 legal_hold while it is under legal hold. The custody record stays.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -143,7 +143,7 @@ async def asyncio_detailed(
     """ Delete a request's data
 
      Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is
-    open. The custody record stays.
+    open, and 409 legal_hold while it is under legal hold. The custody record stays.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -177,7 +177,7 @@ async def asyncio(
     """ Delete a request's data
 
      Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is
-    open. The custody record stays.
+    open, and 409 legal_hold while it is under legal hold. The custody record stays.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.

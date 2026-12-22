@@ -114,6 +114,12 @@ HTTP 400, `invalid_request_error`. `delivery` is `mail_with_return_envelope` and
 
 409, `invalid_request_error`. The signature request is still open. Cancel it, or wait until it is completed or expired, before deleting its data.
 
+<a id="legal_hold"></a>
+
+## legal_hold
+
+409, `invalid_request_error`. The signature request is under legal hold, so its data cannot be deleted until the hold is released.
+
 <a id="request_not_cancelable"></a>
 
 ## request_not_cancelable

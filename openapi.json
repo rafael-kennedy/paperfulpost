@@ -538,6 +538,7 @@
                   "address_undeliverable",
                   "page_limit_for_return_envelope",
                   "request_open",
+                  "legal_hold",
                   "request_not_cancelable",
                   "transition_invalid",
                   "request_data_deleted",
@@ -2261,7 +2262,7 @@
         ],
         "operationId": "deleteSignatureRequestData",
         "summary": "Delete a request's data",
-        "description": "Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open. The custody record stays.",
+        "description": "Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open, and 409 legal_hold while it is under legal hold. The custody record stays.",
         "parameters": [
           {
             "schema": {

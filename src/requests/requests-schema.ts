@@ -75,6 +75,11 @@ export const requestsTable = pgTable('requests', {
   // of (filed for a hold, shredded or released). Its receipt is built here,
   // and its 7-year retention counts from here.
   closedAt: timestamp('closed_at', timestamps),
+  // Set by the retention pass: the signer's name and address and the
+  // caller's PDFs went 90 days after the outcome (30 in test mode), and the
+  // scans at scan_retention_days. data_deleted_at covers both.
+  documentsDeletedAt: timestamp('documents_deleted_at', timestamps),
+  scansDeletedAt: timestamp('scans_deleted_at', timestamps),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', timestamps).notNull().defaultNow(),
 }, (t) => [
@@ -117,6 +122,9 @@ export const requestsTable = pgTable('requests', {
     ${t.signerNameSealed} is null and ${t.signerAddressSealed} is null and ${t.metadataSealed} is null
     and ${t.nameHMAC} is null and ${t.addressHMAC} is null and ${t.signerTokenHMAC} is null
     and ${t.signerLinkHMAC} is null and ${t.pdfTokenHMAC} is null
+    and ${t.signerCity} is null and ${t.signerState} is null)`),
+  check('requests_deleted_documents', sql`${t.documentsDeletedAt} is null or (
+    ${t.signerNameSealed} is null and ${t.signerAddressSealed} is null and ${t.nameHMAC} is null and ${t.addressHMAC} is null
     and ${t.signerCity} is null and ${t.signerState} is null)`),
 ]);
 
@@ -163,6 +171,8 @@ export const requestsClassified = classifyTable(requestsTable, {
   canceledAt: { classification: 'internal' },
   dataDeletedAt: { classification: 'internal' },
   closedAt: { classification: 'internal' },
+  documentsDeletedAt: { classification: 'internal' },
+  scansDeletedAt: { classification: 'internal' },
   createdAt: { classification: 'internal' },
   updatedAt: { classification: 'internal' },
 });

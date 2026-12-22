@@ -134,6 +134,13 @@
       "when": 1797911075168,
       "tag": "0018_admin_actor",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797912609033,
+      "tag": "0019_retention",
+      "breakpoints": true
     }
   ]
 }

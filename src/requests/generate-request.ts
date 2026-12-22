@@ -77,6 +77,8 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
     expiresAt: new Date(createdAt.getTime() + rng.integer(7, 180) * DAY),
     ...pickTimeline(status, rng),
     dataDeletedAt: null,
+    documentsDeletedAt: null,
+    scansDeletedAt: null,
     createdAt,
     updatedAt: createdAt,
     ...overrides,
@@ -108,6 +110,17 @@ export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & 
     signerNameSealed: null, signerAddressSealed: null, nameHMAC: null, addressHMAC: null, signerCity: null, signerState: null, metadataSealed: null,
     dataDeletedAt: daysAfterSeed(0),
     ...overrides,
+  }, rng);
+}
+
+// Ended over 90 days ago, so the retention pass has deleted the signer's
+// name and address and the PDFs, and the scans past scan_retention_days.
+export function generateRequestPastRetention(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
+  return generateRequest({
+    status: 'completed', statusDetail: null, outcome: 'signed', stampedObjectKey: null, signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null,
+    linksIssuedAt: null, signerNameSealed: null, signerAddressSealed: null, nameHMAC: null, addressHMAC: null, signerCity: null, signerState: null,
+    receivedAt: daysAfterSeed(-400), completedAt: daysAfterSeed(-400), documentsDeletedAt: daysAfterSeed(-310), scansDeletedAt: daysAfterSeed(-35),
+    scanRetentionDays: 365, ...overrides,
   }, rng);
 }
 

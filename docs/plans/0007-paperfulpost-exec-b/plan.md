@@ -1523,6 +1523,35 @@ _Filled during execution._ Recorded at plan time:
   suspension codes go only into the audit event. B5 builds the routes
   under `/staff-api/admin/`; the screens are B6b's. The staff Worker now
   holds `API_KEY_PEPPER` (local `.dev.vars` written by setup).
+- B9: requests gain `documents_deleted_at` and `scans_deleted_at`
+  (migration 0019), so the 90-day documents delete and the
+  `scan_retention_days` scans delete are recorded apart from
+  `data_deleted_at` (the signer name and address).
+- B9: a frozen account's destroy path cancels a cancelable open request
+  as `by_staff` through the shared transition, and the canceled request
+  then follows the normal clocks; a processing request or one with a held
+  original is shredded in full, which puts its original on the shred list
+  with reason `delete_data`. The lost-dispute path applies while the lost
+  freeze is uncleared, without checking for another open freeze. Suspension
+  destroys at `received_at` plus 90 days while `staff_suspension` is open.
+- B9: `request_delete_data` now refuses under legal hold with a new public
+  error code, `legal_hold` (409); OpenAPI and SDKs regenerated.
+- B9: deleting an envelope image or an unmatched upload writes no custody
+  entry (intakes have no chain); request deletes log `request.data_deleted`
+  with a reason, and a hold expiry logs `original.hold_expired`.
+- B9: account export objects are not deleted: no export table exists yet,
+  so that class waits for the unit that builds exports.
+- B9: the events marker is written by `recordEvent` through a new
+  `EventDeps.deadlines`; a request reaching a terminal state, a legal hold
+  release and an unmatched finished scan also put a retention marker. The
+  7-year and row-window classes use day markers.
+- B9: the ledger purge deletes old entries without moving the cached
+  balance, and a request's custody chain is purged whole, seven years after
+  its last entry.
+- B9: the four `using (true)` purge policies in base-policies.sql are
+  replaced by age-checked policies in retention-functions.sql, and
+  `app_ledger_append_only` lets `pfp_purge` delete rows over seven years
+  old; this touches `src/database/base-policies.sql` (not a policy file).
 
 ## Token actuals
 

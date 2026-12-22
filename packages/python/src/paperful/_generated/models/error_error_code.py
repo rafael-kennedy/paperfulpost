@@ -24,6 +24,7 @@ class ErrorErrorCode(StrEnum):
     INSUFFICIENT_BALANCE = "insufficient_balance"
     INTERNAL_ERROR = "internal_error"
     INVALID_API_KEY = "invalid_api_key"
+    LEGAL_HOLD = "legal_hold"
     LINKS_UNAVAILABLE = "links_unavailable"
     LINK_INVALID = "link_invalid"
     LIVE_MODE_UNAVAILABLE = "live_mode_unavailable"

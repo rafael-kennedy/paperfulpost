@@ -465,6 +465,8 @@ pub enum ErrorErrorCode {
     PageLimitForReturnEnvelope,
     #[serde(rename = "request_open")]
     RequestOpen,
+    #[serde(rename = "legal_hold")]
+    LegalHold,
     #[serde(rename = "request_not_cancelable")]
     RequestNotCancelable,
     #[serde(rename = "transition_invalid")]
@@ -593,6 +595,7 @@ impl ::std::fmt::Display for ErrorErrorCode {
                 f.write_str("page_limit_for_return_envelope")
             }
             Self::RequestOpen => f.write_str("request_open"),
+            Self::LegalHold => f.write_str("legal_hold"),
             Self::RequestNotCancelable => f.write_str("request_not_cancelable"),
             Self::TransitionInvalid => f.write_str("transition_invalid"),
             Self::RequestDataDeleted => f.write_str("request_data_deleted"),
@@ -664,6 +667,7 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "address_undeliverable" => Ok(Self::AddressUndeliverable),
             "page_limit_for_return_envelope" => Ok(Self::PageLimitForReturnEnvelope),
             "request_open" => Ok(Self::RequestOpen),
+            "legal_hold" => Ok(Self::LegalHold),
             "request_not_cancelable" => Ok(Self::RequestNotCancelable),
             "transition_invalid" => Ok(Self::TransitionInvalid),
             "request_data_deleted" => Ok(Self::RequestDataDeleted),

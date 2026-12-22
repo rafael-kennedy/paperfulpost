@@ -48,7 +48,7 @@ import { generateRequestLog } from '@/request-logs/generate-request-log';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
 import { generatePageCode, generateShrunkPageCode } from '@/requests/generate-page-code';
-import { generateClosedRequest, generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestWithDeletedData } from '@/requests/generate-request';
+import { generateClosedRequest, generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestPastRetention, generateRequestWithDeletedData } from '@/requests/generate-request';
 import { attestationsTable, intakePagesTable, intakesTable, pickupsTable } from '@/intake/intake-schema';
 import { generateAttestation } from '@/intake/generate-attestation';
 import {
@@ -119,6 +119,7 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateAttestation', table: attestationsTable, build: (p, rng) => generateAttestation({ accountID: p.accountID, requestID: p.requestID, intakeID: p.intakeID, staffID: p.staffID }, rng) },
   { name: 'generatePickup', table: pickupsTable, build: (p, rng) => generatePickup({ staffID: p.staffID }, rng) },
   { name: 'generateRequestWithDeletedData', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID }, rng) },
+  { name: 'generateRequestPastRetention', table: requestsTable, build: (p, rng) => generateRequestPastRetention({ accountID: p.accountID }, rng) },
   { name: 'generateSignatureField', table: signatureFieldsTable, build: (p, rng) => generateSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
   { name: 'generateSignatureFieldWithDeletedData', table: signatureFieldsTable, build: (p, rng) => generateSignatureFieldWithDeletedData({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },
   { name: 'generateCheckedSignatureField', table: signatureFieldsTable, build: (p, rng) => generateCheckedSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2, checkedBy: p.staffID }, rng) },
