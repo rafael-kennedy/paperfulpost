@@ -17,7 +17,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'packages/*/src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'packages/*/src/**/*.test.ts', 'sdk-repo/scripts/*.test.ts'],
     exclude: ['src/**/*.concurrency.test.ts', 'node_modules/**', ...PACK_TESTS],
     setupFiles: ['src/test-utils/block-network.ts'],
     globalSetup: ['src/test-utils/global-setup.ts'],

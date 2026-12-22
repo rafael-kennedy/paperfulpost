@@ -25,6 +25,7 @@
     "sdks:generate": "node scripts/generate-sdks.ts",
     "mcp:shrinkwrap": "node scripts/generate-mcp-shrinkwrap.ts",
     "sdks:sync": "node --import ./scripts/register-alias.mjs scripts/sync-sdks.ts",
+    "release:mcp-listing": "node sdk-repo/scripts/run-release-mcp-listing.ts",
     "paperfulpost": "node packages/paperful/src/cli-main.ts",
     "docs:build": "node scripts/build-docs.ts",
     "docs:dev": "vitepress dev docs-site",

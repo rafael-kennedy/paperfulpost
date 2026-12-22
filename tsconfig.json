@@ -28,5 +28,5 @@
       "paperfulpost/node": ["./packages/paperful/src/upload-from-path.ts"]
     }
   },
-  "include": ["src", "scripts", "*.ts", "e2e", "sdk-repo/*.ts"]
+  "include": ["src", "scripts", "*.ts", "e2e", "sdk-repo/*.ts", "sdk-repo/scripts/*.ts"]
 }

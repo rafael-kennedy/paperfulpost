@@ -48,7 +48,7 @@ is not deployed yet; keys work once it is.
 3. A public `paperfulpost-sdks` repository, filled only by
    `pnpm sdks:sync` from this one, whose `release.yml` publishes a `v*`
    tag by trusted publishing (OIDC) with provenance after Rafael approves.
-   No long-lived token anywhere.
+   No long-lived token in CI.
 4. `pnpm release:first` and `pnpm release:mcp-listing` for Rafael's
    machine: first npm and crates publish, and the MCP registry listing.
 5. `server.json` and a pinned `npx paperfulpost-mcp@<version>` quickstart
@@ -185,8 +185,8 @@ asserts that from the git commands it runs. It prints the compare URL;
 Rafael opens the pull request in the browser, the public `ci.yml` checks
 it, and he merges it. One way only:
 nothing flows back, and a change made in the public repository is
-overwritten by the next sync. No agent, stored token or workflow can write
-there.
+overwritten by the next sync. No workflow or agent holds a token for it;
+the sync token is Rafael's, typed per sync (R4-1).
 
 **Release workflow** (`sdk-repo/.github/workflows/release.yml`, run in
 the public repository on a `v*` tag). `permissions: {}` at the top. The
@@ -272,7 +272,7 @@ stray key at the next release.
 
 **Tool check (R3-5).** `sdks:sync`, `release:first` and
 `release:mcp-listing` first check for the tools they call (`git`,
-`gitleaks`, `gh` logged in, Node with corepack, `uv`, `cargo`) and stop
+`gitleaks`, Node with corepack, `uv`, `cargo`; no `gh`, R4-1) and stop
 with a message naming the missing one.
 
 **First publish.** `pnpm release:first` on Rafael's machine, from a clean
@@ -507,8 +507,8 @@ public repository receive only public code.
 
 ### Rafael's steps (click paths)
 
-Prerequisites on your machine: gitleaks, `gh` logged in (`gh auth
-login`), Node 24 with corepack enabled, `uv`, and a Rust toolchain
+Prerequisites on your machine: gitleaks, Node 24 with corepack enabled,
+`uv`, Go (R7 only), and a Rust toolchain
 (rustup); the scripts check and name any that is missing (R3-5).
 
 R1 to R3 any time; R4 to R7 after units 1 to 7 merge. Do R2 and R6
@@ -549,7 +549,8 @@ name and void the pending publisher.
   sdks:sync`, check the printed file list and diff stat, type `y`, paste
   the token, open the printed compare URL > Create pull request, wait for
   CI > Merge.
-  `release:first` reads these settings with `gh api` and stops if the
+  `release:first` reads these settings from GitHub's REST API without a
+  token (the repository is public, R4-1) and stops if the
   environment has no required reviewer or no tag rule, or `main` has no
   ruleset.
 - **R4 first publish.** crates.io > Account Settings > API Tokens > New
@@ -758,6 +759,45 @@ Unit 5 (`pnpm sdks:sync`):
   content). `sdk-repo/` has no root `.gitignore`, so `node_modules` shows as
   untracked in a public clone after an install; unit 6's clean-tree check
   must run before its install.
+
+Unit 6 (`release:first`, `release:mcp-listing`, README "Releasing"):
+
+- Built on the recommended options of open decisions 1 and 2, as units 2,
+  4 and 5.
+- The scripts live in `sdk-repo/scripts/` (public `scripts/`), as
+  dependency-free TypeScript run by Node's type stripping, with their own
+  `tsconfig.json` (the public `typecheck` covers it) and tests that run in
+  `pnpm test` here and in public CI. Every command, registry read, GitHub
+  read and DNS lookup is stubbed in the tests.
+- mcp-publisher is built from its Go module source at a pinned version
+  (`go install`), after `go mod download` shows the module's h1 checksum
+  (SHA-256 based, also in the Go checksum database) equal to the one
+  pinned in the script, with the owner's Go settings off and a throwaway
+  module cache. The plan said a pinned release binary with a SHA-256:
+  GitHub release assets could not be fetched from this session to pin
+  their hashes. Go becomes a prerequisite for R7 only.
+- The MCP key reaches mcp-publisher through `MCP_PRIVATE_KEY` in the
+  login's environment, never an argument, and the login, publish and
+  logout run with HOME set to a throwaway folder, so the registry token
+  never lands in the owner's home. The typed key is checked against
+  `mcp-public-key.txt` before the login.
+- `release:first` also stops when npm or cargo is already logged in, or a
+  registry token is in the shell (a credential would exist during the
+  build); when a registry already has a package (a re-run skips only a
+  version holding the same bytes); when the build changes a tracked file;
+  and when the crate does not repack to the checked bytes. It checks that
+  "Prevent self-review" is off on `release` (ASR round 4 out-of-scope
+  note).
+- `release:mcp-listing --init` refuses in CI and agent sessions too, so no
+  agent sees a private key. The private repository's `pnpm
+  release:mcp-listing` runs the same file, for `--init` (R3); a listing
+  from here stops at the origin check.
+- Zone DNS edit: the `pfp-owner-scripts` Cloudflare token
+  (`docs/runbooks/first-deploy.md`) holds no Zone DNS permission; the
+  breach steps say to check every token for Zone DNS Edit.
+- ASR R4-1: the settings are read with unauthenticated `fetch`, `gh` is
+  out of the prerequisites and tool checks, and Goal 3 and the Sync text
+  are reworded as suggested.
 
 ## Token actuals
 

@@ -8,9 +8,11 @@
   },
   "scripts": {
     "build:sdk": "pnpm --dir packages/paperful run build",
-    "typecheck": "tsc --noEmit -p packages/paperful && tsc --noEmit -p packages/paperful-mcp",
+    "typecheck": "tsc --noEmit -p packages/paperful && tsc --noEmit -p packages/paperful-mcp && tsc --noEmit -p scripts",
     "test": "vitest run",
-    "check:packages": "node packages/tools/check-packages.mjs"
+    "check:packages": "node packages/tools/check-packages.mjs",
+    "release:first": "node scripts/run-release-first.ts",
+    "release:mcp-listing": "node scripts/run-release-mcp-listing.ts"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

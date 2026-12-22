@@ -180,6 +180,17 @@ export default tseslint.config(
     rules: { 'no-restricted-imports': 'off', '@typescript-eslint/no-unsafe-return': 'off' },
   },
   {
+    // The public SDK repository's release scripts and their tests. They are
+    // copied there as they are, so like a package they import from the
+    // same folder with ./name.ts and throw plain errors; they read
+    // registries and run tools, so they are boundary code.
+    files: ['sdk-repo/scripts/**'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [{ group: ['../*', '@/*', '@scripts/*'], message: 'The release scripts are copied to the public SDK repository: import from the same folder with ./name.ts.' }] }],
+      'no-restricted-syntax': ['error', ...packageSyntax],
+    },
+  },
+  {
     files: ['src/**/*.ts', 'src/**/*.tsx'],
     ignores: ['src/logging/logging-contract.ts', 'src/database/apply-database.ts', 'src/**/*.test.ts', 'src/**/*.test.tsx', 'src/test-utils/**'],
     rules: {
