@@ -1809,6 +1809,16 @@ Verification round 1 fixes (`verify-01.md`):
 - V1-6 (MFA enrollment without a step-up) is left as built, matching the
   approved plan's step-up list; accepted for Rafael's review.
 
+Verification round 2 fixes (`verify-02.md`):
+
+- V2-1: the role setup revokes `TEMPORARY` on the database from `PUBLIC`
+  and from every pfp role and `definer_owner`, the conventional Postgres
+  hardening (the other option, moving the line-to-ledger write out of
+  `pfp_app`'s reach, would rework the charge path). No role used
+  temporary objects. It runs as the database owner on every apply,
+  production included; a catalog test checks no request role or login
+  has the privilege.
+
 ## Token actuals
 
 _Appended after completion._

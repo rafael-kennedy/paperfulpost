@@ -120,6 +120,15 @@ describe('database catalog', () => {
     ]);
   });
 
+  it('lets no request role or its login create temporary objects', async () => {
+    const rows = await app.sql<{ name: string }>(`
+      select rolname as name from pg_roles
+      where (rolname = any($1::text[]) or rolname like 'pfp\\_%\\_login') and has_database_privilege(oid, current_database(), 'TEMPORARY')
+      order by 1`, [ROLES_PARAM]);
+    expect(rows).toEqual([]);
+    expect((await app.sql<{ count: number }>(`select count(*)::int as count from pg_roles where rolname like 'pfp\\_%\\_login'`))[0]?.count).toBeGreaterThan(0);
+  });
+
   it('grants no function to PUBLIC and app_ helpers only as listed', async () => {
     const publicGrants = await app.sql<{ name: string }>(`
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace

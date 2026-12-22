@@ -25,3 +25,20 @@ begin
   end loop;
 end
 $$;
+
+-- Database-level, for the database being applied: no role but the owner
+-- may create temporary objects. A temporary trigger would let a request
+-- role call a definer function at trigger depth 1, which ledger_append
+-- trusts as a trigger of this schema.
+do $$
+declare
+  role_name text;
+begin
+  execute format('revoke temporary on database %I from public', current_database());
+  foreach role_name in array array[
+    'pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_admin_dev', 'pfp_admin', 'pfp_intake_dev', 'pfp_purge', 'pfp_auth', 'pfp_provider', 'pfp_staff', 'pfp_deadlines', 'definer_owner'
+  ] loop
+    execute format('revoke temporary on database %I from %I', current_database(), role_name);
+  end loop;
+end
+$$;
