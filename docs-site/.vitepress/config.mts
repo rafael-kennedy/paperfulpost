@@ -28,6 +28,7 @@ export default defineConfig({
         items: [
           { text: 'Conventions', link: '/guides/conventions' },
           { text: 'Webhooks', link: '/guides/webhooks' },
+          { text: 'Verify a receipt', link: '/guides/verify-receipt' },
           { text: 'SDKs', link: '/guides/sdks' },
           { text: 'CLI', link: '/guides/cli' },
           { text: 'MCP server', link: '/guides/mcp' },

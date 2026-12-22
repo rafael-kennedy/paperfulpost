@@ -31,7 +31,7 @@ await writeSitePage('errors.md', renderErrorsPage(await readFile('docs/api/error
 
 await build(SITE);
 
-const sources = ['index.md', 'quickstart.md', 'errors.md', 'guides/conventions.md', 'guides/webhooks.md', 'guides/sdks.md', 'guides/cli.md', 'guides/mcp.md', ...pages.map((page) => page.path)];
+const sources = ['index.md', 'quickstart.md', 'errors.md', 'guides/conventions.md', 'guides/webhooks.md', 'guides/verify-receipt.md', 'guides/sdks.md', 'guides/cli.md', 'guides/mcp.md', ...pages.map((page) => page.path)];
 const lines = ['# paperfulpost', '', '> Developer reference for the paperfulpost API. Every page has a markdown twin at the same path with .md added.', ''];
 for (const source of sources) {
   const markdown = await readFile(join(SITE, source), 'utf8');
