@@ -15,22 +15,40 @@ const receiptRowSchema = z.object({ mode: z.enum(MODES), payload: payloadSchema 
 const addendumRowSchema = receiptRowSchema.extend({ seq: z.number().int() });
 
 // The request's mode as the caller knows it, independently of the
-// payload: the vault signs only if the two agree.
-export type ReceiptOwner = { readonly requestID: string; readonly mode: Mode };
+// payload: the vault signs only if the two agree. actingAs is staff for the
+// staff Worker's work on a bound request (its staff_* wrappers), account
+// otherwise.
+export type ReceiptOwner = { readonly requestID: string; readonly mode: Mode; readonly actingAs?: 'account' | 'staff' };
+
+const RECEIPT_FUNCTIONS = {
+  account: {
+    payload: (id: string) => sql`select mode, payload from receipt_payload(${id})`,
+    record: (id: string, jws: string, hash: string) => sql`select receipt_record(${id}, ${jws}, ${hash})`,
+    addendumPayload: (id: string) => sql`select mode, seq, payload from receipt_addendum_payload(${id})`,
+    addendumRecord: (id: string, seq: number, signed: { jws: string; hash: string }) => sql`select receipt_addendum_record(${id}, ${seq}, ${signed.jws}, ${signed.hash})`,
+  },
+  staff: {
+    payload: (id: string) => sql`select mode, payload from staff_receipt_payload(${id})`,
+    record: (id: string, jws: string, hash: string) => sql`select staff_receipt_record(${id}, ${jws}, ${hash})`,
+    addendumPayload: (id: string) => sql`select mode, seq, payload from staff_receipt_addendum_payload(${id})`,
+    addendumRecord: (id: string, seq: number, signed: { jws: string; hash: string }) => sql`select staff_receipt_addendum_record(${id}, ${seq}, ${signed.jws}, ${signed.hash})`,
+  },
+} as const;
 
 function requireMode(owner: ReceiptOwner, rowMode: Mode): void {
   if (rowMode !== owner.mode) throw createAppError('ERR_RECEIPT_MODE_MISMATCH');
 }
 
-// The receipt of a completed request of a traceability account, once.
+// The receipt of a closed request of a traceability account, once.
 // Answers whether one was written now.
 export async function issueReceipt(tx: AppTransaction, vault: VaultClient, owner: ReceiptOwner): Promise<boolean> {
-  const [raw] = await queryRows(tx, sql`select mode, payload from receipt_payload(${owner.requestID})`);
+  const functions = RECEIPT_FUNCTIONS[owner.actingAs ?? 'account'];
+  const [raw] = await queryRows(tx, functions.payload(owner.requestID));
   if (raw === undefined) return false;
   const row = receiptRowSchema.parse(raw);
   requireMode(owner, row.mode);
   const jws = await vault.signReceipt({ mode: owner.mode, kind: 'receipt', payload: row.payload });
-  await tx.execute(sql`select receipt_record(${owner.requestID}, ${jws}, ${row.payload.final_hash})`);
+  await tx.execute(functions.record(owner.requestID, jws, row.payload.final_hash));
   return true;
 }
 
@@ -38,11 +56,12 @@ export async function issueReceipt(tx: AppTransaction, vault: VaultClient, owner
 // last addendum; nothing without a receipt or without new entries. Call
 // it after appending to a request that may already have its receipt.
 export async function signReceiptAddendum(tx: AppTransaction, vault: VaultClient, owner: ReceiptOwner): Promise<boolean> {
-  const [raw] = await queryRows(tx, sql`select mode, seq, payload from receipt_addendum_payload(${owner.requestID})`);
+  const functions = RECEIPT_FUNCTIONS[owner.actingAs ?? 'account'];
+  const [raw] = await queryRows(tx, functions.addendumPayload(owner.requestID));
   if (raw === undefined) return false;
   const row = addendumRowSchema.parse(raw);
   requireMode(owner, row.mode);
   const jws = await vault.signReceipt({ mode: owner.mode, kind: 'addendum', payload: row.payload });
-  await tx.execute(sql`select receipt_addendum_record(${owner.requestID}, ${row.seq}, ${jws}, ${row.payload.final_hash})`);
+  await tx.execute(functions.addendumRecord(owner.requestID, row.seq, { jws, hash: row.payload.final_hash }));
   return true;
 }

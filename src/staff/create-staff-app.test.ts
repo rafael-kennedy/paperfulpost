@@ -180,6 +180,7 @@ describe('staff Worker config', () => {
     DOCUMENTS: { get: async () => null, put: async () => {}, delete: async () => {} },
     WEBHOOK_QUEUE: { sendBatch: async () => {} },
     OUTBOX_STATE: { get: async () => null, put: async () => {} },
+    DEADLINES: { get: async () => null, put: async () => {} },
     FILES_ORIGIN: 'http://localhost:8789',
     PAGE_CODE_PEPPER: `local-page-code-pepper-${'0'.repeat(16)}`,
     STAFF_FILES_LINK_KEY: `local-staff-files-link-key-${'0'.repeat(16)}`,

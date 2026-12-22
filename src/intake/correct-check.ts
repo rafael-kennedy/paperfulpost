@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { queryRows } from '@/database/database-contract';
 import type { RecordedEvent } from '@/events/events-contract';
 import type { CorrectionBody } from '@/intake/intake-shared';
+import { closeCorrectedRequest } from '@/originals/originals-contract';
 import { recordCorrectedEvent, transitionSignatureRequest } from '@/requests/requests-contract';
 import { REQUEST_OUTCOMES, REQUEST_STATUSES } from '@/requests/requests-shared';
 import { runStaffTransaction, type StaffCall } from '@/staff/staff-contract';
@@ -50,6 +51,9 @@ export async function correctCheck(call: StaffCall, intakeID: string, body: Corr
         ...(row.result_scan_file_id === null ? {} : { resultScanFileID: row.result_scan_file_id }),
       }));
     }
+    // A request completed by this correction whose paper was already
+    // filed closes now; one closed before gets an addendum for it.
+    await closeCorrectedRequest(tx, call.deps, requestID);
     return { seq: row.seq, outboxIDs: recorded.map((event) => event.outboxID) };
   });
   await enqueueOutboxRows(call.deps.queue, done.outboxIDs);

@@ -10,6 +10,7 @@ import { openPostgresDatabase } from '@/database/database-contract';
 import {
   hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readRequiredSecret, readRequiredURL, type WorkerEnv,
 } from '@/env/env-contract';
+import { readDeadlineMarkerStore } from '@/deadlines/deadlines-contract';
 import { createAppError } from '@/errors/app-error';
 import { createKVMarkerStore } from '@/events/events-contract';
 import { readOperatorAlertDeps, sendOperatorAlert } from '@/ops-alerts/ops-alerts-contract';
@@ -46,6 +47,7 @@ function readIntakeBindings(env: WorkerEnv): Omit<StaffDeps, 'origin' | 'databas
     blobs: createR2BlobStore(readBinding(env, 'DOCUMENTS', hasMethods('get', 'put', 'delete'))),
     queue: createBindingQueue<WebhookMessage>(readBinding(env, 'WEBHOOK_QUEUE', hasMethods('sendBatch'))),
     outboxMarker: createKVMarkerStore(readBinding(env, 'OUTBOX_STATE', hasMethods('get', 'put'))),
+    deadlines: readDeadlineMarkerStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put'))),
     filesOrigin: readRequiredURL(env['FILES_ORIGIN']),
     secrets: {
       pageCodePepper: readRequiredSecret(env['PAGE_CODE_PEPPER']),

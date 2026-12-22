@@ -7,7 +7,7 @@
 // receipt signed with the test key (a test request has no paper, so
 // completed is final). Live keys get 404 (the route does
 // not exist in live mode), and a test key never sees a live request.
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
 import { insertStoredFile, removeStoredObjects, sealAndStoreScan, type StoredFile } from '@/files/files-contract';
@@ -83,7 +83,12 @@ async function runWalk(scope: Scope, advance: Advance, scan: StoredFile | null):
       const resultScan = step.status === 'completed' && usedScan ? { resultScanFileID: scan.fileID } : {};
       recorded.push(await transitionSignatureRequest(tx, deps, { ...step, requestID, source: 'test_helper', ...resultScan }));
     }
-    if (steps.some((step) => step.status === 'completed')) await issueReceipt(tx, deps.vault, { requestID, mode: key.mode });
+    // A test request has no paper, so completed is final: it closes, and
+    // its receipt is built.
+    if (steps.some((step) => step.status === 'completed')) {
+      await tx.execute(sql`select request_close_without_paper(${requestID})`);
+      await issueReceipt(tx, deps.vault, { requestID, mode: key.mode });
+    }
     return { recorded, usedScan };
   });
 }

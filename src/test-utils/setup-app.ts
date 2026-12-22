@@ -334,7 +334,7 @@ async function setupApp() {
   const decodeQR = createQRDecoder({ wasmBinary: readReaderWasm() });
   // What the staff Worker reaches for the intake beyond its database.
   const staffIntakeDeps = {
-    vault, pdf, blobs, queue, outboxMarker, decodeQR, filesOrigin: TEST_ORIGINS.files,
+    vault, pdf, blobs, queue, outboxMarker, deadlines, decodeQR, filesOrigin: TEST_ORIGINS.files,
     secrets: { pageCodePepper: TEST_SECRETS.pageCodePepper, staffFilesLinkKey: TEST_SECRETS.staffFilesLinkKey },
   };
   const staffApps = new Map<string, ReturnType<typeof createStaffApp>>();
