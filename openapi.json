@@ -200,7 +200,42 @@
             "type": "object",
             "properties": {
               "outbound": {
-                "type": "null"
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "carrier": {
+                    "type": "string",
+                    "enum": [
+                      "usps"
+                    ]
+                  },
+                  "events": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "description": "mailed, in_transit, in_local_area, re-routed, processed_for_delivery, delivered or returned_to_sender."
+                        },
+                        "occurred": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "occurred"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "carrier",
+                  "events"
+                ],
+                "description": "The outbound letter's journey, oldest first, for mail deliveries; null for others. Test mode letters report no events."
               }
             },
             "required": [

@@ -8,7 +8,10 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from typing import cast
 
+if TYPE_CHECKING:
+  from ..models.signature_request_tracking_outbound_type_0 import SignatureRequestTrackingOutboundType0
 
 
 
@@ -22,10 +25,11 @@ T = TypeVar("T", bound="SignatureRequestTracking")
 class SignatureRequestTracking:
     """ 
         Attributes:
-            outbound (None):
+            outbound (None | SignatureRequestTrackingOutboundType0): The outbound letter's journey, oldest first, for mail
+                deliveries; null for others. Test mode letters report no events.
      """
 
-    outbound: None
+    outbound: None | SignatureRequestTrackingOutboundType0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -33,7 +37,12 @@ class SignatureRequestTracking:
 
 
     def to_dict(self) -> dict[str, Any]:
-        outbound = self.outbound
+        from ..models.signature_request_tracking_outbound_type_0 import SignatureRequestTrackingOutboundType0 # noqa: PLC0415
+        outbound: dict[str, Any] | None
+        if isinstance(self.outbound, SignatureRequestTrackingOutboundType0):
+            outbound = self.outbound.to_dict()
+        else:
+            outbound = self.outbound
 
 
         field_dict: dict[str, Any] = {}
@@ -48,8 +57,25 @@ class SignatureRequestTracking:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.signature_request_tracking_outbound_type_0 import SignatureRequestTrackingOutboundType0 # noqa: PLC0415
         d = dict(src_dict)
-        outbound = d.pop("outbound")
+        def _parse_outbound(data: object) -> None | SignatureRequestTrackingOutboundType0:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                outbound_type_0 = SignatureRequestTrackingOutboundType0.from_dict(data)
+
+
+
+                return outbound_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SignatureRequestTrackingOutboundType0, data)
+
+        outbound = _parse_outbound(d.pop("outbound"))
+
 
         signature_request_tracking = cls(
             outbound=outbound,

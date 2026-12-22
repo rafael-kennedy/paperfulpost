@@ -407,7 +407,16 @@ export interface components {
                 label: string | null;
             }[];
             tracking: {
-                outbound: null;
+                /** @description The outbound letter's journey, oldest first, for mail deliveries; null for others. Test mode letters report no events. */
+                outbound: {
+                    /** @enum {string} */
+                    carrier: "usps";
+                    events: {
+                        /** @description mailed, in_transit, in_local_area, re-routed, processed_for_delivery, delivered or returned_to_sender. */
+                        type: string;
+                        occurred: string;
+                    }[];
+                } | null;
             };
             price: components["schemas"]["Price"];
             result: {

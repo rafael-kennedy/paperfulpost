@@ -2,14 +2,14 @@
 // select (never the link token HMACs, which it cannot read), the charged
 // lines, the resolved fields, and the metadata opened by the vault.
 import { toISO } from '@/clock/clock-contract';
-import { asc, inArray, type SQL } from 'drizzle-orm';
+import { asc, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { MODES, type Mode } from '@/accounts/accounts-shared';
 import { readRequestPrices, type Price } from '@/billing/billing-contract';
-import type { AppTransaction } from '@/database/database-contract';
+import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import {
-  BRANDING_STYLES, DELIVERY_METHODS, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES,
+  BRANDING_STYLES, DELIVERY_METHODS, isMailedDelivery, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES,
 } from '@/requests/requests-shared';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import { openMetadataField, type SealingContext, type VaultClient } from '@/vault/vault-contract';
@@ -67,10 +67,33 @@ async function readFields(tx: AppTransaction, requestIDs: readonly string[]): Pr
   return fields;
 }
 
-export type RequestChildren = { readonly prices: ReadonlyMap<string, Price>; readonly fields: ReadonlyMap<string, FieldObject[]> };
+type TrackingEvent = { readonly type: string; readonly occurred: string };
+
+const outboundRowSchema = z.object({ request_id: z.string(), type: z.string().startsWith('letter.'), occurred_at: z.coerce.date() });
+
+// Lob's tracking events (outbound_events, written by the Lob webhook),
+// oldest first, named without Lob's letter. prefix.
+async function readOutboundEvents(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, TrackingEvent[]>> {
+  if (requestIDs.length === 0) return new Map();
+  const rows = await queryRows(tx, sql`select request_id, type, occurred_at from outbound_events
+    where request_id in (${sql.join(requestIDs.map((id) => sql`${id}`), sql`, `)}) order by occurred_at, lob_event_id`);
+  const events = new Map<string, TrackingEvent[]>();
+  for (const raw of rows) {
+    const row = outboundRowSchema.parse(raw);
+    const event = { type: row.type.slice('letter.'.length), occurred: toISO(row.occurred_at) };
+    events.set(row.request_id, [...(events.get(row.request_id) ?? []), event]);
+  }
+  return events;
+}
+
+export type RequestChildren = {
+  readonly prices: ReadonlyMap<string, Price>;
+  readonly fields: ReadonlyMap<string, FieldObject[]>;
+  readonly outbound: ReadonlyMap<string, TrackingEvent[]>;
+};
 
 export async function readRequestChildren(tx: AppTransaction, requestIDs: readonly string[]): Promise<RequestChildren> {
-  return { prices: await readRequestPrices(tx, requestIDs), fields: await readFields(tx, requestIDs) };
+  return { prices: await readRequestPrices(tx, requestIDs), fields: await readFields(tx, requestIDs), outbound: await readOutboundEvents(tx, requestIDs) };
 }
 
 function buildResult(record: RequestRecord): SignatureRequestObject['result'] {
@@ -113,7 +136,7 @@ export async function serializeSignatureRequest(vault: VaultClient, record: Requ
       hold_days: record.holdDays, scan_retention_days: record.scanRetentionDays, keep_envelope_image: record.keepEnvelopeImage,
     },
     signature_fields: extra.children.fields.get(record.id) ?? [],
-    tracking: { outbound: null },
+    tracking: { outbound: isMailedDelivery(record.delivery) ? { carrier: 'usps', events: extra.children.outbound.get(record.id) ?? [] } : null },
     price: toPriceObject(price),
     result: buildResult(record),
     webhook_endpoint: record.webhookEndpointID,

@@ -311,7 +311,8 @@ grant execute on function intake_open(text, text, integer, jsonb, integer), inta
 
 -- The one matched request's rows, for the shared transition, while its
 -- intake is open: the request (never its link token HMACs), its fields,
--- charges and events, the outbox rows of its events, and its result file.
+-- tracking events, charges and events, the outbox rows of its events, and
+-- its result file.
 do $$
 begin
   execute (
@@ -330,6 +331,10 @@ create policy intake_dev_request on requests to pfp_intake_dev
 
 grant select on signature_fields to pfp_intake_dev;
 create policy intake_dev_request on signature_fields for select to pfp_intake_dev
+  using (request_id = app_current_open_intake_request_id() and mode = 'test');
+
+grant select on outbound_events to pfp_intake_dev;
+create policy intake_dev_request on outbound_events for select to pfp_intake_dev
   using (request_id = app_current_open_intake_request_id() and mode = 'test');
 
 grant select, update on request_charges to pfp_intake_dev;

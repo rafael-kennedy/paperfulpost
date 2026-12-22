@@ -3527,7 +3527,6 @@ impl ::std::str::FromStr for SignatureRequestStatus {
     ::serde::Deserialize,
     ::serde::Serialize,
     Clone,
-    Copy,
     Debug,
     Eq,
     Hash,
@@ -3536,10 +3535,108 @@ impl ::std::str::FromStr for SignatureRequestStatus {
     PartialOrd
 )]
 pub struct SignatureRequestTracking {
-    pub outbound: (),
+    ///The outbound letter's journey, oldest first, for mail deliveries; null for others. Test mode letters report no events.
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub outbound: ::std::option::Option<SignatureRequestTrackingOutbound>,
 }
 impl SignatureRequestTracking {
     pub fn builder() -> builder::SignatureRequestTracking {
+        ::std::default::Default::default()
+    }
+}
+///The outbound letter's journey, oldest first, for mail deliveries; null for others. Test mode letters report no events.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct SignatureRequestTrackingOutbound {
+    pub carrier: SignatureRequestTrackingOutboundCarrier,
+    pub events: ::std::vec::Vec<SignatureRequestTrackingOutboundEventsItem>,
+}
+impl SignatureRequestTrackingOutbound {
+    pub fn builder() -> builder::SignatureRequestTrackingOutbound {
+        ::std::default::Default::default()
+    }
+}
+///`SignatureRequestTrackingOutboundCarrier`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum SignatureRequestTrackingOutboundCarrier {
+    #[serde(rename = "usps")]
+    Usps,
+}
+impl ::std::convert::TryFrom<&str> for SignatureRequestTrackingOutboundCarrier {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for SignatureRequestTrackingOutboundCarrier {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for SignatureRequestTrackingOutboundCarrier {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Usps => f.write_str("usps"),
+        }
+    }
+}
+impl ::std::str::FromStr for SignatureRequestTrackingOutboundCarrier {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "usps" => Ok(Self::Usps),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`SignatureRequestTrackingOutboundEventsItem`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct SignatureRequestTrackingOutboundEventsItem {
+    pub occurred: ::std::string::String,
+    ///mailed, in_transit, in_local_area, re-routed, processed_for_delivery, delivered or returned_to_sender.
+    #[serde(rename = "type")]
+    pub type_: ::std::string::String,
+}
+impl SignatureRequestTrackingOutboundEventsItem {
+    pub fn builder() -> builder::SignatureRequestTrackingOutboundEventsItem {
         ::std::default::Default::default()
     }
 }
@@ -7669,7 +7766,10 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct SignatureRequestTracking {
-        outbound: ::std::result::Result<(), ::std::string::String>,
+        outbound: ::std::result::Result<
+            ::std::option::Option<super::SignatureRequestTrackingOutbound>,
+            ::std::string::String,
+        >,
     }
     impl ::std::default::Default for SignatureRequestTracking {
         fn default() -> Self {
@@ -7681,7 +7781,9 @@ pub mod builder {
     impl SignatureRequestTracking {
         pub fn outbound<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<()>,
+            T: ::std::convert::TryInto<
+                ::std::option::Option<super::SignatureRequestTrackingOutbound>,
+            >,
             T::Error: ::std::fmt::Display,
         {
             self.outbound = value
@@ -7703,8 +7805,134 @@ pub mod builder {
     }
     impl ::std::convert::From<super::SignatureRequestTracking>
     for SignatureRequestTracking {
-        fn from(_value: super::SignatureRequestTracking) -> Self {
-            Self { outbound: Ok(()) }
+        fn from(value: super::SignatureRequestTracking) -> Self {
+            Self {
+                outbound: Ok(value.outbound),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct SignatureRequestTrackingOutbound {
+        carrier: ::std::result::Result<
+            super::SignatureRequestTrackingOutboundCarrier,
+            ::std::string::String,
+        >,
+        events: ::std::result::Result<
+            ::std::vec::Vec<super::SignatureRequestTrackingOutboundEventsItem>,
+            ::std::string::String,
+        >,
+    }
+    impl ::std::default::Default for SignatureRequestTrackingOutbound {
+        fn default() -> Self {
+            Self {
+                carrier: Err("no value supplied for carrier".to_string()),
+                events: Err("no value supplied for events".to_string()),
+            }
+        }
+    }
+    impl SignatureRequestTrackingOutbound {
+        pub fn carrier<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::SignatureRequestTrackingOutboundCarrier>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.carrier = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for carrier: {e}")
+                });
+            self
+        }
+        pub fn events<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<
+                ::std::vec::Vec<super::SignatureRequestTrackingOutboundEventsItem>,
+            >,
+            T::Error: ::std::fmt::Display,
+        {
+            self.events = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for events: {e}"));
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<SignatureRequestTrackingOutbound>
+    for super::SignatureRequestTrackingOutbound {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: SignatureRequestTrackingOutbound,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                carrier: value.carrier?,
+                events: value.events?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::SignatureRequestTrackingOutbound>
+    for SignatureRequestTrackingOutbound {
+        fn from(value: super::SignatureRequestTrackingOutbound) -> Self {
+            Self {
+                carrier: Ok(value.carrier),
+                events: Ok(value.events),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct SignatureRequestTrackingOutboundEventsItem {
+        occurred: ::std::result::Result<::std::string::String, ::std::string::String>,
+        type_: ::std::result::Result<::std::string::String, ::std::string::String>,
+    }
+    impl ::std::default::Default for SignatureRequestTrackingOutboundEventsItem {
+        fn default() -> Self {
+            Self {
+                occurred: Err("no value supplied for occurred".to_string()),
+                type_: Err("no value supplied for type_".to_string()),
+            }
+        }
+    }
+    impl SignatureRequestTrackingOutboundEventsItem {
+        pub fn occurred<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.occurred = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for occurred: {e}")
+                });
+            self
+        }
+        pub fn type_<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.type_ = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for type_: {e}"));
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<SignatureRequestTrackingOutboundEventsItem>
+    for super::SignatureRequestTrackingOutboundEventsItem {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: SignatureRequestTrackingOutboundEventsItem,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                occurred: value.occurred?,
+                type_: value.type_?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::SignatureRequestTrackingOutboundEventsItem>
+    for SignatureRequestTrackingOutboundEventsItem {
+        fn from(value: super::SignatureRequestTrackingOutboundEventsItem) -> Self {
+            Self {
+                occurred: Ok(value.occurred),
+                type_: Ok(value.type_),
+            }
         }
     }
     #[derive(Clone, Debug)]

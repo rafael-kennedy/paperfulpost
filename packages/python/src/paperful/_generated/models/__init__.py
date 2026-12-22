@@ -82,6 +82,9 @@ from .signature_request_signature_fields_item_source import SignatureRequestSign
 from .signature_request_signer import SignatureRequestSigner
 from .signature_request_status import SignatureRequestStatus
 from .signature_request_tracking import SignatureRequestTracking
+from .signature_request_tracking_outbound_type_0 import SignatureRequestTrackingOutboundType0
+from .signature_request_tracking_outbound_type_0_carrier import SignatureRequestTrackingOutboundType0Carrier
+from .signature_request_tracking_outbound_type_0_events_item import SignatureRequestTrackingOutboundType0EventsItem
 from .signer_coordinates import SignerCoordinates
 from .webhook_endpoint import WebhookEndpoint
 from .webhook_endpoint_create import WebhookEndpointCreate
@@ -179,6 +182,9 @@ __all__ = (
     "SignatureRequestSigner",
     "SignatureRequestStatus",
     "SignatureRequestTracking",
+    "SignatureRequestTrackingOutboundType0",
+    "SignatureRequestTrackingOutboundType0Carrier",
+    "SignatureRequestTrackingOutboundType0EventsItem",
     "SignerCoordinates",
     "WebhookEndpoint",
     "WebhookEndpointCreate",

@@ -147,7 +147,15 @@ export const signatureRequestSchema = z.object({
     page: z.number().int(), x: z.number(), y: z.number(), width: z.number(), height: z.number(),
     kind: z.enum(SIGNATURE_FIELD_KINDS), source: z.enum(SIGNATURE_FIELD_SOURCES), label: z.string().nullable(),
   })),
-  tracking: z.object({ outbound: z.null() }),
+  tracking: z.object({
+    outbound: z.object({
+      carrier: z.literal('usps'),
+      events: z.array(z.object({
+        type: z.string().openapi({ description: 'mailed, in_transit, in_local_area, re-routed, processed_for_delivery, delivered or returned_to_sender.' }),
+        occurred: z.string(),
+      })),
+    }).nullable().openapi({ description: 'The outbound letter\'s journey, oldest first, for mail deliveries; null for others. Test mode letters report no events.' }),
+  }),
   price: priceSchema,
   result: z.object({
     outcome: z.enum(REQUEST_OUTCOMES),
