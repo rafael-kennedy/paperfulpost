@@ -276,10 +276,15 @@ stray key at the next release.
 with a message naming the missing one.
 
 **First publish.** `pnpm release:first` on Rafael's machine, from a clean
-clone of `paperfulpost-sdks` at `origin/main` (refuses a dirty tree or
-another HEAD), in this order (R2-6): `pnpm install --frozen-lockfile
+clone of `paperfulpost-sdks` at `origin/main` (refuses a dirty tree,
+another HEAD, or a commit whose public `ci` run has not concluded
+`success`, read without a token; the `main` ruleset requires the `checks`
+status check, V1-1), in this order (R2-6): `pnpm install --frozen-lockfile
 --ignore-scripts`; `check-packages.mjs` into a temp directory, which
-compiles everything; each file list and y/N; only then `npm login` and
+compiles everything; `pnpm audit --audit-level high`, `pip-audit` and
+`cargo audit`, and a refusal if `~/.cargo/config.toml` or `~/.npmrc` now
+sets a credential provider or token helper (V1-1, V1-2); each file list
+and y/N; only then `npm login` and
 `cargo login` (a token he pastes), so no registry credential exists while
 third-party code compiles; `npm publish <tarball> --ignore-scripts` on
 those same checked tarballs, SDK then MCP (npm asks his 2FA code), and
@@ -471,7 +476,14 @@ create a `v*` tag on it past the ruleset; a tag runs the tagged commit's
 `release.yml`, so the `build` job's ancestor check does not stop that.
 The control is that Rafael approves only a run he started himself, by
 tagging in the UI, whose commit is the tip of `main`; the test and the
-local y/N narrow the chance. The
+local y/N narrow the chance. Residual (V1-2): `release:first` runs
+third-party build code before the registry logins, and that code could
+leave a hook that acts after them, such as a cargo credential provider
+that receives the pasted token or a background process that reads the
+credential files once written. The script refuses credential-provider
+and token-helper settings in `~/.cargo/config.toml` and `~/.npmrc` after
+the build; a background process is not detected. Both need a malicious
+locked dependency that public CI and the audits did not flag. The
 MCP listing uses a domain key only he holds (R1-2). Breach detection: the
 registries' publish emails and the response steps above (R1-9).
 
@@ -509,7 +521,7 @@ public repository receive only public code.
 
 Prerequisites on your machine: gitleaks, Node 24 with corepack enabled,
 `uv`, Go (R7 only), and a Rust toolchain
-(rustup); the scripts check and name any that is missing (R3-5).
+(rustup) with cargo-audit (R4 only); the scripts check and name any that is missing (R3-5).
 
 R1 to R3 any time; R4 to R7 after units 1 to 7 merge. Do R2 and R6
 close together: until PyPI has the first release, anyone could claim the
@@ -528,8 +540,10 @@ name and void the pending publisher.
   (SHA-1) object format > Create. Its Settings >
   Actions > General > "Require approval for all external contributors" >
   Save. Settings > Rules > Rulesets > New branch ruleset `main`, Active,
-  target the default branch, Require a pull request before merging, Block
-  force pushes, Restrict deletions, no bypass list > Create (R2-2).
+  target the default branch, Require a pull request before merging,
+  Require status checks to pass with the `checks` check (the `ci` job,
+  V1-1), Block force pushes, Restrict deletions, no bypass list > Create
+  (R2-2).
   Settings > Environments >
   New environment `release` > Required reviewers `rafael-kennedy` >
   Deployment branches and tags: Selected, Add rule, Tag `v*` > Save.

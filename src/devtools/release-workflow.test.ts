@@ -7,7 +7,8 @@
 // a Python build or install outside the hash-pinned backend, a missing audit,
 // an unchecked download, a `${{` expression in a shell script, a missing
 // ancestor-of-main check, a crates job that compiles or skips the archive
-// comparison, or an MCP registry publish. Also: no workflow in this private
+// comparison, an MCP registry publish, or in ci.yml any id-token, any job
+// permissions beyond `contents: read`, or a `write-all` shorthand. Also: no workflow in this private
 // repository requests id-token.
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -72,6 +73,8 @@ function findWorkflowProblems(name: WorkflowName, text: string): string[] {
   for (const match of text.matchAll(/\bsecrets\.(\w+)/gu)) check(match[1] === 'GITHUB_TOKEN', `uses secrets.${match[1] ?? ''}`);
   check(!text.includes('mcp-publisher'), 'runs mcp-publisher');
   for (const [key, value] of listEntries(workflow)) check(!key.toLowerCase().includes('cache') || value === false, `${key}: ${JSON.stringify(value)} (no caches)`);
+  // `write-all` grants id-token too; `read-all` grants more than needed.
+  for (const [key, value] of listEntries(parse(text))) check(key !== 'permissions' || typeof value !== 'string', `permissions: ${String(value)} (list each scope)`);
 
   for (const [jobName, actionsJob] of actionsJobs) {
     const where = `${name} ${jobName}`;
@@ -85,6 +88,9 @@ function findWorkflowProblems(name: WorkflowName, text: string): string[] {
   };
   if (name === 'ci') {
     check(!text.includes('id-token'), 'requests id-token');
+    for (const [jobName, actionsJob] of actionsJobs) {
+      check(actionsJob.permissions === undefined || JSON.stringify(actionsJob.permissions) === JSON.stringify({ contents: 'read' }), `${jobName} permissions ${JSON.stringify(actionsJob.permissions)}`);
+    }
     audited('ci', actionsJobs.map(([, actionsJob]) => runOf(actionsJob.steps)).join('\n'));
     return problems;
   }
@@ -134,6 +140,8 @@ describe('public SDK repository workflows', () => {
     ['release', 'a verified crates publish', 'cargo publish --locked --no-verify', 'cargo publish --locked', 'crates: cargo publish'],
     ['release', 'pip-audit installing the project', 'uv sync --frozen --no-install-project --no-build', 'uv sync --frozen --no-build', 'uv sync'],
     ['ci', 'a pull_request_target trigger', 'on:\n  pull_request:\n', 'on:\n  pull_request_target:\n', 'triggers'],
+    ['ci', 'write-all on a job', '  checks:\n    runs-on:', '  checks:\n    permissions: write-all\n    runs-on:', 'permissions: write-all'],
+    ['ci', 'id-token on a job', '  checks:\n    runs-on:', '  checks:\n    permissions:\n      id-token: write\n    runs-on:', 'requests id-token'],
     ['ci', 'a cache', '          enable-cache: false', '          enable-cache: true', 'no caches'],
   ] as const)('report %s: %s', (name, label, from, to, problem) => {
     const text = readWorkflow(name);

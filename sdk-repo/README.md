@@ -48,7 +48,9 @@ after you approve it.
 ### What you need on your machine
 
 Node 24 with corepack (`corepack enable pnpm`), gitleaks (for the sync),
-uv, a Rust toolchain (rustup), and Go (for the MCP listing only). The
+uv, a Rust toolchain (rustup) with cargo-audit (`cargo install
+cargo-audit --locked`, for the first publish), and Go (for the MCP
+listing only). The
 scripts check for each tool they call and name any that is missing. No
 `gh` login is needed: the scripts read GitHub's public API without one.
 
@@ -81,8 +83,9 @@ environment `release` > Add.
 4. Settings > Rules > Rulesets > New ruleset > New branch ruleset: name
    `main`, Enforcement status Active, Target branches > Add target >
    Include default branch; tick "Restrict deletions", "Require a pull
-   request before merging" and "Block force pushes"; leave the bypass list
-   empty > Create.
+   request before merging", "Require status checks to pass" (Add checks >
+   type `checks`, the job of the `ci` workflow > pick it) and "Block force
+   pushes"; leave the bypass list empty > Create.
 5. Settings > Environments > New environment: name `release` > Configure
    environment. Tick "Required reviewers" and add `rafael-kennedy`; leave
    "Prevent self-review" off (you both tag and approve). Deployment
@@ -119,8 +122,8 @@ environment `release` > Add.
 `pnpm release:first` reads these settings from GitHub's public API and
 stops if the repository is not public, `release` has no required
 reviewer `rafael-kennedy` or admits anything but the tag rule `v*`, the
-`main` rules lack the pull request, force push or deletion rule, or no
-active tag ruleset restricts `v*`.
+`main` rules lack the pull request, force push, deletion or `checks`
+status check rule, or no active tag ruleset restricts `v*`.
 
 ### R4 first publish of npm and crates.io
 
@@ -137,9 +140,12 @@ ever exists.
    (`npm logout`, `cargo logout`) with no `NPM_TOKEN` or
    `CARGO_REGISTRY_TOKEN` in the shell; it checks.
 3. It checks the clone (clean, at the tip of `origin/main`), the GitHub
-   settings and that no registry login exists, installs with scripts off,
-   compiles and packs every package with `check-packages.mjs`, and checks
-   that the crate repacks to the same bytes. It shows each package's file
+   settings, that the `ci` workflow passed on that commit, and that no
+   registry login exists; installs with scripts off, compiles and packs
+   every package with `check-packages.mjs`, checks that the crate repacks
+   to the same bytes, runs `pnpm audit`, `pip-audit` and `cargo audit`,
+   and checks that no credential provider or token helper appeared in
+   `~/.cargo/config.toml` or `~/.npmrc`. It shows each package's file
    list and SHA-256 and asks `y` for each. Any other answer stops it with
    nothing published.
 4. Only then: `npm login` (your browser or password and 2FA), and
@@ -148,6 +154,15 @@ ever exists.
    2FA code), then the crate with `--no-verify`. `npm logout` and
    `cargo logout` run at the end even when something fails.
 5. crates.io > Account Settings > API Tokens > `first-publish` > Revoke.
+
+What the order does not cover: the build runs third-party code (cargo
+build scripts and proc macros, the Python build backend) before the
+login, and that code could leave something on your machine that acts
+after it, such as a cargo credential provider that receives the token you
+paste, or a background process that reads `~/.cargo/credentials.toml` or
+`~/.npmrc` once written. The script refuses the first; it cannot see the
+second. Both need a malicious locked dependency that the audits and CI did
+not flag. If in doubt, run R4 on a fresh user account or virtual machine.
 
 If it stops halfway (a 2FA timeout, a network error), run it again from a
 fresh clone: a package the registry already has with the same bytes is

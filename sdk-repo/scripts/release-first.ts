@@ -6,17 +6,23 @@
 // A publish cannot be undone, so the order is fixed and every doubt stops
 // the script with nothing published:
 //   1. owner's machine, tools, a clean clone at `origin/main`, no registry
-//      login on the machine, GitHub settings that gate the release workflow
+//      login on the machine, GitHub settings that gate the release workflow,
+//      and the public `ci` workflow passed on this very commit
 //   2. frozen install with scripts off, then check-packages.mjs, which
 //      compiles and packs everything into a new folder
 //   3. no tracked file changed; artifacts named and versioned as the
-//      manifests; the crate repackages to the same bytes
+//      manifests; the crate repackages to the same bytes; the three
+//      dependency audits pass; no credential hook appeared in the cargo or
+//      npm configuration
 //   4. registries: each package absent (publish) or holding these very
 //      bytes (skip, a re-run); anything else stops
 //   5. each file list, and the owner's `y`
 //   6. only now `npm login` and `cargo login`, the publishes of those same
 //      checked files, and `npm logout` and `cargo logout` in one `finally`
 // So no registry credential exists while third-party code compiles.
+// Residual: that code could leave something behind that acts after the
+// login. Step 3 refuses the known configuration hooks; a background
+// process is not detected (README.md, R4).
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -50,13 +56,32 @@ const TOOLS = [
 // reach of every install and build script.
 const TOKEN_VARIABLES = ['NPM_TOKEN', 'NODE_AUTH_TOKEN', 'NPM_CONFIG__AUTH', 'CARGO_REGISTRY_TOKEN', 'CARGO_REGISTRIES_CRATES_IO_TOKEN'];
 
+const cargoHomeOf = (env: ReleaseFirstDeps['env']): string => env['CARGO_HOME'] ?? join(env['HOME'] ?? '', '.cargo');
+
+// Settings that hand a later login's token to a program: cargo's
+// credential providers, npm's token helper. Build code could plant one.
+const CREDENTIAL_HOOKS: readonly (readonly [file: (env: ReleaseFirstDeps['env']) => string, pattern: RegExp])[] = [
+  [(env) => join(cargoHomeOf(env), 'config.toml'), /credential-provider|credential-process/u],
+  [(env) => join(cargoHomeOf(env), 'config'), /credential-provider|credential-process/u],
+  [(env) => join(env['HOME'] ?? '', '.npmrc'), /token-?helper/iu],
+];
+
+function checkNoCredentialHook(env: ReleaseFirstDeps['env']): void {
+  for (const [fileOf, pattern] of CREDENTIAL_HOOKS) {
+    const path = fileOf(env);
+    if (existsSync(path) && pattern.test(readFileSync(path, 'utf8'))) {
+      stop(`${path} sets a credential provider or token helper, which would receive the registry login. Remove it (and find out what wrote it) before publishing. Nothing was published.`);
+    }
+  }
+}
+
 async function checkNoRegistryLogin(deps: ReleaseFirstDeps): Promise<void> {
   const set = TOKEN_VARIABLES.filter((name) => (deps.env[name] ?? '') !== '');
   if (set.length > 0) stop(`Unset ${set.join(', ')} in this shell first: no registry credential may exist before the build.`);
   const whoami = await deps.run('npm', ['whoami', `--registry=${NPM_REGISTRY}`]);
   if (whoami.code === 0) stop(`npm is logged in here (${whoami.stdout.trim()}). Run \`npm logout\` first: the script logs in after the build.`);
   if (!/E401|ENEEDAUTH/u.test(whoami.stderr)) stop(`Could not tell whether npm is logged in:\n${whoami.stderr.trim()}`);
-  const cargoHome = deps.env['CARGO_HOME'] ?? join(deps.env['HOME'] ?? '', '.cargo');
+  const cargoHome = cargoHomeOf(deps.env);
   for (const file of ['credentials.toml', 'credentials']) {
     const path = join(cargoHome, file);
     if (existsSync(path) && /token/u.test(readFileSync(path, 'utf8'))) stop(`cargo holds a registry token in ${path}. Run \`cargo logout\` first.`);
@@ -81,8 +106,12 @@ async function checkReleaseEnvironment(read: GitHubRead): Promise<void> {
 
 // `main` takes changes only by pull request, and `v*` tags are restricted.
 async function checkRulesets(read: GitHubRead): Promise<void> {
-  const mainRules = new Set(readArray(await read('/rules/branches/main'), []).map((rule) => readPath(rule, ['type'])));
+  const mainRuleList = readArray(await read('/rules/branches/main'), []);
+  const mainRules = new Set(mainRuleList.map((rule) => readPath(rule, ['type'])));
   const missing = ['pull_request', 'non_fast_forward', 'deletion'].filter((rule) => !mainRules.has(rule));
+  const requiresCI = mainRuleList.some((rule) => readPath(rule, ['type']) === 'required_status_checks'
+    && readArray(rule, ['parameters', 'required_status_checks']).some((check) => readPath(check, ['context']) === CI_CHECK));
+  if (!requiresCI) missing.push(`required_status_checks ${CI_CHECK}`);
   if (missing.length > 0) stop(`The main branch ruleset lacks ${missing.join(', ')} (R3).`);
   const tagRulesets = readArray(await read('/rulesets'), []).filter((ruleset) => readPath(ruleset, ['target']) === 'tag' && readPath(ruleset, ['enforcement']) === 'active');
   for (const summary of tagRulesets) {
@@ -94,9 +123,26 @@ async function checkRulesets(read: GitHubRead): Promise<void> {
   stop('No active tag ruleset restricts creating, updating and deleting v* tags (R3).');
 }
 
+// The job of ci.yml, and its file: the check `main` requires, and the run
+// that must have passed on the commit before anything is published.
+const CI_CHECK = 'checks';
+const CI_WORKFLOW = '.github/workflows/ci.yml';
+
+// Every run of ci.yml on this commit finished and passed, and there is one.
+// Still running, failed, cancelled or absent: stop.
+async function checkCIPassed(read: GitHubRead, head: string): Promise<void> {
+  const runs = readArray(await read(`/actions/runs?head_sha=${head}&per_page=100`), ['workflow_runs'])
+    .filter((run) => readPath(run, ['path']) === CI_WORKFLOW && readPath(run, ['head_sha']) === head);
+  const passed = runs.length > 0 && runs.every((run) => readPath(run, ['status']) === 'completed' && readPath(run, ['conclusion']) === 'success');
+  if (!passed) {
+    const states = runs.map((run) => `${String(readPath(run, ['status']))}/${String(readPath(run, ['conclusion']))}`).join(', ') || 'no run';
+    stop(`The ci workflow has not passed on ${head} (${states}). Wait for it, or fix it on main, then run again.`);
+  }
+}
+
 // The settings R3 in README.md makes, read without a token: the repository
 // is public, so GitHub serves them to anyone.
-async function checkGitHubSettings(readHTTP: HTTPReader): Promise<void> {
+async function checkGitHubSettings(readHTTP: HTTPReader, head: string): Promise<void> {
   const read: GitHubRead = async (path) => {
     const answer = await readHTTP(`${GITHUB_API}${path}`);
     if (answer.status !== 200) stop(`GitHub answered ${answer.status} for ${GITHUB_API}${path}. Check R3 in README.md, or wait out the rate limit.`);
@@ -106,6 +152,7 @@ async function checkGitHubSettings(readHTTP: HTTPReader): Promise<void> {
   if (readPath(repository, ['visibility']) !== 'public' || readPath(repository, ['default_branch']) !== 'main') stop(`${SDKS_REPOSITORY} must be public with default branch main.`);
   await checkReleaseEnvironment(read);
   await checkRulesets(read);
+  await checkCIPassed(read, head);
 }
 
 // The one version every package carries.
@@ -252,6 +299,7 @@ async function checkBeforeBuild(deps: ReleaseFirstDeps): Promise<void> {
   const { run, root } = deps;
   refuseOutsideOwnerMachine(SCRIPT, deps.env);
   await checkTools(run, SCRIPT, TOOLS);
+  if ((await run('cargo', ['audit', '--version'])).code !== 0) stop(`${SCRIPT} needs cargo-audit: \`cargo install cargo-audit --locked\`, then run again.`);
   await checkPublicClone(run, root);
   const head = await git(run, root, ['rev-parse', 'HEAD']);
   if (head !== await git(run, root, ['rev-parse', 'origin/main'])) stop('HEAD is not the tip of origin/main. Check out main and pull.');
@@ -260,7 +308,23 @@ async function checkBeforeBuild(deps: ReleaseFirstDeps): Promise<void> {
   const status = await git(run, root, ['status', '--porcelain', '--untracked-files=all']);
   if (status !== '') stop(`The clone is not clean. Use a fresh clone (or \`git clean -fdx\`):\n${status}`);
   await checkNoRegistryLogin(deps);
-  await checkGitHubSettings(deps.readHTTP);
+  await checkGitHubSettings(deps.readHTTP, head);
+}
+
+// The audits release.yml's build job runs, on the same lockfiles. They read
+// advisory databases and need no login. pip-audit runs without installing
+// the project, so no build backend runs.
+async function checkAudits(run: Runner, root: string): Promise<void> {
+  const audits: [string, string[], string][] = [
+    ['corepack', ['pnpm', 'audit', '--audit-level', 'high'], root],
+    ['uv', ['sync', '--frozen', '--no-install-project', '--no-build'], join(root, 'packages/python')],
+    ['uv', ['run', '--frozen', '--no-sync', 'pip-audit'], join(root, 'packages/python')],
+    ['cargo', ['audit', '--file', 'packages/rust/Cargo.lock'], root],
+  ];
+  for (const [command, args, cwd] of audits) {
+    const result = await run(command, args, { cwd, visible: true });
+    if (result.code !== 0) stop(`${command} ${args.join(' ')} failed (exit ${result.code}). Nothing was published.`);
+  }
 }
 
 async function buildAndCheck(deps: ReleaseFirstDeps, { out, target, version }: { out: string; target: string; version: string }): Promise<Artifact[]> {
@@ -275,6 +339,8 @@ async function buildAndCheck(deps: ReleaseFirstDeps, { out, target, version }: {
   const artifacts = await readArtifacts(run, out, version);
   const crate = artifacts.find((artifact) => artifact.registry === 'crates.io');
   if (crate !== undefined) await checkCrateRepacks(run, { root, target, crate });
+  await checkAudits(run, root);
+  checkNoCredentialHook(deps.env);
   return artifacts;
 }
 

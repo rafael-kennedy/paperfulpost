@@ -4,11 +4,11 @@ Steps to a finished test-mode signature request. Test keys (`pfp_test_...`) neve
 
 ## 1. Get a test key
 
-Hosted test keys arrive with launch. Until then, use the local stack from the repository: `pnpm setup:local && pnpm db:seed` prints a seeded test key, then `pnpm dev` starts the API on `http://localhost:8787`. Set it:
+Keys come from the paperfulpost dashboard at app.paperfulpost.com. Hosted test keys arrive with launch. Set it:
 
 ```bash
 export PAPERFUL_KEY=pfp_test_...
-export PAPERFUL_API_URL=http://localhost:8787
+export PAPERFUL_API_URL=https://api.paperfulpost.com
 ```
 
 ## 2. Create a request with curl

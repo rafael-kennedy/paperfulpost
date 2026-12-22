@@ -27,7 +27,7 @@ cargo add paperfulpost     # Rust
 
 Or add the MCP server, `npx -y paperfulpost-mcp@0.1.0`: see [MCP server](/guides/mcp).
 
-Set `PAPERFUL_KEY` to a test key (`pfp_test_...`). Hosted test keys arrive with launch. Until then, take one from a local stack (see [Quickstart](/quickstart)) and set `PAPERFUL_API_URL=http://localhost:8787`; the CLI and MCP server read it, and each SDK takes a base URL option.
+Set `PAPERFUL_KEY` to a test key (`pfp_test_...`). Keys come from the paperfulpost dashboard at app.paperfulpost.com. Hosted test keys arrive with launch.
 
 Create a signature request:
 
