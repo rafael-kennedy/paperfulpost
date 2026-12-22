@@ -52,6 +52,7 @@ const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
   'intake-dev': ['PAGE_CODE_PEPPER'],
   staff: [],
   auth: ['PASSWORD_PEPPER', 'SESSION_PEPPER', 'EMAIL_TOKEN_PEPPER', 'SIGNUP_LINK_KEY', 'API_KEY_PEPPER'],
+  deadlines: [],
 };
 // Local webhooks go to pnpm webhooks:receive (scripts/webhook-receiver.ts),
 // whatever URL an endpoint names, and local email goes to its mailbox, so
@@ -62,6 +63,7 @@ const extra: Record<WorkerName, Record<string, string>> = {
   api: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' }, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790' }, 'intake-dev': {},
   staff: { DEV_STAFF_EMAIL: LOCAL_STAFF_EMAIL, DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
   auth: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
+  deadlines: {},
 };
 for (const worker of WORKER_NAMES) {
   await mkdir(new URL(`../workers/${worker}/`, import.meta.url), { recursive: true });

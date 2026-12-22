@@ -36,6 +36,11 @@ export const METRIC_LOB_EVENT_REFUSED = 'METRIC_LOB_EVENT_REFUSED';
 // spent.
 export const METRIC_OUTBOUND_REFUSED = 'METRIC_OUTBOUND_REFUSED';
 
+// One deadline class in an hourly deadlines pass: how many due items it
+// took, how many failed (left due for the next pass), and whether it hit
+// the pass bound.
+export const METRIC_DEADLINE_CLASS_RUN = 'METRIC_DEADLINE_CLASS_RUN';
+
 export type StripeEventRefusal = 'signature' | 'mode' | 'duplicate' | 'unknown_top_up' | 'session_mismatch' | 'amount_mismatch'
   | 'currency_mismatch' | 'unknown_payment' | 'not_paid';
 
@@ -53,7 +58,8 @@ export type LogEvent =
   | { readonly level: 'info'; readonly metric: typeof METRIC_OPERATOR_ALERT; readonly code: AlertCode; readonly outcome: 'sent' | 'repeat' | 'failed' }
   | { readonly level: 'info'; readonly metric: typeof METRIC_OUTBOUND_REFUSED; readonly budget: 'letter' | 'verification'; readonly reason: 'account' | 'global' }
   | { readonly level: 'info'; readonly metric: typeof METRIC_STRIPE_EVENT_REFUSED; readonly reason: StripeEventRefusal }
-  | { readonly level: 'info'; readonly metric: typeof METRIC_LOB_EVENT_REFUSED; readonly reason: LobEventRefusal };
+  | { readonly level: 'info'; readonly metric: typeof METRIC_LOB_EVENT_REFUSED; readonly reason: LobEventRefusal }
+  | { readonly level: 'info'; readonly metric: typeof METRIC_DEADLINE_CLASS_RUN; readonly deadline: string; readonly processed: number; readonly failed: number; readonly bounded: boolean };
 
 export function logEvent(event: LogEvent): void {
   const line = JSON.stringify(event);

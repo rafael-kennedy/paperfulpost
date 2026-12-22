@@ -21,6 +21,7 @@ import type { APIDeps } from '@/api-kit/api-context';
 import { createAPIApp } from '@/api/create-api-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { createVaultClient } from '@/vault/vault-contract';
+import { readDeadlineMarkerStore } from '@/deadlines/deadlines-contract';
 import { createKVMarkerStore } from '@/events/events-contract';
 import {
   createFakeMailProvider, createLobAddressVerifier, createLobMailProvider, readMailFromAddress, routeMailByMode, type AddressVerifier, type MailProvider,
@@ -113,7 +114,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     publicDatabase: publicDatabase.database,
     providerDatabase: providerDatabase.database,
     payments: readPaymentsConfig(env, appEnv, appOrigin),
-    deadlines: createKVMarkerStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put'))),
+    deadlines: readDeadlineMarkerStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put'))),
     alertOperator: createAlertSender(env),
     assets: async (request) => assets.fetch(request),
     vault: vaultClient,

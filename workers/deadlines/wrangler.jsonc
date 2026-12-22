@@ -1,11 +1,62 @@
-// The deadlines Worker: an hourly cron and no route. Its entry module and
-// local bindings are added with the Worker; until it has a main, the
-// deploy skips it.
+// The deadlines Worker: an hourly cron and no route, no workers.dev or
+// preview URL. Each hour it lists the due: markers in DEADLINES and opens
+// a database connection, as pfp_deadlines_login, only when one is due.
+// Top-level values are local only: APP_ENV is set by .dev.vars, and
+// env.production lists every binding again (environments inherit none).
+// Cron triggers do not fire in wrangler dev (run it with
+// --test-scheduled to start a pass by hand). nodejs_compat is for pg.
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "pfp-deadlines",
+  "main": "../../src/deadlines/deadlines-worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "workers_dev": false,
   "preview_urls": false,
+  "observability": {
+    "enabled": true
+  },
+  "limits": {
+    "cpu_ms": 60000
+  },
+  "triggers": {
+    "crons": [
+      "0 * * * *"
+    ]
+  },
+  "hyperdrive": [
+    {
+      "binding": "DB_DEADLINES",
+      "id": "00000000000000000000000000000019",
+      "localConnectionString": "postgres://pfp_deadlines_login:local@localhost:5432/paperfulpost"
+    }
+  ],
+  "services": [
+    {
+      "binding": "VAULT",
+      "service": "pfp-vault"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "OUTBOX_STATE",
+      "id": "00000000000000000000000000000004"
+    },
+    {
+      "binding": "DEADLINES",
+      "id": "00000000000000000000000000000018"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "WEBHOOK_QUEUE",
+        "queue": "pfp-webhooks"
+      }
+    ]
+  },
   "env": {
     "production": {
       "name": "pfp-deadlines",

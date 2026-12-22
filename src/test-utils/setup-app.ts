@@ -25,6 +25,8 @@ import { openSnapshot, seedBaseline } from '@/test-utils/test-database';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 import { importAESKey, type VaultKeys } from '@/vault/vault-crypto';
+import type { DeadlinePassDeps } from '@/deadlines/deadline-pass-deps';
+import { runDeadlinePass } from '@/deadlines/run-deadline-pass';
 import { createMemoryMarkerStore } from '@/events/events-contract';
 import { createStripePaymentProvider } from '@/payments/payments-contract';
 import { createFakeMailProvider, createLobAddressVerifier, createLobMailProvider, routeMailByMode } from '@/mail/mail-contract';
@@ -217,6 +219,25 @@ async function setupApp() {
     openDatabase: () => webhookDatabase, vault, queue, outboxMarker, clock, fetcher: fetcher.fetch,
     ownHosts: [new URL(TEST_ORIGINS.app).hostname, new URL(TEST_ORIGINS.files).hostname], relay: null,
   };
+  // The deadlines Worker's pass over the same DEADLINES store, counting
+  // each time it opens its database, so a test can show an idle pass opens
+  // none.
+  const deadlineOpens = { count: 0 };
+  const deadlinePassDeps: DeadlinePassDeps = {
+    openDatabase: () => {
+      deadlineOpens.count += 1;
+      return db;
+    },
+    markers: {
+      get: deadlines.get,
+      put: deadlines.put,
+      listKeys: async (prefix) => [...deadlines.values.keys()].filter((key) => key.startsWith(prefix)).sort(),
+      delete: async (key) => {
+        deadlines.values.delete(key);
+      },
+    },
+    vault, queue, outboxMarker, clock,
+  };
   // Runs every queue message that is due by the test clock, as the
   // Worker's queue handler would, until none is left; a message whose
   // handling throws goes back with the Worker's 150-second retry delay,
@@ -308,8 +329,10 @@ async function setupApp() {
     files,
     intake,
     blobs,
-    // The DEADLINES KV namespace the API writes deadline markers to.
+    // The DEADLINES KV namespace the API and auth Workers write deadline
+    // markers to, and the deadlines Worker's hourly pass over it.
     deadlines,
+    deadlinePass: { deps: deadlinePassDeps, opens: deadlineOpens, run: async () => runDeadlinePass(deadlinePassDeps) },
     rateLimiter,
     fetcher,
     // The pfp-tasks queue, its consumer run over every due task, and the
@@ -385,9 +408,12 @@ async function setupApp() {
       deadlines.values.clear();
       deadlines.counts.reads = 0;
       deadlines.counts.writes = 0;
+      deadlines.refuseWrites = false;
+      deadlines.failWrites = false;
       authEmail.sent.length = 0;
       operatorAlerts.length = 0;
       webhookQueries.count = 0;
+      deadlineOpens.count = 0;
     },
     close: async (): Promise<void> => {
       await pg.close();

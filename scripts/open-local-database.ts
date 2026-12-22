@@ -21,7 +21,7 @@ export function readLocalDatabaseName(): string {
 // intake-dev is the local-only dev intake. The staff Worker's holds the
 // local stand-in for the Access login, DEV_STAFF_EMAIL. The auth Worker's
 // holds the sign in peppers and the sign up link key.
-export const WORKER_NAMES = ['api', 'vault', 'files', 'webhooks', 'intake-dev', 'staff', 'auth'] as const;
+export const WORKER_NAMES = ['api', 'vault', 'files', 'webhooks', 'intake-dev', 'staff', 'auth', 'deadlines'] as const;
 export type WorkerName = (typeof WORKER_NAMES)[number];
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

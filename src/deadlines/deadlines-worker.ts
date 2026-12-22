@@ -1,0 +1,59 @@
+// The deadlines Worker (workers/deadlines/wrangler.jsonc): an hourly cron
+// and no route. It reaches the database through Hyperdrive as
+// pfp_deadlines, which may only call the deadline_* functions and touch the
+// one request deadline_request_bind binds; the vault through a service
+// binding (event snapshots); the DEADLINES KV namespace for its gate;
+// OUTBOX_STATE and the webhooks queue so expiry events are delivered.
+import { systemClock } from '@/clock/clock-contract';
+import { openPostgresDatabase, type OpenDatabase } from '@/database/database-contract';
+import { hasMethods, readAppEnvName, readBinding, readHyperdriveURL, readWorkerEnv, type WorkerEnv } from '@/env/env-contract';
+import { toAppError } from '@/errors/app-error';
+import { createKVMarkerStore } from '@/events/events-contract';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
+import { createBindingQueue } from '@/queues/queues-contract';
+import { createVaultClient } from '@/vault/vault-contract';
+import type { WebhookMessage } from '@/webhooks/webhooks-contract';
+import type { DeadlinePassDeps } from '@/deadlines/deadline-pass-deps';
+import { readIsolateDeadlineStore } from '@/deadlines/deadline-store';
+import { runDeadlinePass } from '@/deadlines/run-deadline-pass';
+
+type Fetcher = { fetch: (request: Request) => Promise<Response> };
+
+function readDeadlinePassDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => void): DeadlinePassDeps {
+  readAppEnvName(env['APP_ENV']);
+  const vault = readBinding<Fetcher>(env, 'VAULT', hasMethods('fetch'));
+  const databaseURL = readHyperdriveURL(env, 'DB_DEADLINES');
+  let opened: OpenDatabase | null = null;
+  return {
+    openDatabase: () => {
+      if (opened === null) {
+        opened = openPostgresDatabase(databaseURL);
+        onClose(opened.close);
+      }
+      return opened.database;
+    },
+    markers: readIsolateDeadlineStore(readBinding(env, 'DEADLINES', hasMethods('get', 'put', 'list', 'delete'))),
+    vault: createVaultClient(async (request) => vault.fetch(request)),
+    queue: createBindingQueue<WebhookMessage>(readBinding(env, 'WEBHOOK_QUEUE', hasMethods('sendBatch'))),
+    outboxMarker: createKVMarkerStore(readBinding(env, 'OUTBOX_STATE', hasMethods('get', 'put'))),
+    clock: systemClock,
+  };
+}
+
+const deadlinesWorker: ExportedHandler = {
+  scheduled: async (_controller, rawEnv, ctx) => {
+    const closers: (() => Promise<void>)[] = [];
+    try {
+      await runDeadlinePass(readDeadlinePassDeps(readWorkerEnv(rawEnv), (close) => closers.push(close)));
+    } catch (error) {
+      logEvent({ level: 'error', code: toAppError(error).code, queue: 'deadlines' });
+      logDebugCause(error);
+      throw error;
+    } finally {
+      ctx.waitUntil(Promise.all(closers.map(async (close) => close())));
+    }
+  },
+};
+
+// Workers require a default export (rule 5 waiver).
+export default deadlinesWorker;

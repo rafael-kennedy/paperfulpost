@@ -176,6 +176,12 @@
           "custom_domain": true
         }
       ],
+      // The task sweep, as locally.
+      "triggers": {
+        "crons": [
+          "* * * * *"
+        ]
+      },
       "hyperdrive": [
         {
           "binding": "DB_APP",

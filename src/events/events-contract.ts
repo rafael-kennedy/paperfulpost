@@ -65,19 +65,23 @@ export function createKVMarkerStore(binding: KVBinding): MarkerStore {
 }
 
 // Tests: counts reads and writes, and can refuse writes as KV does past
-// one write a second per key.
-export function createMemoryMarkerStore(): MarkerStore & { readonly values: Map<string, string>; readonly counts: { reads: number; writes: number }; refuseWrites: boolean } {
+// one write a second per key, or fail them as an unreachable KV does.
+export function createMemoryMarkerStore(): MarkerStore & {
+  readonly values: Map<string, string>; readonly counts: { reads: number; writes: number }; refuseWrites: boolean; failWrites: boolean;
+} {
   const values = new Map<string, string>();
   const store = {
     values,
     counts: { reads: 0, writes: 0 },
     refuseWrites: false,
+    failWrites: false,
     get: async (key: string) => {
       store.counts.reads += 1;
       return values.get(key) ?? null;
     },
     put: async (key: string, value: string) => {
       if (store.refuseWrites) throw createAppError('ERR_RATE_LIMITED');
+      if (store.failWrites) throw createAppError('ERR_INTERNAL');
       store.counts.writes += 1;
       values.set(key, value);
     },

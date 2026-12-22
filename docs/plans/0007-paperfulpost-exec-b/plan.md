@@ -1311,6 +1311,30 @@ _Filled during execution._ Recorded at plan time:
   staff Worker joins `pnpm dev` with B2, which moves the loop to it.
 - B1: `src/staff/staff-api-client.ts` is a third recorded rule 29 fetch
   boundary, as the signer and dev intake pages have.
+- B8: `pfp_deadlines` is not definer-functions-only. Expiry runs plan
+  A's shared transition (events, custody, charges), so, as `pfp_provider`
+  does for Lob, the role gets column grants on the transition's tables
+  under `deadline_request` policies that see only the one request
+  `deadline_request_bind` locked while it was still due. Its functions
+  are `deadline_expire_due`, `deadline_request_bind` and
+  `deadline_next_due(class)` (one branch per class; B9 adds its classes
+  there and in `src/deadlines/deadline-classes.ts`). `retention_due` and
+  `retention_mark_removed` are left to B9. Custody actor
+  `system:deadlines`, transition source `deadline`.
+- B8: the per-isolate memo of written keys is module state keyed on the
+  KV binding object (a `WeakMap` in `src/deadlines/deadline-store.ts`),
+  since a Worker builds its deps per request and the binding is the one
+  object that lives as long as the isolate. A remembered key is skipped
+  only while its hour is ahead.
+- B8: a pass keeps a listed marker of its own hour and deletes it on the
+  next pass, so each marker can cost one extra hourly wake. A request
+  whose expiry fails is logged and left due (the pass still succeeds), and
+  the class's next marker then names the next hour.
+- B8: the expiry marker is put by create; request logs, events and
+  idempotency keys put their daily markers with their retention classes
+  in B9. The failed-pass operator alert is B11's, with the other alert
+  calls. The deadlines Worker is not in `pnpm dev`; locally it runs with
+  `wrangler dev --test-scheduled`.
 
 ## Token actuals
 

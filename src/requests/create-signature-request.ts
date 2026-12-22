@@ -25,6 +25,7 @@ import { checkRequestOptions, readSignerPlace, sealSignerAndMetadata, type Seale
 import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import type { CreateRequestInput, SignatureRequestObject } from '@/requests/signature-request-schemas';
 import { runAccountTransaction, type APIDeps, type AccountScope } from '@/api-kit/api-context';
+import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
 import { readAccountProfile } from '@/accounts/accounts-contract';
 import { assertEndpointExists, enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 import { recordEvent, type RecordedEvent } from '@/events/events-contract';
@@ -41,7 +42,7 @@ import { readPriceOptions } from '@/requests/read-price-options';
 import { enqueueTasks, insertSendLetterTask, type TaskMessage } from '@/tasks/tasks-contract';
 
 // What this file reaches besides the database and the clock.
-type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'verifyAddress' | 'alertOperator' | 'queue' | 'tasks' | 'secrets'>;
+type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'verifyAddress' | 'alertOperator' | 'queue' | 'tasks' | 'secrets' | 'deadlines'>;
 
 // 50 test requests per account per UTC day.
 const TEST_DAILY_CREATE_LIMIT = 50;
@@ -127,12 +128,16 @@ async function takeLetterSlot(tx: AppTransaction, owner: { readonly accountID: s
 // What the commit leaves to do once it has happened.
 type Inserted = { readonly balanceLow: RecordedEvent | null; readonly letterAlertDue: boolean; readonly tasks: TaskMessage[] };
 
-async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps, written: Written): Promise<Inserted> {
+async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps & Pick<APIDeps, 'deadlines'>, written: Written): Promise<Inserted> {
   const { accountID, mode } = written.sealing;
   const now = deps.clock.now();
   const owner = { requestID: written.requestID, accountID, mode, now };
   if (written.newFile !== null) await insertStoredFile(tx, written.newFile, { accountID, mode, now });
   const { input } = written;
+  const expiresAt = new Date(now.getTime() + input.expires_in_days * DAY);
+  // The deadlines pass expires it; a create whose marker fails does not
+  // commit.
+  await putDeadlineMarker(deps.deadlines, { dueAt: expiresAt, granularity: 'hour' }, now);
   await tx.insert(requestsTable).values({
     id: written.requestID, accountID, mode, status: 'awaiting_signer', statusDetail: statusDetailFor(input.delivery),
     delivery: input.delivery, branding: input.branding, attestation: input.attestation, disposition: input.original.disposition,
@@ -140,7 +145,7 @@ async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps, writt
     keepEnvelopeImage: input.keep_envelope_image, fileID: written.fileID, webhookEndpointID: input.webhook_endpoint ?? null,
     pageCount: written.pageCount, stampedObjectKey: written.stampedObjectKey, stampedLayout: written.stampedLayout, dataKeyWrapped: written.sealing.dataKeyWrapped, keyVersion: written.sealing.keyVersion,
     ...written.links, ...written.signer.columns, ...readSignerPlace(input.signer, mode), apiVersion: API_VERSION,
-    expiresAt: new Date(now.getTime() + input.expires_in_days * DAY), createdAt: now, updatedAt: now,
+    expiresAt, createdAt: now, updatedAt: now,
   });
   await tx.insert(signatureFieldsTable).values(buildFieldRows(written.fields, owner));
   await tx.insert(pageCodesTable).values(written.pageCodes.rows);

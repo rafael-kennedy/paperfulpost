@@ -102,6 +102,7 @@ describe('worker configs', () => {
     { folder: 'vault', main: '../../src/vault/vault-worker.ts' },
     { folder: 'pdf', main: '../../src/pdf-worker/pdf-worker.ts' },
     { folder: 'webhooks', main: '../../src/webhooks/webhooks-worker.ts' },
+    { folder: 'deadlines', main: '../../src/deadlines/deadlines-worker.ts' },
   ])('gives the $folder Worker no route, no workers.dev or preview URL and no assets, in every environment', ({ folder, main }) => {
     const worker = configs.find((entry) => entry.folder === folder)?.config;
     expect(worker?.main).toBe(main);
@@ -195,9 +196,10 @@ describe('worker configs', () => {
     expect(deployOrder.toSorted()).toEqual(configs.filter(({ config }) => config.env?.['production'] !== undefined).map(({ folder }) => folder).toSorted());
   });
 
-  it('runs the deadlines Worker hourly and keeps staff invocation logs, which record URLs, off', () => {
+  it('runs the deadlines Worker hourly and the API Worker\'s task sweep every minute, and keeps staff invocation logs, which record URLs, off', () => {
     const production = (name: string) => configs.find(({ folder }) => folder === name)?.config.env?.['production'];
     expect(production('deadlines')?.triggers).toEqual({ crons: ['0 * * * *'] });
+    expect(production('api')?.triggers).toEqual({ crons: ['* * * * *'] });
     expect(production('staff')?.observability).toEqual({ enabled: true, logs: { invocation_logs: false } });
   });
 

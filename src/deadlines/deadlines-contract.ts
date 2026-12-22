@@ -1,48 +1,39 @@
 // Deadline markers in the DEADLINES KV namespace: a key due:YYYY-MM-DDTHH
 // tells the deadlines Worker's hourly pass that some row is due by that
-// hour, so an idle pass opens no database connection. A marker names the
-// end of its due period: an hourly deadline rounds up to the hour (and is
-// never earlier than the next hour, so a pass that starts after the
-// commit sees it); a daily one names the midnight after its due day.
+// hour, so an idle pass opens no database connection
+// (src/deadlines/read-deadline-marker-key.ts names the keys).
 // Writers put the marker before their transaction commits: a failed put
-// aborts the work, so a deadline never exists without its marker.
-//
-// This is the narrow writer side only. The deadlines Worker, its pass and
-// the per-isolate memo of written keys are still to be built with it.
-import { HOUR } from '@/clock/clock-contract';
+// aborts the work, so a deadline never exists without its marker. A
+// marker without a commit costs one empty pass.
 import { AppError, createAppError } from '@/errors/app-error';
 import type { MarkerStore } from '@/events/events-contract';
+import { readIsolateMarkerStore, readWrittenMarkerKeys } from '@/deadlines/deadline-store';
+import { readDeadlineMarkerKey, readHourStart, readMarkerKeyForHour, type Deadline } from '@/deadlines/read-deadline-marker-key';
 
-export type DeadlineGranularity = 'hour' | 'day';
-
-const DAY = 24 * HOUR;
-
-function roundUp(at: number, step: number): number {
-  return Math.ceil(at / step) * step;
+// A Worker's DEADLINES binding as a marker store that remembers, for its
+// isolate, the keys already put.
+export function readDeadlineMarkerStore(binding: Parameters<typeof readIsolateMarkerStore>[0]): MarkerStore {
+  return readIsolateMarkerStore(binding);
 }
 
-// The marker key for a deadline, given the time it is written.
-function readDeadlineMarkerKey(deadline: { readonly dueAt: Date; readonly granularity: DeadlineGranularity }, now: Date): string {
-  const due = deadline.dueAt.getTime();
-  const end = deadline.granularity === 'day'
-    ? Math.floor(due / DAY) * DAY + DAY
-    : Math.max(roundUp(due, HOUR), Math.floor(now.getTime() / HOUR) * HOUR + HOUR);
-  return `due:${new Date(end).toISOString().slice(0, 13)}`;
+function isRateLimited(error: unknown): boolean {
+  return error instanceof AppError && error.code === 'ERR_RATE_LIMITED';
 }
 
-// Reads first and puts only when absent. A put the store refuses as rate
-// limited (the same key written within the second) counts as written.
-export async function putDeadlineMarker(
-  store: MarkerStore,
-  deadline: { readonly dueAt: Date; readonly granularity: DeadlineGranularity },
-  now: Date,
-): Promise<void> {
+// Reads first and puts only when absent, at most once per key per
+// isolate. A put refused as rate limited (the same key written within the
+// second, by a parallel writer) counts as written. A remembered key is
+// skipped only while its hour is ahead: the pass deletes a marker once its
+// hour has gone, and the key could be wanted again only for a deadline
+// already past.
+export async function putDeadlineMarker(store: MarkerStore, deadline: Deadline, now: Date): Promise<void> {
   const key = readDeadlineMarkerKey(deadline, now);
-  if ((await store.get(key)) !== null) return;
+  const written = readWrittenMarkerKeys(store);
+  if (written?.has(key) === true && key > readMarkerKeyForHour(readHourStart(now))) return;
   try {
-    await store.put(key, now.toISOString());
+    if ((await store.get(key)) === null) await store.put(key, now.toISOString());
   } catch (error) {
-    if (error instanceof AppError && error.code === 'ERR_RATE_LIMITED') return;
-    throw createAppError('ERR_INTERNAL', error);
+    if (!isRateLimited(error)) throw createAppError('ERR_INTERNAL', error);
   }
+  written?.add(key);
 }
