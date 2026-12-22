@@ -90,6 +90,12 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 
 400, `invalid_request_error`. USPS cannot deliver to signer.address. Check line1 and postal_code.
 
+<a id="page_limit_for_return_envelope"></a>
+
+## page_limit_for_return_envelope
+
+HTTP 400, `invalid_request_error`. `delivery` is `mail_with_return_envelope` and the letter would not fit its envelope, which holds at most 4 pages single-sided, counting a signature page we add (when you place no signature field) and the return sheet of an unbranded request. Use `mail`, or send fewer pages.
+
 <a id="request_open"></a>
 
 ## request_open
@@ -299,6 +305,12 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 ## test_mode_daily_limit
 
 429, `rate_limit_error`. This account created 50 test signature requests today (UTC). Try again tomorrow.
+
+<a id="outbound_capacity"></a>
+
+## outbound_capacity
+
+HTTP 429, `rate_limit_error`. The live letters or address verifications for this calendar month (UTC) are used up, for your account or for the service. Nothing was charged. Use `link`, or retry next month.
 
 <a id="rate_limited"></a>
 

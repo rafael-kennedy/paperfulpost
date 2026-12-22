@@ -27,7 +27,7 @@ import { createVaultClient } from '@/vault/vault-contract';
 import { importAESKey, type VaultKeys } from '@/vault/vault-crypto';
 import { createMemoryMarkerStore } from '@/events/events-contract';
 import { createStripePaymentProvider } from '@/payments/payments-contract';
-import { createFakeMailProvider } from '@/mail/mail-contract';
+import { createFakeMailProvider, createLobAddressVerifier } from '@/mail/mail-contract';
 import { createIntakeDevApp } from '@/intake/create-intake-dev-app';
 import { createQRDecoder } from '@/intake/decode-qr-crop';
 import { readReaderWasm } from '@/test-utils/read-stamped-pdf';
@@ -183,6 +183,7 @@ async function setupApp() {
       auth: async (request) => auth.fetch(request), appEnv: 'test',
       database: db, publicDatabase: db, assets: fetchTestAssets, vault, pdf, blobs, clock, rateLimiter, fetcher: fetcher.fetch, origins: TEST_ORIGINS,
       queue, outboxMarker, secrets: TEST_API_SECRETS, mail: createFakeMailProvider({ vault, blobs }),
+      verifyAddress: createLobAddressVerifier('live_fake', fetcher.fetch),
       // Stripe is the real client over the fake fetcher: a test answers
       // api.stripe.com itself.
       providerDatabase: db, deadlines, alertOperator: async (code) => operatorAlerts.push(code),

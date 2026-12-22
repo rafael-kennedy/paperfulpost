@@ -20,7 +20,7 @@ import { createAPIApp } from '@/api/create-api-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { createVaultClient } from '@/vault/vault-contract';
 import { createKVMarkerStore } from '@/events/events-contract';
-import { createFakeMailProvider } from '@/mail/mail-contract';
+import { createFakeMailProvider, createLobAddressVerifier, type AddressVerifier } from '@/mail/mail-contract';
 import { createBindingQueue } from '@/queues/queues-contract';
 import type { WebhookMessage } from '@/webhooks/webhooks-contract';
 
@@ -43,6 +43,12 @@ function readPaymentsConfig(env: WorkerEnv, appEnv: AppEnvName, appOrigin: strin
     },
     webhookSecrets,
   };
+}
+
+// Only deploys verify addresses: local runs have no live mode.
+function readAddressVerifier(env: WorkerEnv, appEnv: AppEnvName): AddressVerifier | null {
+  const liveKey = appEnv === 'production' ? readOptionalSecret(env['LOB_API_KEY_LIVE']) : null;
+  return liveKey === null ? null : createLobAddressVerifier(liveKey, async (request) => fetch(request));
 }
 
 // Read when an alert is sent, so a Worker without the alert settings still
@@ -89,6 +95,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     blobs,
     // Test mode only: live mode will need a real mail provider.
     mail: createFakeMailProvider({ vault: vaultClient, blobs }),
+    verifyAddress: readAddressVerifier(env, appEnv),
     clock: systemClock,
     rateLimiter: readRateLimitBindings(env, ['RL_API_CONNECTION', 'RL_API_KEY', 'RL_API_POLLING', 'RL_SIGNER_CONNECTION', 'RL_DASHBOARD_SESSION', 'RL_PROVIDER_WEBHOOK']),
     fetcher: async (request) => fetch(request),

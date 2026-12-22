@@ -238,6 +238,8 @@ pub enum ErrorErrorCode {
     SettingInvalid,
     #[serde(rename = "address_undeliverable")]
     AddressUndeliverable,
+    #[serde(rename = "page_limit_for_return_envelope")]
+    PageLimitForReturnEnvelope,
     #[serde(rename = "request_open")]
     RequestOpen,
     #[serde(rename = "request_not_cancelable")]
@@ -306,6 +308,8 @@ pub enum ErrorErrorCode {
     TermsUnavailable,
     #[serde(rename = "insufficient_balance")]
     InsufficientBalance,
+    #[serde(rename = "outbound_capacity")]
+    OutboundCapacity,
     #[serde(rename = "test_mode_daily_limit")]
     TestModeDailyLimit,
     #[serde(rename = "rate_limited")]
@@ -352,6 +356,9 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::EmbedOriginLimitReached => f.write_str("embed_origin_limit_reached"),
             Self::SettingInvalid => f.write_str("setting_invalid"),
             Self::AddressUndeliverable => f.write_str("address_undeliverable"),
+            Self::PageLimitForReturnEnvelope => {
+                f.write_str("page_limit_for_return_envelope")
+            }
             Self::RequestOpen => f.write_str("request_open"),
             Self::RequestNotCancelable => f.write_str("request_not_cancelable"),
             Self::TransitionInvalid => f.write_str("transition_invalid"),
@@ -386,6 +393,7 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::StepUpRequired => f.write_str("step_up_required"),
             Self::TermsUnavailable => f.write_str("terms_unavailable"),
             Self::InsufficientBalance => f.write_str("insufficient_balance"),
+            Self::OutboundCapacity => f.write_str("outbound_capacity"),
             Self::TestModeDailyLimit => f.write_str("test_mode_daily_limit"),
             Self::RateLimited => f.write_str("rate_limited"),
             Self::ServiceMisconfigured => f.write_str("service_misconfigured"),
@@ -415,6 +423,7 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "embed_origin_limit_reached" => Ok(Self::EmbedOriginLimitReached),
             "setting_invalid" => Ok(Self::SettingInvalid),
             "address_undeliverable" => Ok(Self::AddressUndeliverable),
+            "page_limit_for_return_envelope" => Ok(Self::PageLimitForReturnEnvelope),
             "request_open" => Ok(Self::RequestOpen),
             "request_not_cancelable" => Ok(Self::RequestNotCancelable),
             "transition_invalid" => Ok(Self::TransitionInvalid),
@@ -449,6 +458,7 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "step_up_required" => Ok(Self::StepUpRequired),
             "terms_unavailable" => Ok(Self::TermsUnavailable),
             "insufficient_balance" => Ok(Self::InsufficientBalance),
+            "outbound_capacity" => Ok(Self::OutboundCapacity),
             "test_mode_daily_limit" => Ok(Self::TestModeDailyLimit),
             "rate_limited" => Ok(Self::RateLimited),
             "service_misconfigured" => Ok(Self::ServiceMisconfigured),
@@ -1022,6 +1032,7 @@ pub struct QuoteCreate {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub branding: ::std::option::Option<QuoteCreateBranding>,
+    ///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters.
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1264,7 +1275,7 @@ impl ::std::str::FromStr for QuoteCreateBranding {
         }
     }
 }
-///`QuoteCreateDelivery`
+///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -2270,6 +2281,7 @@ pub struct SignatureRequestCreate {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub branding: ::std::option::Option<SignatureRequestCreateBranding>,
+    ///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters.
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2514,7 +2526,7 @@ impl ::std::str::FromStr for SignatureRequestCreateBranding {
         }
     }
 }
-///`SignatureRequestCreateDelivery`
+///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,

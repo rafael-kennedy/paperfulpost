@@ -40,7 +40,10 @@ class QuoteCreate:
             signer (QuoteCreateSigner):
             file (str | Unset):
             page_count (float | str | Unset):
-            delivery (QuoteCreateDelivery | Unset):  Default: QuoteCreateDelivery.LINK.
+            delivery (QuoteCreateDelivery | Unset): mail_with_return_envelope holds at most 4 pages, counting a signature
+                page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery
+                verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery,
+                address line1 and line2 together are at most 50 characters. Default: QuoteCreateDelivery.LINK.
             branding (QuoteCreateBranding | Unset):  Default: QuoteCreateBranding.STANDARD.
             attestation (bool | QuoteCreateAttestationType1 | Unset):  Default: False.
             original (QuoteCreateOriginalType0 | QuoteCreateOriginalType1 | Unset):

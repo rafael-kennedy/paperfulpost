@@ -54,6 +54,7 @@
   "outbox_pending": "pfp_queue_webhooks",
   "outbox_targets": "pfp_queue_webhooks",
   "outbox_unsent_deliveries": "pfp_queue_webhooks",
+  "outbound_event_record": "pfp_provider",
   "pdf_resolve": "pfp_public",
   "request_delete_data": "pfp_app",
   "request_object_removed": "pfp_app",

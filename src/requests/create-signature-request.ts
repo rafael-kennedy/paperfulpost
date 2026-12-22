@@ -10,7 +10,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
-import { chargeAccount, checkBalanceCovers, priceRequest, readAvailableBalance, readPriceList, type Price } from '@/billing/billing-contract';
+import { chargeAccount, checkBalanceCovers, priceRequest, readAvailableBalance, readPriceList, takeSpendSlot, type Price } from '@/billing/billing-contract';
 import { createPublicID } from '@/crypto/crypto-contract';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { createAppError, createParamError } from '@/errors/app-error';
@@ -28,7 +28,9 @@ import { readAccountProfile } from '@/accounts/accounts-contract';
 import { assertEndpointExists, enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 import { recordEvent, type RecordedEvent } from '@/events/events-contract';
 import { API_VERSION } from '@/events/events-shared';
-import { logDebugCause, logEvent } from '@/logging/logging-contract';
+import { logDebugCause, logEvent, METRIC_OUTBOUND_REFUSED } from '@/logging/logging-contract';
+import { checkReturnEnvelopeFits, verifyAddress, type OutboundLetter } from '@/mail/mail-contract';
+import { ALERT_LETTER_BUDGET } from '@/ops-alerts/ops-alerts-shared';
 import { readRequestSnapshot, transitionSignatureRequest, type TransitionDeps } from '@/requests/requests-contract';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import type { AccountIndexKey, SealingContext } from '@/vault/vault-contract';
@@ -38,7 +40,7 @@ import { isMailedDelivery } from '@/requests/requests-shared';
 import { readPriceOptions } from '@/requests/read-price-options';
 
 // What this file reaches besides the database and the clock.
-type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'mail' | 'queue' | 'secrets'>;
+type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'mail' | 'verifyAddress' | 'alertOperator' | 'queue' | 'secrets'>;
 
 // 50 test requests per account per UTC day.
 const TEST_DAILY_CREATE_LIMIT = 50;
@@ -110,8 +112,21 @@ function statusDetailFor(delivery: CreateRequestInput['delivery']): string {
   return isMailedDelivery(delivery) ? 'printing' : 'delivered';
 }
 
-// Returns the balance.low event the charge recorded, if any.
-async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps, written: Written): Promise<RecordedEvent | null> {
+// A live letter takes one of the month's slots, which a create that does
+// not commit gives back. Taken after the charge, so every transaction locks
+// the balance before the counter. True when this take is due an alert.
+async function takeLetterSlot(tx: AppTransaction, owner: { readonly accountID: string; readonly mode: Mode }, delivery: CreateRequestInput['delivery']): Promise<boolean> {
+  if (owner.mode !== 'live' || !isMailedDelivery(delivery)) return false;
+  const slot = await takeSpendSlot(tx, { kind: 'letter', accountID: owner.accountID, mode: owner.mode });
+  if (slot.taken) return slot.alertDue;
+  logEvent({ level: 'info', metric: METRIC_OUTBOUND_REFUSED, budget: 'letter', reason: slot.refusedBy });
+  throw createAppError('ERR_OUTBOUND_CAPACITY');
+}
+
+// What the commit leaves to do once it has happened.
+type Inserted = { readonly balanceLow: RecordedEvent | null; readonly letterAlertDue: boolean };
+
+async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps, written: Written): Promise<Inserted> {
   const { accountID, mode } = written.sealing;
   const now = deps.clock.now();
   const owner = { requestID: written.requestID, accountID, mode, now };
@@ -132,8 +147,9 @@ async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps, writt
     await tx.insert(metadataIndexTable).values(written.signer.metadataHMACs.map((entryHMAC) => ({ requestID: written.requestID, accountID, mode, entryHMAC })));
   }
   const balanceLow = await chargeAccount(tx, deps, { owner, price: written.price });
+  const letterAlertDue = await takeLetterSlot(tx, owner, input.delivery);
   await tx.execute(sql`select custody_append(${written.requestID}, 'request.created', ${JSON.stringify({ page_count: written.pageCount, delivery: input.delivery, branding: input.branding })}::jsonb)`);
-  return balanceLow;
+  return { balanceLow, letterAlertDue };
 }
 
 // The one commit. bind ties the Idempotency-Key claim to the request in
@@ -141,18 +157,19 @@ async function insertRequestRows(tx: AppTransaction, deps: TransitionDeps, writt
 // attempt whose claim was taken over rolls back here. The charge is in it
 // too: a live create the balance cannot cover rolls back whole. Returns
 // the outbox rows to send.
-async function writeRequest(scope: Scope, written: Written, bind: BindClaim): Promise<string[]> {
+async function writeRequest(scope: Scope, written: Written, bind: BindClaim): Promise<{ readonly outboxIDs: string[]; readonly letterAlertDue: boolean }> {
   const deps = scope.deps;
   return runAccountTransaction(scope, async (tx) => {
     await bind(tx, written.requestID);
     await enforceTestDailyLimit(tx, written.sealing.mode, true);
     if (written.newFile === null) await assertFileUnused(tx, written.fileID);
-    const balanceLow = await insertRequestRows(tx, deps, written);
+    const { balanceLow, letterAlertDue } = await insertRequestRows(tx, deps, written);
     const { sealing, snapshot } = await readRequestSnapshot(tx, deps.vault, written.requestID);
     const created = await recordEvent(tx, deps, {
       type: 'signature_request.created', owner: sealing, objectID: written.requestID, apiVersion: API_VERSION, request: { sealing, snapshot },
     });
-    return balanceLow === null ? [created.outboxID] : [created.outboxID, balanceLow.outboxID];
+    const outboxIDs = balanceLow === null ? [created.outboxID] : [created.outboxID, balanceLow.outboxID];
+    return { outboxIDs, letterAlertDue };
   }).catch((error: unknown) => rethrowFileAlreadyUsed(error, 'file'));
 }
 
@@ -160,12 +177,13 @@ async function writeRequest(scope: Scope, written: Written, bind: BindClaim): Pr
 // would (nothing is mailed for a request that failed to write). If the
 // provider or the transition fails, the request stays at printing and the
 // failure is logged; the create itself has succeeded.
-async function mailLetter(scope: Scope, letter: { readonly sealing: SealingContext; readonly bytes: () => Promise<Uint8Array> }): Promise<void> {
+async function mailLetter(scope: Scope, letter: Omit<OutboundLetter, 'bytes'> & { readonly bytes: () => Promise<Uint8Array> }): Promise<void> {
   const deps = scope.deps;
   const requestID = letter.sealing.subjectID;
-  let sent: Awaited<ReturnType<APIDeps['mail']['sendLetter']>> | null = null;
+  let sent: Extract<Awaited<ReturnType<APIDeps['mail']['sendLetter']>>, { kind: 'accepted' }> | null = null;
   try {
-    const mailed = await deps.mail.sendLetter({ sealing: letter.sealing, bytes: await letter.bytes() });
+    const mailed = await deps.mail.sendLetter({ ...letter, bytes: await letter.bytes() });
+    if (mailed.kind !== 'accepted') throw createAppError('ERR_INTERNAL');
     sent = mailed;
     const recorded = await runAccountTransaction(scope, async (tx) => {
       await tx.update(requestsTable).set({ letterObjectKey: mailed.objectKey, mailTrackingID: mailed.trackingID }).where(eq(requestsTable.id, requestID));
@@ -177,7 +195,7 @@ async function mailLetter(scope: Scope, letter: { readonly sealing: SealingConte
   } catch (error) {
     logEvent({ level: 'error', code: 'ERR_INTERNAL', path: 'mail' });
     logDebugCause(error);
-    if (sent !== null) await deps.mail.removeLetter(sent.objectKey);
+    if (sent !== null && sent.objectKey !== null) await deps.mail.removeLetter(sent.objectKey);
   }
 }
 
@@ -247,7 +265,35 @@ async function stampDocument(scope: Scope, request: { readonly requestID: string
   return { pageCodes, stamped };
 }
 
+// The pages that go in the envelope: the caller's, and the signature page
+// appended when they placed no field.
+function checkEnvelope(input: CreateRequestInput, document: ResolvedDocument): void {
+  const documentPages = document.pageCount + (document.fields[0]?.source === 'appended' ? 1 : 0);
+  checkReturnEnvelopeFits({ delivery: input.delivery, branding: input.branding, documentPages });
+}
+
 type CreateBody = { readonly input: CreateRequestInput; readonly upload: ReceivedPDF | null };
+
+// The signer as the letter and the verification address them; only a
+// mailed request has one (checkRequestOptions requires the address).
+function readAddressee(input: CreateRequestInput): OutboundLetter['to'] | null {
+  const { name, address } = input.signer;
+  return isMailedDelivery(input.delivery) && address !== undefined ? { name, ...address } : null;
+}
+
+// A live letter's address is checked before we stamp or charge: only after
+// the balance covers the price, because each check is paid for.
+async function verifyLiveAddressee(scope: Scope, input: CreateRequestInput): Promise<void> {
+  const deps = scope.deps;
+  const { accountID, mode } = scope.principal;
+  const addressee = readAddressee(input);
+  if (mode !== 'live' || addressee === null) return;
+  await verifyAddress({
+    verifier: deps.verifyAddress,
+    takeSlot: async () => runAccountTransaction(scope, async (tx) => takeSpendSlot(tx, { kind: 'verification', accountID, mode })),
+    alertOperator: deps.alertOperator,
+  }, addressee);
+}
 
 // Everything before the commit: preflight, the document, the stamp and the
 // sealed rows. stored collects each object it stores, for
@@ -269,8 +315,10 @@ async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) 
   } else {
     document = await resolveAttachedFile(deps, key, { file: preflight.attachFile, requested });
   }
+  checkEnvelope(input, document);
   const price = priceRequest(preflight.priceList, readPriceOptions(input, { mode: key.mode, pageCount: document.pageCount }));
   checkBalanceCovers(preflight.available, { mode: key.mode, price });
+  await verifyLiveAddressee(scope, input);
   const requestID = createPublicID('sr');
   const { pageCodes, stamped } = await stampDocument(scope, { requestID, input, document });
   const subject = { accountID: key.accountID, mode: key.mode, subjectID: requestID };
@@ -299,17 +347,22 @@ export async function createSignatureRequest(scope: Scope, body: CreateBody, bin
   // nothing after it may remove them.
   const stored = listUploadObjects(body.upload?.stored ?? null);
   let prepared;
-  let outboxIDs;
+  let committed;
   try {
     prepared = await prepareRequest(scope, body, stored);
-    outboxIDs = await writeRequest(scope, prepared.written, bind);
+    committed = await writeRequest(scope, prepared.written, bind);
   } catch (error) {
     await removeStoredObjects(deps, stored);
     throw error;
   }
   const { written, issued, letter } = prepared;
-  await enqueueOutboxRows(deps.queue, outboxIDs);
-  if (isMailedDelivery(written.input.delivery)) await mailLetter(scope, { sealing: written.sealing, bytes: letter });
+  await enqueueOutboxRows(deps.queue, committed.outboxIDs);
+  if (committed.letterAlertDue) await deps.alertOperator(ALERT_LETTER_BUDGET, {});
+  const addressee = readAddressee(written.input);
+  if (addressee !== null) {
+    const returnEnvelope = written.input.delivery === 'mail_with_return_envelope';
+    await mailLetter(scope, { sealing: written.sealing, bytes: letter, to: addressee, returnEnvelope });
+  }
   const created = await retrieveSignatureRequest(scope, written.requestID, issued.links);
   return { body: created, savedBody: { ...created, signer_url: null, pdf_url: null }, sealing: written.sealing };
 }

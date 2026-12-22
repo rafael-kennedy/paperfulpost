@@ -39,7 +39,11 @@ class SignatureRequestCreate:
         Attributes:
             signer (SignatureRequestCreateSigner):
             file (str | Unset): A file_ ID from POST /v1/files, an https URL we fetch once, or (multipart) the PDF itself.
-            delivery (SignatureRequestCreateDelivery | Unset):  Default: SignatureRequestCreateDelivery.LINK.
+            delivery (SignatureRequestCreateDelivery | Unset): mail_with_return_envelope holds at most 4 pages, counting a
+                signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live
+                mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either
+                mail delivery, address line1 and line2 together are at most 50 characters. Default:
+                SignatureRequestCreateDelivery.LINK.
             branding (SignatureRequestCreateBranding | Unset):  Default: SignatureRequestCreateBranding.STANDARD.
             attestation (bool | SignatureRequestCreateAttestationType1 | Unset):  Default: False.
             original (SignatureRequestCreateOriginalType0 | SignatureRequestCreateOriginalType1 | Unset):

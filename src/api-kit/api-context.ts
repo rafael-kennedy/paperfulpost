@@ -12,7 +12,7 @@ import type { RateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { PDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import type { VaultClient } from '@/vault/vault-contract';
 import type { MarkerStore } from '@/events/events-contract';
-import type { MailProvider } from '@/mail/mail-contract';
+import type { AddressVerifier, MailProvider } from '@/mail/mail-contract';
 import type { WebhookQueue } from '@/webhooks/webhooks-contract';
 import type { AppEnvName } from '@/env/env-contract';
 import type { AuthenticatedKey } from '@/api-kit/authenticate-api-key';
@@ -47,6 +47,9 @@ export type APIDeps = {
   readonly outboxMarker: MarkerStore;
   // Outbound letters: the fake provider for test mode.
   readonly mail: MailProvider;
+  // Lob's live address verification; null without a live key, which
+  // refuses live mailed creates.
+  readonly verifyAddress: AddressVerifier | null;
   // The auth Worker (AUTH service binding), which answers every /auth/*
   // request: its pages and its calls.
   readonly auth: (request: Request) => Promise<Response>;

@@ -28,6 +28,7 @@ export const DEFINITION_FILES = [
   'src/tasks/tasks-functions.sql',
   'src/payments/payments-functions.sql',
   'src/requests/requests-functions.sql',
+  'src/mail/mail-functions.sql',
   'src/signer/signer-functions.sql',
   'src/webhooks/webhooks-functions.sql',
   'src/custody/custody-functions.sql',

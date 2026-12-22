@@ -4,6 +4,7 @@
 // address never come back in plain text (api.md: signer HMACs only).
 import type { Mode } from '@/accounts/accounts-shared';
 import { createParamError } from '@/errors/app-error';
+import { checkMailAddressFits } from '@/mail/mail-contract';
 import type { CreateRequestInput } from '@/requests/signature-request-schemas';
 import type { AccountIndexKey, IndexLabel, SealingContext, VaultClient } from '@/vault/vault-contract';
 import { isMailedDelivery } from '@/requests/requests-shared';
@@ -22,6 +23,7 @@ function checkEmailDelivery(input: Pick<CreateRequestInput, 'delivery' | 'signer
 export function checkRequestOptions(input: Pick<CreateRequestInput, 'delivery' | 'signer'>, account: { readonly mode: Mode; readonly features: readonly string[] }): void {
   if (isMailedDelivery(input.delivery) && input.signer.address === undefined) throw createParamError('ERR_PARAMETER_MISSING', 'signer.address');
   checkEmailDelivery(input, account.features);
+  checkMailAddressFits({ delivery: input.delivery, address: input.signer.address });
   if (account.mode === 'test' && input.signer.address?.postal_code.startsWith(UNDELIVERABLE_TEST_POSTAL_CODE) === true) {
     throw createParamError('ERR_ADDRESS_UNDELIVERABLE', 'signer.address.postal_code');
   }

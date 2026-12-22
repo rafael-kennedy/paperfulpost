@@ -454,7 +454,7 @@ export interface components {
                 /** @enum {string} */
                 type: "invalid_request_error" | "authentication_error" | "balance_error" | "rate_limit_error" | "api_error";
                 /** @enum {string} */
-                code: "parameter_invalid" | "parameter_missing" | "resource_missing" | "route_not_found" | "unsupported_media_type" | "api_version_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "not_available_yet" | "feature_unavailable" | "endpoint_limit_reached" | "embed_origin_limit_reached" | "setting_invalid" | "address_undeliverable" | "request_open" | "request_not_cancelable" | "transition_invalid" | "request_data_deleted" | "links_unavailable" | "file_not_pdf" | "file_too_large" | "file_already_used" | "pdf_encrypted" | "pdf_too_many_pages" | "pdf_unprocessable" | "pdf_rewrite_too_large" | "signature_field_not_found" | "url_refused" | "url_fetch_failed" | "custody_body_invalid" | "api_key_missing" | "invalid_api_key" | "live_mode_unavailable" | "file_link_invalid" | "csrf_rejected" | "live_not_ready" | "account_frozen" | "staff_access_refused" | "staff_role_required" | "link_invalid" | "mfa_state_invalid" | "not_signed_in" | "sign_in_failed" | "second_factor_invalid" | "bot_check_failed" | "step_up_required" | "terms_unavailable" | "insufficient_balance" | "test_mode_daily_limit" | "rate_limited" | "service_misconfigured" | "internal_error" | "delivery_mismatch" | "document_unavailable";
+                code: "parameter_invalid" | "parameter_missing" | "resource_missing" | "route_not_found" | "unsupported_media_type" | "api_version_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "not_available_yet" | "feature_unavailable" | "endpoint_limit_reached" | "embed_origin_limit_reached" | "setting_invalid" | "address_undeliverable" | "page_limit_for_return_envelope" | "request_open" | "request_not_cancelable" | "transition_invalid" | "request_data_deleted" | "links_unavailable" | "file_not_pdf" | "file_too_large" | "file_already_used" | "pdf_encrypted" | "pdf_too_many_pages" | "pdf_unprocessable" | "pdf_rewrite_too_large" | "signature_field_not_found" | "url_refused" | "url_fetch_failed" | "custody_body_invalid" | "api_key_missing" | "invalid_api_key" | "live_mode_unavailable" | "file_link_invalid" | "csrf_rejected" | "live_not_ready" | "account_frozen" | "staff_access_refused" | "staff_role_required" | "link_invalid" | "mfa_state_invalid" | "not_signed_in" | "sign_in_failed" | "second_factor_invalid" | "bot_check_failed" | "step_up_required" | "terms_unavailable" | "insufficient_balance" | "outbound_capacity" | "test_mode_daily_limit" | "rate_limited" | "service_misconfigured" | "internal_error" | "delivery_mismatch" | "document_unavailable";
                 message: string;
                 param: string | null;
                 doc_url: string;
@@ -479,6 +479,7 @@ export interface components {
                 email?: string;
             };
             /**
+             * @description mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters.
              * @default link
              * @enum {string}
              */
@@ -592,6 +593,7 @@ export interface components {
                 email?: string;
             };
             /**
+             * @description mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters.
              * @default link
              * @enum {string}
              */

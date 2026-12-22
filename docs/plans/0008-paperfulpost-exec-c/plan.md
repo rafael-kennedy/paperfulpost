@@ -1563,3 +1563,33 @@ recorded separately. See `docs/process/planning.md`.
 ## Retrospective
 
 _Required if any ratio exceeds 1.5. See `docs/process/token-retrospective.md`._
+
+C7 (Lob client, letter build, verification, budgets, event table):
+
+- Lob's fields and event names were checked against Lob's OpenAPI spec
+  (github.com/lob/lob-openapi) on 2026-12-22; the event names match the
+  table. The spec marks `letter.mailed` as enabled only for some Print &
+  Mail Editions. If the Developer plan does not send it, a live request
+  stays `printing` until `letter.processed_for_delivery` (C7b and the
+  runbook to confirm at account setup).
+- The stamped PDF already opens with the cover sheet, so the file is sent
+  as it is and `perforated_page` is 1. No second cover sheet is appended.
+- The return envelope limit counts every sheet, not only the caller's
+  pages: 2 (address page, cover sheet) plus document pages, an appended
+  signature page and the unbranded return sheet, at most 6. A plain
+  4 page PDF with no signature field refuses; with a field it passes.
+  Quotes refuse on the same rule without the signature page.
+- Mailed requests (both modes, quotes included) refuse address `line1`
+  plus `line2` over 50 characters, Lob's limit, so it is not found out as
+  a rejected letter after the charge. A signer name over 40 characters
+  continues on Lob's `company` line.
+- New error code `outbound_capacity` (429, from plan 0001) for the letter
+  and verification budgets. The letter slot is taken after the charge in
+  the create transaction, so every transaction locks the balance before
+  the counter.
+- `outbound_events` is written by `outbound_event_record`, a definer
+  function for `pfp_provider` (C0 gave the role no table grant).
+- The API Worker reads only `LOB_API_KEY_LIVE`, for verification. It
+  still wires the fake mail provider; C7b wires `createLobMailProvider`
+  with its consumer. `tracking.outbound` in the request object is still
+  null: no unit row names that read.

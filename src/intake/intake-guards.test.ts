@@ -120,7 +120,10 @@ describe('fake mail in live mode', () => {
   it('refuses a live sealing context and stores nothing', async () => {
     const mail = createFakeMailProvider({ vault: app.vault, blobs: app.blobs });
     const sealing = { accountID: 'acct_synthetic', mode: 'live' as const, subjectID: 'sr_synthetic', dataKeyWrapped: 'synthetic', keyVersion: 1 };
-    await expect(mail.sendLetter({ sealing, bytes: makePlainPDF(1) })).rejects.toThrow('ERR_LIVE_MODE_UNAVAILABLE');
+    await expect(mail.sendLetter({
+      sealing, bytes: makePlainPDF(1), returnEnvelope: false,
+      to: { name: 'Test Signer', line1: '1 Synthetic Way', city: 'Testville', state: 'KY', postal_code: '40403' },
+    })).rejects.toThrow('ERR_LIVE_MODE_UNAVAILABLE');
     expect([...app.blobs.objects.keys()]).toEqual([]);
   });
 });

@@ -28,6 +28,10 @@ export const METRIC_OPERATOR_ALERT = 'METRIC_OPERATOR_ALERT';
 // hold or a different amount or currency.
 export const METRIC_STRIPE_EVENT_REFUSED = 'METRIC_STRIPE_EVENT_REFUSED';
 
+// A live mailed request refused because a letter or verification budget is
+// spent.
+export const METRIC_OUTBOUND_REFUSED = 'METRIC_OUTBOUND_REFUSED';
+
 export type StripeEventRefusal = 'signature' | 'mode' | 'duplicate' | 'unknown_top_up' | 'session_mismatch' | 'amount_mismatch'
   | 'currency_mismatch' | 'unknown_payment' | 'not_paid';
 
@@ -41,6 +45,7 @@ export type LogEvent =
   | { readonly level: 'info'; readonly metric: typeof METRIC_STAFF_ADMIN_BOUND }
   | { readonly level: 'info'; readonly metric: typeof METRIC_EMAIL_REFUSED; readonly budget: 'auth' | 'signer'; readonly reason: 'connection_limited' | 'account_limited' | 'budget_exhausted' }
   | { readonly level: 'info'; readonly metric: typeof METRIC_OPERATOR_ALERT; readonly code: AlertCode; readonly outcome: 'sent' | 'repeat' | 'failed' }
+  | { readonly level: 'info'; readonly metric: typeof METRIC_OUTBOUND_REFUSED; readonly budget: 'letter' | 'verification'; readonly reason: 'account' | 'global' }
   | { readonly level: 'info'; readonly metric: typeof METRIC_STRIPE_EVENT_REFUSED; readonly reason: StripeEventRefusal };
 
 export function logEvent(event: LogEvent): void {

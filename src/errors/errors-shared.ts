@@ -29,6 +29,11 @@ export const ERR_ENDPOINT_LIMIT_REACHED = 'ERR_ENDPOINT_LIMIT_REACHED';
 export const ERR_EMBED_ORIGIN_LIMIT_REACHED = 'ERR_EMBED_ORIGIN_LIMIT_REACHED';
 export const ERR_SETTING_INVALID = 'ERR_SETTING_INVALID';
 export const ERR_ADDRESS_UNDELIVERABLE = 'ERR_ADDRESS_UNDELIVERABLE';
+// mail_with_return_envelope with more sheets than its envelope holds.
+export const ERR_PAGE_LIMIT_FOR_RETURN_ENVELOPE = 'ERR_PAGE_LIMIT_FOR_RETURN_ENVELOPE';
+// The month's live letters or address verifications, the account's share or
+// the platform's cap, are used up.
+export const ERR_OUTBOUND_CAPACITY = 'ERR_OUTBOUND_CAPACITY';
 export const ERR_REQUEST_OPEN = 'ERR_REQUEST_OPEN';
 export const ERR_REQUEST_NOT_CANCELABLE = 'ERR_REQUEST_NOT_CANCELABLE';
 // A test helper advance to a status the request cannot reach from its
@@ -107,6 +112,7 @@ export const PUBLIC_ERROR_CODES = {
   ERR_EMBED_ORIGIN_LIMIT_REACHED: { status: 400, type: 'invalid_request_error', code: 'embed_origin_limit_reached', message: 'This account has 10 embed origins in this mode. Remove one before adding another.' },
   ERR_SETTING_INVALID: { status: 400, type: 'invalid_request_error', code: 'setting_invalid', message: 'This setting value is not allowed. Embed origins are https origins with no path; support contacts are mailto: or https: links.' },
   ERR_ADDRESS_UNDELIVERABLE: { status: 400, type: 'invalid_request_error', code: 'address_undeliverable', message: 'USPS cannot deliver to signer.address. Check line1 and postal_code.' },
+  ERR_PAGE_LIMIT_FOR_RETURN_ENVELOPE: { status: 400, type: 'invalid_request_error', code: 'page_limit_for_return_envelope', message: 'The return envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet. Use delivery mail, or send fewer pages.' },
   ERR_REQUEST_OPEN: { status: 409, type: 'invalid_request_error', code: 'request_open', message: 'The signature request is still open. Cancel it, or wait until it is completed or expired, before deleting its data.' },
   ERR_REQUEST_NOT_CANCELABLE: { status: 409, type: 'invalid_request_error', code: 'request_not_cancelable', message: 'Only a request awaiting its signer or needing action can be canceled.' },
   ERR_TRANSITION_INVALID: { status: 409, type: 'invalid_request_error', code: 'transition_invalid', message: 'The request cannot move to that status from its current one. Retrieve it and choose a later status.' },
@@ -141,6 +147,7 @@ export const PUBLIC_ERROR_CODES = {
   ERR_STEP_UP_REQUIRED: { status: 403, type: 'authentication_error', code: 'step_up_required', message: 'Confirm your password, or your authenticator code if two-step sign-in is on, then retry within 10 minutes.' },
   ERR_TERMS_UNAVAILABLE: { status: 503, type: 'api_error', code: 'terms_unavailable', message: 'Sign up is not open yet because the terms are not published. Try again later.' },
   ERR_INSUFFICIENT_BALANCE: { status: 402, type: 'balance_error', code: 'insufficient_balance', message: 'The live balance does not cover this request. Top up the balance in the dashboard and retry.' },
+  ERR_OUTBOUND_CAPACITY: { status: 429, type: 'rate_limit_error', code: 'outbound_capacity', message: 'The mailing capacity for this month is used up. Nothing was charged. Use delivery link, or try again next month.' },
   ERR_TEST_MODE_DAILY_LIMIT: { status: 429, type: 'rate_limit_error', code: 'test_mode_daily_limit', message: 'This account created 50 test signature requests today (UTC). Try again tomorrow.' },
   ERR_RATE_LIMITED: { status: 429, type: 'rate_limit_error', code: 'rate_limited', message: 'Too many requests. Slow down and retry with backoff.' },
   ERR_CONFIG_INVALID: { status: 500, type: 'api_error', code: 'service_misconfigured', message: 'The service is misconfigured. Retry later; we have been alerted.' },

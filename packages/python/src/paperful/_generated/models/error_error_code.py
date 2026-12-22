@@ -29,6 +29,8 @@ class ErrorErrorCode(StrEnum):
     MFA_STATE_INVALID = "mfa_state_invalid"
     NOT_AVAILABLE_YET = "not_available_yet"
     NOT_SIGNED_IN = "not_signed_in"
+    OUTBOUND_CAPACITY = "outbound_capacity"
+    PAGE_LIMIT_FOR_RETURN_ENVELOPE = "page_limit_for_return_envelope"
     PARAMETER_INVALID = "parameter_invalid"
     PARAMETER_MISSING = "parameter_missing"
     PDF_ENCRYPTED = "pdf_encrypted"

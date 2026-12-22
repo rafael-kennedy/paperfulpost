@@ -8,6 +8,7 @@ import { priceRequest, readPriceList } from '@/billing/billing-contract';
 import { createPublicID } from '@/crypto/crypto-contract';
 import { createParamError } from '@/errors/app-error';
 import { findAttachableFile } from '@/files/files-contract';
+import { checkReturnEnvelopeFits } from '@/mail/mail-contract';
 import { readPDFSource, receivePDFFromURL, type ReceivedPDF, type UploadDeps } from '@/uploads/uploads-contract';
 import { checkRequestOptions } from '@/requests/seal-signer-and-metadata';
 import { toPriceObject } from '@/requests/serialize-signature-request';
@@ -42,6 +43,8 @@ export async function createQuote(scope: Scope, body: { readonly input: QuoteInp
     return { profile, pageCount, priceList: await readPriceList(tx) };
   });
   checkRequestOptions(body.input, { mode: key.mode, features: priced.profile.features });
+  // A quote does not place signature fields, so it checks the fewest sheets.
+  checkReturnEnvelopeFits({ delivery: body.input.delivery, branding: body.input.branding, documentPages: priced.pageCount });
   return {
     id: createPublicID('qt'),
     object: 'quote',
