@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR |
+| Status | Approved |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.6 |
 | Date | 2026-12-29 |
@@ -38,6 +38,8 @@ person's account; the page warns about this, and the dashboard can revoke it.
   sign up in the same browser.
 - The key works for the MCP server at once, and the agent can put it in the
   project it is building.
+- `docs-site/quickstart.md` step 1 carries Rafael's line; `docs-site/guides/mcp.md`
+  and the package README describe the new start.
 
 ## Non-goals
 
@@ -87,7 +89,8 @@ drafts in the copy store, like every other string in the dashboard.
 
 **MCP server.** Key order, as in the CLI: `PAPERFUL_KEY`, then the file
 `paperfulpost login` writes, then none. The API URL is `PAPERFUL_API_URL`, then
-the URL saved in that file, then the default. `readConfig`, `writeConfig` and
+the URL saved in that file (not used with `PAPERFUL_KEY`, so that key only goes
+where its owner pointed it), then the default. The URL is saved with the key. `readConfig`, `writeConfig` and
 `resolveConfigDirectory` become the export `paperfulpost/cli-config`, so one
 module owns the file. `server.json` marks `PAPERFUL_KEY` as optional. Two new
 tools:
@@ -165,8 +168,8 @@ cover it because it crosses two page bundles, the mailbox and browser storage.
 | `api_keys` row | Existing | Existing | `api_key_create` | Existing audit trigger, as the account user | Existing |
 
 - Public route: the start call. It writes nothing and grants nothing, and is
-  under `RL_API_CONNECTION`. The name is validated (1 to 80 characters) and
-  rendered as text.
+  under `RL_API_CONNECTION`. The name is validated (1 to 80 characters, no
+  control or invisible characters) and rendered as text.
 - Link forgery needs `API_KEY_PEPPER`. The HMAC in the link reveals nothing
   about the key without it. The signed payload always starts with the
   base64url of `{`, never `pfp_`, so a signature is never a key's HMAC.
@@ -177,7 +180,8 @@ cover it because it crosses two page bundles, the mailbox and browser storage.
   live data. The page says to approve only a key you just asked your own agent
   for, and that the key can read and change test data. The last four characters
   match the right link to the right agent; they do not detect this attack.
-  Revoking the key and checking endpoints, both in the dashboard, undo it.
+  Revoking the key and removing endpoints, both in the dashboard, end the
+  access; what was read or deleted stays so.
 - A person's link, approved by someone else first: the agent would then work in
   the wrong account. The link appears only in the person's own agent session,
   lasts 30 minutes, and works once, so the person's own approval fails and
@@ -215,6 +219,7 @@ and LLM sections do not apply.
 | Round | File | Verdict |
 |---|---|---|
 | 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED |
+| 2 | [asr-02.md](asr-02.md) | APPROVED |
 
 ### Rebuttals
 
