@@ -45,20 +45,19 @@ same decisions, with the draft docs wording you owe, are on one
 [decision page](https://claude.ai/artifact/5Zfgoc9xdzAFjDHosquqcW): answer
 them there or in chat.
 
-1. 👤 **Processor approvals (B1, C2).** Approve Cloudflare (Workers, R2,
-   KV, Queues, Hyperdrive, Access, Email Service, rate limiting,
-   Turnstile), Neon (US region), GitHub (staff sign-in only), Stripe (sees
-   payers' names, emails and cards) and Lob (sees signer names, addresses
-   and documents; keeps them 90 days, which our delete does not reach).
-   Recommended: approve. An agent then drafts the rows in
-   `docs/compliance/processors.md` with your `Approved-by:`. Blocks any
-   public traffic, test mode included.
-2. 👤 **Test documents readable for 24 hours (B5, decision A4).** A test
-   PDF is readable by whoever holds its link for one day, watermarked,
-   from registered origins only. Recommended: confirm. Blocks the first
-   deploy.
-3. 👤 **Key escrow (B3).** You alone hold the recovery copy of every
-   encryption key, in your password manager. Recommended: accept.
+1. ✅ **Processor approvals (B1, C2).** Settled: you approved all five
+   (Cloudflare, Neon, GitHub, Stripe, Lob) on 2026-12-29; the rows are in
+   [processors.md](../compliance/processors.md). Still to do before any
+   public traffic: 🤝 get each vendor's DPA and SOC 2 report on file. Most
+   DPAs are part of the terms you accept at sign-up; the SOC 2 reports
+   come from each vendor's trust portal, some only after an NDA click or a
+   paid plan. Claude can find and download them in your browser once you
+   are signed in; you accept any NDA. Then tell an agent which files you
+   have, and it updates the last two columns.
+2. ✅ **Test documents readable for 24 hours (B5, decision A4).** Settled:
+   confirmed on 2026-12-29, by link for 24 hours, as built.
+3. ✅ **Key escrow (B3).** Settled: you alone, in your password manager,
+   2026-12-29.
 4. ✅ **Deploys only from your Mac (B6).** Settled: you said yes on
    2026-12-29.
 5. 👤 **Prices (C1).** $0.50 a page, $2.00 minimum, 5 cent creation fee,
