@@ -59,12 +59,12 @@ async function arrange(pickDirectory: PickDirectory = ({ root }) => root): Promi
   await createMCPServer(keys, { filesDirectory: pickDirectory({ root, base }) }).connect(serverSide);
   const mcp = new Client({ name: 'test-agent', version: '0.0.0' });
   await mcp.connect(clientSide);
-  const callWith = async (document: Record<string, string>): Promise<{ isError: boolean; text: string }> => {
-    const result = await mcp.callTool({ name: 'create_signature_request', arguments: { ...document, signer: { name: 'Example Signer' } } });
+  const callWith = async (document: Record<string, unknown>): Promise<{ isError: boolean; text: string }> => {
+    const result = await mcp.callTool({ name: 'create_signature_request', arguments: document });
     const content = result.content as { text: string }[];
     return { isError: result.isError === true, text: content[0]?.text ?? '' };
   };
-  return { root, outside, bodies, call: async (filePath) => callWith({ file_path: filePath }), callWithFile: async (file) => callWith({ file }) };
+  return { root, outside, bodies, call: async (filePath) => callWith({ file_path: filePath, signer: { name: 'Example Signer' } }), callWithFile: async (file) => callWith({ file }) };
 }
 
 describe('MCP file_path', () => {
@@ -121,6 +121,15 @@ describe('MCP file_path', () => {
       expect([label, (await callWithFile('file_abc123')).isError]).toEqual([label, false]);
       expect([label, bodies.length]).toEqual([label, 1]);
     }
+  });
+});
+
+// Breaks when the tool demands a signer the API does not.
+describe('MCP create_signature_request without a signer', () => {
+  it('reaches the API with none', async () => {
+    const { bodies, callWithFile } = await arrange();
+    expect((await callWithFile('file_abc123')).isError).toBe(false);
+    expect(bodies.map((body): unknown => JSON.parse(body))).toEqual([{ file: 'file_abc123' }]);
   });
 });
 

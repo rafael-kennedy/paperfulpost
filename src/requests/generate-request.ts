@@ -102,6 +102,11 @@ export function generateRequestIncremental(overrides: Partial<RequestRow> & { re
   return generateRequest({ stampedLayout: 'incremental', ...overrides }, rng);
 }
 
+// The caller sent no signer name, as a request the signer prints may.
+export function generateRequestWithoutSignerName(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
+  return generateRequest({ delivery: 'link', signerNameSealed: null, nameHMAC: null, ...overrides }, rng);
+}
+
 // After delete_data: no documents, signer fields, metadata, links
 // or index HMACs remain. Only canceled or final requests get here.
 export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {

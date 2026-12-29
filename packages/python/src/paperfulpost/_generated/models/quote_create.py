@@ -37,9 +37,9 @@ T = TypeVar("T", bound="QuoteCreate")
 class QuoteCreate:
     """ 
         Attributes:
-            signer (QuoteCreateSigner):
             file (str | Unset):
             page_count (float | str | Unset):
+            signer (QuoteCreateSigner | Unset):
             delivery (QuoteCreateDelivery | Unset): mail_with_return_envelope holds at most 4 pages, counting a signature
                 page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery
                 verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery,
@@ -61,9 +61,9 @@ class QuoteCreate:
                 On signature requests, top-level string values can be filtered on.
      """
 
-    signer: QuoteCreateSigner
     file: str | Unset = UNSET
     page_count: float | str | Unset = UNSET
+    signer: QuoteCreateSigner | Unset = UNSET
     delivery: QuoteCreateDelivery | Unset = QuoteCreateDelivery.LINK
     branding: QuoteCreateBranding | Unset = QuoteCreateBranding.STANDARD
     attestation: bool | QuoteCreateAttestationType1 | Unset = False
@@ -87,8 +87,6 @@ class QuoteCreate:
         from ..models.quote_create_signer import QuoteCreateSigner # noqa: PLC0415
         from ..models.signature_field_anchor import SignatureFieldAnchor # noqa: PLC0415
         from ..models.signature_field_rect import SignatureFieldRect # noqa: PLC0415
-        signer = self.signer.to_dict()
-
         file = self.file
 
         page_count: float | str | Unset
@@ -96,6 +94,10 @@ class QuoteCreate:
             page_count = UNSET
         else:
             page_count = self.page_count
+
+        signer: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.signer, Unset):
+            signer = self.signer.to_dict()
 
         delivery: str | Unset = UNSET
         if not isinstance(self.delivery, Unset):
@@ -168,12 +170,13 @@ class QuoteCreate:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
-            "signer": signer,
         })
         if file is not UNSET:
             field_dict["file"] = file
         if page_count is not UNSET:
             field_dict["page_count"] = page_count
+        if signer is not UNSET:
+            field_dict["signer"] = signer
         if delivery is not UNSET:
             field_dict["delivery"] = delivery
         if branding is not UNSET:
@@ -207,10 +210,6 @@ class QuoteCreate:
         from ..models.signature_field_rect import SignatureFieldRect # noqa: PLC0415
         files: types.RequestFiles = []
 
-        files.append(("signer", (None, json.dumps( self.signer.to_dict()).encode(), "application/json")))
-
-
-
         if not isinstance(self.file, Unset):
             files.append(("file", (None, str(self.file).encode(), "text/plain")))
 
@@ -222,6 +221,11 @@ class QuoteCreate:
                 files.append(("page_count", (None, str(self.page_count).encode(), "text/plain")))
             else:
                 files.append(("page_count", (None, str(self.page_count).encode(), "text/plain")))
+
+
+        if not isinstance(self.signer, Unset):
+            files.append(("signer", (None, json.dumps( self.signer.to_dict()).encode(), "application/json")))
+
 
 
         if not isinstance(self.delivery, Unset):
@@ -312,11 +316,6 @@ class QuoteCreate:
         from ..models.signature_field_anchor import SignatureFieldAnchor # noqa: PLC0415
         from ..models.signature_field_rect import SignatureFieldRect # noqa: PLC0415
         d = dict(src_dict)
-        signer = QuoteCreateSigner.from_dict(d.pop("signer"))
-
-
-
-
         file = d.pop("file", UNSET)
 
         def _parse_page_count(data: object) -> float | str | Unset:
@@ -325,6 +324,16 @@ class QuoteCreate:
             return cast(float | str | Unset, data)
 
         page_count = _parse_page_count(d.pop("page_count", UNSET))
+
+
+        _signer = d.pop("signer", UNSET)
+        signer: QuoteCreateSigner | Unset
+        if isinstance(_signer,  Unset):
+            signer = UNSET
+        else:
+            signer = QuoteCreateSigner.from_dict(_signer)
+
+
 
 
         _delivery = d.pop("delivery", UNSET)
@@ -465,9 +474,9 @@ class QuoteCreate:
 
 
         quote_create = cls(
-            signer=signer,
             file=file,
             page_count=page_count,
+            signer=signer,
             delivery=delivery,
             branding=branding,
             attestation=attestation,

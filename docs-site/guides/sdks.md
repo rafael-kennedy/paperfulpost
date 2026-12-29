@@ -51,7 +51,7 @@ from pathlib import Path
 from paperfulpost import Paperful
 
 pf = Paperful(os.environ["PAPERFUL_KEY"], webhook_secret=os.environ.get("PAPERFUL_WEBHOOK_SECRET"))
-request = pf.signature_requests.create(file=Path("agreement.pdf"), signer={"name": "Example Holdings Test Co"})
+request = pf.signature_requests.create(file=Path("agreement.pdf"))
 for item in pf.signature_requests.list(status="completed"):
     print(item.id)
 ```
@@ -79,7 +79,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .signature_requests()
         .create_with_upload(
             types::SignatureRequestCreate::builder()
-                .signer(types::SignatureRequestCreateSigner::builder().name("Example Holdings Test Co"))
                 .metadata(metadata([("ref", "agreement-1")])),
             Upload::from_path("agreement.pdf"),
         )

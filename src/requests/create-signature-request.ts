@@ -282,10 +282,10 @@ function checkEnvelope(input: CreateRequestInput, document: ResolvedDocument): v
 type CreateBody = { readonly input: CreateRequestInput; readonly upload: ReceivedPDF | null };
 
 // The signer as the letter and the verification address them; only a
-// mailed request has one (checkRequestOptions requires the address).
+// mailed request has one (checkRequestOptions requires both parts).
 function readAddressee(input: CreateRequestInput): OutboundLetter['to'] | null {
   const { name, address } = input.signer;
-  return isMailedDelivery(input.delivery) && address !== undefined ? { name, ...address } : null;
+  return isMailedDelivery(input.delivery) && name !== undefined && address !== undefined ? { name, ...address } : null;
 }
 
 // A live letter's address is checked before we stamp or charge: only after

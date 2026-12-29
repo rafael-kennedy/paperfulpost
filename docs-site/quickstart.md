@@ -17,7 +17,6 @@ export PAPERFUL_API_URL=https://api.paperfulpost.com
 curl $PAPERFUL_API_URL/v1/signature_requests -u "$PAPERFUL_KEY:" \
   -H "Idempotency-Key: $(uuidgen)" \
   -F file=@agreement.pdf \
-  -F "signer[name]=Example Holdings Test Co" \
   -F "metadata[ref]=agreement-1"
 ```
 
@@ -34,7 +33,6 @@ import { uploadFromPath } from 'paperfulpost/node';
 const pf = createPaperful(process.env.PAPERFUL_KEY!, { baseURL: process.env.PAPERFUL_API_URL });
 const request = await pf.signatureRequests.create({
   file: uploadFromPath('agreement.pdf'),
-  signer: { name: 'Example Holdings Test Co' },
   metadata: { ref: 'agreement-1' },
 });
 ```
@@ -50,7 +48,6 @@ from paperfulpost import Paperful
 pf = Paperful(os.environ["PAPERFUL_KEY"], base_url=os.environ["PAPERFUL_API_URL"])
 request = pf.signature_requests.create(
     file=Path("agreement.pdf"),
-    signer={"name": "Example Holdings Test Co"},
     metadata={"ref": "agreement-1"},
 )
 ```
@@ -65,7 +62,6 @@ let request = pf
     .signature_requests()
     .create_with_upload(
         types::SignatureRequestCreate::builder()
-            .signer(types::SignatureRequestCreateSigner::builder().name("Example Holdings Test Co"))
             .metadata(metadata([("ref", "agreement-1")])),
         Upload::from_path("agreement.pdf"),
     )
