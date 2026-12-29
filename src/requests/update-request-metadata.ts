@@ -1,5 +1,5 @@
-// POST /v1/signature_requests/{id}/metadata: the one mutable field (plan
-// 0006, API). The given keys are merged into the stored metadata and a key
+// POST /v1/signature_requests/{id}/metadata: the one mutable field.
+// The given keys are merged into the stored metadata and a key
 // set to null is removed; the merged object is checked against the same
 // limits as at create, sealed again, and its index rows replaced. Changes
 // fire no event.
@@ -7,7 +7,7 @@
 // The row is locked before it is read, as request_delete_data locks it, and
 // the write also requires data_deleted_at is null: otherwise an update that
 // read before a delete_data committed could write the metadata and its
-// index HMACs back afterwards (V3-2).
+// index HMACs back afterwards.
 import { and, eq, isNull } from 'drizzle-orm';
 import { readAccountProfile } from '@/accounts/accounts-contract';
 import { createAppError } from '@/errors/app-error';
@@ -18,14 +18,17 @@ import { openMetadataField } from '@/vault/vault-contract';
 import { sealMetadata } from '@/requests/seal-signer-and-metadata';
 import { selectRequestRecords } from '@/requests/serialize-signature-request';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
-import { mergeMetadata } from '@/server/api-schemas';
+import { mergeMetadata } from '@/api-kit/api-schemas';
 import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
+import { runAccountTransaction, type AccountScope } from '@/api-kit/api-context';
 
-export async function updateRequestMetadata(c: APIContext, requestID: string, changes: Readonly<Record<string, unknown>>): Promise<IdempotentOutcome<SignatureRequestObject>> {
-  const deps = c.var.deps;
-  const key = readAPIKey(c);
-  const sealing = await runAccountTransaction(c, async (tx) => {
+// What this file reaches besides the database and the clock.
+type Scope = AccountScope<'vault'>;
+
+export async function updateRequestMetadata(scope: Scope, requestID: string, changes: Readonly<Record<string, unknown>>): Promise<IdempotentOutcome<SignatureRequestObject>> {
+  const deps = scope.deps;
+  const key = scope.principal;
+  const sealing = await runAccountTransaction(scope, async (tx) => {
     await tx.select({ id: requestsTable.id }).from(requestsTable).where(eq(requestsTable.id, requestID)).for('update');
     const record = (await selectRequestRecords(tx, { where: eq(requestsTable.id, requestID) }))[0];
     if (record === undefined) throw createAppError('ERR_NOT_FOUND');
@@ -42,6 +45,6 @@ export async function updateRequestMetadata(c: APIContext, requestID: string, ch
     }
     return requestSealing;
   });
-  const body = await retrieveSignatureRequest(c, requestID);
+  const body = await retrieveSignatureRequest(scope, requestID);
   return { body, savedBody: body, sealing };
 }

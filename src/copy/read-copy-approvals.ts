@@ -1,4 +1,4 @@
-// Copy approval records (conventions rule 32, plan 0003). Rafael approves
+// Copy approval records (conventions rule 32). Rafael approves
 // a string in the copy review page; `pnpm copy:sync` writes the text to
 // copy-drafts.json and a record here with the text's SHA-256. A key is
 // approved only while its draft still hashes to the recorded value, so

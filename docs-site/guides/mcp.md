@@ -1,16 +1,14 @@
 # MCP server
 
-`@paperful/mcp` is an MCP server on stdio for agents that need to hand a document to a human signer and follow it. It takes a test key only.
+`paperfulpost-mcp` is an MCP server on stdio for agents that need to hand a document to a human signer and follow it. It works with test keys only, and can create one.
 
 ```json
 {
   "mcpServers": {
-    "paperful": {
-      "command": "node",
-      "args": ["packages/paperful-mcp/dist/mcp-main.js"],
+    "paperfulpost": {
+      "command": "npx",
+      "args": ["-y", "paperfulpost-mcp@0.1.0"],
       "env": {
-        "PAPERFUL_KEY": "pfp_test_...",
-        "PAPERFUL_API_URL": "http://localhost:8787",
         "PAPERFUL_MCP_FILES_DIR": "/path/to/pdfs-for-the-agent"
       }
     }
@@ -18,10 +16,30 @@
 }
 ```
 
-Build it first with `pnpm --filter paperful build && pnpm --filter @paperful/mcp build`.
+In Claude Code:
+
+```bash
+claude mcp add paperfulpost \
+  -e PAPERFUL_MCP_FILES_DIR=/path/to/pdfs-for-the-agent \
+  -- npx -y paperfulpost-mcp@0.1.0
+```
+
+To use a local stack, also set `PAPERFUL_API_URL=http://localhost:8787`.
+
+## Getting a key
+
+Ask your agent for a paperfulpost key. It gives you a link. Open it, sign in or sign up, and approve the key. The link works once, for 30 minutes.
+
+The agent then gets the key, so it can set `PAPERFUL_KEY` in your project. The server saves the key to `~/.config/paperful/config.json`, the file `paperfulpost login` uses, and uses it from then on.
+
+If you already have a key, set `PAPERFUL_KEY` in the server's `env`. It takes precedence over the saved key. You can see and revoke every key in the [dashboard](https://app.paperfulpost.com/keys). If you approved a key by mistake, also remove any [webhook endpoint](https://app.paperfulpost.com/webhooks) you did not add.
+
+## Tools
 
 | Tool | Input | Output |
 | --- | --- | --- |
+| `create_api_key` | `name`, shown to you in the dashboard | `approval_url`, to give to the person, and the key's last four characters |
+| `get_api_key` | None | The key once approved, or `pending` after 40 seconds |
 | `create_quote` | `signer`, and `file`, `file_path` or `page_count`; optional `delivery`, `branding` | The quote with price lines. Charges nothing. |
 | `create_signature_request` | `signer`, and `file` (a `file_` ID or `https` URL) or `file_path`; optional `delivery`, `branding`, `metadata` | The request, with `signer_url` and `pdf_url` once. Give `signer_url` to the person. |
 | `get_signature_request` | `id` | Status, `status_detail`, price and, when completed, the `result`. |

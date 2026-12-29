@@ -1,10 +1,10 @@
-// What unit 2 learns from a caller's PDF before storing or charging for
+// What the API learns from a caller's PDF before storing or charging for
 // it: that it is a PDF, within the size and page caps, not encrypted,
 // parseable, and with page content that pdfjs can read in bounded time,
-// with the analysis copy pdfjs reads in its place. Unit 0's spike found that pdfjs and pdf-lib both inflate
+// with the analysis copy pdfjs reads in its place. A spike found that pdfjs and pdf-lib both inflate
 // every compressed stream they touch with no cap, so a 1 MB Flate bomb
 // becomes gigabytes; the bounded inflate below runs first and refuses any
-// file whose streams would inflate past the caps. Stamping (unit 3) copies
+// file whose streams would inflate past the caps. Stamping copies
 // pages into a fresh document, which drops scripts, actions and attachments.
 // It runs only in the pdf Worker (pdf-worker-contract.ts), so what the
 // caps still miss ends that Worker's call, not an API request.
@@ -29,7 +29,7 @@ const INFLATE_INPUT_SLICE = 1024;
 const MAX_INFLATE_SLACK_BYTES = 16 * 1024 * 1024;
 
 // document is the caller's PDF as the bounded loader parsed it, which
-// stamping (unit 3) draws its pages from, so pdf-lib never loads the
+// stamping draws its pages from, so pdf-lib never loads the
 // caller's bytes any other way.
 export type CheckedPDF = { readonly inspected: InspectedPDF; readonly analysisCopy: AnalysisCopy; readonly document: PDFDocument };
 
@@ -59,7 +59,7 @@ const CARRIAGE_RETURN = 0x0d;
 const LINE_FEED = 0x0a;
 
 // Where pdf-lib starts a body after the keyword "stream": past " " CR LF,
-// CR LF, a lone CR or LF, or at once (verify-09, V9-3: a lone CR was
+// CR LF, a lone CR or LF, or at once (a lone CR was
 // missed, so its stream was never inflated here).
 function readBodyStart(bytes: Uint8Array, keywordEnd: number): number {
   let index = keywordEnd;
@@ -150,13 +150,12 @@ function checkInflatedSize(bytes: Uint8Array): void {
   }
 }
 
-// Object and cross-reference streams pdf-lib parses (verify-09,
-// Follow-up). The largest we found in a real file is 0.28 MB: a fully
+// Object and cross-reference streams pdf-lib parses. The largest we found in a real file is 0.28 MB: a fully
 // embedded Unifont's /W array, re-saved with object streams. The decoded
 // stream is held while pdf-lib parses it, so the guard's 64 MiB let one
 // stream of padding peak 123 MB above baseline.
 const MAX_PARSED_STREAM_BYTES = 4 * 1024 * 1024;
-// All of them in one file (verify-10, V10-3): each is inflated by the
+// All of them in one file: each is inflated by the
 // guard, twice by decodeStreamBounded and walked once more, so the guard's
 // 200 MiB let 49 object streams of 4 MiB cost 3.6 s. About 60 times the
 // largest real stream.
@@ -166,7 +165,7 @@ const MAX_PARSED_TOTAL_BYTES = 16 * 1024 * 1024;
 // baseline, and 8 MB of them in an object stream 215 MB. Counted are the
 // objects pdf-lib's parser reads from the file, and in each object stream
 // every object number and offset pair and every object pdf-lib builds
-// from it (verify-10, V10-1). The most we found in a real file is 57,296,
+// from it. The most we found in a real file is 57,296,
 // the same Unifont file; 250 to 12,803 is usual.
 const MAX_PARSED_OBJECTS = 500_000;
 const FILTER_KEYS = ['Filter', 'DecodeParms'].map((key) => PDFName.of(key));
@@ -175,8 +174,7 @@ const DECODED_WHILE_PARSING: ReadonlySet<PDFName> = new Set([OBJECT_STREAM, PDFN
 
 type ObjectCounter = (more: number) => void;
 
-// An object stream walked as pdf-lib's PDFObjectStreamParser will parse it
-// (verify-10, V10-1): it reads N "object number, offset" pairs, then for
+// An object stream walked as pdf-lib's PDFObjectStreamParser will parse it: it reads N "object number, offset" pairs, then for
 // each moves to First + offset and parses one object there. Offsets may
 // repeat or overlap, so counting the stream's tokens missed objects that
 // pdf-lib built many times over (100 offsets onto one array of 200,000
@@ -321,7 +319,7 @@ async function loadDocument(bytes: Uint8Array): Promise<PDFDocument> {
   }
 }
 
-// A returned scan (unit 5p's intake): the same guard and bounded parse,
+// A returned scan (the intake's upload): the same guard and bounded parse,
 // for up to MAX_SCAN_PAGES pages and MAX_SCAN_BYTES. Nothing reads its
 // text, so no analysis copy is built.
 export async function loadScanPDF(bytes: Uint8Array): Promise<PDFDocument> {

@@ -1,12 +1,11 @@
-// paperful login: stores a test key in the config file (mode 0600). The
+// paperfulpost login: stores a test key in the config file (mode 0600). The
 // key is checked with one call before it is kept; live keys are refused,
 // since live mode does not exist yet.
 import { parseArgs } from 'node:util';
 import { createPaperful } from './paperful-client.ts';
 import { DEFAULT_BASE_URL } from './http-transport.ts';
 import { PaperfulError } from './paperful-error.ts';
-import { writeConfig } from './cli-config.ts';
-import { checkAPIURL } from './cli-client.ts';
+import { checkAPIURL, writeConfig } from './cli-config.ts';
 import type { CLIEnvironment, CLIFailure } from './cli-environment.ts';
 
 const TEST_KEY = /^pfp_test_[A-Za-z0-9_-]{8,}$/u;

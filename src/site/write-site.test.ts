@@ -1,4 +1,4 @@
-// Breakage alarms for the built marketing site (plan 0003): every page has
+// Breakage alarms for the built marketing site: every page has
 // HTML and a Markdown twin, both indexes list it, internal links resolve,
 // marketing pages carry no script but JSON-LD and no inline style (their
 // CSP would block them), and a production build refuses unapproved copy.

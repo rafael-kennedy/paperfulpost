@@ -1,9 +1,17 @@
-// The list prices Rafael set on 2026-12-15 (docs/plans/0003-marketing-site/
-// prices.md, the price half of plan 0001's decision 12). Each row has the
-// shape of a price_list row, which plan C seeds from this list for live
-// mode, so the marketing site and charges start from one list. A price
-// change is a new row here with a later effectiveFrom, 30 days after
-// notice, and a site rebuild on that day (plan 0003, R4-1).
+// The balance as the dashboard reads it (GET /v1/balance, billing-routes.ts).
+import { z } from 'zod';
+
+export const balanceViewSchema = z.object({
+  available: z.number().int(),
+  refundable: z.number().int(),
+  settled: z.object({ current_month: z.number().int(), all_time: z.number().int() }),
+});
+export type BalanceView = z.infer<typeof balanceViewSchema>;
+
+// The list prices the marketing site shows, as Rafael set them on
+// 2026-12-15 (docs/plans/0003-marketing-site/prices.md). Each row has the
+// shape of a price_list row. A price change is a new row here with a later
+// effectiveFrom, 30 days after notice, and a site rebuild on that day.
 
 export type PriceLineCode = 'pages' | 'minimum' | 'unbranded' | 'attestation' | 'outbound_mail' | 'hold_first_year' | 'hold_further_year' | 'release';
 

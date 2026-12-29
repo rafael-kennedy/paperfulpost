@@ -1,13 +1,11 @@
-// File metadata (V3-6) is sealed under the file's own key, also in a saved
-// idempotent response. delete_data drops that key, so the file then shows
-// no metadata, and a replay of its create shows the file as it is now.
-// Content that would cost pdfjs too long (V6-2) is refused at upload, and
-// pdfjs reads only the analysis copy whose content was measured (V8-2).
-// Font data pdfjs expands is charged or dropped from that copy (V9-1 to
-// V9-4), and Flate data pako finds broken is refused (verify-09,
-// Follow-up). Strings, Type3 glyph procedures, object streams and parsed
-// objects are capped so that no accepted file costs a Worker's memory
-// (the same Follow-up).
+// File metadata is sealed under the file's own key, also in a saved
+// idempotent response. delete_data drops that key, so the file then shows no
+// metadata, and a replay of its create shows the file as it is now. Content
+// that would cost pdfjs too long is refused at upload, and pdfjs reads only
+// the analysis copy whose content was measured. Font data pdfjs expands is
+// charged or dropped from that copy, and Flate data pako finds broken is
+// refused. Strings, Type3 glyph procedures, object streams and parsed objects
+// are capped so that no accepted file costs a Worker's memory
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
@@ -51,8 +49,7 @@ describe('file metadata', () => {
   });
 });
 
-// Every read of a caller's PDF runs in the pdf Worker (Deviations, "PDF
-// analysis in its own Worker"). When that Worker dies, passes its limits
+// Every read of a caller's PDF runs in the pdf Worker. When that Worker dies, passes its limits
 // or its call is cut off, the API answers pdf_unprocessable, not a 5xx,
 // and stores and charges nothing.
 describe('pdf Worker failure', () => {
@@ -79,7 +76,7 @@ describe('pdf Worker failure', () => {
       },
       // An uncoded error status, as from a crashed handler.
       failedStatus: async () => new Response('', { status: 503 }),
-      // A true answer padded past the 1 MiB cap by one byte (V11-4).
+      // A true answer padded past the 1 MiB cap by one byte.
       oversized: async (forward) => {
         const answer = JSON.stringify({ ...(await readAnswer(forward)), pad: '' });
         return jsonResponse(answer.replace('"pad":""', `"pad":"${'x'.repeat(MAX_ANSWER_BYTES + 1 - answer.length)}"`));
@@ -121,7 +118,7 @@ function jsonResponse(body: string, status = 200): Response {
   return new Response(body, { status, headers: { 'content-type': 'application/json' } });
 }
 
-// The API trusts the pdf Worker's answer only as far as it must (verify-11).
+// The API trusts the pdf Worker's answer only as far as it must.
 describe('pdf Worker answers', () => {
   it('do not set the stored hash or size: the API computes both from the bytes it stores', async () => {
     const context = startScenario(app, 97);
@@ -279,16 +276,15 @@ describe('page content caps', () => {
     const manyStrings = makePDF([{ texts: scatterRuns(61_000, 'ab') }], { compress: true });
     const form = { texts: scatterRuns(1_000, 'ab'), draws: 10_000 };
     const manyDraws = makePDF([{ form }], { compress: true });
-    // Spellings of "/Fm0 Do" that pdfjs draws but a name match misses
-    // (verify-07, V7-1): a comment between name and operator, NUL as
-    // whitespace, a #xx escape in the name, and the name and its Do in two
-    // streams of a /Contents array.
+    // Spellings of "/Fm0 Do" that pdfjs draws but a name match misses: a
+    // comment between name and operator, NUL as whitespace, a #xx escape in
+    // the name, and the name and its Do in two streams of a /Contents array.
     const hiddenDraws = [
       makePDF([{ form: { ...form, drawWith: '/Fm0%hidden\nDo\n' } }], { compress: true }),
       makePDF([{ form: { ...form, drawWith: '/Fm0\u0000Do\n' } }], { compress: true }),
       makePDF([{ form: { ...form, drawWith: '/F#6d0 Do\n' } }], { compress: true }),
       makePDF([{ form: { ...form, draws: 1_000, splitDraws: true } }]),
-      // verify-08, V8-1: "<<" read as "<" and a hex string ending at the
+      // "<<" read as "<" and a hex string ending at the
       // ">" inside the dictionary's string, which hid the line's Do.
       makePDF([{ form: { ...form, draws: 2_000, drawWith: '<</A(>%)>>/Fm0 Do\n' } }], { compress: true }),
     ];
@@ -305,7 +301,7 @@ describe('page content caps', () => {
     const page: SyntheticPage = { texts: Array.from({ length: 62 }, (_, row) => line(row)).flat() };
     expect((await upload(client, makePDF(Array.from({ length: 30 }, () => page), { compress: true }))).status).toBe(201);
 
-    // verify-08, V8-2: the page's content stream (object 6) drawing the
+    // The page's content stream (object 6) drawing the
     // form 2,000 times, redefined as empty after %%EOF without a new xref.
     // pdf-lib reads the later, empty definition and pdfjs the xref's heavy
     // one, which took pdfjs 12 s. Now pdfjs reads the analysis copy built
@@ -333,7 +329,7 @@ function makeToUnicodePDF(cmap: string): Uint8Array {
 }
 
 // Two Helvetica fonts drawn on one page, each with its own Flate ToUnicode
-// CMap (verify-10, V10-2).
+// CMap.
 function makeTwoToUnicodePDF(cmap: string): Uint8Array {
   const compressed = deflate(cmap);
   return makeRawPDF([
@@ -392,7 +388,7 @@ describe('font data caps', () => {
     await seedPriceList(context);
     const client = createTestClient(app, (await seedAccount(context)).testKey.raw);
     const refused = [
-      // verify-09, V9-1: a /W range of 20,000,000 codes (1 KB), and a
+      // A /W range of 20,000,000 codes (1 KB), and a
       // ToUnicode range of 16,777,215, each seconds and gigabytes in pdfjs.
       makeOneFontPDF(TYPE0, CID_TEXT, [describeCIDFont('/W [0 20000000 500]'), `${DESCRIPTOR} >>`]),
       makeToUnicodePDF('begincmap 1 begincodespacerange <00000000> <FFFFFFFF> endcodespacerange 1 beginbfrange <00000000> <00FFFFFE> <0041> endbfrange endcmap'),
@@ -400,7 +396,7 @@ describe('font data caps', () => {
       makeSharedWidthsPDF(),
       // A kept stream past 2 MiB once decoded: 3 MiB of spaces as a CMap.
       makeToUnicodePDF(' '.repeat(3 * 1024 * 1024)),
-      // V9-4: 19.5 MB of forms no Do draws, past the 16 MiB build limit.
+      // 19.5 MB of forms no Do draws, past the 16 MiB build limit.
       makeUndrawnFormsPDF(),
     ];
     // CPU seconds on the reference machine (src/test-utils/cpu-budget.ts).
@@ -412,10 +408,9 @@ describe('font data caps', () => {
       expect([response.status, errorCode(response), checkCPUBudget(started, budgets[index] ?? 0)], `refused ${String(index)}`).toEqual([400, 'pdf_unprocessable', true]);
     }
 
-    // Font programs that cost the inflate guard: V9-3, 70 MB of zeros after
+    // Font programs that cost the inflate guard: 70 MB of zeros after
     // "stream" and a lone CR, and zlib starts nested in one stream. The
-    // survey skips font programs as they pass and the skeleton drops them
-    // (plan 0002, Revision: streaming upload and incremental stamping), so
+    // survey skips font programs as they pass and the skeleton drops them, so
     // nothing of ours inflates them and the files are accepted at once.
     const skipped = [
       makeOneFontPDF(TRUETYPE_FONT, HELVETICA_TEXT, [`${DESCRIPTOR} /FontFile2 7 0 R >>`, { dictionary: '/Filter /FlateDecode', data: deflate(new Uint8Array(70_000_000)), afterKeyword: '\r' }]),
@@ -427,7 +422,7 @@ describe('font data caps', () => {
       expect([response.status, checkCPUBudget(started, 2)], `skipped ${String(index)}`).toEqual([201, true]);
     }
 
-    // verify-10, V10-2: CMaps of 2 MiB each whose rewrite held strings and
+    // CMaps of 2 MiB each whose rewrite held strings and
     // arrays uncapped (5 KB files, 180 to 340 MB above baseline, accepted):
     // a bfchar destination of one 2 MiB literal string, and a one-code
     // bfrange followed by 700,000 empty strings.
@@ -444,7 +439,7 @@ describe('font data caps', () => {
       expect([response.status, errorCode(response), checkCPUBudget(started, 1), grewKB < 80 * 1024], `heavy CMap ${String(index)}`).toEqual([400, 'pdf_unprocessable', true, true]);
     }
 
-    // V9-2 and V9-1: a 5-glyph CFF program whose charstrings cost pdfjs
+    // A 5-glyph CFF program whose charstrings cost pdfjs
     // 8 s to validate, and a 32 MB /CIDToGIDMap (6 s). The copy drops
     // both, so the files are accepted and a request is created at once.
     const dropped = [
@@ -599,7 +594,7 @@ function makePaddedObjectStreamPDF(megabytes: number): Uint8Array {
   return makeOneFontPDF('null', HELVETICA_TEXT, [{ dictionary: `${OBJECT_STREAM} /Filter /FlateDecode`, data: deflater.result }]);
 }
 
-// verify-10, V10-1: an object stream whose offsets make pdf-lib parse one
+// An object stream whose offsets make pdf-lib parse one
 // array of numbers many times, each copy kept under its own object number.
 // Shape (a): count object numbers all at offset 0, where one array sits.
 // Shape (b): offsets 0, 1, 2 and on into a run of opening brackets around
@@ -613,7 +608,7 @@ function makeRepeatedOffsetsPDF(shape: 'same' | 'nested', count: number, numbers
 }
 
 // Object streams of 4 MiB of spaces each, /N 0: within the per-stream cap
-// and, for up to 49 of them, the guard's total (verify-10, V10-3).
+// and, for up to 49 of them, the guard's total.
 function makeManyObjectStreamsPDF(count: number): Uint8Array {
   const spaces = deflate(new Uint8Array(4 * 1024 * 1024).fill(0x20));
   return makeOneFontPDF(HELVETICA, HELVETICA_TEXT, Array.from({ length: count }, () => ({ dictionary: '/Type /ObjStm /N 0 /First 0 /Filter /FlateDecode', data: spaces })));
@@ -637,7 +632,7 @@ describe('memory caps', () => {
     // Built one at a time, so no file's construction raises the memory
     // peak another is measured against.
     const refused = [
-      // verify-09, Follow-up: 4 pages of one 4 MB string each, 455 to 540
+      // 4 pages of one 4 MB string each, 455 to 540
       // MB above baseline in pdfjs and the layout, then accepted.
       () => makeTextPagesPDF(Array.from({ length: 4 }, () => showStrings(1, 4_000_000))),
       // One string of 64 KiB and one byte, past the string cap.
@@ -659,12 +654,12 @@ describe('memory caps', () => {
       // pdf-lib), and 600,000 in an object stream: past 500,000 objects.
       () => makeOneFontPDF(HELVETICA, HELVETICA_TEXT, [`[${'0 '.repeat(4_900_000)}]`]),
       () => makeOneFontPDF('null', HELVETICA_TEXT, [{ dictionary: `${OBJECT_STREAM} /Filter /FlateDecode`, data: deflate(`5 0 [${'0 '.repeat(600_000)}]`) }]),
-      // verify-10, V10-1: 100 object numbers onto one array of 200,000
+      // 100 object numbers onto one array of 200,000
       // numbers, and the same as 100 nested arrays behind Flate (1 GB
       // above baseline and 5.6 s each, accepted).
       () => makeRepeatedOffsetsPDF('same', 100, 200_000),
       () => makeRepeatedOffsetsPDF('nested', 100, 200_000),
-      // V10-3: six object streams of 4 MiB, past 16 MiB in all (49 of
+      // Six object streams of 4 MiB, past 16 MiB in all (49 of
       // them took 3.6 s, accepted).
       () => makeManyObjectStreamsPDF(6),
     ];
@@ -690,7 +685,7 @@ describe('memory caps', () => {
   }, 60_000);
 });
 
-// Plan 0002, Revision: streaming upload and incremental stamping. Uploads
+// Uploads
 // stream through the pipeline; a file only the full rewrite can stamp is
 // taken up to 15 MB.
 const SCRIPT = '<< /S /JavaScript /JS (synthetic-script) >>';
@@ -753,7 +748,7 @@ describe('streaming upload', () => {
     expect((await client.post('/v1/signature_requests', { form })).status).toBe(201);
   });
 
-  // verify-21, V21-5: every refusal after the file part was stored.
+  // Every refusal after the file part was stored.
   it('removes the stored upload when the body after the file part is refused', async () => {
     const context = startScenario(app, 102);
     await seedPriceList(context);
@@ -776,7 +771,7 @@ describe('streaming upload', () => {
     expect(await app.sql(filesState)).toEqual([{ files: 0, skeletons: 0 }]);
   });
 
-  // verify-21, V21-4: the multipart reader copies each byte about once,
+  // The multipart reader copies each byte about once,
   // whatever the chunk sizes the caller sends.
   it('reads a 200 KB field sent a byte at a time quickly', async () => {
     const context = startScenario(app, 104);
@@ -789,7 +784,7 @@ describe('streaming upload', () => {
     expect([response.status, checkCPUBudget(started, 1.5)]).toEqual([400, true]);
   });
 
-  // verify-21, V21-6 (A1): the API's own size cap, not only the pdf
+  // The API's own size cap, not only the pdf
   // Worker's, refuses an upload past 100 MB.
   it('refuses an upload past 100 MB by its own count, whatever the pdf Worker reads', async () => {
     const context = startScenario(app, 103);
@@ -862,7 +857,7 @@ describe('streaming upload', () => {
     expect(events).toEqual(['stored original', 'body ended', 'stored skeleton']);
   }, 60_000);
 
-  // verify-24, V24-6: the regrouping where it is wired in. A body that
+  // The regrouping where it is wired in. A body that
   // arrives 1 KB at a time reaches the fan-out's consumers (here the
   // vault's seal of the original) in 64 KB chunks.
   it('hands an upload that arrives in small chunks to the survey and the vault in 64 KB chunks', async () => {

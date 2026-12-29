@@ -1,7 +1,7 @@
-// The docs site (vitepress). Built by pnpm docs:build into dist-docs/ and
-// served at paperfulpost.com/docs by the site Worker, which copies it into
-// dist-site/docs/ (plan 0003, open decision 4; this replaces plan 0002's
-// R2-behind-the-API arrangement).
+// The docs site (vitepress). Built by pnpm docs:build into dist/docs/,
+// which the API Worker's assets serve under /docs on the app origin
+// (src/api/docs-routes.ts). The site build copies the same output to
+// paperfulpost.com/docs.
 import { defineConfig } from 'vitepress';
 
 // Rule 5 waiver: vitepress requires a default export.
@@ -10,10 +10,10 @@ export default defineConfig({
   description: 'Developer reference for the paperfulpost API.',
   base: '/docs/',
   srcDir: '.',
-  outDir: '../dist-docs',
+  outDir: '../dist/docs',
   cleanUrls: true,
   // Light and dark follow the system, with no stored preference: VitePress
-  // writes nothing to the visitor's browser (plan 0003, R4-2).
+  // writes nothing to the visitor's browser.
   appearance: 'force-auto',
   srcExclude: ['README.md'],
   markdown: {
@@ -32,6 +32,7 @@ export default defineConfig({
         items: [
           { text: 'Conventions', link: '/guides/conventions' },
           { text: 'Webhooks', link: '/guides/webhooks' },
+          { text: 'Verify a receipt', link: '/guides/verify-receipt' },
           { text: 'SDKs', link: '/guides/sdks' },
           { text: 'CLI', link: '/guides/cli' },
           { text: 'MCP server', link: '/guides/mcp' },

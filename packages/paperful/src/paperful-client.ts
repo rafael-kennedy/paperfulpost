@@ -3,7 +3,7 @@
 // resource methods named as api.md names them, auto-pagination, automatic
 // idempotency keys, streamed uploads, webhook verification and test
 // helpers. A factory rather than `new Paperful()`: the repository's
-// conventions allow classes only for errors (plan 0002, Deviations).
+// conventions allow classes only for errors.
 import type { components } from './generated/paperful-api.ts';
 import { API_VERSION, DEFAULT_BASE_URL, sendRequest, type RequestOptions, type RequestSpec, type TransportOptions } from './http-transport.ts';
 import { createPagedList, type ListPage, type PagedList } from './paginate.ts';
@@ -18,6 +18,7 @@ export type WebhookEndpoint = Schemas['WebhookEndpoint'];
 export type PaperfulEvent = Schemas['Event'];
 export type Balance = Schemas['Balance'];
 export type RequestLog = Schemas['RequestLog'];
+export type CustodyTimeline = Schemas['CustodyTimeline'];
 
 type WithUpload<T> = Omit<T, 'file'> & { readonly file?: UploadInput };
 export type CreateSignatureRequestParams = WithUpload<Schemas['SignatureRequestCreate']>;
@@ -76,7 +77,7 @@ function createSignatureRequests(send: Send) {
     send<T>({ method: 'POST', path, ...(json === undefined ? {} : { json }), ...keyOf(options) });
   return {
     // file: a file_ ID, an https URL, or the PDF itself (Blob, bytes,
-    // stream, or uploadFromPath from paperful/node), streamed to the API.
+    // stream, or uploadFromPath from paperfulpost/node), streamed to the API.
     create: async (params: CreateSignatureRequestParams, options?: RequestOptions): Promise<SignatureRequest> => sendWithFile(send, { path: '/v1/signature_requests', params, options }),
     retrieve: async (id: string): Promise<SignatureRequest> => send<SignatureRequest>({ method: 'GET', path: `/v1/signature_requests/${idSegment(id)}` }),
     list: (params: ListSignatureRequestsParams = {}): PagedList<SignatureRequest> => listAt<SignatureRequest>(send, '/v1/signature_requests', params),
@@ -84,8 +85,14 @@ function createSignatureRequests(send: Send) {
     // Issues new signer_url and pdf_url and revokes the old ones.
     issueSignerLink: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/signer_link`, options),
     deleteData: async (id: string, options?: RequestOptions): Promise<SignatureRequest> => post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/delete_data`, options),
+    custodyTimeline: async (id: string): Promise<CustodyTimeline> => send<CustodyTimeline>({ method: 'GET', path: `/v1/signature_requests/${idSegment(id)}/custody_events` }),
     updateMetadata: async (id: string, metadata: Schemas['SignatureRequestMetadataUpdate']['metadata'], options?: RequestOptions): Promise<SignatureRequest> =>
       post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/metadata`, options, { metadata }),
+    extendOriginal: async (id: string, params: Schemas['OriginalExtend'], options?: RequestOptions): Promise<SignatureRequest> =>
+      post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/extend_original`, options, params),
+    // Returns at once; the release waits for confirmation with a fresh sign-in in the dashboard.
+    releaseOriginal: async (id: string, params: Schemas['OriginalRelease'], options?: RequestOptions): Promise<SignatureRequest> =>
+      post<SignatureRequest>(`/v1/signature_requests/${idSegment(id)}/release_original`, options, params),
   };
 }
 

@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
+import type { Mode } from '@/accounts/accounts-shared';
 import { toAppError } from '@/errors/app-error';
 
 export type AppDatabase = PgDatabase<PgQueryResultHKT>;
@@ -16,18 +17,22 @@ export function openPostgresDatabase(connectionString: string): OpenDatabase {
   return { database: drizzle({ client: pool }), close: async () => pool.end() };
 }
 
-// The request roles (plan 0002, role table). pfp_admin_dev and
-// pfp_intake_dev (the dev intake Worker, unit 5p) are local only and kept
-// out of this list; only src/intake/ names the intake role (a test checks).
-export const DB_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_purge'] as const;
-export type DBRole = (typeof DB_ROLES)[number] | 'pfp_admin_dev' | 'pfp_intake_dev';
+// The request roles. pfp_admin_dev is local only and kept out of this
+// list.
+export const DB_ROLES = ['pfp_app', 'pfp_public', 'pfp_queue_webhooks', 'pfp_purge', 'pfp_auth', 'pfp_provider', 'pfp_staff', 'pfp_deadlines'] as const;
+export type DBRole = (typeof DB_ROLES)[number] | 'pfp_admin_dev';
 
 export type TransactionOptions = {
   readonly role: DBRole;
   // HMAC(API_KEY_PEPPER, key) for pfp_app; null for every other role. The
-  // database derives account and mode from it (R1-2); nothing else about
-  // identity is ever set.
+  // database derives account and mode from it, or from session below;
+  // nothing else about identity is ever set.
   readonly apiKeyHMAC: string | null;
+  // A dashboard transaction as pfp_app: the session token's HMAC under
+  // SESSION_PEPPER and the mode the dashboard asked for. The database
+  // derives the account from the session and grants the mode only if the
+  // session may use it. Never set together with apiKeyHMAC.
+  readonly session?: { readonly tokenHMAC: string; readonly mode: Mode };
   // Set only by the test and local clock; production databases ignore it
   // because platform_settings.clock_override_allowed is false there.
   readonly clockOverride: Date | null;
@@ -35,7 +40,7 @@ export type TransactionOptions = {
 
 // Transactions here are short: slow work (PDFs, mail, webhook sends) runs
 // between them. These bound how long an open transaction can hold back the
-// event list's horizon (plan 0002, Deviations, "Event log position"): a
+// event list's horizon: a
 // statement ends within STATEMENT_TIMEOUT, and a transaction left waiting
 // between statements is ended within IDLE_TIMEOUT.
 const STATEMENT_TIMEOUT = '30s';
@@ -46,7 +51,7 @@ const SERIALIZATION = '40001';
 const MAX_ATTEMPTS = 3;
 
 // Every database access runs here: one transaction, its role switched, and
-// the key HMAC and clock set as transaction-local settings through bound
+// the key or session HMAC and clock set as transaction-local settings through bound
 // parameters.
 export async function runInTransaction<T>(
   db: AppDatabase,
@@ -59,6 +64,7 @@ export async function runInTransaction<T>(
         await tx.execute(sql.raw(`set local role ${options.role}`));
         await tx.execute(
           sql`select set_config('pfp.api_key', ${options.apiKeyHMAC ?? ''}, true), set_config('pfp.now', ${options.clockOverride?.toISOString() ?? ''}, true),
+            set_config('pfp.session', ${options.session?.tokenHMAC ?? ''}, true), set_config('pfp.session_mode', ${options.session?.mode ?? ''}, true),
             set_config('statement_timeout', ${STATEMENT_TIMEOUT}, true), set_config('idle_in_transaction_session_timeout', ${IDLE_TIMEOUT}, true)`,
         );
         return work(tx);

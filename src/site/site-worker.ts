@@ -1,4 +1,4 @@
-// The site Worker (plan 0003): static pages from the ASSETS binding, with
+// The site Worker: static pages from the ASSETS binding, with
 // headers, a per-connection rate limit, and the Markdown twin of a page for
 // a client that asks for text/markdown (coding agents do). Runs only for
 // page paths; workers/site/wrangler.jsonc sends assets straight through.

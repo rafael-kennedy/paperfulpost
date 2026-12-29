@@ -17,11 +17,11 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
-use paperful::types::{
+use paperfulpost::types::{
     ErrorErrorCode, SignatureRequestCreate, SignatureRequestCreateSigner, SignatureRequestStatus,
     WebhookEndpointCreate, WebhookEndpointCreateEnabledEventsItem, WebhookEndpointUpdate,
 };
-use paperful::{ApiErrorCode, Error, ListSignatureRequests, Paperful, TryStreamExt, Upload, metadata};
+use paperfulpost::{ApiErrorCode, Error, ListSignatureRequests, Paperful, TryStreamExt, Upload, metadata};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpSocket};
@@ -127,7 +127,7 @@ fn failure(status: u16, code: &str) -> Answer {
     )
 }
 
-fn signer() -> paperful::types::builder::SignatureRequestCreate {
+fn signer() -> paperfulpost::types::builder::SignatureRequestCreate {
     SignatureRequestCreate::builder().signer(SignatureRequestCreateSigner::builder().name("Example Signer"))
 }
 
@@ -284,7 +284,7 @@ async fn an_upload_streams_as_multipart_and_is_retried_only_when_it_can_be_reope
     let waits = Arc::new(Mutex::new(Vec::new()));
     let params = signer()
         .metadata(metadata([("ref", "a")]))
-        .attestation(paperful::types::SignatureRequestCreateAttestation::Boolean(true));
+        .attestation(paperfulpost::types::SignatureRequestCreateAttestation::Boolean(true));
     client(&server, &waits)
         .signature_requests()
         .create_with_upload(params, Upload::from_path(&pdf))

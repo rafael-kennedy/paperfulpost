@@ -1,5 +1,5 @@
-// How `paperful listen` paces its polling of /v1/events (plan 0002, unit
-// 16, R3-10): every 2 seconds; every 30 seconds once 5 minutes pass with
+// How `paperfulpost listen` paces its polling of /v1/events:
+// every 2 seconds; every 30 seconds once 5 minutes pass with
 // no event; back to 2 seconds on the next event; and it stops after 8
 // hours with none.
 const FAST_POLL_MILLISECONDS = 2000;

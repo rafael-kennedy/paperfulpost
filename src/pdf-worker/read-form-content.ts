@@ -1,6 +1,5 @@
 // The caller's page content as the body of one form XObject, for the
-// incremental tail (plan 0002, Revision: streaming upload and incremental
-// stamping, Security analysis, item 4). Read from the skeleton, which
+// incremental tail. Read from the skeleton, which
 // keeps each content stream's bytes as the caller sent them. As in the
 // full rewrite (embed-original-page.ts), one content stream is copied
 // still encoded, with its /Filter and /DecodeParms; a page split over

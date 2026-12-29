@@ -1,7 +1,6 @@
-// An original page as a form XObject in the stamped document (plan 0001,
-// The stamped document, Sanitizing). pdf-lib's own embedPage would do,
+// An original page as a form XObject in the stamped document. pdf-lib's own embedPage would do,
 // but it decodes the page's content with pdf-lib's inflater, which the
-// inflate guard cannot bound behind a second filter (Deviations, strict
+// inflate guard cannot bound behind a second filter (strict
 // Flate), and its object copier carries every object the page reaches,
 // annotations and actions included, into the output. So the form is built
 // here: its content is the page's one content stream exactly as sent,
@@ -10,7 +9,7 @@
 // decoder and joined. Its resources are copied through an allowlist
 // (page-resource-allowlist.ts): per kind of object only the keys drawing
 // reads, so no action, file specification, external reference or anything
-// else reaches the signer (verify-13, V13-1).
+// else reaches the signer.
 import {
   PDFArray, PDFBool, PDFDict, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFContext, type PDFDocument, type PDFObject, type PDFPage,
 } from 'pdf-lib';
@@ -47,12 +46,12 @@ function copyDict(copier: PageCopier, dict: PDFDict, schema: ResourceSchema): PD
 }
 
 // A name map's keys are resource or glyph names (a font named /F, a Type 3
-// glyph named /S), not dict keys, so the map itself is never judged
-// (verify-14, V14-1). Its values are: each must be a dict or a stream,
-// copied and judged through the entries schema, or, for a color space, an
-// array or one of the map's allowed names. Any other value, and any value
-// the entries schema drops, leaves no entry, so an action or a file spec
-// given as the map itself keeps none of its keys (verify-15, V15-1).
+// glyph named /S), not dict keys, so the map itself is never judged. Its
+// values are: each must be a dict or a stream, copied and judged through the
+// entries schema, or, for a color space, an array or one of the map's allowed
+// names. Any other value, and any value the entries schema drops, leaves no
+// entry, so an action or a file spec given as the map itself keeps none of
+// its keys.
 function isNameMapValue(schema: ResourceSchema, resolved: PDFObject | undefined): boolean {
   if (resolved instanceof PDFDict || resolved instanceof PDFRawStream) return true;
   if (resolved instanceof PDFArray) return schema.entryArrays;

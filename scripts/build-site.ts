@@ -1,4 +1,4 @@
-// pnpm site:build (plan 0003). Bundled by vite.site.config.ts so the CSS
+// pnpm site:build. Bundled by vite.site.config.ts so the CSS
 // goes through Tailwind and the .tsx view compiles; run from the repo
 // root. A preview goes to dist-site-preview/; --production writes
 // dist-site/, which workers/site deploys, and refuses unapproved copy.
@@ -12,7 +12,7 @@ const result = await writeSite({
   outDirectory,
   css,
   day: new Date().toISOString().slice(0, 10),
-  docsDirectory: 'dist-docs',
+  docsDirectory: 'dist/docs',
   approvedCopyKeys: listApprovedCopyKeys(),
   production,
 });

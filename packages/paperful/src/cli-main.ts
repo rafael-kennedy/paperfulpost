@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The `paperful` binary (npx paperful): wires the real process to runCLI.
+// The `paperfulpost` binary (npx paperfulpost): wires the real process to runCLI.
 import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
 import { resolveConfigDirectory } from './cli-config.ts';

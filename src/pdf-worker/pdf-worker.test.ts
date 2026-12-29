@@ -1,4 +1,4 @@
-// The pdf Worker sends nothing out (verify-11, V11-5): loading its entry
+// The pdf Worker sends nothing out: loading its entry
 // module disables fetch, and it still analyses a PDF without it.
 import { describe, expect, it } from 'vitest';
 import pdfWorker from '@/pdf-worker/pdf-worker';

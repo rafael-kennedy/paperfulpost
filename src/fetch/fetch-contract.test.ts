@@ -86,7 +86,7 @@ describe('fetch guard', () => {
     expect([response.status, errorCode(response)]).toEqual([400, 'file_too_large']);
     expect(cancelled).toBe(true);
     // Read ahead: one chunk each in the pipeline's stages, and one the
-    // upload's regrouping into 64 KB chunks holds (verify-23, V23-4).
+    // upload's regrouping into 64 KB chunks holds.
     expect(pulled * chunk.length).toBeLessThan(MAX_PDF_BYTES + 5 * chunk.length);
   });
 });

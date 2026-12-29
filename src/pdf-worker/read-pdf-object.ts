@@ -71,7 +71,7 @@ export function skipWhitespace(cursor: PDFCursor): void {
 // A run of regular bytes, such as a keyword or a number. At the end of an
 // incomplete buffer it needs more, since the run may go on.
 // No keyword or number is anywhere near MAX_WORD bytes; a longer run is
-// refused before it becomes a string (verify-21, V21-8).
+// refused before it becomes a string.
 export function readWord(cursor: PDFCursor): string {
   skipWhitespace(cursor);
   const start = cursor.position;

@@ -1,14 +1,12 @@
-// Plan 0002, Deviations, "Event log position" (fixes unit 4's polling):
-// an event whose transaction began first but commits after a later one
+// The event log's position: an event whose transaction began first but commits after a later one
 // must still reach a poller that has already been handed the later one's
 // position. On real Postgres, transaction A records an event and stays
 // open while B records one and commits; a poll then, and a poll from its
 // cursor once A commits, together list every event once, A before B.
 // Also on Postgres 16 (whose index scans cannot skip ahead the way later
 // versions' can): a list from the start of the log does not walk the
-// account's expired events (verify-34, V34-5), because its lower bound is
-// an index condition on events_position_idx under row security
-// (verify-35, V35-2).
+// account's expired events, because its lower bound is
+// an index condition on events_position_idx under row security.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createMemoryBlobStore } from '@/blobs/blobs-contract';
@@ -19,9 +17,9 @@ import { createFakeMailProvider } from '@/mail/mail-contract';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import { seedAccount, type SeededAccount } from '@/seed/scenarios/scenario-builders';
-import { createAPIApp } from '@/server/create-api-app';
+import { createAPIApp } from '@/api/create-api-app';
 import { openRaceDatabase, type RaceDatabase } from '@/test-utils/concurrency-database';
-import { fetchTestAssets, importTestVaultKeys, TEST_API_SECRETS, TEST_ORIGINS } from '@/test-utils/setup-app';
+import { createUnusedPaymentDeps, fetchTestAssets, importTestVaultKeys, TEST_API_SECRETS, TEST_ORIGINS } from '@/test-utils/setup-app';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 
@@ -45,12 +43,13 @@ async function buildAPI(database: AppDatabase = race.openDatabase('pfp_app_login
   const api = createAPIApp({
     resolveDeps: () => ({
       database, publicDatabase: database, assets: fetchTestAssets, vault, blobs, clock: systemClock, outboxMarker,
-      pdf: createPDFWorkerClient(async () => new Response(null, { status: 500 })),
+      pdf: createPDFWorkerClient(async () => new Response(null, { status: 500 })), auth: async () => new Response(null, { status: 500 }),
       rateLimiter: createMemoryRateLimiter(() => systemClock.now()), fetcher: async () => new Response(null, { status: 500 }),
-      origins: TEST_ORIGINS, queue: { sendBatch: async () => undefined }, secrets: TEST_API_SECRETS, mail: createFakeMailProvider({ vault, blobs }),
+      appEnv: 'test', origins: TEST_ORIGINS, queue: { sendBatch: async () => undefined }, secrets: TEST_API_SECRETS, mail: createFakeMailProvider({ vault, blobs }), verifyAddress: null,
+      ...createUnusedPaymentDeps(database),
     }),
   });
-  return { api, deps: { vault, clock: systemClock, outboxMarker } };
+  return { api, deps: { vault, clock: systemClock, outboxMarker, deadlines: createMemoryMarkerStore() } };
 }
 
 type API = ReturnType<typeof createAPIApp>;
@@ -176,7 +175,7 @@ describe('GET /v1/events from the start of the log', () => {
     // retained ones in log order, as they do in a real log. With this many
     // retained rows the planner keeps the position index (with 2,000 it
     // took events_account_idx and a sort, which hid a bound applied as a
-    // filter, verify-35 V35-2).
+    // filter).
     await insertEvents('expired', 300000, 40);
     await insertEvents('retained', 30000, 1);
     await race.owner('analyze events');

@@ -1,10 +1,10 @@
 // The API client a command uses: key and URL from a flag, then the
-// environment, then the config file `paperful login` wrote.
+// environment, then the config file `paperfulpost login` wrote.
 import { createPaperful, type Paperful } from './paperful-client.ts';
 import { DEFAULT_BASE_URL } from './http-transport.ts';
 import type { CLIEnvironment, CLIFailure } from './cli-environment.ts';
 import { PaperfulConnectionError, PaperfulError } from './paperful-error.ts';
-import { readConfig } from './cli-config.ts';
+import { checkAPIURL, readConfig } from './cli-config.ts';
 
 export type ConnectionFlags = { readonly 'api-key'?: string | undefined; readonly 'api-url'?: string | undefined };
 
@@ -20,33 +20,11 @@ function pickAPIURL(environment: CLIEnvironment, flags: ConnectionFlags, configu
 export async function resolveClient(environment: CLIEnvironment, flags: ConnectionFlags): Promise<{ readonly client: Paperful; readonly apiURL: string } | CLIFailure> {
   const config = await readConfig(environment.configDirectory);
   const apiKey = flags['api-key'] ?? environment.env['PAPERFUL_KEY'] ?? config?.apiKey;
-  if (apiKey === undefined || apiKey === '') return { kind: 'usage', message: 'No API key. Run `paperful login`, set PAPERFUL_KEY, or pass --api-key.' };
+  if (apiKey === undefined || apiKey === '') return { kind: 'usage', message: 'No API key. Run `paperfulpost login`, set PAPERFUL_KEY, or pass --api-key.' };
   const apiURL = pickAPIURL(environment, flags, config?.apiURL);
   const refusal = checkAPIURL(apiURL);
   if (refusal !== null) return refusal;
   return { client: createPaperful(apiKey, { baseURL: apiURL, fetch: environment.fetch, maxRetries: 2, sleep: async (milliseconds) => environment.sleep(milliseconds, environment.signal) }), apiURL };
-}
-
-// The key goes in every request, so it is sent over https only, or plain
-// http to this machine (a local API under wrangler dev).
-export function checkAPIURL(apiURL: string): CLIFailure | null {
-  let url: URL;
-  try {
-    url = new URL(apiURL);
-  } catch {
-    return { kind: 'usage', message: 'The API URL is not a URL.' };
-  }
-  if (url.protocol === 'https:') return null;
-  if (url.protocol === 'http:' && isLoopbackURL(apiURL)) return null;
-  return { kind: 'usage', message: 'The API URL must be https, or http to localhost: the key is not sent in the clear.' };
-}
-
-// An http or https URL whose host is this machine, as the URL parser
-// reads the host (so LOCALHOST and 127.1 count, and userinfo does not).
-export function isLoopbackURL(text: string): boolean {
-  if (!URL.canParse(text)) return false;
-  const url = new URL(text);
-  return (url.protocol === 'http:' || url.protocol === 'https:') && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
 }
 
 export function isFailure(value: object): value is CLIFailure {

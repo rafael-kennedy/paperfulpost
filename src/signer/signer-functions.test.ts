@@ -1,7 +1,7 @@
-// Plan 0002 Tests, Unauthenticated routes, at the database (R1-5, R3-1):
+// The unauthenticated routes, at the database:
 // signer_resolve and pdf_resolve are the only doors pfp_public has, each
-// returns one request or nothing, and they follow plan 0006's lifetime
-// rule. Unit 3 adds the same alarms at the routes.
+// returns one request or nothing, and they follow the links' lifetime
+// rule. signer-routes.test.ts has the same alarms at the routes.
 import { describe, expect, it } from 'vitest';
 import { HOUR } from '@/clock/clock-contract';
 import { useTestApp } from '@/test-utils/setup-app';
@@ -11,7 +11,7 @@ import { seedAccount, seedRequest, type SeededRequest } from '@/seed/scenarios/s
 const app = useTestApp();
 
 // signer_resolve takes the signer token and the link ID of the page's
-// path, which must name the same request (verify-13, V13-3).
+// path, which must name the same request.
 async function resolve(fn: 'signer_resolve' | 'pdf_resolve', token: string | null, linkID: string | null = null): Promise<string[]> {
   const text = fn === 'signer_resolve' ? 'select request_id from signer_resolve($1, $2)' : 'select request_id from pdf_resolve($1)';
   const params = [await app.hashLinkToken(token ?? ''), ...(fn === 'signer_resolve' ? [await app.hashLinkToken(linkID ?? '')] : [])];
@@ -59,8 +59,7 @@ describe('signer and PDF link resolution', () => {
       expired: `status = 'expired', status_detail = null`,
       checking: `status = 'processing', status_detail = 'checking'`,
       pastExpiresAt: `expires_at = $2::timestamptz - interval '1 second'`,
-      // Counted from create, so a rotation the moment before does not help
-      // (decision A4, verify-13 V13-4).
+      // Counted from create, so a rotation the moment before does not help.
       testLinkAged: `created_at = $2::timestamptz - interval '24 hours 1 second', links_issued_at = $2::timestamptz`,
       dataDeleted: `status = 'canceled', status_detail = 'by_caller', data_deleted_at = now(), signer_name_sealed = null,
         signer_address_sealed = null, metadata_sealed = null, name_hmac = null, address_hmac = null, stamped_object_key = null,
@@ -73,10 +72,10 @@ describe('signer and PDF link resolution', () => {
       expect(await resolvesBoth(request)).toBe(true);
       const params = change.includes('$2') ? [request.requestID, app.clock.now().toISOString()] : [request.requestID];
       await app.sql(`update requests set ${change} where id = $1`, params);
-      if (name === 'accountClosed') await app.sql('update accounts set closed_at = now() where id = $1', [account.accountID]);
+      if (name === 'accountClosed') await app.sql(`update accounts set close_state = 'closed', closing_at = now(), closed_at = now() where id = $1`, [account.accountID]);
       if ((await resolve('signer_resolve', request.signerToken, request.signerLinkID)).length > 0) stillResolving.push(`${name} signer`);
       if ((await resolve('pdf_resolve', request.pdfToken)).length > 0) stillResolving.push(`${name} pdf`);
-      if (name === 'accountClosed') await app.sql('update accounts set closed_at = null where id = $1', [account.accountID]);
+      if (name === 'accountClosed') await app.sql('update accounts set close_state = null, closing_at = null, closed_at = null where id = $1', [account.accountID]);
     }
     expect(stillResolving).toEqual([]);
   });
@@ -100,11 +99,11 @@ describe('signer and PDF link resolution', () => {
     const functions = await app.sql<{ name: string }>(`
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and has_function_privilege('pfp_public', p.oid, 'execute') order by 1`);
-    expect(functions.map((row) => row.name)).toEqual(['files_resolve_download', 'pdf_resolve', 'signer_frame_origins', 'signer_resolve']);
+    expect(functions.map((row) => row.name)).toEqual(['files_resolve_download', 'files_resolve_result_scan', 'files_resolve_staff_link', 'pdf_resolve', 'signer_frame_origins', 'signer_resolve']);
   });
 
   // signer_resolve hands the signer page what it shows and nothing else:
-  // no wrapped key, no account ID, no status (plan 0005, B3).
+  // no wrapped key, no account ID, no status.
   it('returns only the signer page fields from signer_resolve', async () => {
     const columns = await app.sql<{ name: string }>(`
       select unnest(proargnames) as name from pg_proc where proname = 'signer_resolve' offset 2`);

@@ -1,4 +1,4 @@
-/* The marketing site's stylesheet (plan 0003): the app's tokens plus a few
+/* The marketing site's stylesheet: the app's tokens plus a few
    page rules. Colours come only from tokens.css. */
 @import '../ui/tokens.css';
 @source '../site';
@@ -41,7 +41,7 @@
   grid-template-columns: 11rem minmax(0, 1fr);
 }
 
-/* Direction C (plan 0003): pen and ink over an editor. Pen marks are
+/* Direction C: pen and ink over an editor. Pen marks are
    inline SVG strokes in the pen-ink token; notes use the hand font. */
 .pen-stroke {
   display: block;

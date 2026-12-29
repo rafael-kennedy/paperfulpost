@@ -1,5 +1,4 @@
-// Plan 0002 Tests, Events and webhooks (unit 4, R2-1, R3-7, R3-8): the
-// sweeper sends no query while the KV marker says nothing changed for 15
+// The sweeper sends no query while the KV marker says nothing changed for 15
 // minutes, and delivers an event whose enqueue failed after commit.
 import { describe, expect, it } from 'vitest';
 import { MINUTE } from '@/clock/clock-contract';

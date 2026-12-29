@@ -1,11 +1,11 @@
 // What other features need from webhooks: whether a we_ ID names one of
 // this key's live (not deleted) endpoints (RLS hides every other account's
 // and mode's endpoints), and the queue the event writers and resend send
-// to (unit 4).
+// to.
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import type { QueueProducer } from '@/queues/queues-contract';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import type { AppTransaction } from '@/database/database-contract';
 import { createParamError } from '@/errors/app-error';
 import { webhookEndpointsTable } from '@/webhooks/webhooks-schema';
@@ -16,7 +16,7 @@ export async function assertEndpointExists(tx: AppTransaction, endpointID: strin
   if (rows.length === 0) throw createParamError('ERR_NOT_FOUND', param);
 }
 
-// The webhooks queue's messages (unit 4): IDs only. An outbox message asks
+// The webhooks queue's messages: IDs only. An outbox message asks
 // the consumer to fan one event out to its endpoints; a delivery message
 // asks for one attempt of one delivery. A malformed body is dropped.
 export const MAX_DELIVERY_ATTEMPTS = 11;
@@ -27,7 +27,7 @@ export const webhookMessageSchema = z.discriminatedUnion('kind', [
 export type WebhookMessage = z.infer<typeof webhookMessageSchema>;
 export type WebhookQueue = QueueProducer<WebhookMessage>;
 
-// After the event transaction commits (R1-17): one message per outbox
+// After the event transaction commits: one message per outbox
 // row. A failed send is logged, not thrown: the rows are committed, and
 // the sweeper sends them within about 5 minutes.
 export async function enqueueOutboxRows(queue: WebhookQueue, outboxIDs: readonly string[]): Promise<void> {
@@ -48,7 +48,7 @@ export async function enqueueFirstAttempts(queue: WebhookQueue, deliveryIDs: rea
 
 export const WEBHOOK_QUEUE_NAME = 'pfp-webhooks';
 // Where Queues moves a message that crashed the consumer on its first try
-// and every one of WEBHOOK_MAX_CRASH_RETRIES retries (verify-17 V17-4).
+// and every one of WEBHOOK_MAX_CRASH_RETRIES retries.
 // The same Worker consumes it (handle-dead-letter.ts). Both values match
 // workers/webhooks/wrangler.jsonc, which a config test checks.
 export const WEBHOOK_DEAD_LETTER_QUEUE_NAME = 'pfp-webhooks-dlq';
@@ -59,5 +59,5 @@ export const WEBHOOK_MAX_CRASH_RETRIES = 5;
 // Retries for a dead-letter message, also 150 seconds apart: about 4
 // hours. The likeliest cause of six crashes is a database outage, and the
 // dead-letter handler needs the database too, so a short budget would let
-// Queues drop the message and strand the delivery pending (verify-18 V18-1).
+// Queues drop the message and strand the delivery pending.
 export const WEBHOOK_DEAD_LETTER_MAX_RETRIES = 100;

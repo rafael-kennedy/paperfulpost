@@ -1,4 +1,4 @@
-// One marketing page as Markdown (plan 0003): the twin agents read. It
+// One marketing page as Markdown: the twin agents read. It
 // switches over the same sections as site-page-view.tsx, so the two say
 // the same things. Links are absolute so a twin read out of context works.
 import { readCopy, type CopyKey } from '@/copy/copy-shared';

@@ -1,4 +1,4 @@
--- Reads and writes for pfp_app (R1-2). Every caller-data table carries
+-- Reads and writes for pfp_app. Every caller-data table carries
 -- account_id and mode, and its one pfp_app policy compares both with the
 -- identity derived from pfp.api_key. The database catalog test fails if a
 -- table with those columns lacks this policy. Writes beyond these grants go
@@ -11,7 +11,8 @@ begin
   foreach t in array array[
     'api_keys', 'embed_origins', 'requests', 'signature_fields', 'page_codes', 'files', 'events', 'event_outbox',
     'webhook_endpoints', 'webhook_deliveries', 'idempotency_keys', 'custody_events', 'request_charges',
-    'metadata_index', 'request_logs'
+    'metadata_index', 'request_logs', 'ledger_entries', 'account_balances', 'top_ups', 'outbound_events', 'task_outbox',
+    'attestations', 'receipts', 'receipt_addenda', 'originals', 'account_exports', 'postal_events'
   ] loop
     execute format(
       'create policy account_mode_isolation on %I to pfp_app
@@ -25,7 +26,15 @@ $$;
 grant select on accounts to pfp_app;
 create policy own_account_select on accounts for select to pfp_app using (id = app_current_account_id());
 
--- Prices are not account data.
+-- Account rows without a mode: the account's one user and its legal
+-- acceptances, readable by either mode's identity.
+create policy own_account_select on account_users for select to pfp_app using (account_id = app_current_account_id());
+create policy own_account_select on legal_acceptances for select to pfp_app using (account_id = app_current_account_id());
+
+-- Prices and published legal documents are not account data.
+grant select on legal_documents to pfp_app;
+create policy legal_documents_select on legal_documents for select to pfp_app using (true);
+
 grant select on price_list to pfp_app;
 create policy price_list_select on price_list for select to pfp_app using (true);
 
@@ -36,17 +45,23 @@ grant select (id, account_id, mode, url, secret_key_version, payload_style, enab
   on webhook_endpoints to pfp_app;
 grant insert, update on webhook_endpoints to pfp_app;
 
-grant select on embed_origins, custody_events, webhook_deliveries to pfp_app;
-grant select, insert on signature_fields, page_codes, event_outbox, request_logs to pfp_app;
+grant select on embed_origins, custody_events, webhook_deliveries, attestations, receipts, receipt_addenda, postal_events to pfp_app;
+grant select, insert on signature_fields, page_codes, event_outbox, request_logs, task_outbox to pfp_app;
+-- Money is read here and written only by definer functions: ledger_append
+-- for the ledger and its cached balance, the payment functions for top-ups.
+grant select on ledger_entries, account_balances, top_ups, outbound_events, legal_acceptances to pfp_app;
+-- The user's credentials (password hash, MFA secret and last step,
+-- recovery code HMACs) are never readable by the API role.
+grant select (id, account_id, email, email_verified_at, mfa_enabled_at, created_at) on account_users to pfp_app;
 -- events.transaction_id is always its default, the writing transaction's ID:
 -- a chosen value could sit above the list's horizon forever or below a
--- cursor already handed out (plan 0002, Deviations, "Event log position").
+-- cursor already handed out.
 grant select, insert (id, account_id, mode, type, object_id, request_id, snapshot_sealed, api_version, created_at) on events to pfp_app;
 grant select, insert, update on files, request_charges to pfp_app;
 grant insert, update on requests to pfp_app;
 
 -- Signer and PDF token HMACs, and the signer link ID's HMAC, are read only
--- by the definer functions behind the public routes (verification V2-8).
+-- by the definer functions behind the public routes.
 -- The API writes them on issue and rotation but never reads them, so
 -- pfp_app may select every other column.
 do $$

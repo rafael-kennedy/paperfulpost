@@ -81,7 +81,7 @@ describe('webhook endpoints', () => {
     expect((await client.get(path)).body['metadata']).toEqual({ team: 'payroll-blue', tier: 'gold' });
     expect(((await client.get('/v1/webhook_endpoints')).body['data'] as { metadata: unknown }[]).map((row) => row.metadata)).toEqual([{ team: 'payroll-blue', tier: 'gold' }]);
   });
-  it('never lets the API set static_ip, by body or by its own database role (R1-25)', async () => {
+  it('never lets the API set static_ip, by body or by its own database role', async () => {
     const context = startScenario(app, 86);
     const account = await seedAccount(context);
     const client = createTestClient(app, account.testKey.raw);

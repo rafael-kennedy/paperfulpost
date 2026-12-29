@@ -1,4 +1,4 @@
-// The marketing site's pages (plan 0003), as data. Build-time code: it
+// The marketing site's pages, as data. Build-time code: it
 // prices the pricing page with billing's own priceRequest over the list
 // prices, so the site shows what a request is charged. Every word is a
 // copy key; code samples are code, not copy.
@@ -184,11 +184,14 @@ const EXAMPLES: readonly { readonly pages: number; readonly unbranded: boolean }
   { pages: 10, unbranded: true },
 ];
 
+// A worked example is a page-count request and nothing else: no add-ons.
+const EXAMPLE_OPTIONS = { mode: 'live', attestation: false, holdDays: null, mail: 'none' } as const;
+
 function buildExamples(day: string): readonly SiteExampleRow[] {
   const list = selectPricesInEffect(LIST_PRICES, day);
   return EXAMPLES.map((example) => ({
     ...example,
-    total: formatCents(priceRequest(list, { pageCount: example.pages, branding: example.unbranded ? 'unbranded' : 'standard' }).total),
+    total: formatCents(priceRequest(list, { ...EXAMPLE_OPTIONS, pageCount: example.pages, branding: example.unbranded ? 'unbranded' : 'standard' }).total),
   }));
 }
 

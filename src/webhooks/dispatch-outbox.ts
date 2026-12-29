@@ -1,15 +1,14 @@
-// Fans one outbox row out to its endpoints (plan 0002, unit 4, R1-17,
-// R3-7). In one transaction as pfp_queue_webhooks: outbox_targets lists the
-// event's endpoints (its own account and mode, at most 16), and
-// delivery_record inserts one delivery row per endpoint under the unique
-// (outbox ID, endpoint ID) constraint, returning null for a row that
-// already exists. Only new rows get a first-attempt message, sent after
-// the commit, so two copies of one outbox message record and send each
-// delivery once. Rows recorded but never sent (the consumer died between
-// commit and send) are sent by the next pass, a minute or more later. The
-// outbox row is marked dispatched only after the sends, so a failed send
-// leaves it for the sweeper. With no endpoints it is marked dispatched at
-// once and never swept again.
+// Fans one outbox row out to its endpoints. In one transaction as
+// pfp_queue_webhooks: outbox_targets lists the event's endpoints (its own
+// account and mode, at most 16), and delivery_record inserts one delivery row
+// per endpoint under the unique (outbox ID, endpoint ID) constraint,
+// returning null for a row that already exists. Only new rows get a
+// first-attempt message, sent after the commit, so two copies of one outbox
+// message record and send each delivery once. Rows recorded but never sent
+// (the consumer died between commit and send) are sent by the next pass, a
+// minute or more later. The outbox row is marked dispatched only after the
+// sends, so a failed send leaves it for the sweeper. With no endpoints it is
+// marked dispatched at once and never swept again.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { queryRows, type AppTransaction } from '@/database/database-contract';

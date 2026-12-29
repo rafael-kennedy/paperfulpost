@@ -10,7 +10,7 @@ import { SignerPage, type SignerFrame, type SignerLoad } from '@/signer/signer-p
 import { readSignerFragment, readSignerLinkID } from '@/signer/signer-shared';
 
 const { token, origin } = readSignerFragment(window.location.hash);
-// The path's link ID must name the same request as the token (V13-3).
+// The path's link ID must name the same request as the token.
 const linkID = readSignerLinkID(window.location.pathname);
 history.replaceState(null, '', window.location.pathname);
 const framed = window.self !== window.top;

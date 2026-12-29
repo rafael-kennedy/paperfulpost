@@ -1,4 +1,4 @@
-// Breakage alarms for the site Worker (plan 0003): Markdown only for a
+// Breakage alarms for the site Worker: Markdown only for a
 // client that names it, Vary and the security headers on every response,
 // the docs' own CSP, no twin for odd paths, and the rate limit.
 import { describe, expect, it } from 'vitest';

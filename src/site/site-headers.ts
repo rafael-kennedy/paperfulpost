@@ -1,4 +1,4 @@
-// Response headers for the marketing site and docs (plan 0003). The API's
+// Response headers for the marketing site and docs. The API's
 // src/server/http-security.ts is Hono middleware bound to per-request
 // context; the site Worker is a plain fetch handler, so its headers are
 // built here. Marketing pages run no script at all; the docs (VitePress)

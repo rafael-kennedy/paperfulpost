@@ -44,7 +44,7 @@ export type SeededKey = { readonly id: string; readonly raw: string; readonly hm
 export type SeededAccount = { readonly accountID: string; readonly indexKey: AccountIndexKey; readonly testKey: SeededKey };
 
 // Inserts a key row with a real HMAC. Live keys exist only for tests that
-// show the database refuses them; no plan A path creates one.
+// show the database refuses them; no production path creates one.
 export async function seedAPIKey(context: ScenarioContext, account: { readonly accountID: string }, mode: Mode): Promise<SeededKey> {
   const raw = `${API_KEY_PREFIXES[mode]}${generateOpaqueText(context.rng, 32)}`;
   const hmac = await context.deps.hashAPIKey(raw);
@@ -150,7 +150,7 @@ export async function seedRequest(context: ScenarioContext, account: SeededAccou
     signerNameSealed: signer.sealed['signer_name'] ?? null, signerAddressSealed: signer.sealed['signer_address'] ?? null,
     metadataSealed: signer.sealed['metadata'] ?? null, nameHMAC: hmacs.nameHMAC, addressHMAC: hmacs.addressHMAC,
     // The sealed address's city and state in plain, as a live create keeps
-    // them (plan 0003).
+    // them.
     signerCity: mode === 'live' ? signer.place.city : null, signerState: mode === 'live' ? signer.place.state : null,
     ...links.columns,
     createdAt: context.now, updatedAt: context.now, expiresAt: new Date(context.now.getTime() + 60 * DAY),
@@ -175,8 +175,8 @@ async function seedRequestChildren(context: ScenarioContext, parent: { requestID
 
 type SeededChargeState = 'refundable' | 'settled' | 'refunded';
 
-// The states the shared transition leaves at the seeded status (plan
-// 0004): open requests keep both lines refundable; a return settles both;
+// The states the shared transition leaves at the seeded status:
+// open requests keep both lines refundable; a return settles both;
 // a cancel or expiry refunds pages and settles the fee on a caller end.
 function pickSeededChargeStates(request: Pick<RequestRow, 'status' | 'statusDetail'>): { pages: SeededChargeState; fee: SeededChargeState } {
   switch (request.status) {

@@ -1,9 +1,9 @@
-// Plan 0002 Tests, Events and webhooks (unit 4): polling with
+// Polling with
 // starting_after reads every event once, in order, an event held above
-// the horizon for over a minute is logged (verify-34, V34-4), the lower
-// bound in log order hides no retained event (verify-35, V35-3), and resend
+// the horizon for over a minute is logged, the lower
+// bound in log order hides no retained event, and resend
 // sends an event again to its endpoints as they are now. The expired-rows
-// scan (V34-5) is tested on Postgres 16 in the concurrency suite: PGlite's
+// scan is tested on Postgres 16 in the concurrency suite: PGlite's
 // newer index scans skip ahead and never show it.
 import { describe, expect, it, vi } from 'vitest';
 import { seedAccount, seedPriceList, type SeededAccount } from '@/seed/scenarios/scenario-builders';
@@ -66,10 +66,11 @@ describe('GET /v1/events and the horizon', () => {
       spy.mockRestore();
     }
     expect(lines).toEqual([JSON.stringify({ level: 'info', metric: 'METRIC_EVENTS_HORIZON_HELD', seconds: 300 })]);
+    expect(app.operatorAlerts).toEqual(['ALERT_EVENTS_HORIZON_HELD']);
   });
 });
 
-// The list's lower bound (verify-35, V35-3): the transaction ID of the
+// The list's lower bound: the transaction ID of the
 // newest event a day before the 30-day window. Breaks when the bound moves
 // inside the window (it would hide an event of an earlier transaction) or
 // becomes strict (it would hide a retained event written by the same

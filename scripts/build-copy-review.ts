@@ -1,4 +1,4 @@
-// pnpm copy:review (plan 0003): builds the copy review page into
+// pnpm copy:review: builds the copy review page into
 // tmp/copy-review/, which Claude publishes as an artifact for Rafael. It
 // holds an inventory of every copy key (where it shows, its role, its
 // {name} variables, any length limit and the original placeholder hint)

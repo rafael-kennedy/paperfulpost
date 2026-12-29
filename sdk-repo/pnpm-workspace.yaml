@@ -1,0 +1,5 @@
+# The public SDK repository: the two npm packages. Python and Rust build
+# with uv and cargo in their own folders.
+packages:
+  - "packages/paperful"
+  - "packages/paperful-mcp"

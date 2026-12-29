@@ -1,4 +1,4 @@
-// The stamped document (unit 3; plan 0001, The stamped document): a new
+// The stamped document: a new
 // PDF in which each of the caller's pages is drawn whole as a form XObject
 // (embed-original-page.ts) on a page of its displayed size, the tag text
 // whited out on top of it, and, unless unbranded, the stamp in the first
@@ -86,6 +86,15 @@ export function shrinkMatrix(frame: PageFrame, shrunk: boolean): Matrix {
   return shrunk ? [SHRINK_SCALE, 0, 0, SHRINK_SCALE, 0, (1 - SHRINK_SCALE) * frame.height] : IDENTITY;
 }
 
+// Each caller page's transform from field coordinates to its stamped page,
+// in page order, for the console to draw fields where the page was drawn.
+export function readPageMatrices(corners: readonly { readonly frame: PageFrame; readonly corner: StampCorner | null }[], branded: boolean): Matrix[] {
+  return corners.map(({ frame, corner }) => shrinkMatrix(frame, branded && corner === null));
+}
+
+// The stamped bytes, and the transform of each of the caller's pages.
+export type StampedOutput = { readonly bytes: Uint8Array; readonly matrices: readonly Matrix[] };
+
 // White rectangles over the page's text tags, under the page's shrink;
 // empty when the page has none.
 export function formatWhiteOut(fields: readonly ResolvedField[], at: { readonly page: number; readonly shrink: Matrix }): string {
@@ -124,7 +133,7 @@ export async function startStamping(source: StampSource, at: { readonly total: n
 
 // The cover sheet, first in every stamped document.
 export function addCover(stamping: Stamping): PDFPage {
-  const cover = addCoverSheet(stamping.document, { fonts: stamping.fonts, logo: stamping.blackLogo });
+  const cover = addCoverSheet(stamping.document, { fonts: stamping.fonts, logo: stamping.blackLogo, imbBars: stamping.instructions.imbBars ?? null });
   finishPage(stamping, cover, null);
   return cover;
 }
@@ -166,7 +175,7 @@ export async function readRewritePushes(checked: CheckedPDF): Promise<readonly n
 }
 
 // surplus: /fields's pushes for this document, one per page.
-export async function stampPDF(source: StampSource, surplus: readonly number[]): Promise<Uint8Array> {
+export async function stampPDF(source: StampSource, surplus: readonly number[]): Promise<StampedOutput> {
   const original = source.checked.document;
   if (surplus.length !== original.getPageCount()) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   const appended = source.fields[0]?.source === 'appended';
@@ -191,5 +200,6 @@ export async function stampPDF(source: StampSource, surplus: readonly number[]):
     finishPage(stamping, page, { corner: placed.corner ?? 'bottom_right', number: index + 1 });
   });
   addClosingSheets(stamping, source);
-  return document.save({ useObjectStreams: true, addDefaultPage: false, updateFieldAppearances: false });
+  const bytes = await document.save({ useObjectStreams: true, addDefaultPage: false, updateFieldAppearances: false });
+  return { bytes, matrices: readPageMatrices(corners, branded) };
 }

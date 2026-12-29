@@ -1,9 +1,8 @@
-// The pages stamping adds around the caller's (plan 0001, The stamped
-// document): the cover sheet, the appended signature page, the unbranded
-// return sheet, and the test-mode watermark on every page (decision A4).
+// The pages stamping adds around the caller's: the cover sheet, the appended signature page, the unbranded
+// return sheet, and the test-mode watermark on every page.
 // Every word is a copy key (src/copy/copy-shared.ts) except the
-// watermark, whose text the plan fixes. US Letter, since plan A mails
-// nothing and the cover sheet's address window is a US #10 envelope's.
+// watermark, whose text is fixed. US Letter, since only the fake mail
+// provider exists and the cover sheet's address window is a US #10 envelope's.
 import { degrees, grayscale, type PDFFont, type PDFImage, type PDFPage, type PDFDocument } from 'pdf-lib';
 import { readCopy } from '@/copy/copy-shared';
 import { APPENDED_FIELD } from '@/pdf-worker/pdf-worker-contract';
@@ -61,10 +60,27 @@ export function drawWatermark(page: PDFPage, font: PDFFont): void {
   page.drawText(WATERMARK_TEXT, { x, y, size, font, color: grayscale(0.45), opacity: 0.3, rotate: degrees((angle * 180) / Math.PI) });
 }
 
+// USPS-B-3200 dimensions, in points: 22 bars an inch, each 0.02in wide, a
+// 0.145in full bar with a 0.048in tracker in its middle.
+const IMB = { pitch: INCH / 22, width: 0.02 * INCH, full: 0.145 * INCH, tracker: 0.048 * INCH } as const;
+
+function drawImb(page: PDFPage, bars: string, at: { readonly x: number; readonly y: number }): void {
+  const reach = (IMB.full - IMB.tracker) / 2;
+  for (let index = 0; index < bars.length; index += 1) {
+    const bar = bars.charAt(index);
+    const bottom = bar === 'D' || bar === 'F' ? at.y : at.y + reach;
+    const top = bar === 'A' || bar === 'F' ? at.y + IMB.full : at.y + reach + IMB.tracker;
+    page.drawRectangle({ x: at.x + index * IMB.pitch, y: bottom, width: IMB.width, height: top - bottom, color: grayscale(0) });
+  }
+}
+
+type CoverSheet = { readonly fonts: StampFonts; readonly logo: PDFImage | null; readonly imbBars: string | null };
+
 // The cover sheet: the logo in black (not when unbranded), our address
 // where a #10 window shows it, inside a cut line for a plain envelope, and
-// the mailing instructions. No IMb until decision 6 gives a Mailer ID.
-export function addCoverSheet(document: PDFDocument, sheet: { readonly fonts: StampFonts; readonly logo: PDFImage | null }): PDFPage {
+// the mailing instructions. The Intelligent Mail barcode sits above the
+// address once there is a Mailer ID.
+export function addCoverSheet(document: PDFDocument, sheet: CoverSheet): PDFPage {
   const page = document.addPage([LETTER.width, LETTER.height]);
   const { fonts, logo } = sheet;
   if (logo !== null) page.drawImage(logo, { x: INCH, y: LETTER.height - INCH, width: 1.6 * INCH, height: 1.6 * INCH * LOGO_ASPECT });
@@ -72,7 +88,9 @@ export function addCoverSheet(document: PDFDocument, sheet: { readonly fonts: St
   const window = { x: 0.875 * INCH, y: LETTER.height - 3.1 * INCH, width: 4.5 * INCH, height: 1.125 * INCH };
   page.drawRectangle({ ...window, borderColor: grayscale(0.4), borderWidth: 0.75, borderDashArray: [4, 3] });
   page.drawText(toWinAnsi(readCopy('COPY_COVER_CUT_LINE')), { x: window.x, y: window.y + window.height + 4, size: 7, font: fonts.regular, color: grayscale(0.4) });
-  drawLines(page, readCopy('COPY_COVER_ADDRESS').split('\n').map(toWinAnsi), { x: window.x + 18, y: window.y + window.height - 22, font: fonts.regular, size: 11 });
+  if (sheet.imbBars !== null) drawImb(page, sheet.imbBars, { x: window.x + 18, y: window.y + window.height - 6 - IMB.full });
+  const addressDrop = sheet.imbBars === null ? 22 : 30;
+  drawLines(page, readCopy('COPY_COVER_ADDRESS').split('\n').map(toWinAnsi), { x: window.x + 18, y: window.y + window.height - addressDrop, font: fonts.regular, size: 11 });
   drawLines(page, wrapText(readCopy('COPY_COVER_INSTRUCTIONS'), fonts.regular, { size: 11, width: LETTER.width - 2 * INCH }), {
     x: INCH, y: window.y - 0.6 * INCH, font: fonts.regular, size: 11,
   });
@@ -94,7 +112,7 @@ export function formatReference(reference: string): string {
   return reference.match(/.{1,4}/gu)?.join('-') ?? reference;
 }
 
-// The unbranded return sheet (plan 0001, Unbranded): heading, the
+// The unbranded return sheet: heading, the
 // request's reference, and each page with its first words.
 export function addReturnSheet(document: PDFDocument, sheet: { readonly fonts: StampFonts; readonly reference: string; readonly firstWords: readonly string[] }): PDFPage {
   const page = document.addPage([LETTER.width, LETTER.height]);

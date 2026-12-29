@@ -1,4 +1,4 @@
-// The marketing site's page model (plan 0003): each page is a list of
+// The marketing site's page model: each page is a list of
 // sections, a closed union. The HTML view (site-page-view.tsx) and the
 // Markdown twin (render-site-markdown.ts) both switch over it
 // exhaustively, so a new section kind breaks typecheck in both until both
@@ -9,8 +9,7 @@ import type { CodeSample } from '@/ui/code-block';
 // The public origin. Canonical URLs, the sitemap and llms.txt use it.
 export const SITE_ORIGIN = 'https://paperfulpost.com';
 
-// Where enterprise interest goes until a form exists (plan 0003, open
-// decision 3).
+// Where enterprise interest goes until a form exists.
 export const ENTERPRISE_CONTACT_HREF = 'mailto:hello@paperfulpost.com';
 
 export type SiteAction = { readonly labelKey: CopyKey; readonly href: string; readonly tone: 'primary' | 'secondary' };

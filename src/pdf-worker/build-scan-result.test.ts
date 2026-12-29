@@ -1,10 +1,9 @@
-// Plan 0002, unit 5p, Intake sequence step 6, after verify-20: the result
-// file keeps nothing a phone appended after a JPEG's end of image (V20-1),
+// The result
+// file keeps nothing a phone appended after a JPEG's end of image,
 // and /scan/result refuses an image too large to decode and a body past
-// the upload cap before holding it (V20-3), including a size hidden in a
-// later IHDR or an APNG frame, which pdf-lib's decoder would use
-// (verify-22, V22-1). Called on the pdf app in
-// process, as the intake-dev Worker calls it through its binding.
+// the upload cap before holding it, including a size hidden in a
+// later IHDR or an APNG frame, which pdf-lib's decoder would use. Called on the pdf app in
+// process, as the staff Worker calls it through its binding.
 import { deflate } from 'pako';
 import { describe, expect, it } from 'vitest';
 import { MAX_SCAN_BYTES } from '@/files/files-shared';
@@ -115,7 +114,7 @@ describe('scan result caps', () => {
 
   // pdf-lib's decoder takes the last IHDR's size and inflates each APNG
   // frame at its fcTL size: each probe cost about 300 to 500 MB before
-  // the chunks were walked (V22-1).
+  // the chunks were walked.
   it.each([
     ['a second IHDR claiming 8,000 by 8,000 pixels', ihdr(8_000, 8_000)],
     ['an APNG frame of 8,000 by 8,000 pixels', [...chunk('acTL', [...uint32(1), ...uint32(0)]), ...chunk('fcTL', [...uint32(0), ...uint32(8_000), ...uint32(8_000), ...uint32(0), ...uint32(0), 0, 1, 0, 1, 0, 0])]],

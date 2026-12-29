@@ -1,5 +1,4 @@
-// The upload path must stay flat in memory (plan 0002, Revision: streaming
-// upload; the API reads multipart parts as they arrive). A 100 MB source is
+// The upload path must stay flat in memory. A 100 MB source is
 // read only as fast as the body is taken, and the body is well-formed
 // multipart that a standard parser reads back.
 import { describe, expect, it } from 'vitest';

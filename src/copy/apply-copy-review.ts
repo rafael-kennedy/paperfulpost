@@ -1,5 +1,5 @@
 // Applies Rafael's copy review (the copy review page's saved entries) to
-// the drafts and approval records (plan 0003). An edited or approved entry
+// the drafts and approval records. An edited or approved entry
 // replaces its draft; an approved one gets a record with the text's hash;
 // any other status drops an existing record. An entry whose {name}
 // variables differ from the draft's is skipped, since the code fills

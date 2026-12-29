@@ -1,6 +1,5 @@
 //! The Rust SDK against the real API app, driven by the repository's
-//! src/devtools/devtools-end-to-end.test.ts (plan 0002, Unit 16 addendum:
-//! Rust SDK). That test serves the in-process API on a local port and runs
+//! src/devtools/devtools-end-to-end.test.ts. That test serves the in-process API on a local port and runs
 //! this program with:
 //!
 //! - `PAPERFUL_KEY`, `PAPERFUL_API_URL`: a seeded test key and the API.
@@ -12,13 +11,13 @@
 //! It creates a request from the file (streamed), polls it, advances it,
 //! verifies the webhook deliveries, and prints a JSON summary the test
 //! checks. Synthetic names only.
-use paperful::types::{
+use paperfulpost::types::{
     SignatureRequestAdvance, SignatureRequestAdvanceOutcome, SignatureRequestAdvanceStatus, SignatureRequestCreate,
     SignatureRequestCreateSigner, WebhookEndpoint, WebhookEndpointCreate, WebhookEndpointCreateEnabledEventsItem,
     WebhookEndpointUpdate,
 };
-use paperful::webhooks::{VerifyOptions, sign_webhook, verify_webhook};
-use paperful::{
+use paperfulpost::webhooks::{VerifyOptions, sign_webhook, verify_webhook};
+use paperfulpost::{
     ApiErrorCode, Error, ListParams, ListSignatureRequests, Paperful, TryStreamExt, Upload, WebhookDelivery, metadata,
 };
 use serde_json::{Value, json};

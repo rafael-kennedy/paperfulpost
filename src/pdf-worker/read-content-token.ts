@@ -1,5 +1,5 @@
 // One lexer for content streams, shared by the content caps and the
-// analysis copy (verify-08). It follows ISO 32000-1, 7.2 and pdfjs's
+// analysis copy. It follows ISO 32000-1, 7.2 and pdfjs's
 // Lexer where they agree. Where a hostile stream could make the two
 // disagree, the analysis copy re-serializes the tokens this lexer saw,
 // so pdfjs reads them the same way (see build-analysis-copy.ts).
@@ -75,7 +75,7 @@ function skipRegular(content: Uint8Array, start: number): number {
 }
 
 // The token at start, which must not be whitespace. "<<" and ">>" are
-// one token each (verify-08, V8-1): read as "<" and a hex string, a
+// one token each: read as "<" and a hex string, a
 // dictionary bracket hid every Do after it on its line.
 export function readContentToken(content: Uint8Array, start: number): ContentToken {
   const byte = content[start];
@@ -102,8 +102,7 @@ function readHexDigit(byte: number | undefined): number {
 // A name's bytes after the solidus, up to end (where the name token
 // ends), as pdf.js 6.5.438's Lexer.getName decodes them: #xx is one
 // byte; after a # that is not followed by two hex digits, the bytes it
-// was followed by are kept as written, up to two, whatever they are
-// (verify-29, V29-3).
+// was followed by are kept as written, up to two, whatever they are.
 export function decodeNameBytes(bytes: ArrayLike<number>, range: { readonly start: number; readonly end: number }): string {
   let decoded = '';
   for (let index = range.start; index < range.end;) {

@@ -20,21 +20,6 @@
       "approvedAt": "2026-12-18",
       "basis": "tacit"
     },
-    "COPY_INTAKE_ACCEPT": {
-      "sha256": "4ead932131aaba0c4cd8f9ad62ecb9dc2fa840dd7ab169a1a91d31d5817f9522",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
-    },
-    "COPY_INTAKE_DEV_ONLY": {
-      "sha256": "1f22fa41dd07a3f1684e577014edf9fecea0b2a402fbae820d43aac3f45fd38e",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
-    },
-    "COPY_INTAKE_DISCARD": {
-      "sha256": "e78d29799c3be0e79e458b24d61d451d94337b6b248fdeb2a38089611d8300ae",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
-    },
     "COPY_INTAKE_ERROR": {
       "sha256": "cb1b20919b2facde1b032f1cf305edbe2c71f081eef27da27bab183909f6c21b",
       "approvedAt": "2026-12-18",
@@ -50,16 +35,6 @@
       "approvedAt": "2026-12-18",
       "basis": "tacit"
     },
-    "COPY_INTAKE_LETTER": {
-      "sha256": "c9e93a4886ec4e4e19de0a89694d86c12b60e6c84ce9baf8a6906f7b566d0b05",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
-    },
-    "COPY_INTAKE_LETTERS": {
-      "sha256": "db6838aff06460a7875b6a439a3005c5b25c77921f5c1164887c2702f4fb83db",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
-    },
     "COPY_INTAKE_MATCHED": {
       "sha256": "a746a026908f9998dec1a1710016adc4e98412610d6115064d0feec220898d00",
       "approvedAt": "2026-12-18",
@@ -70,23 +45,8 @@
       "approvedAt": "2026-12-18",
       "basis": "tacit"
     },
-    "COPY_INTAKE_MULTIPLE": {
-      "sha256": "1b0ed25cee5c2a4a65185197d99f6e29ca1a4a0c94e56d506145d2bd7ee5bc2d",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
-    },
-    "COPY_INTAKE_NO_LETTERS": {
-      "sha256": "ddb7872bcb37daa4a8704d7248e0b0c3d49f0e2d722e03d8703c196c1b0f99af",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
-    },
     "COPY_INTAKE_READING": {
       "sha256": "8e1101d6a3eb0e12a2ead0a1cdcabbaca2be41ffa2d88a69d07dca0cef771c7b",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
-    },
-    "COPY_INTAKE_REFUSE": {
-      "sha256": "04a7008588546b4df8e6917d485e1b7f5488b524fc3ba0a79b0630b011759f3c",
       "approvedAt": "2026-12-18",
       "basis": "tacit"
     },
@@ -100,11 +60,6 @@
       "approvedAt": "2026-12-18",
       "basis": "tacit"
     },
-    "COPY_INTAKE_RESULT": {
-      "sha256": "2172d71d0cf4de695a5e47d7c23cc139f7604c8e8b3023832e14b8fba6e2f084",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
-    },
     "COPY_INTAKE_SCAN_PAGE": {
       "sha256": "68d4a7dd7a0a8287ce5412fd4c8e1468359ddba29d95e34605eeb7b8451595ea",
       "approvedAt": "2026-12-18",
@@ -112,11 +67,6 @@
     },
     "COPY_INTAKE_STATE": {
       "sha256": "115bdaef9d6b79f47ff4b42408fc2a1565b84f2ea7accb1435422b3f8c923621",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
-    },
-    "COPY_INTAKE_TITLE": {
-      "sha256": "be47865547936cab3af05d67416589a81755e48066e2e39ad49469bf71d216c1",
       "approvedAt": "2026-12-18",
       "basis": "tacit"
     },

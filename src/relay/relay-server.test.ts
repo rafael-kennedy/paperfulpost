@@ -1,4 +1,4 @@
-// The relay sends only what the webhooks Worker signed (unit 4, R1-25):
+// The relay sends only what the webhooks Worker signed:
 // anything else gets 401, and a signed delivery still passes the relay's
 // own address guard.
 import { request } from 'node:http';
@@ -85,7 +85,7 @@ describe('relay server', () => {
     expect([signed.status, signed.text]).toEqual([502, JSON.stringify({ error: 'ERR_URL_REFUSED' })]);
   });
 
-  // V17-2: the signed body never follows a redirect to a host the account
+  // The signed body never follows a redirect to a host the account
   // did not register.
   it('returns a 307 as the answer, with one connection made', async () => {
     const body = JSON.stringify({ url: 'https://hooks.caller-fixture.net/hook', headers: { 'webhook-signature': 'v1,fixture' }, body: encodeBase64URL(new TextEncoder().encode('{}')) });

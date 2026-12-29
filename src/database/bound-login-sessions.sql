@@ -1,14 +1,13 @@
 -- Session limits for every login of a request role, the pfp_ roles
--- without a login of their own (verify-34, V34-4).
+-- without a login of their own.
 -- runInTransaction sets the same limits per transaction, but a session
 -- that skips it (a script, an operator's psql as a Worker login, a future
 -- purge) would otherwise hold the event list's horizon, and so every
--- account's GET /v1/events, for as long as it likes (plan 0002,
--- Deviations, "Event log position"). Role settings apply to the login
+-- account's GET /v1/events, for as long as it likes. Role settings apply to the login
 -- that connects, not to a role it is a member of, so each login gets
 -- them: the local ones from create-local-roles.sql and the production
--- ones plan B's runbook creates, whenever this file runs after them.
--- Only the application logins (verify-35, V35-1): a login named
+-- ones the first-deploy runbook creates, whenever this file runs after them.
+-- Only the application logins: a login named
 -- pfp_<role>_login that uses (not administers) a pfp_ role without a
 -- login, and is not a superuser, CREATEROLE or BYPASSRLS login. On
 -- Postgres 16 a CREATEROLE login that creates a role is granted it with

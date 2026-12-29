@@ -1,28 +1,41 @@
 [project]
-name = "paperful"
+name = "paperfulpost"
 version = "0.1.0"
-description = "Python SDK for the paperfulpost API. Not published; publishing waits for Rafael's approval."
-requires-python = ">=3.10"
-license = { text = "UNLICENSED" }
+description = "Python SDK for the paperfulpost API: have a person sign a PDF on paper and follow it to the result."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["paperfulpost", "signature", "wet-ink", "signing", "sdk", "webhooks"]
 dependencies = [
   "httpx>=0.27,<1",
   "attrs>=23.2",
   "python-dateutil>=2.8",
 ]
 
+[project.urls]
+Homepage = "https://app.paperfulpost.com/docs"
+Repository = "https://github.com/rafael-kennedy/paperfulpost-sdks"
+
 [dependency-groups]
 dev = [
-  "openapi-python-client>=0.26",
+  # 0.30 generates code that imports httpx2, which this package does not depend on.
+  "openapi-python-client>=0.29.1,<0.30",
   "pytest>=8",
   "pip-audit>=2.7",
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/paperful"]
+packages = ["src/paperfulpost"]
+
+# An allowlist. hatchling adds the nearest .gitignore whatever it says, so the
+# package keeps its own: without one the sdist carries the repository's.
+[tool.hatch.build.targets.sdist]
+include = ["/src/paperfulpost", "/README.md", "/LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

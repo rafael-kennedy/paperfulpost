@@ -5,7 +5,8 @@
     "tailwindcss",
     "@fontsource-variable/newsreader",
     "@fontsource-variable/source-serif-4",
-    "@fontsource/fira-mono", "@fontsource/caveat"
+    "@fontsource/fira-mono", "@fontsource/caveat",
+    "wrangler"
   ],
   "ignoreIssues": {
     "src/errors/errors-shared.ts": [
@@ -25,13 +26,19 @@
         "src/**/*-worker.ts",
         "src/relay/relay-server.ts",
         "src/signer/signer-main.tsx",
+        "src/web/start-web-app.tsx",
         "scripts/*.{ts,mjs}",
+        "packages/tools/*.mjs",
+        "sdk-repo/scripts/run-*.ts",
+        "sdk-repo/scripts/*.test.ts",
         "src/**/*.test.{ts,tsx}",
         "e2e/**/*.ts"
       ],
       "project": [
         "src/**/*.{ts,tsx}",
         "scripts/**/*.{ts,mjs}",
+        "packages/tools/*.mjs",
+        "sdk-repo/scripts/*.ts",
         "e2e/**/*.ts"
       ]
     },

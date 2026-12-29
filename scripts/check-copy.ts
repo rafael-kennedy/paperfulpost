@@ -1,4 +1,4 @@
-// Copy check (conventions rule 32; plan 0002, unit 3): every COPY_ key a
+// Copy check (conventions rule 32): every COPY_ key a
 // source file names has a draft, and every draft is used. Approval records
 // wait for a copy store (see src/copy/copy-shared.ts).
 import { readFileSync, readdirSync } from 'node:fs';

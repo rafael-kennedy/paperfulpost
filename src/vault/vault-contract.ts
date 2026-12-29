@@ -1,4 +1,4 @@
-// The one door to the vault Worker (plan 0002, unit 1, Encryption). Other
+// The one door to the vault Worker. Other
 // Workers reach it only through a service binding: it has no route and no
 // workers.dev URL. Each method is one call, so a request's fields are
 // sealed or opened in a single round trip. What this does not stop: a
@@ -12,25 +12,34 @@ import { MODES, type Mode } from '@/accounts/accounts-shared';
 import { readStreamBytes, streamBytes } from '@/bytes/bytes-contract';
 
 // The ciphertext's owner: account, mode and request. A file uploaded before
-// its request exists uses its own file ID as the subject.
+// its request exists uses its own file ID as the subject. An intake (one
+// returned envelope) belongs to no account and no mode until its pages are
+// matched, and may hold pages of several: it is sealed as account intake,
+// mode none, under its own ID.
+const SEALING_MODES = [...MODES, 'none'] as const;
 export type SealingSubject = { readonly accountID: string; readonly mode: Mode; readonly subjectID: string };
 export type SealingContext = SealingSubject & { readonly dataKeyWrapped: string; readonly keyVersion: number };
-// Which stored object a sealed document is (verification V2-7): its kind
+// What the vault itself takes: a subject of any of those owners.
+export type VaultSubject = { readonly accountID: string; readonly mode: (typeof SEALING_MODES)[number]; readonly subjectID: string };
+export type VaultContext = VaultSubject & { readonly dataKeyWrapped: string; readonly keyVersion: number };
+// Which stored object a sealed document is: its kind
 // and the ID of its row or object key, so two documents sealed under one
 // request key cannot be swapped in storage and still open.
-// skeleton: the pdf Worker's skeleton bundle of an uploaded file (plan
-// 0002, Revision: streaming upload and incremental stamping).
-// intake_scan: a dev intake upload (unit 5p), sealed under its intake's key.
+// skeleton: the pdf Worker's skeleton bundle of an uploaded file, which
+// incremental stamping reads back at create.
+// intake_scan: an intake's upload or envelope image, sealed under its
+// intake's key.
 const DOCUMENT_KINDS = ['original', 'stamped', 'result_scan', 'letter', 'skeleton', 'intake_scan'] as const;
 type DocumentRef = { readonly kind: (typeof DOCUMENT_KINDS)[number]; readonly objectID: string };
-export type DocumentSealingContext = SealingContext & { readonly document: DocumentRef };
+export type DocumentSealingContext = VaultContext & { readonly document: DocumentRef };
 export type AccountIndexKey = { readonly accountID: string; readonly indexKeyWrapped: string; readonly keyVersion: number };
 
-// R2-10: the label's first element names its use.
+// The label's first element names its use.
 export type IndexLabel = readonly ['metadata', string, string] | readonly ['name', string] | readonly ['address', string];
 
 export const sealingSubjectSchema = z.object({ accountID: z.string().min(1), mode: z.enum(MODES), subjectID: z.string().min(1) });
-export const sealingContextSchema = sealingSubjectSchema.extend({ dataKeyWrapped: z.string().min(1), keyVersion: z.number().int() });
+export const vaultSubjectSchema = z.object({ accountID: z.string().min(1), mode: z.enum(SEALING_MODES), subjectID: z.string().min(1) });
+export const sealingContextSchema = vaultSubjectSchema.extend({ dataKeyWrapped: z.string().min(1), keyVersion: z.number().int() });
 const documentSealingContextSchema = sealingContextSchema.extend({
   document: z.object({ kind: z.enum(DOCUMENT_KINDS), objectID: z.string().min(1).max(256) }),
 });
@@ -53,6 +62,24 @@ type WebhookSignatureRequest = z.infer<typeof webhookSignatureRequestSchema>;
 
 // Document routes carry their context in this header; the body is the
 // document stream.
+// One TOTP code to check against a user's sealed secret at a time (ISO).
+export const totpCheckSchema = z.object({
+  userID: z.string().min(1),
+  secretSealed: z.string().min(1).max(512),
+  keyVersion: z.number().int(),
+  code: z.string().regex(/^\d{6}$/u),
+  at: z.iso.datetime(),
+  lastStep: z.number().int().nullable(),
+});
+export type TOTPCheck = z.infer<typeof totpCheckSchema>;
+
+// A receipt or addendum payload to sign with the named mode's key. The
+// vault refuses one whose livemode disagrees with that mode.
+export const receiptSignRequestSchema = z.object({
+  mode: z.enum(MODES), kind: z.enum(['receipt', 'addendum']), payload: z.record(z.string(), z.unknown()),
+});
+export type ReceiptSignRequest = z.infer<typeof receiptSignRequestSchema>;
+
 export const VAULT_CONTEXT_HEADER = 'x-vault-context';
 
 // The sealing context travels as JSON in one header, beside a streamed body.
@@ -69,19 +96,27 @@ export function readDocumentContextHeader(text: string): DocumentSealingContext 
 }
 
 export type VaultClient = {
-  readonly createDataKey: (subject: SealingSubject) => Promise<{ dataKeyWrapped: string; keyVersion: number }>;
+  readonly createDataKey: (subject: VaultSubject) => Promise<{ dataKeyWrapped: string; keyVersion: number }>;
   readonly sealDocument: (context: DocumentSealingContext, document: ReadableStream<Uint8Array>) => Promise<ReadableStream<Uint8Array>>;
   // The stream errors if the document was tampered with, truncated or
   // sealed for another subject or object; use its bytes only once it ends
   // cleanly.
   readonly openDocument: (context: DocumentSealingContext, sealed: ReadableStream<Uint8Array>) => Promise<ReadableStream<Uint8Array>>;
-  readonly sealFields: (context: SealingContext, fields: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
-  readonly openFields: (context: SealingContext, sealed: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
+  readonly sealFields: (context: VaultContext, fields: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
+  readonly openFields: (context: VaultContext, sealed: Readonly<Record<string, string>>) => Promise<Record<string, string>>;
   readonly createAccountIndexKey: (accountID: string) => Promise<{ indexKeyWrapped: string; keyVersion: number }>;
   readonly computeIndexHMACs: (account: AccountIndexKey, labels: readonly IndexLabel[]) => Promise<string[]>;
+  // One label's HMAC under each of up to 200 accounts' keys, in order: the
+  // unmatched-mail search's one vault call.
+  readonly computeIndexHMACAcrossAccounts: (accounts: readonly AccountIndexKey[], label: IndexLabel) => Promise<string[]>;
   readonly issueWebhookSecret: (endpoint: SealingSubject) => Promise<{ secret: string; secretWrapped: string; keyVersion: number }>;
-  // The webhook-signature header value for one delivery (unit 4).
+  // The webhook-signature header value for one delivery.
   readonly signWebhook: (request: WebhookSignatureRequest) => Promise<string>;
+  // A new TOTP secret: shown once to the account user, stored sealed.
+  readonly issueTOTPSecret: (userID: string) => Promise<{ secret: string; secretSealed: string; keyVersion: number }>;
+  readonly verifyTOTP: (check: TOTPCheck) => Promise<number | null>;
+  // A compact JWS of the payload under the mode's receipt key.
+  readonly signReceipt: (request: ReceiptSignRequest) => Promise<string>;
 };
 
 const errorBodySchema = z.object({ error: z.string() });
@@ -130,9 +165,15 @@ export function createVaultClient(fetcher: (request: Request) => Promise<Respons
       postJSON('/account-index-keys', { accountID }, z.object({ indexKeyWrapped: z.string(), keyVersion: z.number() })),
     computeIndexHMACs: async (account, labels) =>
       (await postJSON('/index-hmacs', { account, labels }, z.object({ hmacs: z.array(z.string()) }))).hmacs,
+    computeIndexHMACAcrossAccounts: async (accounts, label) =>
+      (await postJSON('/index-hmacs/accounts', { accounts, label }, z.object({ hmacs: z.array(z.string()) }))).hmacs,
     issueWebhookSecret: async (endpoint) =>
       postJSON('/webhook-secrets', endpoint, z.object({ secret: z.string(), secretWrapped: z.string(), keyVersion: z.number() })),
     signWebhook: async (request) => (await postJSON('/webhook-signatures', request, z.object({ signature: z.string() }))).signature,
+    issueTOTPSecret: async (userID) =>
+      postJSON('/totp-secrets', { userID }, z.object({ secret: z.string(), secretSealed: z.string(), keyVersion: z.number() })),
+    verifyTOTP: async (check) => (await postJSON('/totp-checks', check, z.object({ step: z.number().nullable() }))).step,
+    signReceipt: async (request) => (await postJSON('/receipt-signatures', request, z.object({ jws: z.string() }))).jws,
   };
 }
 
@@ -149,7 +190,7 @@ export async function openBytes(vault: VaultClient, context: DocumentSealingCont
 const metadataObjectSchema = z.record(z.string(), z.unknown());
 
 // An object's metadata as one sealed field named metadata, under the
-// object's own key (R1-9; V3-6 for files and endpoints). Empty metadata is
+// object's own key. Empty metadata is
 // stored as none.
 export async function sealMetadataField(vault: VaultClient, sealing: SealingContext, metadata: Readonly<Record<string, unknown>>): Promise<string | null> {
   if (Object.keys(metadata).length === 0) return null;

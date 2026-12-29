@@ -5,12 +5,12 @@ import { accountsTable } from '@/accounts/accounts-schema';
 
 const timestamps = { withTimezone: true } as const;
 
-// Append-only hash chain (plan 0006, Custody record). Rows are written only
+// Append-only hash chain. Rows are written only
 // by custody_append, which computes seq, prev_hash and
 // hash = SHA-256(prev_hash || RFC 8785 JSON of the row). No role may update
-// a row, and only pfp_purge deletes chains past retention (plan B). One
-// chain per request ("request:sr_..."); plan B adds the pickup chain, whose
-// rows have no account.
+// a row, and only pfp_purge deletes chains past retention. One
+// chain per request ("request:sr_..."); a pickup chain, whose rows have no
+// account, is planned, which is why account_id may be null.
 export const custodyEventsTable = pgTable('custody_events', {
   id: uuid('id').primaryKey().defaultRandom(),
   chain: text('chain').notNull(),

@@ -72,7 +72,7 @@ export async function openSnapshot(file: string): Promise<PGlite> {
 }
 
 // What every test starts from: the settings row, with the test clock
-// allowed and live mode off, as in every plan A database.
+// allowed and live mode off.
 export async function seedBaseline(pg: PGlite): Promise<void> {
   const row = generatePlatformSettings({ clockOverrideAllowed: true }, createRng(1));
   await insertGeneratedRow(async <Row,>(text: string, params?: unknown[]) => (await pg.query<Row>(text, params)).rows, platformSettingsTable, row);

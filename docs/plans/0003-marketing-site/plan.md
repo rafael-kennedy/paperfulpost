@@ -235,11 +235,9 @@ placeholders and must have his or counsel's text before deploy, which goal
    workers/site/wrangler.jsonc`. The config carries custom domain routes
    for `paperfulpost.com` and `www.paperfulpost.com`; the zone must be on
    the Cloudflare account first.
-   As of 2026-12-21 the zone is on Cloudflare (nameservers chance and
-   wally.ns.cloudflare.com), so step 4 runs in GitHub Actions once the
-   `CLOUDFLARE_API_TOKEN` secret exists. Make it from the "Edit Cloudflare
-   Workers" template with Zone Resources set to paperfulpost.com; custom
-   domains need the zone's Workers Routes: Edit.
+   Superseded 2026-12-29: `pnpm deploy:production` from Rafael's machine
+   deploys the site with the app (see Deviations). The zone is on
+   Cloudflare (nameservers chance and wally.ns.cloudflare.com).
 5. At dash.cloudflare.com select **Notifications > Add**, choose **Billing >
    Usage Based Billing**, product Workers, threshold $10, sent to Rafael.
 
@@ -459,6 +457,22 @@ These supersede earlier text where they differ.
   lines of `copy-drafts.json`, since "Customer" is a defined legal term
   there. The deploy token needs the "Edit Cloudflare Workers" template
   (Workers Routes on the zone), not Workers Scripts alone.
+
+- **Second merge of main (2026-12-29).** Main now deploys production only
+  from Rafael's machine with `pnpm deploy:production`, and a test forbids
+  any CI workflow from holding `CLOUDFLARE_API_TOKEN`. So
+  `.github/workflows/deploy-site.yml` is gone. The site Worker gets an
+  `env.production` block with the bare-domain and www routes, joins
+  `scripts/deploy-order.json` last, and `deploy:production` runs
+  `pnpm site:build --production` first: if that refuses (copy awaiting
+  approval), only the site is skipped and the app deploys. Docs build to
+  `dist/docs/` (main's location, served by the API at app.paperfulpost.com/docs)
+  and the site build copies them to paperfulpost.com/docs. The site's
+  figure table is now `FigureTable`, since main has its own `DataTable`.
+  Its dev port moves to 8793. Main's pricing lines (outbound_letter,
+  outbound_page, hold, return_envelope, no release) differ from the
+  site's `LIST_PRICES`; the pricing page still shows `LIST_PRICES`, and
+  the difference is flagged for Rafael.
 
 ## Verification
 

@@ -1,18 +1,28 @@
 import type { priceListTable } from '@/billing/billing-schema';
-import { LIST_PRICES } from '@/billing/billing-shared';
 import type { Rng } from '@/seed/create-rng';
 import { daysAfterSeed } from '@/seed/seed-instant';
 
 export type PriceLineRow = typeof priceListTable.$inferInsert;
 
-// The lines billing charges today (pages, minimum, unbranded), at their
-// list prices, plus plan 0004's 5 cent creation fee, which is carved out of
-// the pages line and so is not a list price of its own. The other lines
-// wait on plan C.
-const CHARGED_LINES: ReadonlySet<string> = new Set(['pages', 'minimum', 'unbranded']);
+// The pricing thread's numbers ($0.50 a page, $2.00 minimum, $1.00
+// unbranded) and the 5 cent creation fee, carved out of the pages
+// line. TEST VALUES until Rafael sets the price list.
+// PENDING RAFAEL'S PRICE DECISION: attestation, hold (per year begun),
+// outbound_letter, outbound_page (per page of the caller's document) and
+// return_envelope are the proposed defaults, not approved prices, and are
+// placeholders for seeds and tests only. No release price is proposed, so
+// release is not listed and is not charged. Production rows come by
+// migration once he decides.
 export const TEST_PRICE_LINES: readonly { readonly line: string; readonly cents: number }[] = [
-  ...LIST_PRICES.filter((row) => CHARGED_LINES.has(row.line)).map((row) => ({ line: row.line, cents: row.cents })),
+  { line: 'pages', cents: 50 },
+  { line: 'minimum', cents: 200 },
+  { line: 'unbranded', cents: 100 },
   { line: 'creation_fee', cents: 5 },
+  { line: 'attestation', cents: 300 },
+  { line: 'hold', cents: 500 },
+  { line: 'outbound_letter', cents: 250 },
+  { line: 'outbound_page', cents: 20 },
+  { line: 'return_envelope', cents: 50 },
 ];
 
 // A test price list line's cents, for generators that mirror priceRequest.

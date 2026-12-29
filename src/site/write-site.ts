@@ -1,4 +1,4 @@
-// Writes the whole marketing site to a directory (plan 0003): every page as
+// Writes the whole marketing site to a directory: every page as
 // static HTML and a Markdown twin, llms.txt, llms-full.txt, sitemap.xml,
 // robots.txt, 404.html, the brand files, fonts, styles and the built docs
 // under /docs. Build-time code: it runs in Node, never in a browser.
@@ -19,7 +19,7 @@ export type WriteSiteOptions = {
   readonly css: string;
   // ISO date the prices are shown as of: today for a real build.
   readonly day: string;
-  // The built docs (dist-docs/), copied to /docs. A test passes a fixture.
+  // The built docs (dist/docs/), copied to /docs. A test passes a fixture.
   readonly docsDirectory: string;
   // Copy keys with a current approval record (conventions rule 32): the
   // build passes listApprovedCopyKeys() from src/copy/read-copy-approvals.

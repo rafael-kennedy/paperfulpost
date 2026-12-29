@@ -12,18 +12,21 @@ import {
 } from '@/requests/serialize-signature-request';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { RequestStatus } from '@/requests/requests-shared';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
-import { isReservedMetadataKey } from '@/server/api-schemas';
-import { fetchPage, type PageQuery } from '@/server/fetch-page';
+import { runAccountTransaction, type AccountScope } from '@/api-kit/api-context';
+import { isReservedMetadataKey } from '@/api-kit/api-schemas';
+import { fetchPage, type PageQuery } from '@/api-kit/fetch-page';
 
-export async function retrieveSignatureRequest(c: APIContext, requestID: string, links: IssuedLinks | null = null): Promise<SignatureRequestObject> {
-  const loaded = await runAccountTransaction(c, async (tx) => {
+// What this file reaches besides the database and the clock.
+type Scope = AccountScope<'vault'>;
+
+export async function retrieveSignatureRequest(scope: Scope, requestID: string, links: IssuedLinks | null = null): Promise<SignatureRequestObject> {
+  const loaded = await runAccountTransaction(scope, async (tx) => {
     const records = await selectRequestRecords(tx, { where: eq(requestsTable.id, requestID) });
     return { records, children: await readRequestChildren(tx, records.map((record) => record.id)) };
   });
   const record = loaded.records[0];
   if (record === undefined) throw createAppError('ERR_NOT_FOUND');
-  return serializeSignatureRequest(c.var.deps.vault, record, { children: loaded.children, links });
+  return serializeSignatureRequest(scope.deps.vault, record, { children: loaded.children, links });
 }
 
 export type ListRequestsFilters = {
@@ -36,7 +39,7 @@ export type ListRequestsFilters = {
 // metadata[key]=value pairs from the query string; values are matched by
 // HMAC through metadata_index, never against ciphertext.
 // A key given twice is refused rather than guessed at, and so is a key
-// that names an object's prototype (V3-1): it could never be stored.
+// that names an object's prototype: it could never be stored.
 export function readMetadataFilters(query: Readonly<Record<string, readonly string[] | undefined>>): Record<string, string> {
   const filters = new Map<string, string>();
   for (const [name, values] of Object.entries(query)) {
@@ -60,10 +63,10 @@ function buildConditions(filters: ListRequestsFilters, metadataHMACs: readonly s
   return conditions;
 }
 
-export async function listSignatureRequests(c: APIContext, query: { readonly page: PageQuery; readonly filters: ListRequestsFilters; readonly metadata: Readonly<Record<string, string>> }): Promise<{ data: SignatureRequestObject[]; has_more: boolean }> {
-  const key = readAPIKey(c);
-  const vault = c.var.deps.vault;
-  const loaded = await runAccountTransaction(c, async (tx) => {
+export async function listSignatureRequests(scope: Scope, query: { readonly page: PageQuery; readonly filters: ListRequestsFilters; readonly metadata: Readonly<Record<string, string>> }): Promise<{ data: SignatureRequestObject[]; has_more: boolean }> {
+  const key = scope.principal;
+  const vault = scope.deps.vault;
+  const loaded = await runAccountTransaction(scope, async (tx) => {
     const metadataHMACs = Object.keys(query.metadata).length === 0 ? [] : await computeMetadataFilterHMACs(vault, (await readAccountProfile(tx, key.accountID)).indexKey, query.metadata);
     const conditions = buildConditions(query.filters, metadataHMACs);
     const page = await fetchPage(query.page, {

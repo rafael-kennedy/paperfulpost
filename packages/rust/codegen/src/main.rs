@@ -1,6 +1,6 @@
 //! Renders the Rust SDK's API types from openapi.json with typify.
 //!
-//! `cargo run -p paperful-codegen -- <openapi.json> <output.rs>`, run by
+//! `cargo run --manifest-path packages/rust/codegen/Cargo.toml -- <openapi.json> <output.rs>`, run by
 //! `pnpm sdks:generate`; the SDK drift test renders again and compares.
 //! OpenAPI 3.1 component schemas are JSON Schema, so they are handed to
 //! typify as definitions with their refs pointed at `#/definitions/`.
@@ -166,7 +166,7 @@ fn render(spec_text: &str) -> Result<String, String> {
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let [spec_path, output_path] = arguments.as_slice() else {
-        eprintln!("usage: paperful-codegen <openapi.json> <output.rs>");
+        eprintln!("usage: paperfulpost-codegen <openapi.json> <output.rs>");
         return ExitCode::from(2);
     };
     let rendered =
@@ -174,7 +174,7 @@ fn main() -> ExitCode {
     match rendered.and_then(|code| fs::write(output_path, code).map_err(|error| format!("{output_path}: {error}"))) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("paperful-codegen: {message}");
+            eprintln!("paperfulpost-codegen: {message}");
             ExitCode::FAILURE
         }
     }

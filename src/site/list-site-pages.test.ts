@@ -1,4 +1,4 @@
-// Breakage alarms for the pricing page (plan 0003): its worked examples are
+// Breakage alarms for the pricing page: its worked examples are
 // what billing charges, and a dated future price shows as upcoming.
 import { describe, expect, it } from 'vitest';
 import { LIST_PRICES, selectPricesInEffect, selectUpcomingPrices, type ListPrice } from '@/billing/billing-shared';
@@ -10,17 +10,19 @@ function pricingSections() {
   return pricing?.sections ?? [];
 }
 
+const NO_ADD_ONS = { mode: 'live', attestation: false, holdDays: null, mail: 'none' } as const;
+
 describe('pricing page', () => {
   it('shows worked examples equal to what billing charges, with the minimum applied', () => {
     const examples = pricingSections().find((section) => section.kind === 'examples');
     if (examples?.kind !== 'examples') throw new TypeError('no examples section');
     const list = selectPricesInEffect(LIST_PRICES, '2026-12-17');
     for (const row of examples.rows) {
-      const charged = priceRequest(list, { pageCount: row.pages, branding: row.unbranded ? 'unbranded' : 'standard' }).total;
+      const charged = priceRequest(list, { ...NO_ADD_ONS, pageCount: row.pages, branding: row.unbranded ? 'unbranded' : 'standard' }).total;
       expect(row.total).toBe(`$${(charged / 100).toFixed(2)}`);
     }
-    expect(priceRequest(list, { pageCount: 2, branding: 'standard' }).total).toBe(200);
-    expect(priceRequest(list, { pageCount: 6, branding: 'standard' }).total).toBe(300);
+    expect(priceRequest(list, { ...NO_ADD_ONS, pageCount: 2, branding: 'standard' }).total).toBe(200);
+    expect(priceRequest(list, { ...NO_ADD_ONS, pageCount: 6, branding: 'standard' }).total).toBe(300);
   });
 
   it('keeps the current price until a later row takes effect, and lists the later one as upcoming', () => {

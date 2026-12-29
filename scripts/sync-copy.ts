@@ -1,4 +1,4 @@
-// pnpm copy:sync <review.json> (plan 0003): applies an export of the copy
+// pnpm copy:sync <review.json>: applies an export of the copy
 // review page's saved entries, { KEY: { text, status, at } }, to
 // src/copy/copy-drafts.json and src/copy/copy-approvals.json.
 import { readFileSync, writeFileSync } from 'node:fs';

@@ -1,11 +1,11 @@
-// One marketing page as HTML (plan 0003). Rendered to static markup at
+// One marketing page as HTML. Rendered to static markup at
 // build time; no script runs in the browser. Every word comes from the
 // copy store; a draft still marked [Placeholder: ...] is drawn as one.
 import { createContext, use, type ReactNode } from 'react';
 import { readCopy, type CopyKey } from '@/copy/copy-shared';
 import type { SiteAction, SiteCard, SiteCodeSample, SiteNavLink, SitePage, SiteSection } from '@/site/site-shared';
 import { CodeBlock } from '@/ui/code-block';
-import { DataTable } from '@/ui/data-table';
+import { FigureTable } from '@/ui/figure-table';
 import { LinkButton } from '@/ui/link-button';
 import MarkdownIt from 'markdown-it';
 
@@ -200,7 +200,7 @@ function DataSection({ section }: { readonly section: DataSiteSection }) {
       return (
         <Band>
           <SectionHeading copyKey={section.headingKey} />
-          <DataTable
+          <FigureTable
             caption={<Copy copyKey={section.headingKey} />}
             columns={[{ label: <Copy copyKey="COPY_SITE_PRICE_HEADER_ITEM" /> }, { label: <Copy copyKey="COPY_SITE_PRICE_HEADER_UNIT" /> }, { label: <Copy copyKey="COPY_SITE_PRICE_HEADER_PRICE" />, align: 'end' }]}
             rows={section.rows.map((row) => [<Copy key="label" copyKey={row.labelKey} />, <span key="unit" className="text-ink-soft"><Copy copyKey={row.unitKey} /></span>, <PriceCell key="price" row={row} />])}
@@ -212,7 +212,7 @@ function DataSection({ section }: { readonly section: DataSiteSection }) {
       return (
         <Band tone="deep">
           <SectionHeading copyKey={section.headingKey} />
-          <DataTable
+          <FigureTable
             caption={<Copy copyKey={section.headingKey} />}
             columns={[{ label: <Copy copyKey="COPY_SITE_EXAMPLE_HEADER_DOCUMENT" /> }, { label: <Copy copyKey="COPY_SITE_EXAMPLE_HEADER_TOTAL" />, align: 'end' }]}
             rows={section.rows.map((row) => [

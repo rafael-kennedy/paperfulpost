@@ -9,7 +9,7 @@ const timestamps = { withTimezone: true } as const;
 // the vault in 64 KB chunks; a file uploaded before its request exists has
 // its own data key, with the file ID in the associated data. Deleting a
 // file's data drops its wrapped key in the same transaction, so the object
-// is unreadable at once (crypto-shredding, V3-4); object_key stays until
+// is unreadable at once (crypto-shredding); object_key stays until
 // the object itself is removed, so a retry knows what is left to remove.
 export const filesTable = pgTable('files', {
   id: text('id').primaryKey(),
@@ -17,15 +17,14 @@ export const filesTable = pgTable('files', {
   mode: text('mode').notNull(),
   purpose: text('purpose').notNull(),
   objectKey: text('object_key'),
-  // The sealed skeleton bundle the pdf Worker made at upload (plan 0002,
-  // Revision: streaming upload and incremental stamping); null for a file
+  // The sealed skeleton bundle the pdf Worker made at upload; null for a file
   // that takes the full rewrite, and for files stored before it.
   skeletonObjectKey: text('skeleton_object_key'),
   sha256: text('sha256').notNull(),
   pageCount: integer('page_count').notNull(),
   byteSize: integer('byte_size').notNull(),
   dataKeyWrapped: text('data_key_wrapped'),
-  // The caller's metadata (V3-6), sealed under the file's key.
+  // The caller's metadata, sealed under the file's key.
   metadataSealed: text('metadata_sealed'),
   keyVersion: integer('key_version').notNull().default(1),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
@@ -46,7 +45,7 @@ export const filesClassified = classifyTable(filesTable, {
   accountID: { classification: 'internal' },
   mode: { classification: 'internal' },
   purpose: { classification: 'internal' },
-  // The object behind it is restricted (any caller PDF, R1-3); the key is not.
+  // The object behind it is restricted (any caller PDF); the key is not.
   objectKey: { classification: 'internal' },
   // Its object is restricted, like the original's.
   skeletonObjectKey: { classification: 'internal' },

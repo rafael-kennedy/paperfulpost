@@ -1,27 +1,21 @@
 import type { ReactNode } from 'react';
 
-export type DataTableColumn = { readonly label: ReactNode; readonly align?: 'start' | 'end' };
+export type DataRow = { readonly id: string; readonly cells: readonly ReactNode[] };
 
-// A plain table of figures: header row, then rows of cells. Columns marked
-// `end` hold numbers and line up on the right.
-export function DataTable({ caption, columns, rows }: { readonly caption?: ReactNode; readonly columns: readonly DataTableColumn[]; readonly rows: readonly (readonly ReactNode[])[] }) {
+// A table of records, scrolling sideways on a narrow screen.
+export function DataTable({ label, columns, rows }: { label: string; columns: readonly string[]; rows: readonly DataRow[] }) {
   return (
     <div className="overflow-x-auto">
-      <table className="figures w-full border-collapse text-base">
-        {caption === undefined ? null : <caption className="sr-only">{caption}</caption>}
+      <table aria-label={label} className="w-full border-collapse text-left text-sm">
         <thead>
-          <tr>
-            {columns.map((column, index) => (
-              <th key={index} scope="col" className={`border-b border-ink px-3 py-2 text-sm font-semibold text-ink-soft ${column.align === 'end' ? 'text-right' : 'text-left'}`}>{column.label}</th>
-            ))}
+          <tr className="border-b border-rule-strong">
+            {columns.map((column) => <th key={column} scope="col" className="py-2 pr-4 font-semibold">{column}</th>)}
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, rowIndex) => (
-            <tr key={rowIndex}>
-              {row.map((cell, cellIndex) => (
-                <td key={cellIndex} className={`border-b border-rule px-3 py-3 align-top ${columns[cellIndex]?.align === 'end' ? 'text-right' : 'text-left'}`}>{cell}</td>
-              ))}
+          {rows.map((row) => (
+            <tr key={row.id} className="border-b border-rule align-top">
+              {row.cells.map((cell, index) => <td key={columns[index] ?? index} className="py-2 pr-4">{cell}</td>)}
             </tr>
           ))}
         </tbody>

@@ -3,8 +3,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 
-// Vite builds one entry, the signer page (signer.html), into dist/, which
-// the API Worker serves through its assets binding on the app origin
+// Vite builds the signer page (signer.html) and the dashboard
+// (dashboard.html) into dist/, which the API Worker serves through its assets binding on the app origin
 // (scripts/run-dev.mjs builds it before wrangler dev starts). The Vite dev
 // server on 5173 is a stand-in embedder for local testing: it serves
 // e2e/embed-example.html, which frames the signer page from 8787.
@@ -20,6 +20,6 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
   },
-  build: { outDir: 'dist', emptyOutDir: true, rolldownOptions: { input: 'signer.html' } },
+  build: { outDir: 'dist', emptyOutDir: true, rolldownOptions: { input: ['signer.html', 'dashboard.html'] } },
 });
 

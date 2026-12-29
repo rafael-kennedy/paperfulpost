@@ -1,5 +1,4 @@
-// Plan 0002, Revision: streaming upload and incremental stamping, Security
-// analysis, item 4 (verify-31, V31-1): the inline image dictionaries the
+// The inline image dictionaries the
 // stamp probe lets pdf.js read, and those it refuses because pdf.js may
 // decode their data at maxImageSize 0.
 import { describe, expect, it } from 'vitest';
@@ -17,12 +16,12 @@ describe('findDecodableImage', () => {
       // "BI" inside data or later text, followed by no name: pdf.js would
       // refuse the first key.
       textAfter: `${image('/W 1 /H 1 /BPC 8')} BT (FBI 2 -1) Tj ET`,
-      // The 1 x 1 V30-2 shape (the walk refuses it in a glyph).
+      // A 1 x 1 gray image, as Chrome and LibreOffice write (the walk refuses it in a glyph).
       pixel: image('/W 1 /H 1 /CS /G /BPC 8'),
-      // Codecs at a positive size: pdf.js drops them unread (V32-1).
+      // Codecs at a positive size: pdf.js drops them unread.
       dct: image('/W 1 /H 1 /F /DCT'),
       escapedJPX: image('/W 1 /H 1 /F /JP#58Decode'),
-      // V32-2: "BI" pairs inside image data, skipped as pdf.js skips them.
+      // "BI" pairs inside image data, skipped as pdf.js skips them.
       reportLab: `q BI /W 120 /H 60 /BPC 8 /CS /DeviceRGB /F [/A85 /DCT] ID\ns4IA0BI/K^^[M=Q\`0EI BI/X~>\nEI\nQ BT (x) Tj ET`,
       binary: image('/W 4 /H 4 /BPC 8 /F /Fl').replace('\x00', '\x00BI /W [ EI Z BI/x'),
     };

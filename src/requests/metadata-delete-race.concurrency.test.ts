@@ -1,4 +1,4 @@
-// R3-2, V3-2: a metadata update that reads a request just before
+// A metadata update that reads a request just before
 // delete_data commits must not write the metadata and its index HMACs back
 // afterwards. The update is held inside its transaction (at the vault call
 // between its read and its write) while delete_data runs on another
@@ -10,11 +10,11 @@ import { createFakeMailProvider } from '@/mail/mail-contract';
 import { systemClock } from '@/clock/clock-contract';
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import { seedAccount, seedRequest } from '@/seed/scenarios/scenario-builders';
-import { createAPIApp } from '@/server/create-api-app';
+import { createAPIApp } from '@/api/create-api-app';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { openRaceDatabase, type RaceDatabase, waitForLockWait } from '@/test-utils/concurrency-database';
-import { fetchTestAssets, importTestVaultKeys, TEST_API_SECRETS, TEST_ORIGINS } from '@/test-utils/setup-app';
+import { createUnusedPaymentDeps, fetchTestAssets, importTestVaultKeys, TEST_API_SECRETS, TEST_ORIGINS } from '@/test-utils/setup-app';
 import { createVaultApp } from '@/vault/create-vault-app';
 import { createVaultClient } from '@/vault/vault-contract';
 
@@ -61,8 +61,9 @@ describe('metadata update racing delete_data', () => {
       resolveDeps: () => ({
         database: race.openDatabase('pfp_app_login'), publicDatabase: race.openDatabase('pfp_public_login'), assets: fetchTestAssets, vault: gated.vault, pdf: createPDFWorkerClient(async (pdfRequest) => pdfApp.fetch(pdfRequest)), blobs: createMemoryBlobStore(), clock: systemClock,
         rateLimiter: createMemoryRateLimiter(() => new Date()), fetcher: async () => Promise.reject(new TypeError('no network')), origins: TEST_ORIGINS,
-        queue: { sendBatch: async () => undefined }, outboxMarker: createMemoryMarkerStore(), secrets: TEST_API_SECRETS,
-        mail: createFakeMailProvider({ vault: gated.vault, blobs: createMemoryBlobStore() }),
+        appEnv: 'test', queue: { sendBatch: async () => undefined }, outboxMarker: createMemoryMarkerStore(), secrets: TEST_API_SECRETS,
+        mail: createFakeMailProvider({ vault: gated.vault, blobs: createMemoryBlobStore() }), verifyAddress: null, auth: async () => new Response(null, { status: 500 }),
+        ...createUnusedPaymentDeps(race.openDatabase('pfp_provider_login')),
       }),
     });
     const post = async (path: string, body?: unknown) => api.request(`https://api.paperfulpost.test${path}`, {

@@ -64,7 +64,8 @@ Starting calibration, to be replaced by actuals as they accumulate:
 | Medium | A feature slice: model, API, UI, tests, generator | 150k to 400k |
 | Large | Cross-cutting or multi-slice | 400k to 1.5M; split it if you can |
 | ASR round | Reviewer reading plan, policy, named code | 40k to 100k |
-| Verification round | Reviewer reading diff and test output | 30k to 80k |
+| Verification round | Reviewer reading diff and test output | 30k to 80k; 150k to 200k on a supply-chain or multi-unit diff |
+| Subagent floor | Any unit run as its own agent on a plan over 500 lines: reading the brief, policy and plan sections before work | about 120k per unit, whatever its size |
 
 State the assumption if a unit is unusual (large files to read, long test
 runs, external docs to fetch).

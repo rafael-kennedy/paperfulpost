@@ -1,8 +1,8 @@
-// Plan 0002 Tests (R2-6, R3-7): the queue role works only through four
+// The queue role works only through four
 // functions, which never pair one account's or mode's event with another's
 // endpoint, record each delivery once, and re-enqueue only rows that are
-// both undispatched and more than 5 minutes old. Unit 4 adds the consumer
-// and sweeper tests on top.
+// both undispatched and more than 5 minutes old. The consumer
+// and sweeper have their own tests.
 import { describe, expect, it } from 'vitest';
 import { MINUTE } from '@/clock/clock-contract';
 import type { Mode } from '@/accounts/accounts-shared';

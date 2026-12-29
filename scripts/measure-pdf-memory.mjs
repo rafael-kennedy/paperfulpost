@@ -1,5 +1,4 @@
-// pnpm measure:pdf (plan 0002, Revision: streaming upload and incremental
-// stamping): measures the memory and CPU the Workers spend on one large
+// pnpm measure:pdf: measures the memory and CPU the Workers spend on one large
 // PDF, through the local stack (pnpm dev: the api, vault and pdf Workers
 // in one workerd session, the files Worker in another, local R2). For a
 // generated 20 MB and 100 MB synthetic PDF of 30 image pages it times
@@ -8,13 +7,13 @@
 // stamps the tail), and the download of pdf_url (original then tail).
 // Each step runs more than once (uploads and creates twice, downloads
 // three times), so a high-water mark workerd keeps after the first run is
-// not read as memory each request holds (verify-21, V21-10). For each run
+// not read as memory each request holds. For each run
 // it samples the resident memory and CPU ticks of every workerd process,
 // summed and split by wrangler session, and prints how far the run raised
 // it, its peak above a warmed baseline, and the CPU spent. The split is
 // as far as processes go: local R2 (miniflare's simulator) runs inside
 // each session's workerd, so the files session's numbers include its R2
-// reads; verify-21's diagnosis found the download's growth there. It
+// reads, which is where a download's memory growth was once found. It
 // starts the stack if nothing answers on port 8787 (after pnpm
 // setup:local and pnpm db:seed), and stops what it started. Not part of
 // pnpm test: it takes a few minutes and needs wrangler. The PDFs are

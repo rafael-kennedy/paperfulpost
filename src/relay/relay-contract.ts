@@ -1,7 +1,7 @@
-// The static IP relay (plan 0002, unit 4, R1-25; api.md, Static IPs): a
+// The static IP relay (api.md, Static IPs): a
 // small Node server with a fixed egress address, started only once the
-// first account buys the add-on (its host is a processor decision for plan
-// C). The webhooks Worker sends it one signed delivery at a time; the
+// first account buys the add-on (its host is a processor decision still
+// to be made). The webhooks Worker sends it one signed delivery at a time; the
 // relay checks the endpoint's address itself (relay-guard.ts), connects
 // to the checked address only, reads at most 256 KB of the answer and
 // returns its status. Requests to the relay are authenticated with an
@@ -30,7 +30,7 @@ export type RelayClient = {
 // The relay's own deadline is 10 seconds (relay-guard.ts); the Worker
 // gives up a little later, so an attempt always ends well inside the
 // 2-minute claim window and a redelivered message never sends a duplicate
-// while it is still running (verify-17 V17-3).
+// while it is still running.
 const RELAY_CLIENT_TIMEOUT_MS = 15_000;
 
 // The Worker's side. fetcher is the Worker's own fetch; the relay URL is
