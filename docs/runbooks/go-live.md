@@ -179,9 +179,11 @@ done once. Run every command in your own terminal.
       `TURNSTILE_SITE_KEY` (step 18) and `MAIL_FROM_ADDRESS`, the PO box
       on one line:
       `{"name":"Paperful Post","line1":"PO Box 123","city":"...","state":"KY","postal_code":"..."}`.
-      Blank leaves one pending; rerun later.
+      Blank leaves one pending; rerun later. The deploy refuses until it
+      is set: the legal pages and the signer cover sheet print it, and
+      live requests refuse without it.
     - Tell an agent "commit the production IDs". Nothing in them is
-      secret.
+      secret. The PO box is among them, so the site build can read it.
 20. 🤝 **Stripe webhooks and keys.** Test mode first, then live.
     - 🤖 [Test webhooks](https://dashboard.stripe.com/test/webhooks)
       (live: [webhooks](https://dashboard.stripe.com/webhooks)) > Create
@@ -219,6 +221,9 @@ done once. Run every command in your own terminal.
 23. 👤 **Deploy.** `pnpm exec playwright install chromium` once. Then, on
     a clean `main` with all five values from steps 12 to 14 in the shell:
     `pnpm deploy:production`. It refuses anything unsafe and says why.
+    The first deploy sets today as the legal pages' effective date in
+    `src/site/site-launch.json`. Tell an agent "commit site-launch.json"
+    before the next deploy.
 24. 👤 **Your staff role.** `admin` covers every staff step:
     `pnpm staff:grant <your email> admin --production`
     🤖 Then Claude can open
