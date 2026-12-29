@@ -26,10 +26,9 @@ key and gets a link. The person opens it, signs in or signs up, and presses
 Approve. The key turns on, the agent receives it, and the MCP server saves it
 and uses it from then on, including after a restart. Only test keys can be
 made this way, as the MCP server takes only test keys. No new table, secret,
-service or money cost. About 250k tokens. Main risk: a person approves a
+service or money cost. About 580k tokens. Main risk: a person approves a
 link that someone else sent them, which gives that sender a test key on the
-person's account; the page names the key and says so, and the dashboard can
-revoke it.
+person's account; the page warns about this, and the dashboard can revoke it.
 
 ## Goals
 
@@ -45,7 +44,7 @@ revoke it.
 - Live keys. The MCP server and CLI refuse them.
 - `paperfulpost login` through the browser. The same link would serve it, but
   nobody asked for it yet.
-- A flow with no browser at all. See the rejected alternatives.
+- A flow with no browser at all. Rafael accepts either; see open decision 2.
 - `docs-site/index.md`, which another thread is rewriting.
 
 ## Approach
@@ -77,20 +76,30 @@ used again, by this account or another, even after the key is revoked.
 
 **Dashboard.** `/keys/approve` shows the name, the last four characters and
 Approve. When a call finds no session on that page, the browser remembers the
-link in `localStorage` before going to sign in. The three places that send a
+link in `localStorage`, for 30 minutes, before going to sign in. The three places that send a
 signed-in person to the dashboard (sign in, second factor, the sign up welcome
 link) go to the remembered link instead, and the page forgets it on opening.
 The remembered value is checked against the signed value's shape and only
 ever becomes the fragment of `/keys/approve`, so it cannot redirect elsewhere.
+A refused link says it expired or was already used, and that if the person did
+not approve it they should have the agent make a new key. The new words are
+drafts in the copy store, like every other string in the dashboard.
 
-**MCP server.** Key order: `PAPERFUL_KEY`, then the file `paperfulpost login`
-writes, then none. Two new tools:
+**MCP server.** Key order, as in the CLI: `PAPERFUL_KEY`, then the file
+`paperfulpost login` writes, then none. The API URL is `PAPERFUL_API_URL`, then
+the URL saved in that file, then the default. `readConfig`, `writeConfig` and
+`resolveConfigDirectory` become the export `paperfulpost/cli-config`, so one
+module owns the file. `server.json` marks `PAPERFUL_KEY` as optional. Two new
+tools:
 
 - `create_api_key {name}` returns the link, the last four characters and the
   expiry, and tells the agent to give the link to the person.
 - `get_api_key` waits up to 40 seconds for approval, then says pending, or
-  returns the key. On success it saves the key to the same file (mode 0600)
-  and uses it, unless `PAPERFUL_KEY` is set.
+  returns the key. It answers only for the key `create_api_key` last made in
+  this process. On success it saves the key to the same file (mode 0600) and
+  uses it, unless `PAPERFUL_KEY` is set. That replaces a key saved earlier, as
+  `login` does, so a revoked saved key is replaced the same way. The answer
+  names the file.
 
 The other tools answer with "call create_api_key" while there is no key. Two
 tools rather than one that blocks, because MCP clients time out a tool call at
@@ -117,9 +126,9 @@ Rejected:
 | # | Unit | Model tier | Why this tier | Token estimate |
 |---|---|---|---|---|
 | 1 | API, dashboard page, sign in return, MCP tools, tests, docs | Opus | Issues credentials; a mistake binds a key to the wrong account | 130k |
-| 2 | ASR rounds (1 expected) | Opus | Touches auth | 60k |
-| 3 | Verification | Opus | Same trigger | 60k |
-| | **Total** | | | 250k |
+| 2 | ASR rounds (2) | Opus | Touches auth | 150k each |
+| 3 | Verification | Opus | Same trigger | 150k |
+| | **Total** | | | 580k |
 
 ## Data model changes
 
@@ -138,6 +147,9 @@ Integration (vitest):
 - `devtools-end-to-end.test.ts`: the MCP server with no key, through
   `create_api_key`, approval and `get_api_key`, to a created request against
   the real API; the key is on disk with mode 0600 and a new server reads it.
+- `after-sign-in-browser.test.ts`: only a link of the right shape, under 30
+  minutes old, is returned to; anything else goes to the dashboard. Alarms on
+  an open redirect after sign in.
 - `package-contents.test.ts`: the packed MCP server starts with no key.
 
 Playwright, `@critical`, in the existing `critical-path.e2e.ts`: open an
@@ -158,9 +170,21 @@ cover it because it crosses two page bundles, the mailbox and browser storage.
 - Link forgery needs `API_KEY_PEPPER`. The HMAC in the link reveals nothing
   about the key without it. The signed payload always starts with the
   base64url of `{`, never `pfp_`, so a signature is never a key's HMAC.
-- Someone else's link: described in the summary. The page says to approve only
-  a key you just asked for, and shows its last four characters, which the
-  agent also shows.
+- An attacker's link, approved by a victim: the attacker holds a test key on
+  the victim's account. It can do all a test key can: read test requests and
+  their documents, delete test data, add webhook endpoints that outlive the
+  key, and use up the daily test cap. It cannot print, mail, charge or touch
+  live data. The page says to approve only a key you just asked your own agent
+  for, and that the key can read and change test data. The last four characters
+  match the right link to the right agent; they do not detect this attack.
+  Revoking the key and checking endpoints, both in the dashboard, undo it.
+- A person's link, approved by someone else first: the agent would then work in
+  the wrong account. The link appears only in the person's own agent session,
+  lasts 30 minutes, and works once, so the person's own approval fails and
+  the page tells them to have the agent make a new key.
+- The HMAC is `restricted` as a stored column. It is in the link's fragment
+  because it identifies the key without a stored row; it is not usable as a
+  key, and cannot be reversed or checked without `API_KEY_PEPPER`.
 - Tenant isolation: the account and mode come from the session in the
   database, as for every dashboard key. No new secret, dependency or
   external call.
@@ -168,8 +192,10 @@ cover it because it crosses two page bundles, the mailbox and browser storage.
 ## Compliance impact
 
 Section 2 (authentication, authorization, CSRF, rate limits, audit) is met as
-above. CC6: key creation keeps its audit row. No personal data, HR or LLM
-section applies: no candidate or signer data is touched.
+above. CC6: key creation keeps its audit row. No new personal data is
+collected or shown. A test key reads whatever its account put in test mode, as
+every test key does today; this plan adds a way to get one, not a new reach. HR
+and LLM sections do not apply.
 
 ## Cost impact
 
@@ -182,15 +208,20 @@ section applies: no candidate or signer data is touched.
 | # | Decision | Kind | Recommended default | Tradeoff | Gates units |
 |---|---|---|---|---|---|
 | 1 | Does the agent see the key? | default-proceeds | Yes | It can put the key in the project itself, but the key is in the conversation. Test keys only. | None |
+| 2 | Also build a flow with no browser? | default-proceeds | No | He allowed either. An emailed code would suit a machine with no browser, but a new account still needs the sign up page, and it adds stored state and an email path. | None |
 
 ## ASR history
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED |
 
 ### Rebuttals
 
-None yet.
+- R1-2 (in part): the reverse case is now described, with what the person sees.
+  `get_api_key` does not name the account. No API call tells a key its account,
+  and adding one changes the public spec and three SDKs to detect an attacker
+  who already reads the person's agent session within 30 minutes.
 
 ## Verification
 
