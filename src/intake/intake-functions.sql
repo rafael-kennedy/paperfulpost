@@ -1,11 +1,11 @@
--- The real intake, as pfp_staff through the staff Worker: pickups, opening
--- an envelope, matching its pages, the split into one derived scan per
+-- The real intake, as pfp_staff through the staff Worker: opening an
+-- envelope, matching its pages, the split into one derived scan per
 -- request, and the claim that makes the envelope one staff member's task.
 --
 -- Task scope. An intake is worked by the one staff member it is assigned
--- to (assigned_to), who claimed it with the role for its next step
--- (app_intake_next_step); each staff member holds at most one open claim.
--- Every step function checks its role first, then the caller's claim
+-- to (assigned_to), from opening it to its end, unless they put it back;
+-- each staff member holds at most one open claim.
+-- Every step function checks for a staff role first, then the caller's claim
 -- (app_intake_claimed, ERR_STAFF_CLAIM_REQUIRED), then the step. Staff see
 -- a document only through staff_page_view, for a page of the intake they
 -- hold, and the files Worker re-checks the same at fetch time
@@ -18,10 +18,12 @@
 -- time, bound by staff_request_bind inside the caller's claim; the
 -- policies at the end scope its writes to that request.
 
--- Whether a staff member holds an unrevoked grant of the role.
+-- Whether a staff member holds an unrevoked grant of the role. An admin
+-- holds staff too.
 create or replace function app_staff_has_role(p_staff_id text, p_role text) returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
-  select exists (select 1 from staff_roles g where g.staff_id = p_staff_id and g.role = p_role and g.revoked_at is null)
+  select exists (select 1 from staff_roles g where g.staff_id = p_staff_id and g.revoked_at is null
+    and (g.role = p_role or (p_role = 'staff' and g.role = 'admin')))
 $$;
 
 -- A request a return can still arrive for (the links' lifetime rule):
@@ -33,49 +35,42 @@ language sql stable set search_path = public, pg_temp as $$
       or (p_request.status = 'processing' and p_request.status_detail = 'received'))
 $$;
 
--- How many account and mode pairs the intake's scanned pages (test pages
--- aside) belong to. More than one stops the split for a verifier.
-create or replace function app_intake_owner_count(p_intake_id text) returns integer
+-- Whether an envelope whose scan was submitted later has been split with a
+-- page of the request that is not a duplicate: the order requests are
+-- marked received in, whichever envelope was opened first. The later one then decides the request:
+-- the older takes no review or ink check, and its paper can be filed.
+create or replace function app_intake_superseded(p_intake_id text, p_request_id text) returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
-  select count(distinct (r.account_id, r.mode))::integer
-  from intake_pages p join requests r on r.id = p.request_id
-  where p.intake_id = p_intake_id and not p.test_page
+  select exists (
+    select 1 from intakes i join intake_pages p on p.request_id = p_request_id join intakes o on o.id = p.intake_id
+    where i.id = p_intake_id and (o.scanned_at, o.id) > (i.scanned_at, i.id)
+      and p.derived_scan_file_id is not null and not p.duplicate and not p.test_page)
 $$;
 
 -- The intake's next step, derived from its own state and its requests':
--- scan (the receiver uploads and matches), split_review (pages of more
--- than one account or mode, for a verifier), check (a request it brought
--- is waiting on its checks), attest (a request it brought passed its
--- checks and waits for the attestation it ordered), file (the paper is to
+-- scan (upload and match), check (a request it brought is waiting on its
+-- review), attest (a request it brought was reviewed as signed and waits
+-- for the attestation it ordered), file (the paper is to
 -- be filed or shredded).
 -- Null for a closed or unmatched intake, which no claim reaches.
 create or replace function app_intake_next_step(p_intake_id text) returns text
 language sql stable security definer set search_path = public, pg_temp as $$
   select case
     when i.closed_at is not null or i.state = 'unmatched' then null
-    when i.state = 'open' and i.scanned_at is not null and app_intake_owner_count(i.id) > 1 then 'split_review'
     when i.state = 'open' then 'scan'
     when exists (
       select 1 from intake_pages p join requests r on r.id = p.request_id
       where p.intake_id = i.id and p.derived_scan_file_id is not null and not p.duplicate
-        and r.status = 'processing' and r.status_detail = 'received'
+        and r.status = 'processing' and r.status_detail = 'received' and not app_intake_superseded(i.id, r.id)
     ) then 'check'
     when exists (
       select 1 from intake_pages p join requests r on r.id = p.request_id
       where p.intake_id = i.id and p.derived_scan_file_id is not null and not p.duplicate
-        and r.status = 'processing' and r.status_detail = 'attesting'
+        and r.status = 'processing' and r.status_detail = 'attesting' and not app_intake_superseded(i.id, r.id)
     ) then 'attest'
     else 'file'
   end
   from intakes i where i.id = p_intake_id
-$$;
-
-create or replace function app_intake_role_for_step(p_step text) returns text
-language sql immutable set search_path = public, pg_temp as $$
-  select case p_step
-    when 'scan' then 'receiver' when 'split_review' then 'verifier' when 'check' then 'verifier'
-    when 'attest' then 'attester' when 'file' then 'custodian'
-  end
 $$;
 
 -- The intake, locked, if the acting staff member holds an open claim on
@@ -93,47 +88,16 @@ begin
 end
 $$;
 
--- Refuses unless the claimed intake is at one of the steps and the caller
--- holds that step's role.
+-- Refuses unless the claimed intake is at one of the steps.
 create or replace function app_intake_require_step(p_intake intakes, variadic p_steps text[]) returns text
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_step text := app_intake_next_step(p_intake.id);
 begin
-  if v_step is null or not v_step = any(p_steps) or not app_staff_has_role(p_intake.assigned_to, app_intake_role_for_step(v_step)) then
+  if v_step is null or not v_step = any(p_steps) then
     perform app_raise('ERR_TRANSITION_INVALID');
   end if;
   return v_step;
-end
-$$;
-
--- A custody entry on a chain of its own rather than a request's: the
--- pickups chain, so an envelope counted at a pickup and never opened shows
--- as a gap. Same hash rule as app_custody_append_request; no account or
--- mode.
-create or replace function app_custody_append_global(p_chain text, p_type text, p_body jsonb) returns integer
-language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare
-  v_last custody_events;
-  v_row custody_events;
-  v_staff text := app_current_staff_id();
-begin
-  if v_staff is null or p_chain <> 'pickups' or p_type !~ '^[a-z][a-z_.]{0,63}$' or jsonb_typeof(p_body) is distinct from 'object' then
-    perform app_raise('ERR_CUSTODY_BODY_INVALID');
-  end if;
-  perform pg_advisory_xact_lock(hashtextextended(p_chain, 0));
-  select * into v_last from custody_events where chain = p_chain order by seq desc limit 1;
-  v_row.id := gen_random_uuid();
-  v_row.chain := p_chain;
-  v_row.seq := coalesce(v_last.seq, 0) + 1;
-  v_row.type := p_type;
-  v_row.actor := 'staff:' || v_staff;
-  v_row.body := p_body;
-  v_row.prev_hash := coalesce(v_last.hash, repeat('0', 64));
-  v_row.created_at := app_now();
-  v_row.hash := app_custody_row_hash(v_row);
-  insert into custody_events select v_row.*;
-  return v_row.seq;
 end
 $$;
 
@@ -143,7 +107,7 @@ create or replace function staff_work_list()
 returns table (intake_id text, step text, created_at timestamptz, held boolean, held_by_me boolean)
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('receiver', 'verifier', 'attester', 'custodian');
+  v_staff text := app_require_staff_role('staff');
 begin
   return query
     select i.id, app_intake_next_step(i.id), i.created_at, i.assigned_to is not null, i.assigned_to is not distinct from v_staff
@@ -153,13 +117,12 @@ begin
 end
 $$;
 
--- Claims an intake for its next step. Refused unless the caller holds
--- that step's role, nobody else holds the intake, and the caller holds no
--- other open claim. Claiming one's own is a no-op. Answers the step.
+-- Claims an open intake. Refused when somebody else holds it, or the
+-- caller holds another open claim. Claiming one's own is a no-op. Answers the step.
 create or replace function staff_claim_intake(p_intake_id text) returns text
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('receiver', 'verifier', 'attester', 'custodian');
+  v_staff text := app_require_staff_role('staff');
   v_intake intakes;
   v_step text;
 begin
@@ -173,7 +136,7 @@ begin
   if v_intake.assigned_to = v_staff then
     return v_step;
   end if;
-  if v_step is null or v_intake.assigned_to is not null or not app_staff_has_role(v_staff, app_intake_role_for_step(v_step))
+  if v_step is null or v_intake.assigned_to is not null
     or exists (select 1 from intakes o where o.assigned_to = v_staff) then
     perform app_raise('ERR_STAFF_CLAIM_REFUSED');
   end if;
@@ -184,11 +147,12 @@ end
 $$;
 
 -- Gives a claim back: the holder's own, or, for an admin, a stale one of
--- anyone's (audited with the holder).
+-- anyone's (audited with the holder). One with nothing left to do closes
+-- instead: re-opened for a new answer after its paper was filed.
 create or replace function staff_release_intake(p_intake_id text) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('receiver', 'verifier', 'attester', 'custodian', 'admin');
+  v_staff text := app_require_staff_role('staff', 'admin');
   v_intake intakes;
 begin
   select * into v_intake from intakes where id = p_intake_id for update;
@@ -201,45 +165,26 @@ begin
   if v_intake.assigned_to <> v_staff and not app_staff_has_role(v_staff, 'admin') then
     perform app_raise('ERR_STAFF_CLAIM_REQUIRED');
   end if;
+  if app_intake_close_if_done(v_intake.id) is not null then
+    return;
+  end if;
   update intakes set assigned_to = null, assigned_at = null where id = v_intake.id;
   perform app_audit('AUDIT_STAFF_INTAKE_RELEASED', 'intake', v_intake.id, null, null, jsonb_build_object('holder', v_intake.assigned_to));
 end
 $$;
 
--- Step 1, Pickup: the box and the envelope count, on the pickups chain.
-create or replace function staff_pickup_log(p_id text, p_box text, p_envelope_count integer, p_picked_up_at timestamptz) returns void
+-- Step 1, Open and scan: one envelope, its contents and its envelope
+-- image already sealed and stored under keys that name this intake. The
+-- staff member who opens it holds it, so they need no other open claim.
+create or replace function staff_intake_open(p_id text, p_envelope jsonb, p_sources jsonb) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('receiver');
-begin
-  if p_id !~ '^pku_[A-Za-z0-9]{1,64}$' or p_picked_up_at > app_now() + interval '5 minutes' or p_picked_up_at < app_now() - interval '30 days' then
-    perform app_raise('ERR_INVALID_REQUEST');
-  end if;
-  insert into pickups (id, box, picked_up_at, envelope_count, staff_id, created_at)
-  values (p_id, p_box, p_picked_up_at, p_envelope_count, v_staff, app_now());
-  perform app_custody_append_global('pickups', 'pickup.logged', jsonb_build_object(
-    'pickup_id', p_id, 'box', p_box, 'envelope_count', p_envelope_count,
-    'picked_up_at', to_char(p_picked_up_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')));
-  perform app_audit('AUDIT_STAFF_PICKUP_LOGGED', 'pickup', p_id, null, null, jsonb_build_object('envelope_count', p_envelope_count));
-end
-$$;
-
--- Step 2, Open and scan: one envelope of a pickup, its contents and its
--- envelope image already sealed and stored under keys that name this
--- intake. The receiver who opens it holds it, so they need no other open
--- claim. Both uploads' hashes go on the pickups chain.
-create or replace function staff_intake_open(p_id text, p_pickup_id text, p_envelope jsonb, p_sources jsonb, p_hashes jsonb) returns void
-language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare
-  v_staff text := app_require_staff_role('receiver');
+  v_staff text := app_require_staff_role('staff');
   v_pages integer;
 begin
   perform 1 from staff s where s.id = v_staff for update;
   if exists (select 1 from intakes o where o.assigned_to = v_staff) then
     perform app_raise('ERR_STAFF_CLAIM_REFUSED');
-  end if;
-  if not exists (select 1 from pickups k where k.id = p_pickup_id) then
-    perform app_raise('ERR_NOT_FOUND');
   end if;
   if p_id !~ '^itk_[A-Za-z0-9]{1,64}$' or jsonb_typeof(p_sources) is distinct from 'array' or jsonb_array_length(p_sources) not between 1 and 50
      or exists (select 1 from jsonb_array_elements(p_sources) s where not (s->>'object_key') like 'intake/' || p_id || '/%')
@@ -248,15 +193,12 @@ begin
   end if;
   select sum((s->>'pages')::integer) into v_pages from jsonb_array_elements(p_sources) s;
   insert into intakes (
-    id, state, pickup_id, data_key_wrapped, key_version, sources, scan_page_count, envelope_object_key, postmark_date, postmark_text,
-    postage_kind, return_address_sealed, received_by, assigned_to, assigned_at, created_at
+    id, state, data_key_wrapped, key_version, sources, scan_page_count, envelope_object_key, postmark_date, received_by, assigned_to, assigned_at, created_at
   ) values (
-    p_id, 'open', p_pickup_id, p_envelope->>'data_key_wrapped', (p_envelope->>'key_version')::integer, p_sources, v_pages,
-    p_envelope->>'object_key', (p_envelope->>'postmark_date')::date, p_envelope->>'postmark_text', p_envelope->>'postage_kind',
-    p_envelope->>'return_address_sealed', v_staff, v_staff, app_now(), app_now()
+    p_id, 'open', p_envelope->>'data_key_wrapped', (p_envelope->>'key_version')::integer, p_sources, v_pages,
+    p_envelope->>'object_key', (p_envelope->>'postmark_date')::date, v_staff, v_staff, app_now(), app_now()
   );
-  perform app_custody_append_global('pickups', 'intake.opened', jsonb_build_object('pickup_id', p_pickup_id, 'intake_id', p_id, 'sha256', p_hashes));
-  perform app_audit('AUDIT_STAFF_INTAKE_OPENED', 'intake', p_id, null, null, jsonb_build_object('pickup_id', p_pickup_id));
+  perform app_audit('AUDIT_STAFF_INTAKE_OPENED', 'intake', p_id, null, null, '{}'::jsonb);
 end
 $$;
 
@@ -273,7 +215,7 @@ language plpgsql volatile security definer set search_path = public, pg_temp as 
 declare
   v_intake intakes;
 begin
-  perform app_require_staff_role('receiver', 'verifier', 'attester', 'custodian');
+  perform app_require_staff_role('staff');
   v_intake := app_intake_claimed(p_intake_id);
   return query
     select v_intake.id, v_intake.state, app_intake_next_step(v_intake.id), v_intake.scan_page_count, v_intake.scanned_at is not null,
@@ -285,6 +227,7 @@ begin
         from intake_pages p where p.intake_id = v_intake.id),
       (select coalesce(jsonb_agg(jsonb_build_object(
           'request_id', r.id, 'status', r.status, 'status_detail', r.status_detail, 'derived_scan', d.file_id,
+          'superseded', app_intake_superseded(v_intake.id, r.id),
           'missing_pages', (select count(*) from page_codes c
             where c.request_id = r.id and c.account_id = r.account_id and c.mode = r.mode
               and not exists (select 1 from intake_pages q where q.intake_id = v_intake.id and q.request_id = r.id and q.page = c.page and not q.test_page)))
@@ -301,12 +244,11 @@ $$;
 -- waiting on a correction): a duplicate, kept as a scan, its paper
 -- shredded within 14 days. A request that can take no return and has no
 -- earlier copy of the page: nothing recorded.
-create or replace function app_intake_record_page(p_intake intakes, p_scan_page integer, p_found page_codes, p_crop_sha256 text)
+create or replace function app_intake_record_page(p_intake intakes, p_scan_page integer, p_found page_codes, p_method text)
 returns table (matched_request_id text, matched_page integer, kind text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_request requests;
-  v_method text := case when p_crop_sha256 is null then 'manual_code' else 'qr' end;
   v_kind text := 'matched';
 begin
   select * into v_request from requests r where r.id = p_found.request_id and r.account_id = p_found.account_id and r.mode = p_found.mode;
@@ -322,14 +264,14 @@ begin
   elsif not app_request_accepts_return(v_request) then
     return;
   end if;
-  insert into intake_pages (intake_id, scan_page, request_id, page, match_method, crop_sha256, duplicate, test_page, shred_due, created_at)
-  values (p_intake.id, p_scan_page, v_request.id, p_found.page, v_method, p_crop_sha256, v_kind = 'duplicate', v_kind = 'test_page',
+  insert into intake_pages (intake_id, scan_page, request_id, page, match_method, duplicate, test_page, shred_due, created_at)
+  values (p_intake.id, p_scan_page, v_request.id, p_found.page, p_method, v_kind = 'duplicate', v_kind = 'test_page',
     case v_kind when 'test_page' then app_now() when 'duplicate' then app_now() + interval '14 days' end, app_now())
   on conflict (intake_id, scan_page) do update
-    set request_id = excluded.request_id, page = excluded.page, match_method = excluded.match_method, crop_sha256 = excluded.crop_sha256,
+    set request_id = excluded.request_id, page = excluded.page, match_method = excluded.match_method,
       duplicate = excluded.duplicate, test_page = excluded.test_page, shred_due = excluded.shred_due;
   perform app_custody_append_request(v_request, case v_kind when 'test_page' then 'test_page.received' when 'duplicate' then 'duplicate_page' else 'intake.page_matched' end,
-    jsonb_build_object('intake_id', p_intake.id, 'scan_page', p_scan_page, 'page', p_found.page, 'match_method', v_method));
+    jsonb_build_object('intake_id', p_intake.id, 'scan_page', p_scan_page, 'page', p_found.page, 'match_method', p_method));
   matched_request_id := v_request.id;
   matched_page := p_found.page;
   kind := v_kind;
@@ -351,19 +293,19 @@ begin
 end
 $$;
 
--- Step 3, Match: a page code the Worker decoded from the crop itself,
+-- Step 2, Match: a page code the Worker decoded from the crop itself,
 -- HMACed with the page code pepper, and the mode its QR text named. The
 -- code row's request must be the same account and mode as the row.
-create or replace function staff_intake_match(p_intake_id text, p_scan_page integer, p_code_hmac text, p_mode text, p_crop_sha256 text)
+create or replace function staff_intake_match(p_intake_id text, p_scan_page integer, p_code_hmac text, p_mode text)
 returns table (matched_request_id text, matched_page integer, kind text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_intake intakes;
   v_found page_codes;
 begin
-  perform app_require_staff_role('receiver');
+  perform app_require_staff_role('staff');
   v_intake := app_intake_scanning(p_intake_id);
-  if p_scan_page not between 1 and v_intake.scan_page_count or p_crop_sha256 is null or p_mode not in ('test', 'live') then
+  if p_scan_page not between 1 and v_intake.scan_page_count or p_mode not in ('test', 'live') then
     perform app_raise('ERR_INVALID_REQUEST');
   end if;
   select c.* into v_found from page_codes c join requests r on r.id = c.request_id and r.account_id = c.account_id and r.mode = c.mode
@@ -371,7 +313,7 @@ begin
   if v_found.request_id is null then
     return;
   end if;
-  return query select * from app_intake_record_page(v_intake, p_scan_page, v_found, p_crop_sha256);
+  return query select * from app_intake_record_page(v_intake, p_scan_page, v_found, 'qr');
 end
 $$;
 
@@ -387,7 +329,7 @@ declare
   v_request_id text := p_request_id;
   v_found page_codes;
 begin
-  perform app_require_staff_role('receiver');
+  perform app_require_staff_role('staff');
   v_intake := app_intake_scanning(p_intake_id);
   if p_scan_page not between 1 and v_intake.scan_page_count then
     perform app_raise('ERR_INVALID_REQUEST');
@@ -405,44 +347,39 @@ begin
   if v_found.request_id is null then
     return;
   end if;
-  return query select * from app_intake_record_page(v_intake, p_scan_page, v_found, null);
+  return query select * from app_intake_record_page(v_intake, p_scan_page, v_found, 'manual_code');
 end
 $$;
 
--- The receiver submits the scan. No page matched: the intake goes to the
--- unmatched list. Pages of more than one account or mode: it waits for a
--- verifier's split review. Otherwise the receiver's Worker splits it now.
--- Answers 'split', 'split_review' or 'unmatched'; the last two release
--- the claim.
+-- Submits the scan. No page matched: the intake goes to the unmatched list
+-- and is released. Otherwise the Worker splits it now, whoever owns its
+-- pages, since each request gets only its own. A scan already submitted
+-- whose split failed answers 'split' again.
 create or replace function staff_intake_finish_scan(p_intake_id text) returns text
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_intake intakes;
 begin
-  perform app_require_staff_role('receiver');
-  v_intake := app_intake_scanning(p_intake_id);
+  perform app_require_staff_role('staff');
+  v_intake := app_intake_claimed(p_intake_id);
+  perform app_intake_require_step(v_intake, 'scan');
   update intakes set scanned_at = app_now() where id = v_intake.id;
   if not exists (select 1 from intake_pages p where p.intake_id = v_intake.id) then
     update intakes set state = 'unmatched', assigned_to = null, assigned_at = null where id = v_intake.id;
     perform app_audit('AUDIT_STAFF_INTAKE_UNMATCHED', 'intake', v_intake.id, null, null, '{}'::jsonb);
     return 'unmatched';
   end if;
-  if app_intake_owner_count(v_intake.id) > 1 then
-    update intakes set assigned_to = null, assigned_at = null where id = v_intake.id;
-    return 'split_review';
-  end if;
   return 'split';
 end
 $$;
 
--- The intake ready to split, held by the caller: the receiver after the
--- scan, or a verifier at split review.
+-- The intake ready to split, held by the caller, its scan submitted.
 create or replace function app_intake_splitting(p_intake_id text) returns intakes
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_intake intakes := app_intake_claimed(p_intake_id);
 begin
-  perform app_intake_require_step(v_intake, 'scan', 'split_review');
+  perform app_intake_require_step(v_intake, 'scan');
   if v_intake.scanned_at is null or v_intake.sources = '[]'::jsonb then
     perform app_raise('ERR_TRANSITION_INVALID');
   end if;
@@ -471,7 +408,7 @@ language plpgsql volatile security definer set search_path = public, pg_temp as 
 declare
   v_intake intakes;
 begin
-  perform app_require_staff_role('receiver', 'verifier');
+  perform app_require_staff_role('staff');
   v_intake := app_intake_splitting(p_intake_id);
   return query select v_intake.data_key_wrapped, v_intake.key_version, v_intake.sources,
     (select coalesce(jsonb_agg(jsonb_build_object('request_id', g.request_id, 'account_id', g.account_id, 'mode', g.mode, 'scan_pages', to_jsonb(g.scan_pages))), '[]'::jsonb)
@@ -479,7 +416,7 @@ begin
 end
 $$;
 
--- Step 4, Split: records the derived scans the Worker built and stored,
+-- Step 3, Split: records the derived scans the Worker built and stored,
 -- one per request, each from exactly that request's pages (refused if
 -- the pages changed since the Worker read them). Answers the requests to
 -- mark received: those still waiting on a return that brought a page that
@@ -492,12 +429,19 @@ declare
   v_group record;
   v_scan jsonb;
 begin
-  perform app_require_staff_role('receiver', 'verifier');
+  perform app_require_staff_role('staff');
   v_intake := app_intake_splitting(p_intake_id);
   if jsonb_typeof(p_scans) is distinct from 'array'
     or jsonb_array_length(p_scans) <> (select count(*) from app_intake_split_groups(v_intake.id)) then
     perform app_raise('ERR_TRANSITION_INVALID');
   end if;
+  -- A page another envelope brought and was split with since this one was
+  -- matched is a duplicate now (app_intake_record_page).
+  update intake_pages p set duplicate = true, shred_due = app_now() + interval '14 days'
+  where p.intake_id = v_intake.id and not p.test_page and not p.duplicate
+    and exists (select 1 from requests r where r.id = p.request_id and r.status <> 'requires_action')
+    and exists (select 1 from intake_pages q where q.request_id = p.request_id and q.page = p.page and q.intake_id <> v_intake.id
+      and q.derived_scan_file_id is not null and not q.duplicate);
   for v_group in select * from app_intake_split_groups(v_intake.id) loop
     select s into v_scan from jsonb_array_elements(p_scans) s where s->>'request_id' = v_group.request_id;
     if v_scan is null or (v_scan->'scan_pages') is distinct from to_jsonb(v_group.scan_pages) then
@@ -521,18 +465,22 @@ end
 $$;
 
 -- Ends the split once its requests are marked received: the intake is
--- split, its claim released for the checks, and its upload due for
--- deletion now. Answers the upload's object keys for the Worker to remove.
-create or replace function staff_intake_split_close(p_intake_id text) returns table (object_key text)
+-- split, still held for its review, and its upload due for deletion now.
+-- One that brought only test pages or duplicates has nothing left to do
+-- and closes. Answers the upload's object keys for the Worker to remove,
+-- and the intake's state if it closed.
+create or replace function staff_intake_split_close(p_intake_id text) returns table (object_key text, intake_state text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_intake intakes;
+  v_state text;
 begin
-  perform app_require_staff_role('receiver', 'verifier');
+  perform app_require_staff_role('staff');
   v_intake := app_intake_splitting(p_intake_id);
-  update intakes set state = 'split', upload_delete_due = app_now(), assigned_to = null, assigned_at = null where id = v_intake.id;
+  update intakes set state = 'split', upload_delete_due = app_now() where id = v_intake.id;
   perform app_audit('AUDIT_STAFF_INTAKE_SPLIT', 'intake', v_intake.id, null, null, '{}'::jsonb);
-  return query select s->>'object_key' from jsonb_array_elements(v_intake.sources) s;
+  v_state := app_intake_close_if_done(v_intake.id);
+  return query select s->>'object_key', v_state from jsonb_array_elements(v_intake.sources) s;
 end
 $$;
 
@@ -542,7 +490,7 @@ $$;
 create or replace function staff_intake_upload_removed(p_intake_id text) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
-  perform app_require_staff_role('receiver', 'verifier');
+  perform app_require_staff_role('staff');
   update intakes set sources = '[]'::jsonb, upload_delete_due = null
   where id = p_intake_id and upload_delete_due <= app_now() and state <> 'open';
 end
@@ -551,7 +499,7 @@ $$;
 -- The request one transaction of the shared transition works on, bound
 -- by staff_request_bind. The setting is an asserted ID, so it counts only
 -- while the acting staff member holds an open intake with a page of that
--- request. A custodian's later work on a request's original (its intake
+-- request. Later work on a request's original (its intake
 -- closed) binds it through the originals row instead
 -- (app_original_bind), which counts only in the transaction that set it.
 -- An admin's cancel or legal hold binds it with an audit row naming the
@@ -594,32 +542,13 @@ language plpgsql volatile security definer set search_path = public, pg_temp as 
 declare
   v_intake intakes;
 begin
-  perform app_require_staff_role('receiver', 'verifier', 'attester', 'custodian');
+  perform app_require_staff_role('staff');
   v_intake := app_intake_claimed(p_intake_id);
   if not exists (select 1 from intake_pages p where p.intake_id = v_intake.id and p.request_id = p_request_id and not p.test_page) then
     perform app_raise('ERR_NOT_FOUND');
   end if;
   perform 1 from requests r where r.id = p_request_id for update;
   perform set_config('pfp.staff_request', p_request_id, true);
-end
-$$;
-
--- Submitting a step's form releases the claim, so the next role can claim
--- the intake. An intake left with nothing to file or shred (re-opened for
--- a correction after its paper was filed) closes here; then the answer is
--- null.
-create or replace function staff_intake_submit(p_intake_id text) returns text
-language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare
-  v_intake intakes;
-begin
-  perform app_require_staff_role('receiver', 'verifier', 'attester', 'custodian');
-  v_intake := app_intake_claimed(p_intake_id);
-  if app_intake_close_if_done(v_intake.id) is not null then
-    return null;
-  end if;
-  update intakes set assigned_to = null, assigned_at = null where id = v_intake.id;
-  return app_intake_next_step(v_intake.id);
 end
 $$;
 
@@ -663,14 +592,13 @@ begin
 end
 $$;
 
--- Whether a staff member may view documents of the intake they hold: a
--- receiver, verifier or attester for an intake at work, and an admin for
--- an unmatched one (its upload and envelope image only).
+-- Whether a staff member may view documents of the intake they hold: any
+-- staff member for an intake at work, and an admin for an unmatched one (its upload and envelope image only).
 create or replace function app_staff_may_view(p_staff_id text, p_intake intakes, p_kind text) returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
   select case
     when p_intake.state = 'unmatched' then app_staff_has_role(p_staff_id, 'admin') and p_kind in ('upload', 'envelope')
-    else app_staff_has_role(p_staff_id, 'receiver') or app_staff_has_role(p_staff_id, 'verifier') or app_staff_has_role(p_staff_id, 'attester')
+    else app_staff_has_role(p_staff_id, 'staff')
   end
 $$;
 
@@ -682,7 +610,7 @@ create or replace function staff_page_view(p_intake_id text, p_scan_page integer
 returns table (object_key text, staff_id text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('receiver', 'verifier', 'attester', 'admin');
+  v_staff text := app_require_staff_role('staff', 'admin');
   v_intake intakes;
   v_key text;
 begin
@@ -737,11 +665,11 @@ begin
 end
 $$;
 
-grant execute on function staff_work_list(), staff_claim_intake(text), staff_release_intake(text), staff_pickup_log(text, text, integer, timestamptz),
-  staff_intake_open(text, text, jsonb, jsonb, jsonb), staff_intake_read(text), staff_intake_match(text, integer, text, text, text),
+grant execute on function staff_work_list(), staff_claim_intake(text), staff_release_intake(text),
+  staff_intake_open(text, jsonb, jsonb), staff_intake_read(text), staff_intake_match(text, integer, text, text),
   staff_intake_match_hint(text, integer, text, text[]), staff_intake_finish_scan(text), staff_intake_split_sources(text),
   staff_intake_split(text, jsonb), staff_intake_split_close(text), staff_intake_upload_removed(text), staff_request_bind(text, text),
-  staff_intake_submit(text), staff_page_view(text, integer, text) to pfp_staff;
+  staff_page_view(text, integer, text) to pfp_staff;
 grant execute on function files_resolve_staff_link(text, integer, text, text, text) to pfp_public;
 grant execute on function app_now(), app_current_staff_request_id(), app_current_staff_request_account_id(), app_current_staff_request_mode() to pfp_staff;
 

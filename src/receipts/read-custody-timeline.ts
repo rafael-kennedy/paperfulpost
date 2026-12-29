@@ -13,6 +13,9 @@ import { queryRows, type AppTransaction } from '@/database/database-contract';
 // one of our staff, the mail carrier's tracking, or paperfulpost itself.
 type CustodyActorKind = 'account' | 'staff' | 'carrier' | 'system';
 
+type CustodyReview = { readonly answer: string; readonly blank_fields: number[] };
+type CustodyCorrection = { readonly value: CustodyReview; readonly previous: CustodyReview };
+
 type CustodyEvent = {
   readonly seq: number;
   readonly type: string;
@@ -20,7 +23,7 @@ type CustodyEvent = {
   readonly actor: CustodyActorKind;
   readonly role: string | null;
   readonly corrects_seq: number | null;
-  readonly correction: { readonly field: string; readonly value: string; readonly previous: string; readonly reason: string } | null;
+  readonly correction: CustodyCorrection | null;
   readonly details: Record<string, unknown>;
   readonly hash: string | null;
   readonly prev_hash: string | null;
@@ -43,7 +46,8 @@ const entryRowSchema = z.object({
 });
 type EntryRow = z.infer<typeof entryRowSchema>;
 
-const correctionBodySchema = z.object({ corrects_seq: z.number().int(), field: z.string(), value: z.string(), previous: z.string(), reason: z.string() });
+const reviewSchema = z.object({ answer: z.string(), blank_fields: z.array(z.number().int()) });
+const correctionBodySchema = z.object({ corrects_seq: z.number().int(), value: reviewSchema, previous: reviewSchema });
 
 const jwsRowSchema = z.object({ jws: z.string() });
 
@@ -54,7 +58,7 @@ function readActorKind(actor: string): CustodyActorKind {
   return 'system';
 }
 
-// Hashes in an entry's body (scan and crop SHA-256s) are part of what
+// Hashes in an entry's body (a scan's SHA-256) are part of what
 // traceability buys.
 const HASH_KEY = /sha256|hash/u;
 
@@ -68,7 +72,7 @@ function toCustodyEvent(row: EntryRow, traceable: boolean): CustodyEvent {
     actor: readActorKind(row.actor),
     role: row.role,
     corrects_seq: fixed?.corrects_seq ?? null,
-    correction: fixed === null ? null : { field: fixed.field, value: fixed.value, previous: fixed.previous, reason: fixed.reason },
+    correction: fixed === null ? null : { value: fixed.value, previous: fixed.previous },
     details: traceable ? row.body : Object.fromEntries(Object.entries(row.body).filter(([key]) => !HASH_KEY.test(key))),
     hash: traceable ? row.hash : null,
     prev_hash: traceable ? row.prev_hash : null,

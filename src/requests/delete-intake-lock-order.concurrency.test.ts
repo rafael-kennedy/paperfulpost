@@ -9,8 +9,7 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generateIntake, generateIntakePage } from '@/intake/generate-intake';
-import { generatePickup } from '@/intake/generate-pickup';
-import { intakePagesTable, intakesTable, pickupsTable } from '@/intake/intake-schema';
+import { intakePagesTable, intakesTable } from '@/intake/intake-schema';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { generateStaff } from '@/staff/generate-staff';
 import { generateStaffRole } from '@/staff/generate-staff-role';
@@ -39,10 +38,8 @@ describe('delete_data racing a staff step on an open intake', () => {
     const request = await seedRequest(race.context, account, { status: 'canceled' });
     const staff = generateStaff({ accessSubject: 'local-dev:race@example.com' }, race.context.rng);
     await insertGeneratedRow(race.context.sql, staffTable, staff);
-    await insertGeneratedRow(race.context.sql, staffRolesTable, generateStaffRole({ staffID: staff.id, role: 'receiver' }, race.context.rng));
-    const pickup = generatePickup({ staffID: staff.id }, race.context.rng);
-    await insertGeneratedRow(race.context.sql, pickupsTable, pickup);
-    const intake = generateIntake({ pickupID: pickup.id, receivedBy: staff.id, scanPageCount: 1 }, race.context.rng);
+    await insertGeneratedRow(race.context.sql, staffRolesTable, generateStaffRole({ staffID: staff.id, role: 'staff' }, race.context.rng));
+    const intake = generateIntake({ receivedBy: staff.id, scanPageCount: 1 }, race.context.rng);
     await insertGeneratedRow(race.context.sql, intakesTable, intake);
     await insertGeneratedRow(race.context.sql, intakePagesTable, generateIntakePage({ intakeID: intake.id, requestID: request.requestID, scanPage: 1 }, race.context.rng));
 

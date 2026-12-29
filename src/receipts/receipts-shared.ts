@@ -48,12 +48,14 @@ export async function toReceiptPublicKey(mode: Mode, x: string): Promise<Receipt
   return { kty: 'OKP', crv: 'Ed25519', alg: 'EdDSA', use: 'sig', kid: await computeReceiptKeyID(mode, x), x };
 }
 
+const reviewViewSchema = z.object({ answer: z.string(), blank_fields: z.array(z.number()) });
+
 // The custody timeline as the dashboard reads it.
 export const custodyTimelineViewSchema = z.object({
   events: z.array(z.object({
     seq: z.number(), type: z.string(), created: z.string(), actor: z.enum(['account', 'staff', 'carrier', 'system']), role: z.string().nullable(),
     corrects_seq: z.number().nullable(),
-    correction: z.object({ field: z.string(), value: z.string(), previous: z.string(), reason: z.string() }).nullable(),
+    correction: z.object({ value: reviewViewSchema, previous: reviewViewSchema }).nullable(),
     hash: z.string().nullable(),
   })),
   receipt: z.string().nullable(),

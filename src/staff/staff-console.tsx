@@ -6,20 +6,12 @@ import { fetchStaffMember, type StaffMemberCall } from '@/staff/staff-api-client
 import type { StaffMember, StaffRole } from '@/staff/staff-shared';
 import { Notice } from '@/ui/notice';
 
-function readRoleCopyKey(role: StaffRole): CopyKey {
-  switch (role) {
-    case 'receiver': return 'COPY_STAFF_ROLE_RECEIVER';
-    case 'verifier': return 'COPY_STAFF_ROLE_VERIFIER';
-    case 'attester': return 'COPY_STAFF_ROLE_ATTESTER';
-    case 'custodian': return 'COPY_STAFF_ROLE_CUSTODIAN';
-    case 'admin': return 'COPY_STAFF_ROLE_ADMIN';
-  }
-}
+const ROLE_COPY = { staff: 'COPY_STAFF_ROLE_STAFF', admin: 'COPY_STAFF_ROLE_ADMIN' } as const satisfies Record<StaffRole, CopyKey>;
 
 function SignedInStaff({ call }: { call: StaffMemberCall | null }) {
   if (call === null) return <p className="text-ink-soft">{readCopy('COPY_STAFF_LOADING')}</p>;
   if (call.kind === 'error') return <Notice tone="danger" title={readCopy('COPY_STAFF_ERROR', { code: call.code })} />;
-  const roles = call.staff.roles.map((role) => readCopy(readRoleCopyKey(role)));
+  const roles = call.staff.roles.map((role) => readCopy(ROLE_COPY[role]));
   return (
     <div className="grid gap-1">
       <p>{readCopy('COPY_STAFF_SIGNED_IN_AS', { email: call.staff.email })}</p>

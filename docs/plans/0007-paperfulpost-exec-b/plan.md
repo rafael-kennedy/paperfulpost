@@ -243,6 +243,11 @@ The match logic plan A wrote for this (`decode-qr-crop.ts`,
 `render-scan-browser.ts`) moves under the staff Worker. Steps follow
 plan 0001's Intake table:
 
+> **Amended 2026-12-29 by [plan 0011](../0011-simpler-intake/plan.md).** The
+> pickup log, the split review, the per-page and per-field checks, the
+> correction form, the ink checklist and the four work roles are gone, here
+> and in the roles and claims sections above.
+
 1. **Pickup** (`receiver`): box, envelope count; `pickups` row; custody
    event on the global chain (`chain = 'pickups'`), so a missing
    envelope shows as a gap.

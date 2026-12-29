@@ -38,9 +38,9 @@ class SignatureRequestResultType0:
                 say livemode false and verify only against the test keys.
             original (SignatureRequestResultType0Original):
             attestation (None | SignatureRequestResultType0AttestationType1 |
-                SignatureRequestResultType0AttestationType2Type1 | SignatureRequestResultType0AttestationType3Type1): The
-                attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome
-                rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
+                SignatureRequestResultType0AttestationType2Type1 | SignatureRequestResultType0AttestationType3Type1): What staff
+                found on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or
+                alternative_method (a stamp, a mark, an assistive device); null otherwise.
      """
 
     outcome: SignatureRequestResultType0Outcome

@@ -195,11 +195,8 @@ for CustodyCorrection {
     PartialOrd
 )]
 pub struct CustodyCorrectionInner {
-    pub field: ::std::string::String,
-    pub previous: ::std::string::String,
-    ///miskeyed, wrong_page_match, wrong_field_result, wrong_postmark or other.
-    pub reason: ::std::string::String,
-    pub value: ::std::string::String,
+    pub previous: CustodyReview,
+    pub value: CustodyReview,
 }
 impl CustodyCorrectionInner {
     pub fn builder() -> builder::CustodyCorrectionInner {
@@ -223,7 +220,7 @@ pub struct CustodyEvent {
     pub hash: ::std::option::Option<::std::string::String>,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub prev_hash: ::std::option::Option<::std::string::String>,
-    ///The staff role that acted (receiver, verifier, attester, custodian or admin); null for other actors.
+    ///The staff role that acted (staff or admin); null for other actors.
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub role: ::std::option::Option<::std::string::String>,
     ///Position in the request's chain, from 1.
@@ -297,6 +294,29 @@ impl ::std::str::FromStr for CustodyEventActor {
             "system" => Ok(Self::System),
             _ => Err("invalid value".into()),
         }
+    }
+}
+///`CustodyReview`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct CustodyReview {
+    ///signed, blank_field, content_mismatch, unreadable or refused.
+    pub answer: ::std::string::String,
+    ///The positions of the blank fields, for blank_field; empty otherwise.
+    pub blank_fields: ::std::vec::Vec<i64>,
+}
+impl CustodyReview {
+    pub fn builder() -> builder::CustodyReview {
+        ::std::default::Default::default()
     }
 }
 ///`CustodyTimeline`
@@ -519,8 +539,6 @@ pub enum ErrorErrorCode {
     StaffClaimRefused,
     #[serde(rename = "staff_claim_required")]
     StaffClaimRequired,
-    #[serde(rename = "checks_incomplete")]
-    ChecksIncomplete,
     #[serde(rename = "link_invalid")]
     LinkInvalid,
     #[serde(rename = "mfa_state_invalid")]
@@ -628,7 +646,6 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::StaffRoleRequired => f.write_str("staff_role_required"),
             Self::StaffClaimRefused => f.write_str("staff_claim_refused"),
             Self::StaffClaimRequired => f.write_str("staff_claim_required"),
-            Self::ChecksIncomplete => f.write_str("checks_incomplete"),
             Self::LinkInvalid => f.write_str("link_invalid"),
             Self::MfaStateInvalid => f.write_str("mfa_state_invalid"),
             Self::NotSignedIn => f.write_str("not_signed_in"),
@@ -703,7 +720,6 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "staff_role_required" => Ok(Self::StaffRoleRequired),
             "staff_claim_refused" => Ok(Self::StaffClaimRefused),
             "staff_claim_required" => Ok(Self::StaffClaimRequired),
-            "checks_incomplete" => Ok(Self::ChecksIncomplete),
             "link_invalid" => Ok(Self::LinkInvalid),
             "mfa_state_invalid" => Ok(Self::MfaStateInvalid),
             "not_signed_in" => Ok(Self::NotSignedIn),
@@ -3470,7 +3486,7 @@ impl ::std::str::FromStr for SignatureRequestOptionsOriginal {
     PartialOrd
 )]
 pub struct SignatureRequestResult {
-    ///The attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
+    ///What staff found on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub attestation: ::std::option::Option<SignatureRequestResultAttestation>,
     pub original: SignatureRequestResultOriginal,
@@ -3489,7 +3505,7 @@ impl SignatureRequestResult {
         ::std::default::Default::default()
     }
 }
-///The attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
+///What staff found on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -3938,8 +3954,6 @@ pub enum SignatureRequestSignatureFieldsItemResult {
     Blank,
     #[serde(rename = "unclear")]
     Unclear,
-    #[serde(rename = "alternative_method")]
-    AlternativeMethod,
 }
 impl ::std::convert::TryFrom<&str> for SignatureRequestSignatureFieldsItemResult {
     type Error = self::error::ConversionError;
@@ -3964,7 +3978,6 @@ impl ::std::fmt::Display for SignatureRequestSignatureFieldsItemResult {
             Self::Signed => f.write_str("signed"),
             Self::Blank => f.write_str("blank"),
             Self::Unclear => f.write_str("unclear"),
-            Self::AlternativeMethod => f.write_str("alternative_method"),
         }
     }
 }
@@ -3977,7 +3990,6 @@ impl ::std::str::FromStr for SignatureRequestSignatureFieldsItemResult {
             "signed" => Ok(Self::Signed),
             "blank" => Ok(Self::Blank),
             "unclear" => Ok(Self::Unclear),
-            "alternative_method" => Ok(Self::AlternativeMethod),
             _ => Err("invalid value".into()),
         }
     }
@@ -5055,35 +5067,21 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct CustodyCorrectionInner {
-        field: ::std::result::Result<::std::string::String, ::std::string::String>,
-        previous: ::std::result::Result<::std::string::String, ::std::string::String>,
-        reason: ::std::result::Result<::std::string::String, ::std::string::String>,
-        value: ::std::result::Result<::std::string::String, ::std::string::String>,
+        previous: ::std::result::Result<super::CustodyReview, ::std::string::String>,
+        value: ::std::result::Result<super::CustodyReview, ::std::string::String>,
     }
     impl ::std::default::Default for CustodyCorrectionInner {
         fn default() -> Self {
             Self {
-                field: Err("no value supplied for field".to_string()),
                 previous: Err("no value supplied for previous".to_string()),
-                reason: Err("no value supplied for reason".to_string()),
                 value: Err("no value supplied for value".to_string()),
             }
         }
     }
     impl CustodyCorrectionInner {
-        pub fn field<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.field = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for field: {e}"));
-            self
-        }
         pub fn previous<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::string::String>,
+            T: ::std::convert::TryInto<super::CustodyReview>,
             T::Error: ::std::fmt::Display,
         {
             self.previous = value
@@ -5093,19 +5091,9 @@ pub mod builder {
                 });
             self
         }
-        pub fn reason<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.reason = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for reason: {e}"));
-            self
-        }
         pub fn value<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::string::String>,
+            T: ::std::convert::TryInto<super::CustodyReview>,
             T::Error: ::std::fmt::Display,
         {
             self.value = value
@@ -5121,9 +5109,7 @@ pub mod builder {
             value: CustodyCorrectionInner,
         ) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
-                field: value.field?,
                 previous: value.previous?,
-                reason: value.reason?,
                 value: value.value?,
             })
         }
@@ -5131,9 +5117,7 @@ pub mod builder {
     impl ::std::convert::From<super::CustodyCorrectionInner> for CustodyCorrectionInner {
         fn from(value: super::CustodyCorrectionInner) -> Self {
             Self {
-                field: Ok(value.field),
                 previous: Ok(value.previous),
-                reason: Ok(value.reason),
                 value: Ok(value.value),
             }
         }
@@ -5331,6 +5315,62 @@ pub mod builder {
                 role: Ok(value.role),
                 seq: Ok(value.seq),
                 type_: Ok(value.type_),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct CustodyReview {
+        answer: ::std::result::Result<::std::string::String, ::std::string::String>,
+        blank_fields: ::std::result::Result<::std::vec::Vec<i64>, ::std::string::String>,
+    }
+    impl ::std::default::Default for CustodyReview {
+        fn default() -> Self {
+            Self {
+                answer: Err("no value supplied for answer".to_string()),
+                blank_fields: Err("no value supplied for blank_fields".to_string()),
+            }
+        }
+    }
+    impl CustodyReview {
+        pub fn answer<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.answer = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for answer: {e}"));
+            self
+        }
+        pub fn blank_fields<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::vec::Vec<i64>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.blank_fields = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for blank_fields: {e}")
+                });
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<CustodyReview> for super::CustodyReview {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: CustodyReview,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                answer: value.answer?,
+                blank_fields: value.blank_fields?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::CustodyReview> for CustodyReview {
+        fn from(value: super::CustodyReview) -> Self {
+            Self {
+                answer: Ok(value.answer),
+                blank_fields: Ok(value.blank_fields),
             }
         }
     }

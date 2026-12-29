@@ -171,12 +171,12 @@ grant execute on function receipt_payload(text), receipt_record(text, text, text
   receipt_addendum_record(text, integer, text, text) to pfp_app;
 
 -- The same for staff work on a bound request: the request closing at the
--- custodian's step, and custody entries after its receipt (a later
+-- filing step, and custody entries after its receipt (a later
 -- disposal, a release, a correction).
 create or replace function staff_receipt_payload(p_request_id text) returns table (mode text, payload jsonb)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
-  perform app_require_staff_role('custodian', 'verifier', 'attester', 'admin');
+  perform app_require_staff_role('staff', 'admin');
   return query select * from receipt_payload(p_request_id);
 end
 $$;
@@ -184,7 +184,7 @@ $$;
 create or replace function staff_receipt_record(p_request_id text, p_jws text, p_final_hash text) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
-  perform app_require_staff_role('custodian', 'verifier', 'attester', 'admin');
+  perform app_require_staff_role('staff', 'admin');
   perform receipt_record(p_request_id, p_jws, p_final_hash);
 end
 $$;
@@ -192,7 +192,7 @@ $$;
 create or replace function staff_receipt_addendum_payload(p_request_id text) returns table (mode text, seq integer, payload jsonb)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
-  perform app_require_staff_role('custodian', 'verifier', 'attester', 'admin');
+  perform app_require_staff_role('staff', 'admin');
   return query select * from receipt_addendum_payload(p_request_id);
 end
 $$;
@@ -200,7 +200,7 @@ $$;
 create or replace function staff_receipt_addendum_record(p_request_id text, p_seq integer, p_jws text, p_final_hash text) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
-  perform app_require_staff_role('custodian', 'verifier', 'attester', 'admin');
+  perform app_require_staff_role('staff', 'admin');
   perform receipt_addendum_record(p_request_id, p_seq, p_jws, p_final_hash);
 end
 $$;

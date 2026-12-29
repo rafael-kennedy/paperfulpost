@@ -1,13 +1,15 @@
 // The admin's screen: staff roles, suspension with a reason code, a staff
-// cancel and legal hold on one request, re-opening an intake for a
-// correction, the refunds owed by hand and test accounts.
+// cancel and legal hold on one request, re-opening an intake to
+// change an answer, the refunds owed by hand and test accounts.
 import { useState } from 'react';
+import { useNavigate } from 'react-router';
 import { z } from 'zod';
 import {
   refundOwedItemSchema, STAFF_CANCEL_DETAILS, SUSPENSION_REASON_CODES, testAccountSchema,
 } from '@/admin/admin-shared';
 import { StaffRolesSection } from '@/admin/staff-roles-section';
 import { readCopy } from '@/copy/copy-shared';
+import { intakeAnswerSchema } from '@/intake/intake-shared';
 import { Button } from '@/ui/button';
 import { DataTable } from '@/ui/data-table';
 import { Field, SelectInput, TextInput } from '@/ui/form-controls';
@@ -20,7 +22,6 @@ import { useStaffAction, useStaffRead } from '@/web/use-staff-action';
 
 const changedSchema = z.object({ changed: z.boolean() });
 const canceledSchema = z.object({ canceled: z.boolean() });
-const reopenedSchema = z.object({ reopened: z.boolean() });
 const refundsSchema = z.object({ data: z.array(refundOwedItemSchema) });
 
 // The outcome of the last action: done, nothing to change, or its error.
@@ -105,17 +106,15 @@ function RequestSection() {
 
 function ReopenSection() {
   const [intake, setIntake] = useState('');
-  const [verifier, setVerifier] = useState('');
-  const { busy, act, outcome } = useOutcome();
-  const reopen = async () => act(async () => staffAPI.post(
-    { path: `/intakes/${encodeURIComponent(intake.trim())}/reopen`, body: { staff_id: verifier.trim() } }, reopenedSchema), (answer) => answer.reopened);
+  const navigate = useNavigate();
+  const { busy, error, run } = useStaffAction();
+  const reopen = async () => run(async () => staffAPI.post({ path: `/intakes/${encodeURIComponent(intake.trim())}/reopen` }, intakeAnswerSchema), (opened) => void navigate(`/intakes/${opened.id}`));
   return (
     <section className="grid gap-2">
       <h3 className="text-lg">{readCopy('COPY_STAFF_ADMIN_REOPEN')}</h3>
       <TextField label={readCopy('COPY_STAFF_COLUMN_INTAKE')} value={intake} onChange={setIntake} />
-      <TextField label={readCopy('COPY_STAFF_VERIFIER_ID')} value={verifier} onChange={setVerifier} />
-      <Button tone="secondary" size="small" busy={busy} disabled={intake.trim() === '' || verifier.trim() === ''} onClick={() => void reopen()}>{readCopy('COPY_STAFF_REOPEN')}</Button>
-      {outcome}
+      <Button tone="secondary" size="small" busy={busy} disabled={intake.trim() === ''} onClick={() => void reopen()}>{readCopy('COPY_STAFF_REOPEN')}</Button>
+      <StaffError code={error} />
     </section>
   );
 }

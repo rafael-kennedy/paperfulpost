@@ -61,8 +61,8 @@ describe('developer account scenario', () => {
       .toEqual([{ kind: 'aup' }, { kind: 'dpa' }, { kind: 'terms' }]);
 
     // The local staff Worker's stand-in login signs in as the seeded
-    // staff member, with every role.
+    // staff member, an admin.
     const staff = await signInStaff({ database: app.db, clock: app.clock, alertOperator: async () => true }, readDevStaffLogin(LOCAL_STAFF_EMAIL, app.clock.now()));
-    expect(staff).toEqual({ staff_id: world.staff.staffID, email: LOCAL_STAFF_EMAIL, roles: ['admin', 'attester', 'custodian', 'receiver', 'verifier'] });
+    expect(staff).toEqual({ staff_id: world.staff.staffID, email: LOCAL_STAFF_EMAIL, roles: ['admin'] });
   });
 });

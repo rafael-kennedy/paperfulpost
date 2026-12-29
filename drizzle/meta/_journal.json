@@ -169,6 +169,13 @@
       "when": 1798565271165,
       "tag": "0023_one_person_operation",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798567663347,
+      "tag": "0024_simpler_intake",
+      "breakpoints": true
     }
   ]
 }

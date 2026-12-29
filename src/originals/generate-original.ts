@@ -37,7 +37,7 @@ export function generateDestroyedOriginal(overrides: Partial<OriginalRow> & Owne
 }
 
 // A held original with a release the account asked for and its user
-// confirmed, waiting for a custodian to mail it.
+// confirmed, waiting to be mailed.
 export function generateOriginalWithRelease(overrides: Partial<OriginalRow> & Owner, rng: Rng): OriginalRow {
   return generateOriginal({
     releaseID: generateTypedID(rng, 'rel'), releaseStatus: 'confirmed', releaseAddressSealed: `v1.${generateOpaqueText(rng, 140)}`,

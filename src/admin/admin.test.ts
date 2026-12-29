@@ -2,7 +2,7 @@
 // role grants, suspension through the account freeze, a staff cancel, legal
 // holds, the bounded unmatched search, the refund_owed list, test accounts
 // made through the vault, and the admin_ functions pfp_admin runs. Every
-// action is refused to a verifier.
+// action is refused to staff without the admin role.
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -31,7 +31,7 @@ async function auditRows(action: string): Promise<{ actor_kind: string; actor_id
 // An envelope whose scan matched nothing, now on the unmatched list.
 async function openUnmatched(): Promise<string> {
   const intake = await open([makePlainPDF(2)]);
-  const finished = await callStaff(STAFF.receiver, `/intakes/${intake}/finish`, {});
+  const finished = await callStaff(STAFF.clerk, `/intakes/${intake}/finish`, {});
   expect(finished.body).toMatchObject({ outcome: 'unmatched' });
   return intake;
 }
@@ -39,32 +39,35 @@ async function openUnmatched(): Promise<string> {
 describe('admin', () => {
   it('grants and revokes staff roles for an admin only, never the admin\'s own admin role', async () => {
     const { staffIDs } = await arrange(801);
-    expect(await callStaff(STAFF.verifier, '/admin/staff/grant', { email: 'new.member@example.com', role: 'receiver' }))
+    expect(await callStaff(STAFF.clerk, '/admin/staff/grant', { email: 'new.member@example.com', role: 'staff' }))
       .toEqual({ status: 403, body: { error: 'ERR_STAFF_ROLE_REQUIRED' } });
-    const granted = await callStaff(STAFF.admin, '/admin/staff/grant', { email: 'New.Member@example.com', role: 'receiver' });
+    for (const [path, body] of [['revoke', { staff_id: staffIDs.get('colleague'), role: 'staff' }], ['clear_subject', { staff_id: staffIDs.get('colleague') }]] as const) {
+      expect((await callStaff(STAFF.clerk, `/admin/staff/${path}`, body)).status, path).toBe(403);
+    }
+    const granted = await callStaff(STAFF.admin, '/admin/staff/grant', { email: 'New.Member@example.com', role: 'staff' });
     expect(granted.body).toMatchObject({ granted: true });
     const newID = String(granted.body['staff_id']);
     expect(await app.sql('select email, access_subject from staff where id = $1', [newID])).toEqual([{ email: 'new.member@example.com', access_subject: null }]);
     expect(await auditRows(AUDIT_STAFF_ROLE_GRANTED)).toEqual([
-      { actor_kind: 'staff', actor_id: staffIDs.get('admin'), subject_id: newID, related_ids: { role: 'receiver' } },
+      { actor_kind: 'staff', actor_id: staffIDs.get('admin'), subject_id: newID, related_ids: { role: 'staff' } },
     ]);
-    expect((await callStaff(STAFF.admin, '/admin/staff/grant', { email: 'new.member@example.com', role: 'receiver' })).body).toEqual({ staff_id: newID, granted: false });
+    expect((await callStaff(STAFF.admin, '/admin/staff/grant', { email: 'new.member@example.com', role: 'staff' })).body).toEqual({ staff_id: newID, granted: false });
 
     expect((await callStaff(STAFF.admin, '/admin/staff/revoke', { staff_id: staffIDs.get('admin'), role: 'admin' })).body).toEqual({ error: 'ERR_INVALID_REQUEST' });
-    expect((await callStaff(STAFF.admin, '/admin/staff/revoke', { staff_id: newID, role: 'receiver' })).body).toEqual({ revoked: true });
-    expect((await auditRows(AUDIT_STAFF_ROLE_REVOKED)).map((row) => [row.subject_id, row.related_ids])).toEqual([[newID, { role: 'receiver' }]]);
+    expect((await callStaff(STAFF.admin, '/admin/staff/revoke', { staff_id: newID, role: 'staff' })).body).toEqual({ revoked: true });
+    expect((await auditRows(AUDIT_STAFF_ROLE_REVOKED)).map((row) => [row.subject_id, row.related_ids])).toEqual([[newID, { role: 'staff' }]]);
     // A member whose GitHub account changed: the next sign-in binds again.
-    const verifierID = staffIDs.get('verifier');
-    expect((await callStaff(STAFF.admin, '/admin/staff/clear_subject', { staff_id: verifierID })).body).toEqual({ cleared: true });
-    expect(await app.sql('select access_subject from staff where id = $1', [verifierID])).toEqual([{ access_subject: null }]);
-    expect((await auditRows(AUDIT_STAFF_SUBJECT_CLEARED)).map((row) => row.subject_id)).toEqual([verifierID]);
+    const clerkID = staffIDs.get('clerk');
+    expect((await callStaff(STAFF.admin, '/admin/staff/clear_subject', { staff_id: clerkID })).body).toEqual({ cleared: true });
+    expect(await app.sql('select access_subject from staff where id = $1', [clerkID])).toEqual([{ access_subject: null }]);
+    expect((await auditRows(AUDIT_STAFF_SUBJECT_CLEARED)).map((row) => row.subject_id)).toEqual([clerkID]);
     expect((await callStaff(STAFF.admin, '/admin/staff')).body['data']).toContainEqual({ staff_id: newID, email: 'new.member@example.com', bound: false, disabled: false, roles: [] });
   });
 
   it('suspends through the account freeze with a reason code, never clears a dispute hold, and gives pfp_staff no freeze function', async () => {
     const { account, staffIDs } = await arrange(802);
     const accountID = account.accountID;
-    expect((await callStaff(STAFF.verifier, '/admin/accounts/suspend', { account_id: accountID, reason_code: 'fraud' })).status).toBe(403);
+    expect((await callStaff(STAFF.clerk, '/admin/accounts/suspend', { account_id: accountID, reason_code: 'fraud' })).status).toBe(403);
     expect((await callStaff(STAFF.admin, '/admin/accounts/suspend', { account_id: accountID, reason_code: 'free text' })).status).toBe(400);
     expect((await callStaff(STAFF.admin, '/admin/accounts/suspend', { account_id: accountID, reason_code: 'fraud' })).body).toEqual({ changed: true });
     expect(await app.sql('select reason, set_by from account_freezes where account_id = $1', [accountID]))
@@ -84,7 +87,7 @@ describe('admin', () => {
   it('cancels a request as staff with the fee refunded, and binds a request only through its own call', async () => {
     const { live } = await arrange(803);
     const stamped = await createStamped(live, 2);
-    expect((await callStaff(STAFF.verifier, `/admin/requests/${stamped.id}/cancel`, {})).status).toBe(403);
+    expect((await callStaff(STAFF.clerk, `/admin/requests/${stamped.id}/cancel`, {})).status).toBe(403);
     // The setting alone binds nothing for an admin's transaction.
     const forged = await app.callAs({
       role: 'pfp_staff', staffSubject: `local-dev:${STAFF.admin}`,
@@ -105,7 +108,7 @@ describe('admin', () => {
     await app.sql(`update accounts set features = array['traceability'] where id = $1`, [account.accountID]);
     const stamped = await createStamped(test, 2);
     expect((await test.post(`/v1/test_helpers/signature_requests/${stamped.id}/advance`, { json: { status: 'completed' } })).status).toBe(200);
-    expect((await callStaff(STAFF.verifier, `/admin/requests/${stamped.id}/legal_hold`, { hold: true })).status).toBe(403);
+    expect((await callStaff(STAFF.clerk, `/admin/requests/${stamped.id}/legal_hold`, { hold: true })).status).toBe(403);
 
     expect((await callStaff(STAFF.admin, `/admin/requests/${stamped.id}/legal_hold`, { hold: true })).body).toEqual({ changed: true });
     expect((await callStaff(STAFF.admin, `/admin/requests/${stamped.id}/legal_hold`, { hold: true })).body).toEqual({ changed: false });
@@ -128,7 +131,10 @@ describe('admin', () => {
     const intake = await openUnmatched();
     const search = { signer_name: 'Test Signer', page_count: 2 };
 
-    expect((await callStaff(STAFF.verifier, `/admin/unmatched/${intake}/search`, search)).status).toBe(403);
+    expect((await callStaff(STAFF.clerk, '/admin/unmatched')).status).toBe(403);
+    for (const [path, body] of [['search', search], ['claim', {}], ['reopen', {}]] as const) {
+      expect((await callStaff(STAFF.clerk, `/admin/unmatched/${intake}/${path}`, body)).status, path).toBe(403);
+    }
     expect((await callStaff(STAFF.admin, `/admin/unmatched/${intake}/search`, search)).body).toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
     expect((await callStaff(STAFF.admin, '/admin/unmatched')).body['data']).toMatchObject([{ intake_id: intake, held: false }]);
     expect((await callStaff(STAFF.admin, `/admin/unmatched/${intake}/claim`, {})).body).toEqual({ claimed: true });
@@ -151,7 +157,7 @@ describe('admin', () => {
 
     expect((await callStaff(STAFF.admin, `/admin/unmatched/${intake}/reopen`, {})).body).toEqual({ reopened: true });
     expect((await auditRows(AUDIT_STAFF_UNMATCHED_REOPENED)).map((row) => row.subject_id)).toEqual([intake]);
-    expect((await callStaff(STAFF.receiver, `/intakes/${intake}/claim`, {})).body).toMatchObject({ step: 'scan' });
+    expect((await callStaff(STAFF.clerk, `/intakes/${intake}/claim`, {})).body).toMatchObject({ step: 'scan' });
   });
 
   it('answers too_many_candidates past 200 accounts and searches none of them', async () => {
@@ -183,7 +189,7 @@ describe('admin', () => {
     const { account } = await arrange(807);
     await app.sql(`select ledger_append($1, 'live', 'refund_owed', -2500, null, null, 're_synthetic_owed', null)`, [account.accountID]);
     await app.sql(`select ledger_append($1, 'test', 'refund_owed', -100, null, null, 're_synthetic_test', null)`, [account.accountID]);
-    expect((await callStaff(STAFF.verifier, '/admin/refunds_owed')).status).toBe(403);
+    expect((await callStaff(STAFF.clerk, '/admin/refunds_owed')).status).toBe(403);
     expect((await callStaff(STAFF.admin, '/admin/refunds_owed')).body['data']).toMatchObject([
       { account_id: account.accountID, amount_cents: -2500, refund_id: 're_synthetic_owed' },
     ]);
@@ -191,7 +197,7 @@ describe('admin', () => {
 
   it('creates a test account through the vault with a working test key, for an admin only', async () => {
     await arrange(808);
-    expect((await callStaff(STAFF.verifier, '/admin/test_accounts', { name: 'Smoke' })).status).toBe(403);
+    expect((await callStaff(STAFF.clerk, '/admin/test_accounts', { name: 'Smoke' })).status).toBe(403);
     const vaultPaths: string[] = [];
     app.setVaultInterceptor(async (pathname) => {
       vaultPaths.push(pathname);

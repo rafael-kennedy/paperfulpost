@@ -1,8 +1,8 @@
-// What the staff Worker and the staff console page both need: the five
+// What the staff Worker and the staff console page both need: the two
 // roles, the API path and the shapes of its answers.
 import { z } from 'zod';
 
-export const STAFF_ROLES = ['receiver', 'verifier', 'attester', 'custodian', 'admin'] as const;
+export const STAFF_ROLES = ['staff', 'admin'] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 export const STAFF_API_PATH = '/staff-api';

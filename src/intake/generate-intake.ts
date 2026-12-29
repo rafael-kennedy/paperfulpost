@@ -1,18 +1,15 @@
-import { POSTAGE_KINDS, type intakePagesTable, type intakesTable } from '@/intake/intake-schema';
+import type { intakePagesTable, intakesTable } from '@/intake/intake-schema';
 import type { Rng } from '@/seed/create-rng';
-import { generateHex, generateOpaqueText, generateTypedID } from '@/seed/generate-random-text';
+import { generateOpaqueText, generateTypedID } from '@/seed/generate-random-text';
 import { daysAfterSeed } from '@/seed/seed-instant';
 
 export type IntakeRow = typeof intakesTable.$inferInsert & { readonly id: string };
 export type IntakePageRow = typeof intakePagesTable.$inferInsert;
 
 const SOURCE_KINDS = ['pdf', 'jpeg', 'png'] as const;
-const PLANTS = ['LOUISVILLE KY 400', 'LEXINGTON KY 405', 'CINCINNATI OH 452', 'ANCHORAGE AK 995', 'SAN JUAN PR 009'];
-
-// An envelope a receiver opened from a pickup and is still scanning, held
-// by them: its contents (one scanned PDF, or a few photos) and its
-// envelope image, sealed under its own key, nothing matched yet. Without
-// a pickup or receiver it is an older dev intake's row.
+// An envelope staff opened and are still scanning, held by them: its
+// contents (one scanned PDF, or a few photos) and its envelope image,
+// sealed under its own key, nothing matched yet.
 export function generateIntake(overrides: Partial<IntakeRow>, rng: Rng): IntakeRow {
   const id = generateTypedID(rng, 'itk');
   const kind = rng.pick(SOURCE_KINDS);
@@ -24,16 +21,12 @@ export function generateIntake(overrides: Partial<IntakeRow>, rng: Rng): IntakeR
   return {
     id,
     state: 'open',
-    pickupID: null,
     dataKeyWrapped: generateOpaqueText(rng, 80),
     keyVersion: 1,
     sources,
     scanPageCount: files * pagesEach,
     envelopeObjectKey: rng.chance(0.9) ? `intake/${id}/envelope` : null,
     postmarkDate: rng.chance(0.8) ? createdAt.toISOString().slice(0, 10) : null,
-    postmarkText: rng.chance(0.7) ? rng.pick(PLANTS) : null,
-    postageKind: rng.pick(POSTAGE_KINDS),
-    returnAddressSealed: rng.chance(0.6) ? generateOpaqueText(rng, 120) : null,
     receivedBy: staffID,
     assignedTo: staffID,
     assignedAt: staffID === null ? null : createdAt,
@@ -69,32 +62,19 @@ export function generateClosedIntake(overrides: Partial<IntakeRow>, rng: Rng): I
   }, rng);
 }
 
-// A matched page, from its QR code (with the crop's hash) or a typed hint.
+// A matched page, from its QR code or a typed hint.
 export function generateIntakePage(overrides: Partial<IntakePageRow> & { readonly intakeID: string; readonly requestID: string }, rng: Rng): IntakePageRow {
-  const byCode = rng.chance(0.85);
   return {
     scanPage: rng.integer(1, 12),
     page: rng.integer(1, 12),
-    matchMethod: byCode ? 'qr' : 'manual_code',
-    cropSHA256: byCode ? generateHex(rng, 64) : null,
+    matchMethod: rng.chance(0.85) ? 'qr' : 'manual_code',
     derivedScanFileID: null,
     duplicate: false,
     testPage: false,
     shredDue: null,
-    contentResult: null,
-    contentCheckedBy: null,
     createdAt: daysAfterSeed(0),
     ...overrides,
   };
-}
-
-// A page of a derived scan the verifier compared with our stamped page,
-// which mostly matches.
-export function generateCheckedIntakePage(
-  overrides: Partial<IntakePageRow> & { readonly intakeID: string; readonly requestID: string; readonly contentCheckedBy: string },
-  rng: Rng,
-): IntakePageRow {
-  return generateIntakePage({ contentResult: rng.chance(0.9) ? 'matches' : 'differs', ...overrides }, rng);
 }
 
 // A test-mode code's page: logged, never scanned into a derived scan, its
@@ -109,7 +89,7 @@ export function generateDuplicateIntakePage(overrides: Partial<IntakePageRow> & 
   return generateIntakePage({ duplicate: true, shredDue: daysAfterSeed(14), ...overrides }, rng);
 }
 
-// A page whose paper a custodian filed or shredded.
+// A page whose paper was filed or shredded.
 export function generateDisposedIntakePage(overrides: Partial<IntakePageRow> & { readonly intakeID: string; readonly requestID: string }, rng: Rng): IntakePageRow {
   return generateIntakePage({ disposedAt: daysAfterSeed(0), ...overrides }, rng);
 }

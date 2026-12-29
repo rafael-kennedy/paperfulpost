@@ -6,7 +6,7 @@
 import { PDFDocument } from 'pdf-lib';
 import QRCode from 'qrcode';
 import { expect } from 'vitest';
-import { checkSheetSchema, INTAKE_API_PATH, type CheckSheet, type Crop } from '@/intake/intake-shared';
+import { checkSheetSchema, INTAKE_API_PATH, type CheckSheet, type Crop, type ReviewBody } from '@/intake/intake-shared';
 import { createRng } from '@/seed/create-rng';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
 import { seedAccount, seedAPIKey, seedPriceList, type SeededAccount } from '@/seed/scenarios/scenario-builders';
@@ -54,29 +54,20 @@ export function hintOf(text: string): string {
   return `${text.slice(2, 6)}-${text.slice(6, 10)}`;
 }
 
-// The staff members the fixtures sign in as: one per role, and one with
-// every role (the local dev identity's grants).
-export const STAFF = {
-  receiver: 'receiver@example.com', verifier: 'verifier@example.com', attester: 'attester@example.com', custodian: 'custodian@example.com',
-  admin: 'admin@example.com', everyone: 'everyone@example.com',
-} as const;
+// The staff members the fixtures sign in as: two of the staff, the admin,
+// who does staff work with that one grant, and one with no role.
+export const STAFF = { clerk: 'clerk@example.com', colleague: 'colleague@example.com', admin: 'admin@example.com', nobody: 'nobody@example.com' } as const;
 
 type StaffName = keyof typeof STAFF;
-const STAFF_GRANTS: readonly (readonly [StaffName, readonly StaffRole[]])[] = [
-  ['receiver', ['receiver']], ['verifier', ['verifier']], ['attester', ['attester']], ['custodian', ['custodian']], ['admin', ['admin']],
-  ['everyone', ['receiver', 'verifier', 'attester', 'custodian', 'admin']],
-];
+const STAFF_GRANTS: readonly (readonly [StaffName, StaffRole | null])[] = [['clerk', 'staff'], ['colleague', 'staff'], ['admin', 'admin'], ['nobody', null]];
 
 // A document of the test's own, and more form fields (signature fields,
 // attestation).
 type StampedExtra = { readonly pdf?: Uint8Array; readonly form?: Readonly<Record<string, string>> };
 
-type CheckResults = {
-  // The staff member checking, the verifier if not given.
-  readonly by?: string;
-  readonly content?: (page: number) => 'matches' | 'differs';
-  readonly field?: (position: number) => 'signed' | 'blank' | 'unclear' | 'alternative_method';
-};
+// An answer other than all signed, and who gives it, the clerk if not
+// given.
+type Review = { readonly answer?: ReviewBody['answer']; readonly blankFields?: readonly number[]; readonly by?: string };
 
 type Arranged = {
   readonly account: SeededAccount; readonly other: SeededAccount; readonly live: TestClient; readonly test: TestClient; readonly otherLive: TestClient; readonly liveKey: string;
@@ -87,10 +78,10 @@ export function createIntakeFixtures(app: TestApp) {
   const grantStaff = async (seed: number): Promise<ReadonlyMap<StaffName, string>> => {
     const rng = createRng(seed);
     const ids = new Map<StaffName, string>();
-    for (const [name, roles] of STAFF_GRANTS) {
+    for (const [name, role] of STAFF_GRANTS) {
       const staff = generateStaff({ email: STAFF[name] }, rng);
       await insertGeneratedRow(app.sql, staffTable, staff);
-      for (const role of roles) await insertGeneratedRow(app.sql, staffRolesTable, generateStaffRole({ staffID: staff.id, role }, rng));
+      if (role !== null) await insertGeneratedRow(app.sql, staffRolesTable, generateStaffRole({ staffID: staff.id, role }, rng));
       ids.set(name, staff.id);
     }
     return ids;
@@ -142,28 +133,20 @@ export function createIntakeFixtures(app: TestApp) {
     return { status: response.status, body: parseJSONObject(await response.text()) };
   };
 
-  const logPickup = async (email: string = STAFF.receiver): Promise<string> => {
-    const response = await callStaff(email, '/pickups', { box: 'PO Box 100', envelope_count: 3 });
-    expect(response.status, JSON.stringify(response.body)).toBe(201);
-    return String(response.body['id']);
-  };
-
-  // Opens one envelope of a new pickup: a one-page PDF as its image, and
-  // the given files as its contents.
-  const open = async (files: readonly Uint8Array[], email: string = STAFF.receiver): Promise<string> => {
-    const pickupID = await logPickup(email);
+  // Opens one envelope: a one-page PDF as its image, and the given files
+  // as its contents.
+  const open = async (files: readonly Uint8Array[], email: string = STAFF.clerk): Promise<string> => {
     const response = await callStaff(email, '/intakes', {
-      pickup_id: pickupID, envelope: { name: 'envelope.pdf', data_base64: toBase64(makePlainPDF(1)) },
+      envelope: { name: 'envelope.pdf', data_base64: toBase64(makePlainPDF(1)) },
       files: files.map((bytes, index) => ({ name: `scan-${String(index)}`, data_base64: toBase64(bytes) })),
-      postmark_date: '2026-01-02', postmark_text: 'SYNTHETIC KY 404', postage_kind: 'stamp',
-      return_address: { line1: '1 Synthetic Way', city: 'Testville', state: 'KY', postal_code: '40403' },
+      postmark_date: '2026-01-02',
     });
     expect(response.status, JSON.stringify(response.body)).toBe(201);
     return String(response.body['id']);
   };
 
-  // A receiver's whole scan step: open, match every crop, finish.
-  const scan = async (stamped: readonly Stamped[], email: string = STAFF.receiver): Promise<{ readonly intake: string; readonly outcome: unknown }> => {
+  // The whole scan step: open, match every crop, finish.
+  const scan = async (stamped: readonly Stamped[], email: string = STAFF.clerk): Promise<{ readonly intake: string; readonly outcome: unknown }> => {
     const intake = await open(stamped.map((one) => one.pdf), email);
     const crops = (await Promise.all(stamped.map(async (one, source) => cropsFor(one, source)))).flat();
     const matched = await callStaff(email, `/intakes/${intake}/match`, { crops });
@@ -173,24 +156,18 @@ export function createIntakeFixtures(app: TestApp) {
     return { intake, outcome: finished.body['outcome'] };
   };
 
-  // The verifier's checks of every page and field of one request, as
-  // given (by default every page matches and every field is signed).
-  // Answers the check sheet as it was before them.
-  const checkAll = async (intake: string, requestID: string, results: CheckResults = {}): Promise<CheckSheet> => {
-    const email = results.by ?? STAFF.verifier;
-    const sheet = checkSheetSchema.parse((await callStaff(email, `/intakes/${intake}/requests/${requestID}`)).body);
-    for (const page of sheet.pages) {
-      const result = results.content?.(page.page) ?? 'matches';
-      const checked = await callStaff(email, `/intakes/${intake}/content`, { request_id: requestID, scan_page: page.scan_page, result });
-      expect(checked.status, JSON.stringify(checked.body)).toBe(200);
-    }
-    for (const field of sheet.fields) {
-      const result = results.field?.(field.position) ?? 'signed';
-      const checked = await callStaff(email, `/intakes/${intake}/field`, { request_id: requestID, position: field.position, result });
-      expect(checked.status, JSON.stringify(checked.body)).toBe(200);
-    }
-    return sheet;
+  // The answer to one request's pages, all signed if not given.
+  const review = async (intake: string, requestID: string, given: Review = {}): Promise<IntakeResponse> =>
+    callStaff(given.by ?? STAFF.clerk, `/intakes/${intake}/review`, { request_id: requestID, answer: given.answer ?? 'signed', blank_fields: given.blankFields ?? [] });
+
+  // An answer the server took.
+  const reviewed = async (intake: string, requestID: string, given: Review = {}): Promise<void> => {
+    const answered = await review(intake, requestID, given);
+    expect(answered.status, JSON.stringify(answered.body)).toBe(200);
   };
+
+  const readSheet = async (intake: string, requestID: string, email: string = STAFF.clerk): Promise<CheckSheet> =>
+    checkSheetSchema.parse((await callStaff(email, `/intakes/${intake}/requests/${requestID}`)).body);
 
   const readRequest = async (client: TestClient, id: string): Promise<Record<string, unknown>> => (await client.get(`/v1/signature_requests/${id}`)).body;
 
@@ -199,7 +176,7 @@ export function createIntakeFixtures(app: TestApp) {
 
   const intakeObjects = (intake: string): string[] => [...app.blobs.objects.keys()].filter((key) => key.startsWith(`intake/${intake}/`));
 
-  return { arrange, createStamped, callStaff, logPickup, open, scan, checkAll, readRequest, eventTypes, intakeObjects };
+  return { arrange, createStamped, callStaff, open, scan, review, reviewed, readSheet, readRequest, eventTypes, intakeObjects };
 }
 
 function parseJSONObject(text: string): Record<string, unknown> {

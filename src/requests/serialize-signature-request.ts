@@ -92,7 +92,7 @@ type AttestationOutcome = (typeof ATTESTATION_OUTCOMES)[number];
 
 const attestationRowSchema = z.object({ request_id: z.string(), outcome: z.enum(ATTESTATION_OUTCOMES) });
 
-// The attester's outcome, for requests that ordered attestation and had it.
+// The ink finding, for requests that ordered attestation and had it.
 async function readAttestations(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, AttestationOutcome>> {
   if (requestIDs.length === 0) return new Map();
   const rows = await queryRows(tx, sql`select request_id, outcome from attestations
@@ -125,7 +125,7 @@ const originalRowSchema = z.object({
   release_id: z.string().nullable(), release_status: z.enum(RELEASE_STATES).nullable(), tracking_number: z.string().nullable(),
 });
 
-// The paper's state once a custodian has it: in a sleeve (until when, for
+// The paper's state once staff filed it: in a sleeve (until when, for
 // a hold), shredded or released, and the release asked for.
 async function readOriginals(tx: AppTransaction, requestIDs: readonly string[]): Promise<ReadonlyMap<string, OriginalRecord>> {
   if (requestIDs.length === 0) return new Map();

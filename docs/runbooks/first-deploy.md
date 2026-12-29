@@ -312,12 +312,12 @@ A Worker that was never deployed is created as an empty draft by its
 first secret, then replaced by the deploy. Rerun R8 whenever a vendor
 secret arrives or a new Worker is added.
 
-## R9: your staff roles
+## R9: your staff role
 
-After the staff Worker is deployed, with `NEON_OWNER_URL` in the shell:
+After the staff Worker is deployed, with `NEON_OWNER_URL` in the shell. `admin` covers every staff step:
 
 ```
-for r in receiver verifier attester custodian admin; do pnpm staff:grant <your email> $r --production; done
+pnpm staff:grant <your email> admin --production
 ```
 
 Open `https://staff.paperfulpost.com`, sign in with GitHub, and confirm

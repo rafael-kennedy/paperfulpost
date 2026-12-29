@@ -36,7 +36,7 @@ async function listAudit(): Promise<string[]> {
 
 describe('staff_bind_subject', () => {
   it('binds a granted email to the first subject only, and refuses a disabled row', async () => {
-    const staffID = await grantStaff('desk@example.com', ['receiver']);
+    const staffID = await grantStaff('desk@example.com', ['staff']);
     expect((await asStaff(SUBJECT_A, 'select staff_bind_subject($1) as outcome', ['Desk@Example.com'])).rows).toEqual([{ outcome: 'bound' }]);
     expect((await asStaff(SUBJECT_A, 'select staff_bind_subject($1) as outcome', ['desk@example.com'])).rows).toEqual([{ outcome: 'already_bound' }]);
     // Another Access identity claiming the same email does not take the row.
@@ -56,10 +56,10 @@ describe('staff_bind_subject', () => {
 
 describe('staff_record_sign_in', () => {
   it('answers the bound member with their roles and writes one event per Access login', async () => {
-    const staffID = await grantStaff('desk@example.com', ['verifier', 'receiver'], { accessSubject: SUBJECT_A });
-    await insertGeneratedRow(app.sql, staffRolesTable, generateRevokedStaffRole({ staffID, role: 'admin' }, createRng(3)));
+    const staffID = await grantStaff('desk@example.com', ['staff', 'admin'], { accessSubject: SUBJECT_A });
+    await insertGeneratedRow(app.sql, staffRolesTable, generateRevokedStaffRole({ staffID, role: 'staff' }, createRng(3)));
     const first = await asStaff(SUBJECT_A, 'select * from staff_record_sign_in($1)', [1_767_000_000]);
-    expect(first.rows).toEqual([{ staff_id: staffID, email: 'desk@example.com', roles: ['receiver', 'verifier'] }]);
+    expect(first.rows).toEqual([{ staff_id: staffID, email: 'desk@example.com', roles: ['admin', 'staff'] }]);
     await asStaff(SUBJECT_A, 'select * from staff_record_sign_in($1)', [1_767_000_000]);
     await asStaff(SUBJECT_A, 'select * from staff_record_sign_in($1)', [1_766_000_000]);
     await asStaff(SUBJECT_A, 'select * from staff_record_sign_in($1)', [1_767_000_900]);
@@ -90,14 +90,22 @@ describe('app_require_staff_role', () => {
   });
 
   it('passes a holder of the role and refuses one without it, a revoked grant and a disabled member', async () => {
-    const staffID = await grantStaff('desk@example.com', ['verifier'], { accessSubject: SUBJECT_A });
-    await insertGeneratedRow(app.sql, staffRolesTable, generateRevokedStaffRole({ staffID, role: 'custodian' }, createRng(7)));
+    const staffID = await grantStaff('desk@example.com', ['staff'], { accessSubject: SUBJECT_A });
+    await insertGeneratedRow(app.sql, staffRolesTable, generateRevokedStaffRole({ staffID, role: 'admin' }, createRng(7)));
     const check = async (subject: string, role: string) => asStaff(subject, 'select staff_probe_role_check($1) as staff_id', [role]);
-    expect(await check(SUBJECT_A, 'verifier')).toEqual({ code: null, rows: [{ staff_id: staffID }] });
-    expect((await check(SUBJECT_A, 'attester')).code).toBe('ERR_STAFF_ROLE_REQUIRED');
-    expect((await check(SUBJECT_A, 'custodian')).code).toBe('ERR_STAFF_ROLE_REQUIRED');
-    expect((await check(SUBJECT_B, 'verifier')).code).toBe('ERR_STAFF_ROLE_REQUIRED');
+    expect(await check(SUBJECT_A, 'staff')).toEqual({ code: null, rows: [{ staff_id: staffID }] });
+    expect((await check(SUBJECT_A, 'admin')).code).toBe('ERR_STAFF_ROLE_REQUIRED');
+    expect((await check(SUBJECT_B, 'staff')).code).toBe('ERR_STAFF_ROLE_REQUIRED');
     await app.sql('update staff set disabled_at = now() where id = $1', [staffID]);
-    expect((await check(SUBJECT_A, 'verifier')).code).toBe('ERR_STAFF_ROLE_REQUIRED');
+    expect((await check(SUBJECT_A, 'staff')).code).toBe('ERR_STAFF_ROLE_REQUIRED');
+  });
+
+  it('takes an admin as staff, and never staff as an admin', async () => {
+    const adminID = await grantStaff('owner@example.com', ['admin'], { accessSubject: SUBJECT_A });
+    const staffID = await grantStaff('desk@example.com', ['staff'], { accessSubject: SUBJECT_B });
+    const check = async (subject: string, role: string) => asStaff(subject, 'select staff_probe_role_check($1) as staff_id', [role]);
+    expect((await check(SUBJECT_A, 'staff')).rows).toEqual([{ staff_id: adminID }]);
+    expect((await check(SUBJECT_B, 'staff')).rows).toEqual([{ staff_id: staffID }]);
+    expect((await check(SUBJECT_B, 'admin')).code).toBe('ERR_STAFF_ROLE_REQUIRED');
   });
 });

@@ -1,4 +1,4 @@
-// The custodian's file step: each request's paper from this envelope goes
+// The file step: each request's paper from this envelope goes
 // into a numbered sleeve or, when nothing keeps it, into the
 // shredder. The intake closes once nothing is left.
 import { useState } from 'react';
@@ -27,12 +27,13 @@ function FileRow({ intakeID, row, onDisposed }: RowProps) {
     <div className="grid gap-2 border-t border-rule pt-2" data-request={row.request_id}>
       <p className="font-medium">{readCopy('COPY_STAFF_FILE_ROW', { request: row.request_id, status: row.status, disposition: row.disposition })}</p>
       {row.legal_hold ? <p>{readCopy('COPY_STAFF_LEGAL_HOLD')}</p> : null}
-      {row.to_dispose ? (
+      {row.to_dispose && row.original_status !== 'destroyed' && row.original_status !== 'released' ? (
         <>
           <Field label={readCopy('COPY_STAFF_SLEEVE')}>{({ id }) => <TextInput id={id} value={sleeve} onChange={(event) => setSleeve(event.target.value)} />}</Field>
           <Button size="small" busy={busy} disabled={sleeve.trim() === ''} onClick={() => void dispose('file', { sleeve: sleeve.trim() })}>{readCopy('COPY_STAFF_FILE_IN_SLEEVE')}</Button>
         </>
-      ) : <p>{readCopy('COPY_STAFF_FILED', { sleeve: row.sleeve ?? '' })}</p>}
+      ) : null}
+      {row.to_dispose ? null : <p>{readCopy('COPY_STAFF_FILED', { sleeve: row.sleeve ?? '' })}</p>}
       {row.to_dispose && row.may_shred ? (
         <ConfirmButton label="COPY_STAFF_SHRED" confirm="COPY_STAFF_SHRED_CONFIRM" busy={busy} onConfirm={() => void dispose('shred', {})} />
       ) : null}

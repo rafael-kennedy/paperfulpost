@@ -7,7 +7,7 @@
 // re-entering their password (or authenticator code, with MFA on): the
 // database function refuses otherwise, so a leaked key alone never sends
 // the paper anywhere. Confirming charges the release line, which settles
-// when a custodian mails it.
+// when staff mail it.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chargeAccount, checkBalanceCovers, priceRelease, readAvailableBalance, readPriceList, takeSpendSlot } from '@/billing/billing-contract';

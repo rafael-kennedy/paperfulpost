@@ -1,4 +1,4 @@
-// The custodian's work after intakes close: the shred list (held paper
+// The work after intakes close: the shred list (held paper
 // whose hold ended, whose request ended with nothing to keep, or whose data
 // the caller deleted; test pages and duplicates; unmatched envelopes after
 // 90 days), and the releases account users

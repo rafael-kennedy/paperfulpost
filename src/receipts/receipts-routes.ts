@@ -10,19 +10,19 @@ import { RECEIPT_KEY_SET_PATHS } from '@/receipts/receipts-shared';
 
 const CUSTODY_ACTOR_KINDS = ['account', 'staff', 'carrier', 'system'] as const;
 
-const correctionSchema = z.object({
-  field: z.string(),
-  value: z.string(),
-  previous: z.string(),
-  reason: z.string().openapi({ description: 'miskeyed, wrong_page_match, wrong_field_result, wrong_postmark or other.' }),
-}).openapi('CustodyCorrection');
+const reviewSchema = z.object({
+  answer: z.string().openapi({ description: 'signed, blank_field, content_mismatch, unreadable or refused.' }),
+  blank_fields: z.array(z.number().int()).openapi({ description: 'The positions of the blank fields, for blank_field; empty otherwise.' }),
+}).openapi('CustodyReview');
+
+const correctionSchema = z.object({ value: reviewSchema, previous: reviewSchema }).openapi('CustodyCorrection');
 
 const custodyEventSchema = z.object({
   seq: z.number().int().openapi({ description: 'Position in the request\'s chain, from 1.' }),
-  type: z.string().openapi({ example: 'content.checked' }),
+  type: z.string().openapi({ example: 'request.reviewed' }),
   created: z.string().openapi({ format: 'date-time' }),
   actor: z.enum(CUSTODY_ACTOR_KINDS).openapi({ description: 'account: your key or dashboard; staff: one of our staff; carrier: the mail carrier\'s tracking; system: paperfulpost itself.' }),
-  role: z.string().nullable().openapi({ description: 'The staff role that acted (receiver, verifier, attester, custodian or admin); null for other actors.' }),
+  role: z.string().nullable().openapi({ description: 'The staff role that acted (staff or admin); null for other actors.' }),
   corrects_seq: z.number().int().nullable().openapi({ description: 'For a correction, the seq of the entry it corrects. That entry stays as it was.' }),
   correction: correctionSchema.nullable(),
   details: z.record(z.string(), z.unknown()).openapi({ description: 'IDs, codes and results the entry recorded. Never personal data or scan content; hashes only for traceability accounts.' }),

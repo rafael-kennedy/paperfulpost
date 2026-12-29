@@ -1,5 +1,5 @@
 // The original paper's states as the API shows them, and the bodies of
-// the custodian's console calls and the caller's routes.
+// the staff console's calls and the caller's routes.
 import { z } from 'zod';
 import { STAFF_API_PATH } from '@/staff/staff-shared';
 
@@ -8,7 +8,7 @@ import { STAFF_API_PATH } from '@/staff/staff-shared';
 export const ORIGINAL_STATES = ['pending', 'held', 'destroyed', 'released'] as const;
 
 // A release waits for the account user's confirmation, then for a
-// custodian to mail it.
+// staff to mail it.
 export const RELEASE_STATES = ['pending', 'confirmed', 'mailed'] as const;
 
 export const ORIGINALS_API_PATH = `${STAFF_API_PATH}/originals`;

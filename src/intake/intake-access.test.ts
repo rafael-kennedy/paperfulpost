@@ -11,15 +11,15 @@ import { useTestApp } from '@/test-utils/setup-app';
 const app = useTestApp();
 const { arrange, createStamped, callStaff, scan } = createIntakeFixtures(app);
 
-// Request A split from an intake the verifier holds at its check; request
-// B, another account's, received through another envelope.
+// Request A split from an intake the clerk holds at its review; request B,
+// another account's, received through a colleague's envelope.
 async function arrangeClaimed(seed: number) {
   const { live, otherLive } = await arrange(seed);
   const stamped = await createStamped(live);
   const other = await createStamped(otherLive);
   const { intake } = await scan([stamped]);
-  await scan([other]);
-  expect((await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {})).body).toMatchObject({ step: 'check' });
+  await scan([other], STAFF.colleague);
+  expect((await callStaff(STAFF.clerk, `/intakes/${intake}`)).body).toMatchObject({ step: 'check' });
   return { intake, claimed: stamped.id, other: other.id };
 }
 
@@ -46,18 +46,18 @@ const NOTHING = { requests: [], events: [], charges: [], updated: [], custody: '
 describe('staff request reach', () => {
   it('reaches only the bound request of the claimed intake, and nothing for another request, another staff member or another role', async () => {
     const { claimed, other } = await arrangeClaimed(541);
-    expect(await readReach(STAFF.verifier, claimed)).toEqual({
+    expect(await readReach(STAFF.clerk, claimed)).toEqual({
       requests: [{ id: claimed }], events: [{ request_id: claimed }], charges: [{ request_id: claimed }], updated: [{ id: claimed }], custody: [{ seq: expect.any(Number) }],
     });
-    expect(await readReach(STAFF.verifier, other)).toEqual(NOTHING);
-    // The receiver signed in too, but holds nothing now.
-    expect(await readReach(STAFF.receiver, claimed)).toEqual(NOTHING);
-    expect((await readReach(STAFF.verifier, claimed, 'pfp_app')).custody).toBe('ERR_NOT_FOUND');
+    expect(await readReach(STAFF.clerk, other)).toEqual(NOTHING);
+    // A colleague, who holds another envelope.
+    expect(await readReach(STAFF.colleague, claimed)).toEqual(NOTHING);
+    expect((await readReach(STAFF.clerk, claimed, 'pfp_app')).custody).toBe('ERR_NOT_FOUND');
   });
 
   it('reaches nothing once the claim is released', async () => {
     const { intake, claimed } = await arrangeClaimed(542);
-    await callStaff(STAFF.verifier, `/intakes/${intake}/submit`, {});
-    expect(await readReach(STAFF.verifier, claimed)).toEqual(NOTHING);
+    await callStaff(STAFF.clerk, `/intakes/${intake}/release`, {});
+    expect(await readReach(STAFF.clerk, claimed)).toEqual(NOTHING);
   });
 });

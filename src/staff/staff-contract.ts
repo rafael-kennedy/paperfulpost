@@ -38,7 +38,7 @@ export type StaffDeps = {
   readonly blobs: BlobStore;
   readonly queue: WebhookQueue;
   readonly outboxMarker: MarkerStore;
-  // DEADLINES: the custodian puts the marker for each hold's end, a
+  // DEADLINES: staff put the marker for each hold's end, a
   // release address's deletion and a frozen account's filed paper.
   readonly deadlines: MarkerStore;
   // The server-side QR decoder (createQRDecoder in intake-contract.ts).

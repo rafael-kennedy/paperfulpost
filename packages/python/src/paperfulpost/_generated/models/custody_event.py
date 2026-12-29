@@ -29,12 +29,11 @@ class CustodyEvent:
     """ 
         Attributes:
             seq (int): Position in the request's chain, from 1.
-            type_ (str):  Example: content.checked.
+            type_ (str):  Example: request.reviewed.
             created (datetime.datetime):
             actor (CustodyEventActor): account: your key or dashboard; staff: one of our staff; carrier: the mail carrier's
                 tracking; system: paperfulpost itself.
-            role (None | str): The staff role that acted (receiver, verifier, attester, custodian or admin); null for other
-                actors.
+            role (None | str): The staff role that acted (staff or admin); null for other actors.
             corrects_seq (int | None): For a correction, the seq of the entry it corrects. That entry stays as it was.
             correction (CustodyCorrectionType0 | None):
             details (CustodyEventDetails): IDs, codes and results the entry recorded. Never personal data or scan content;

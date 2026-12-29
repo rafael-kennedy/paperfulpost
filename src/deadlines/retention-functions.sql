@@ -222,17 +222,16 @@ begin
 end
 $$;
 
--- When an intake's envelope image (p_keep_image true) or return address
--- (false) is due: 90 days after the latest end among the requests of its
--- pages (test pages aside; the image of a request that keeps its envelope
--- image goes with the scans, 30 days for a test request, while its return
--- address stays on the 90-day clock), at once when any of their data was
--- deleted, and 90 days after arrival for an envelope that brought no page
--- of a request. An intake whose scan was never finished is held at most
--- 90 days after arrival too.
-create or replace function app_intake_paper_due(p_intake intakes, p_keep_image boolean) returns timestamptz
+-- When an intake's envelope image is due: 90 days after the latest end
+-- among the requests of its pages (test pages aside; a request that keeps
+-- its envelope image keeps it as long as its scans, a test request 30
+-- days), at once when any of their data was deleted, and 90 days after
+-- arrival for an envelope that brought no page of a request. An intake
+-- whose scan was never finished is held at most 90 days after arrival too.
+create or replace function app_intake_envelope_due(p_intake intakes) returns timestamptz
 language sql stable security definer set search_path = public, pg_temp as $$
   select case
+    when p_intake.envelope_object_key is null then null
     when exists (select 1 from intake_pages p join requests r on r.id = p.request_id where p.intake_id = p_intake.id and r.legal_hold) then null
     when p_intake.state = 'open' then p_intake.created_at + interval '90 days'
     when not exists (select 1 from intake_pages p where p.intake_id = p_intake.id and not p.test_page) then
@@ -241,20 +240,10 @@ language sql stable security definer set search_path = public, pg_temp as $$
       (select min(r.data_deleted_at) from intake_pages p join requests r on r.id = p.request_id where p.intake_id = p_intake.id and not p.test_page),
       (select case when bool_and(app_request_ended_at(r) is not null) then max(app_request_ended_at(r) + case
           when r.mode = 'test' then interval '30 days'
-          when r.keep_envelope_image and p_keep_image then make_interval(days => r.scan_retention_days)
+          when r.keep_envelope_image then make_interval(days => r.scan_retention_days)
           else interval '90 days' end) end
         from intake_pages p join requests r on r.id = p.request_id where p.intake_id = p_intake.id and not p.test_page))
   end
-$$;
-
-create or replace function app_intake_envelope_due(p_intake intakes) returns timestamptz
-language sql stable security definer set search_path = public, pg_temp as $$
-  select app_intake_paper_due(p_intake, true) where p_intake.envelope_object_key is not null
-$$;
-
-create or replace function app_intake_return_address_due(p_intake intakes) returns timestamptz
-language sql stable security definer set search_path = public, pg_temp as $$
-  select app_intake_paper_due(p_intake, false) where p_intake.return_address_sealed is not null
 $$;
 
 -- The upload: when its split (or a delete_data reaching it) set it due,
@@ -276,14 +265,13 @@ $$;
 
 create or replace function retention_intake_due(p_limit integer) returns table (id text)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select d.id from (select i.id, least(app_intake_envelope_due(i), app_intake_return_address_due(i), app_intake_upload_due(i)) as due from intakes i) d
+  select d.id from (select i.id, least(app_intake_envelope_due(i), app_intake_upload_due(i)) as due from intakes i) d
   where d.due <= app_now()
   order by d.due, d.id
   limit greatest(p_limit, 0)
 $$;
 
--- Removes the return address of an intake whose envelope is due, and
--- answers the keys of its objects due: the envelope image, the upload.
+-- Answers the keys of an intake's objects due: the envelope image, the upload.
 create or replace function retention_intake_apply(p_intake_id text) returns table (object_key text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -315,9 +303,6 @@ begin
     update intakes set state = 'unmatched', assigned_to = null, assigned_at = null where id = v_intake.id returning * into v_intake;
   end if;
   v_envelope := app_intake_envelope_due(v_intake) <= app_now();
-  if app_intake_return_address_due(v_intake) <= app_now() then
-    update intakes set return_address_sealed = null where id = v_intake.id;
-  end if;
   if v_envelope and v_intake.envelope_object_key is not null then
     object_key := v_intake.envelope_object_key;
     return next;
@@ -352,7 +337,7 @@ end
 $$;
 
 -- A filed hold whose hold_until has passed, not yet logged as ended. The
--- custodian's shred list shows it from then.
+-- shred list shows it from then.
 create or replace function app_original_hold_expiry_due(p_original originals) returns timestamptz
 language sql stable security definer set search_path = public, pg_temp as $$
   select p_original.hold_until where p_original.status = 'held' and p_original.hold_until is not null
@@ -492,6 +477,7 @@ begin
   delete from originals o where o.request_id = p_request.id;
   delete from receipt_addenda a where a.request_id = p_request.id;
   delete from receipts r where r.request_id = p_request.id;
+  delete from intake_reviews w where w.request_id = p_request.id;
   delete from intake_pages p where p.request_id = p_request.id;
   delete from task_outbox t where t.task = 'send_letter' and t.subject_id = p_request.id;
   delete from idempotency_keys i where i.request_id in (p_request.id, p_request.file_id, p_request.result_scan_file_id);
@@ -645,7 +631,7 @@ language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
   return case p_class
     when 'request_retention' then (select min(app_request_retention_due(r)) from requests r)
-    when 'intake_retention' then (select min(least(app_intake_envelope_due(i), app_intake_return_address_due(i), app_intake_upload_due(i))) from intakes i)
+    when 'intake_retention' then (select min(least(app_intake_envelope_due(i), app_intake_upload_due(i))) from intakes i)
     when 'hold_expiry' then (select min(app_original_hold_expiry_due(o)) from originals o)
     when 'release_addresses' then (select min(o.release_address_delete_due) from originals o join requests r on r.id = o.request_id
       where o.release_address_sealed is not null and not r.legal_hold)

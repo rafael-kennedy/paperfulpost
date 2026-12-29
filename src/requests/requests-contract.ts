@@ -133,9 +133,9 @@ function isCallerEnd(step: RequestStep): boolean {
 //   pages line and the creation fee;
 // - every canceled and every expired: settle the fee on a caller end,
 //   then refund every line still refundable, so nothing not done is kept.
-// Attestation settles on the attester's path before its step to completed;
+// Attestation settles on the ink check's path before its step to completed;
 // any other completed refunds it, since it can no longer be done. Hold
-// settles on the custodian's own event. Cancel is allowed
+// settles when the paper is filed. Cancel is allowed
 // only before a return or from requires_action, where lines settled at
 // receipt stay settled.
 async function applyCharges(tx: AppTransaction, step: RequestStep): Promise<void> {

@@ -3,10 +3,9 @@
 // takes only live pages) with metadata and its own webhook endpoint is
 // created through the API; its stamped PDF is downloaded from the signer
 // page; the scan simulator prints, signs and scans it; on the staff Worker's
-// intake page, signed in as the seeded staff member, a pickup is logged,
-// the envelope opened with the scan, every page matched by its QR code and
-// the scan finished (split); the intake is claimed for its check, every
-// page's content and every field ticked, and accepted. The local receiver then holds updated (received) and
+// console, signed in as the seeded admin, the envelope is opened with the
+// scan, every page matched by its QR code and the scan finished (split),
+// and its pages answered as all signed. The local receiver then holds updated (received) and
 // completed, signed with the endpoint's secret and carrying the metadata;
 // the request is completed and signed with its derived scan as the result
 // file; and the old signer link is gone. Each run makes its own request
@@ -64,7 +63,7 @@ test('@critical @loop a request goes from create to completed through the signer
     expect(simulated.status, simulated.stderr).toBe(0);
     const scan = readFileSync('tmp/loop-scan.pdf');
 
-    // The staff intake: pickup, match, check and accept.
+    // The staff intake: open, match and answer.
     await acceptScanAtIntake(page, { requestID: id, scan });
 
     // updated (received), then completed, as advance fires them.

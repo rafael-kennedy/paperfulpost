@@ -217,9 +217,8 @@ done once. Run every command in your own terminal.
 23. 👤 **Deploy.** `pnpm exec playwright install chromium` once. Then, on
     a clean `main` with all five values from steps 12 to 14 in the shell:
     `pnpm deploy:production`. It refuses anything unsafe and says why.
-24. 👤 **Your staff roles.** You hold all five, so you can run every step
-    alone:
-    `for r in receiver verifier attester custodian admin; do pnpm staff:grant <your email> $r --production; done`
+24. 👤 **Your staff role.** `admin` covers every staff step:
+    `pnpm staff:grant <your email> admin --production`
     🤖 Then Claude can open
     [the staff console](https://staff.paperfulpost.com), where you sign in
     with GitHub. Check that the admin sign-in alert reached
