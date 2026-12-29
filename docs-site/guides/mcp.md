@@ -24,8 +24,6 @@ claude mcp add paperfulpost \
   -- npx -y paperfulpost-mcp@0.1.0
 ```
 
-To use a local stack, also set `PAPERFUL_API_URL=http://localhost:8787`.
-
 ## Getting a key
 
 Ask your agent for a paperfulpost key. It gives you a link. Open it, sign in or sign up, and approve the key. The link works once, for 30 minutes.

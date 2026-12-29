@@ -44,8 +44,8 @@ class SignatureRequestCreate:
                 mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either
                 mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery
                 feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email;
-                in test mode only to your account's own email address, marked [TEST], and never to the signer. Either fails with
-                outbound_capacity when the signer email share is used up. Default: SignatureRequestCreateDelivery.LINK.
+                in test mode only to your account's own email address, marked [TEST], and never to the signer. Either can fail
+                with outbound_capacity. Default: SignatureRequestCreateDelivery.LINK.
             branding (SignatureRequestCreateBranding | Unset):  Default: SignatureRequestCreateBranding.STANDARD.
             attestation (bool | SignatureRequestCreateAttestationType1 | Unset):  Default: False.
             original (SignatureRequestCreateOriginalType0 | SignatureRequestCreateOriginalType1 | Unset):

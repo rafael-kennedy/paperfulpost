@@ -27,7 +27,7 @@ The payload:
 | `events` | Every custody entry, oldest first, with its hash |
 | `final_seq`, `final_hash` | The last entry the receipt covers, and its hash |
 
-Entries added after the receipt (the original shredded or returned, data deleted) come as signed **addenda** in `receipt_addenda`, oldest first. An addendum has `object: "receipt_addendum"`, `typ` `pfp-receipt-addendum+jws`, its number in `addendum`, the receipt's `receipt_final_hash`, the hash it `continues_from`, its own `events` and `final_hash`.
+Entries added after the receipt come as signed **addenda** in `receipt_addenda`, oldest first. An addendum has `object: "receipt_addendum"`, `typ` `pfp-receipt-addendum+jws`, its number in `addendum`, the receipt's `receipt_final_hash`, the hash it `continues_from`, its own `events` and `final_hash`.
 
 ## Key sets
 

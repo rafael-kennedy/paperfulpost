@@ -45,8 +45,8 @@ class QuoteCreate:
                 verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery,
                 address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and
                 signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode
-                only to your account's own email address, marked [TEST], and never to the signer. Either fails with
-                outbound_capacity when the signer email share is used up. Default: QuoteCreateDelivery.LINK.
+                only to your account's own email address, marked [TEST], and never to the signer. Either can fail with
+                outbound_capacity. Default: QuoteCreateDelivery.LINK.
             branding (QuoteCreateBranding | Unset):  Default: QuoteCreateBranding.STANDARD.
             attestation (bool | QuoteCreateAttestationType1 | Unset):  Default: False.
             original (QuoteCreateOriginalType0 | QuoteCreateOriginalType1 | Unset):

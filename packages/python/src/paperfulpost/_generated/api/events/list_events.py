@@ -97,9 +97,9 @@ def sync_detailed(
     """ List events
 
      In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list
-    returned: every later event appears after it, once, even one whose transaction committed late. An
-    event can reach a webhook a moment before it is listed here, and its created time can be slightly
-    earlier than that of the event listed before it.
+    returned: every later event appears after it, once. An event can reach a webhook a moment before it
+    is listed here, and its created time can be slightly earlier than that of the event listed before
+    it.
 
     Args:
         limit (int | Unset):  Default: 10.
@@ -139,9 +139,9 @@ def sync(
     """ List events
 
      In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list
-    returned: every later event appears after it, once, even one whose transaction committed late. An
-    event can reach a webhook a moment before it is listed here, and its created time can be slightly
-    earlier than that of the event listed before it.
+    returned: every later event appears after it, once. An event can reach a webhook a moment before it
+    is listed here, and its created time can be slightly earlier than that of the event listed before
+    it.
 
     Args:
         limit (int | Unset):  Default: 10.
@@ -176,9 +176,9 @@ async def asyncio_detailed(
     """ List events
 
      In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list
-    returned: every later event appears after it, once, even one whose transaction committed late. An
-    event can reach a webhook a moment before it is listed here, and its created time can be slightly
-    earlier than that of the event listed before it.
+    returned: every later event appears after it, once. An event can reach a webhook a moment before it
+    is listed here, and its created time can be slightly earlier than that of the event listed before
+    it.
 
     Args:
         limit (int | Unset):  Default: 10.
@@ -218,9 +218,9 @@ async def asyncio(
     """ List events
 
      In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list
-    returned: every later event appears after it, once, even one whose transaction committed late. An
-    event can reach a webhook a moment before it is listed here, and its created time can be slightly
-    earlier than that of the event listed before it.
+    returned: every later event appears after it, once. An event can reach a webhook a moment before it
+    is listed here, and its created time can be slightly earlier than that of the event listed before
+    it.
 
     Args:
         limit (int | Unset):  Default: 10.

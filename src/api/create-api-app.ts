@@ -37,7 +37,7 @@ import { createCustodyRoutes, createReceiptKeySetRoutes } from '@/receipts/recei
 function buildOpenAPIInfo() {
   return {
     openapi: '3.1.0',
-    info: { title: 'paperfulpost API', version: API_VERSION, description: 'Wet-ink signatures by mail, with test mode. See docs/plans/0001-paperfulpost/api.md.' },
+    info: { title: 'paperfulpost API', version: API_VERSION, description: 'Wet-ink signatures by mail, with test mode.' },
     servers: [{ url: 'https://api.paperfulpost.com' }],
     security: [{ apiKey: [] }],
   };

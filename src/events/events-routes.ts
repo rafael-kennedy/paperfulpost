@@ -50,7 +50,7 @@ const eventParams = idParamsSchema('evt');
 const routes = {
   list: createRoute({
     method: 'get', path: '/v1/events', tags: TAG, operationId: 'listEvents', summary: 'List events',
-    description: 'In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list returned: every later event appears after it, once, even one whose transaction committed late. An event can reach a webhook a moment before it is listed here, and its created time can be slightly earlier than that of the event listed before it.',
+    description: 'In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list returned: every later event appears after it, once. An event can reach a webhook a moment before it is listed here, and its created time can be slightly earlier than that of the event listed before it.',
     request: { query: paginationQuerySchema },
     responses: { 200: jsonResponse('A page of events.', listSchema(eventSchema)), ...ERROR_RESPONSES },
   }),

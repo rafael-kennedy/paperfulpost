@@ -1,6 +1,6 @@
 # API errors
 
-Every error response has the shape in [api.md](../plans/0001-paperfulpost/api.md#errors): `{ "error": { "type", "code", "message", "param", "doc_url", "request_id" } }`, and a `Request-Id` header. `doc_url` links to the anchor for its code below. `scripts/check-codes.mjs` fails if a code in `PUBLIC_ERROR_CODES` (`src/errors/errors-shared.ts`) has no anchor here, or an anchor here is not a code.
+Every error response has the shape in [api.md](../plans/0001-paperfulpost/api.md#errors): `{ "error": { "type", "code", "message", "param", "doc_url", "request_id" } }`, and a `Request-Id` header. `doc_url` links to the anchor for its code below.
 
 Types: `invalid_request_error` (400, 404, 409, 415), `authentication_error` (401, 403), `balance_error` (402), `rate_limit_error` (429), `api_error` (500, safe to retry).
 
@@ -46,7 +46,7 @@ Types: `invalid_request_error` (400, 404, 409, 415), `authentication_error` (401
 
 409, `invalid_request_error`. This Idempotency-Key was used with a different request. Use a new key for a new request.
 
-After a request's data is deleted, its keys no longer hold a fingerprint of the body, only the method and path they were first used on. A key reused with that same method and path returns the object it created or changed (the request, or the file for `POST /v1/files`) as it is now, whatever the body; a key reused with any other method or path still returns this error.
+After a request's data is deleted, a key reused with the method and path it was first used on returns the object it created or changed (the request, or the file for `POST /v1/files`) as it is now, whatever the body; a key reused with any other method or path still returns this error.
 
 <a id="idempotency_key_in_use"></a>
 
@@ -58,7 +58,7 @@ After a request's data is deleted, its keys no longer hold a fingerprint of the 
 
 ## original_not_held
 
-409, `invalid_request_error`. The original is not held in a sleeve: the request is not done yet, has no hold, or its paper was shredded or released. Retrieve the request and check result.original.
+409, `invalid_request_error`. The original is not held: the request is not done yet, has no hold, or its paper was destroyed or released. Retrieve the request and check result.original.
 
 <a id="hold_ended"></a>
 
@@ -310,7 +310,7 @@ HTTP 400, `invalid_request_error`. `delivery` is `mail_with_return_envelope` and
 
 ## terms_unavailable
 
-503, `api_error`. Sign up is not open yet because the terms are not published. Try again later. Dashboard sign-in only; API keys never see it.
+503, `api_error`. Sign up is not open yet. Try again later. Dashboard sign-in only; API keys never see it.
 
 <a id="staff_claim_refused"></a>
 

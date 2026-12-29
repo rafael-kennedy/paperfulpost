@@ -79,7 +79,7 @@ const anchorFieldSchema = z.object({
 const requestOptionsShape = {
   signer: signerSchema,
   delivery: z.enum(DELIVERY_METHODS).default('link').openapi({
-    description: 'mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account\'s own email address, marked [TEST], and never to the signer. Either fails with outbound_capacity when the signer email share is used up.',
+    description: 'mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account\'s own email address, marked [TEST], and never to the signer. Either can fail with outbound_capacity.',
   }),
   branding: z.enum(BRANDING_STYLES).default('standard'),
   attestation: booleanParam.default(false),
@@ -179,7 +179,7 @@ export const signatureRequestSchema = z.object({
     receipt: z.string().nullable().openapi({ description: 'Traceability accounts only: the signed custody receipt, a compact JWS (EdDSA) to verify against the published key set of the request\'s mode; null otherwise or until the request is final. Test receipts say livemode false and verify only against the test keys.' }),
     original: z.object({
       disposition: z.enum(['destroy', 'hold']),
-      state: z.enum(ORIGINAL_STATES).openapi({ description: 'pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.' }),
+      state: z.enum(ORIGINAL_STATES).openapi({ description: 'pending until the paper is filed or destroyed; held; destroyed; released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.' }),
       held_until: z.string().nullable().openapi({ description: 'For a hold, the end of the hold; extend it before then with extend_original.' }),
       release: z.object({
         id: z.string(),

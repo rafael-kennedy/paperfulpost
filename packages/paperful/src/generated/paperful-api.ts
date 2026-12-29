@@ -298,7 +298,7 @@ export interface paths {
         };
         /**
          * List events
-         * @description In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list returned: every later event appears after it, once, even one whose transaction committed late. An event can reach a webhook a moment before it is listed here, and its created time can be slightly earlier than that of the event listed before it.
+         * @description In log order, oldest first, for 30 days. Poll with starting_after set to the last event this list returned: every later event appears after it, once. An event can reach a webhook a moment before it is listed here, and its created time can be slightly earlier than that of the event listed before it.
          */
         get: operations["listEvents"];
         put?: never;
@@ -456,7 +456,7 @@ export interface components {
                     /** @enum {string} */
                     disposition: "destroy" | "hold";
                     /**
-                     * @description pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
+                     * @description pending until the paper is filed or destroyed; held; destroyed; released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
                      * @enum {string}
                      */
                     state: "pending" | "held" | "destroyed" | "released";
@@ -536,7 +536,7 @@ export interface components {
                 email?: string;
             };
             /**
-             * @description mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either fails with outbound_capacity when the signer email share is used up.
+             * @description mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either can fail with outbound_capacity.
              * @default link
              * @enum {string}
              */
@@ -665,7 +665,7 @@ export interface components {
                 email?: string;
             };
             /**
-             * @description mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either fails with outbound_capacity when the signer email share is used up.
+             * @description mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either can fail with outbound_capacity.
              * @default link
              * @enum {string}
              */
