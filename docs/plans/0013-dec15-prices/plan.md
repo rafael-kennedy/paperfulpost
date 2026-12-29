@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft |
+| Status | Approved |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-29 |
@@ -113,11 +113,16 @@ the label's real price is only known after the charge. Options:
 
 - A, recommended: staff always use the Priority Mail Flat Rate Envelope,
   whose price is the same for every US address. The `release_postage` row is
-  that price at the Click-N-Ship rate staff pay, so "at cost" is exact. The
-  executor reads the current price from USPS Notice 123
-  (https://pe.usps.com/text/dmm300/Notice123.htm) and cites it in the
-  migration. Tradeoff: when USPS changes prices (usually January and July)
-  the row needs a new price_list row, and until then we charge the old price.
+  that price at the Click-N-Ship rate staff pay, so "at cost" is exact:
+  $11.97 (1197 cents), the Priority Mail Flat Rate Envelope Commercial price
+  in USPS's Time-Limited 2026 Price Change Notice 123, effective 2026-10-04
+  through 2027-01-17
+  (https://pe.usps.com/resources/PriceChange/Time-Limited%20OCT%202026%20Price%20Change%20-%20Notice123%20PDF%20-%20Final.pdf).
+  The price from 2027-01-17 is not yet published; when USPS publishes it,
+  `release_postage` gets a new dated price_list row (a new migration), and
+  until then we charge the old price. The staff release copy names the Flat
+  Rate Envelope (R1-3). Tradeoff: every USPS price change (usually January
+  and July) needs such a row.
 - B, rejected: staff enter the label's price at mailing and we charge it
   then. A second live charge after confirm can fail on the balance, and the
   original would be stuck between confirmed and mailed.
@@ -150,12 +155,21 @@ the label's real price is only known after the charge. Options:
   lines description (`signature-request-schemas.ts`, drop `return_envelope`,
   add `hold_further_year`, `release`, `release_postage`); the extend
   description (`requests-routes.ts`, docs-site `signature-requests.md`:
-  "by the year begun at the further-year price"); the release descriptions
+  "by the year begun at the further-year price; each hold and each
+  extension is priced by the years it begins", R1-6); the release descriptions
   (`requests-routes.ts`, `original-release-routes.ts`: "charges the release
-  fee and its postage"); copy draft `COPY_DASH_RELEASE_BODY` the same.
+  fee and its postage"); copy draft `COPY_DASH_RELEASE_BODY` the same, and
+  `COPY_STAFF_RELEASE_ROW` plus the releases screen comment name the
+  Priority Mail Flat Rate Envelope (R1-3).
+- `pushMailLines` loses its live-mode "no live letter until postage is
+  priced" check and its comment, and `charging.test.ts` loses the test for
+  it (R1-5): the migration ships `outbound_letter`.
   `docs-site/errors.md` has no prices and is unchanged.
 - `docs/runbooks/go-live.md`: decision 5 lists the new prices and says they
-  load by migration at deploy; step 40 becomes legal documents only.
+  load by migration at deploy; step 40 becomes legal documents only, with a
+  note that `release_postage` needs a new dated row when USPS publishes its
+  2027-01-17 price; step 42 drops "the prices" from what live requests need
+  (R1-4).
 - Rejected: one `hold` line with a computed amount (amount no longer equals
   quantity times unit, and the caller cannot see the first-year split).
 
@@ -182,7 +196,7 @@ is budgeted at the 120k floor.
   journal entry, snapshot copied unchanged): inserts `pages` 50, `minimum`
   200, `unbranded` 100, `creation_fee` 5, `attestation` 500, `hold` 200,
   `hold_further_year` 150, `outbound_letter` 300, `outbound_page` 20,
-  `release` 800, `release_postage` (option A's price), all with
+  `release` 800, `release_postage` 1197 (Notice 123, Commercial column), all with
   `effective_from = '2026-12-29T19:30:00Z'`.
 - Rollback `drizzle/down/0025_dec15_prices.down.sql`: deletes those rows by
   line and that `effective_from`.
@@ -208,8 +222,14 @@ named. No Playwright.
 4. Release: `priceRelease` charges `release` and `release_postage`, and
    the existing originals test settles both when staff mail it
    (`src/originals/originals.test.ts`).
-5. `src/billing/charging.test.ts` totals updated to the new list (existing
-   test, numbers only).
+5. Existing tests updated to the new list, lines and numbers (R1-1):
+   `src/billing/charging.test.ts` (no `return_envelope`, a 400-day hold is
+   `hold` plus `hold_further_year`, a 2-page letter has no `outbound_page`,
+   and the "refuses a live letter" test goes with the check, R1-5),
+   `src/billing/balance-invariant.test.ts` (`mail` boolean),
+   `src/mail/send-letter-task.test.ts` (no `return_envelope`),
+   `src/seed/scenarios/scenario-developer-account.test.ts` (seeded rows),
+   `src/originals/originals.test.ts` (hold and extension amounts).
 
 ## Security and privacy
 
@@ -245,6 +265,7 @@ logged, and no processor changes. Price display in the API is the existing
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | [asr-01.md](asr-01.md) | Approved, 6 minors, all applied |
 
 ### Rebuttals
 
