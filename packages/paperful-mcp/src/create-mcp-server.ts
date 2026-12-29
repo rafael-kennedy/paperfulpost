@@ -1,5 +1,6 @@
-// The paperfulpost MCP server: three tools an agent needs to hand a
-// document to a human signer and follow it. Test keys only, like the CLI.
+// The paperfulpost MCP server: the tools an agent needs to get a test key,
+// hand a document to a human signer and follow it. Test keys only, like the
+// CLI.
 // A local PDF is passed by path and streamed from disk, never read whole
 // or sent through the model; the path is confined to one directory
 // (open-confined-pdf.ts).
@@ -7,6 +8,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { PaperfulError } from 'paperfulpost/errors';
 import type { CreateQuoteParams, CreateSignatureRequestParams, Paperful } from 'paperfulpost';
+import type { KeyAnswer, KeySession } from './key-session.ts';
 import { openConfinedPDF, type ConfinedPDF } from './open-confined-pdf.ts';
 
 const signerSchema = z.object({
@@ -39,9 +41,31 @@ function asText(value: unknown): ToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] };
 }
 
+function asRefusal(text: string): ToolResult {
+  return { content: [{ type: 'text', text }], isError: true };
+}
+
+const NO_KEY = 'There is no API key yet. Call create_api_key, give the link to the person, then call get_api_key.';
+
 function asFailure(error: unknown): ToolResult {
   const text = error instanceof PaperfulError ? `${error.code}${error.param === null ? '' : ` (${error.param})`}: ${error.message} See ${error.docURL ?? 'the API errors page'}.` : 'The request failed before the API answered.';
-  return { content: [{ type: 'text', text }], isError: true };
+  return asRefusal(text);
+}
+
+function describeKey(answer: KeyAnswer): ToolResult {
+  switch (answer.status) {
+    case 'none':
+      return asRefusal('No key was asked for since this server started. Call create_api_key first.');
+    case 'expired':
+      return asRefusal('The link expired before it was approved. Call create_api_key for a new one.');
+    case 'pending':
+      return asText({ status: 'pending', next: 'Not approved yet. Check that the person has the link, then call get_api_key again.' });
+    case 'active':
+      return asText({
+        status: 'active', key: answer.key, saved_to: answer.savedTo,
+        next: answer.savedTo === null ? 'This server keeps using PAPERFUL_KEY.' : 'This server now uses the key.',
+      });
+  }
 }
 
 type PickedFile = { readonly fields: { readonly file?: string | ConfinedPDF['file'] }; readonly close: () => Promise<void> };
@@ -81,17 +105,19 @@ export function readFilesDirectory(env: Readonly<Record<string, string | undefin
   return directory === undefined || directory === '' ? undefined : directory;
 }
 
-export function createMCPServer(client: Paperful, options: MCPServerOptions): McpServer {
+export function createMCPServer(keys: KeySession, options: MCPServerOptions): McpServer {
   const server = new McpServer({ name: 'paperfulpost-mcp', version: '0.1.0' });
 
   // Both creates take the PDF the same three ways (file, file_path, or a
   // quote's page_count) and close what they opened.
   type FileFields = { readonly file?: string | undefined; readonly file_path?: string | undefined };
-  const createWithFile = (allowNone: boolean, send: (fields: unknown, file: PickedFile['fields']) => Promise<unknown>) => async ({ file, file_path: filePath, ...fields }: FileFields) => {
+  const createWithFile = (allowNone: boolean, send: (client: Paperful, fields: unknown, file: PickedFile['fields']) => Promise<unknown>) => async ({ file, file_path: filePath, ...fields }: FileFields) => {
+    const client = keys.readClient();
+    if (client === null) return asRefusal(NO_KEY);
     const picked = await pickFile({ file, file_path: filePath }, { allowNone, filesDirectory: options.filesDirectory });
-    if (typeof picked === 'string') return { content: [{ type: 'text' as const, text: picked }], isError: true };
+    if (typeof picked === 'string') return asRefusal(picked);
     try {
-      return asText(await send(dropUndefined(fields), picked.fields));
+      return asText(await send(client, dropUndefined(fields), picked.fields));
     } catch (error) {
       return asFailure(error);
     } finally {
@@ -99,23 +125,50 @@ export function createMCPServer(client: Paperful, options: MCPServerOptions): Mc
     }
   };
 
+  server.registerTool('create_api_key', {
+    title: 'Create an API key',
+    description: 'Asks for a new paperfulpost test key (pfp_test_...). Returns approval_url: give it to the person, who opens it in a browser, signs in or signs up, and approves. The key works only after that. Then call get_api_key. A second call replaces the first, so ask again only if the link expired. Test keys never print, mail or charge.',
+    inputSchema: { name: z.string().trim().min(1).max(80).describe('What the key is for, as the person will see it in their dashboard, such as the project name.') },
+  }, async ({ name }) => {
+    try {
+      const { approvalURL, hint, expires } = await keys.requestKey(name);
+      return asText({ approval_url: approvalURL, key_ends_in: hint, expires, next: 'Give approval_url to the person exactly as it is, with key_ends_in. Then call get_api_key.' });
+    } catch (error) {
+      return asFailure(error);
+    }
+  });
+
+  server.registerTool('get_api_key', {
+    title: 'Get the new API key',
+    description: 'Waits up to 40 seconds for the person to approve the link from create_api_key, then returns the key, or status pending (call it again). Once approved, this server saves the key and uses it, unless PAPERFUL_KEY is set. Put the key in the project as the PAPERFUL_KEY environment variable, never in code or a commit.',
+    inputSchema: {},
+  }, async () => {
+    try {
+      return describeKey(await keys.awaitKey());
+    } catch (error) {
+      return asFailure(error);
+    }
+  });
+
   server.registerTool('create_quote', {
     title: 'Price a signature request',
     description: 'Prices a wet-ink signature request without creating one or charging anything. Give a file, a file_path, or a page_count.',
     inputSchema: quoteShape,
-  }, createWithFile(true, async (fields, file) => client.quotes.create({ ...(fields as Omit<CreateQuoteParams, 'file'>), ...file })));
+  }, createWithFile(true, async (client, fields, file) => client.quotes.create({ ...(fields as Omit<CreateQuoteParams, 'file'>), ...file })));
 
   server.registerTool('create_signature_request', {
     title: 'Create a signature request',
     description: 'Creates a signature request for a human to sign on paper. In test mode nothing is mailed or charged. With the default delivery the response carries signer_url (the signer opens it) and pdf_url, each shown once: hand signer_url to the person. Poll get_signature_request for the outcome.',
     inputSchema: documentShape,
-  }, createWithFile(false, async (fields, file) => client.signatureRequests.create({ ...(fields as Omit<CreateSignatureRequestParams, 'file'>), ...file })));
+  }, createWithFile(false, async (client, fields, file) => client.signatureRequests.create({ ...(fields as Omit<CreateSignatureRequestParams, 'file'>), ...file })));
 
   server.registerTool('get_signature_request', {
     title: 'Get a signature request',
     description: 'Returns the request\'s status, status_detail, price and, once completed, its result (outcome signed, refused or rejected). Statuses: awaiting_signer, processing, requires_action, completed, canceled, expired.',
     inputSchema: { id: z.string().regex(/^sr_[A-Za-z0-9]{1,64}$/u).describe('A signature request ID, sr_...') },
   }, async ({ id }) => {
+    const client = keys.readClient();
+    if (client === null) return asRefusal(NO_KEY);
     try {
       return asText(await client.signatureRequests.retrieve(id));
     } catch (error) {

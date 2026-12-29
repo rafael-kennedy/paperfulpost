@@ -54,6 +54,10 @@
       "types": "./dist/upload-from-path.d.ts",
       "default": "./dist/upload-from-path.js"
     },
+    "./cli-config": {
+      "types": "./dist/cli-config.d.ts",
+      "default": "./dist/cli-config.js"
+    },
     "./api-types": {
       "types": "./dist/generated/paperful-api.d.ts"
     }

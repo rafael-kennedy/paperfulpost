@@ -18,8 +18,10 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createMCPServer } from '@mcp/create-mcp-server';
+import { openKeySession, type KeySession } from '@mcp/key-session';
 import { signStandardWebhook } from '@/crypto/crypto-contract';
 import { seedAccount, seedPriceList, type SeededAccount } from '@/seed/scenarios/scenario-builders';
+import { callDashboard, seedSignedInAccount } from '@/test-utils/dashboard-client';
 import { makePlainPDF } from '@/test-utils/make-documents';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
@@ -192,16 +194,37 @@ describe('CLI against the API', () => {
   });
 });
 
-describe('MCP server against the API', () => {
-  it('lists three tools, and creates, quotes and retrieves through them', async () => {
-    const { pf, pdfPath } = await arrange(1604);
-    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    await createMCPServer(pf, { filesDirectory: dirname(pdfPath) }).connect(serverSide);
-    const client = new Client({ name: 'test-agent', version: '0.0.0' });
-    await client.connect(clientSide);
-    expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(['create_quote', 'create_signature_request', 'get_signature_request']);
+// The MCP server's key handling, as the binary opens it; waiting takes no
+// real time.
+async function openTestKeys(env: Record<string, string>): Promise<KeySession> {
+  let now = app.clock.now().getTime();
+  return openKeySession({
+    env: { PAPERFUL_API_URL: API, PAPERFUL_CONFIG_DIR: await mkdtemp(join(tmpdir(), 'paperful-mcp-config-')), ...env },
+    fetch: inProcessFetch, now: () => now,
+    sleep: async (milliseconds) => {
+      now += milliseconds;
+    },
+  });
+}
 
-    const text = (result: unknown): string => String((result as { content: { text: string }[] }).content[0]?.text);
+async function connectAgent(keys: KeySession, filesDirectory?: string): Promise<Client> {
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await createMCPServer(keys, { filesDirectory }).connect(serverSide);
+  const client = new Client({ name: 'test-agent', version: '0.0.0' });
+  await client.connect(clientSide);
+  return client;
+}
+
+function text(result: unknown): string {
+  return String((result as { content: { text: string }[] }).content[0]?.text);
+}
+
+describe('MCP server against the API', () => {
+  it('lists its tools, and creates, quotes and retrieves through them', async () => {
+    const { account, pdfPath } = await arrange(1604);
+    const client = await connectAgent(await openTestKeys({ PAPERFUL_KEY: account.testKey.raw }), dirname(pdfPath));
+    expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(['create_api_key', 'create_quote', 'create_signature_request', 'get_api_key', 'get_signature_request']);
+
     const quote = await client.callTool({ name: 'create_quote', arguments: { page_count: 2, signer: { name: 'Example Signer' } } });
     expect(JSON.parse(text(quote)), text(quote)).toMatchObject({ object: 'quote', page_count: 2 });
 
@@ -214,6 +237,31 @@ describe('MCP server against the API', () => {
     expect(refused.isError).toBe(true);
     const missing = await client.callTool({ name: 'get_signature_request', arguments: { id: 'sr_doesnotexist' } });
     expect([missing.isError, text(missing)]).toEqual([true, expect.stringContaining('resource_missing')]);
+  });
+
+  it('starts with no key, gets one a person approves, and keeps it for the next start', async () => {
+    const context = startScenario(app, 1609);
+    await seedPriceList(context);
+    const signed = await seedSignedInAccount(app, context);
+    const configDirectory = await mkdtemp(join(tmpdir(), 'paperful-mcp-config-'));
+    const client = await connectAgent(await openTestKeys({ PAPERFUL_CONFIG_DIR: configDirectory }));
+    const quoteArguments = { page_count: 2, signer: { name: 'Example Signer' } };
+    const early = await client.callTool({ name: 'create_quote', arguments: quoteArguments });
+    expect([early.isError, text(early)]).toEqual([true, expect.stringContaining('create_api_key')]);
+
+    const asked = JSON.parse(text(await client.callTool({ name: 'create_api_key', arguments: { name: 'Agent project' } }))) as { approval_url: string };
+    expect(JSON.stringify(asked)).not.toContain('pfp_test_');
+    expect(JSON.parse(text(await client.callTool({ name: 'get_api_key' })))).toMatchObject({ status: 'pending' });
+
+    const approval = new URLSearchParams(new URL(asked.approval_url).hash.slice(1)).get('approval');
+    expect((await callDashboard(app, { method: 'POST', path: '/test/api_key_approvals/approve' }, { token: signed.token, json: { approval } })).status).toBe(200);
+    const savedTo = join(configDirectory, 'config.json');
+    expect(JSON.parse(text(await client.callTool({ name: 'get_api_key' })))).toMatchObject({ status: 'active', key: expect.stringMatching(/^pfp_test_/u), saved_to: savedTo });
+    expect((await stat(savedTo)).mode & 0o777).toBe(0o600);
+    expect((await client.callTool({ name: 'create_quote', arguments: quoteArguments })).isError).not.toBe(true);
+
+    const restarted = await connectAgent(await openTestKeys({ PAPERFUL_CONFIG_DIR: configDirectory }));
+    expect((await restarted.callTool({ name: 'create_quote', arguments: quoteArguments })).isError).not.toBe(true);
   });
 });
 

@@ -4,7 +4,7 @@ Steps to a finished test-mode signature request. Test keys (`pfp_test_...`) neve
 
 ## 1. Get a test key
 
-Keys come from the paperfulpost dashboard at app.paperfulpost.com. Hosted test keys arrive with launch. Set it:
+Get a key from the [paperfulpost dashboard](https://app.paperfulpost.com/keys) or [MCP server](/guides/mcp). Set it:
 
 ```bash
 export PAPERFUL_KEY=pfp_test_...

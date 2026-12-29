@@ -3,7 +3,7 @@
 // mode is the path's; the database grants it only if the session may use
 // it. Under /v1 it serves the public API's own routes and operations
 // unchanged, so the dashboard reaches exactly what a key reaches; beside
-// them sit the dashboard-only routes (keys, secret rotation, deliveries,
+// them sit the dashboard-only routes (keys, key approvals, secret rotation, deliveries,
 // the returned scan's link, the business profile, embed origins and the low balance threshold, legal acceptance, the go-live checklist, the
 // ledger download, top-ups, account export and account close).
 //
@@ -17,6 +17,7 @@ import { createAccountExportRoutes, type RequestPageReader } from '@/account-clo
 import { createAccountProfileRoutes } from '@/accounts/account-profile-routes';
 import { createAccountSettingsRoutes } from '@/accounts/account-settings-routes';
 import { createAPIKeysRoutes } from '@/accounts/api-keys-routes';
+import { createKeyApprovalRoutes } from '@/accounts/key-approval-routes';
 import { createBillingRoutes } from '@/billing/billing-routes';
 import { createLedgerRoutes } from '@/billing/ledger-routes';
 import { createAppError } from '@/errors/app-error';
@@ -77,6 +78,7 @@ export function createDashboardAPIApp() {
   app.route('/:mode', createBillingRoutes());
   app.route('/:mode', createRequestLogsRoutes());
   app.route('/:mode', createAPIKeysRoutes());
+  app.route('/:mode', createKeyApprovalRoutes());
   app.route('/:mode', createWebhookDashboardRoutes());
   app.route('/:mode', createAccountProfileRoutes());
   app.route('/:mode', createAccountSettingsRoutes());

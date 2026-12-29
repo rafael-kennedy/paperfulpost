@@ -1,6 +1,6 @@
 # paperfulpost-mcp
 
-An MCP server (stdio) that lets an agent ask a person to sign a PDF on paper and follow the request. It takes a test key only: nothing is printed, mailed or charged.
+An MCP server (stdio) that lets an agent ask a person to sign a PDF on paper and follow the request. It works with test keys only: nothing is printed, mailed or charged.
 
 ```json
 {
@@ -9,7 +9,6 @@ An MCP server (stdio) that lets an agent ask a person to sign a PDF on paper and
       "command": "npx",
       "args": ["-y", "paperfulpost-mcp@0.1.0"],
       "env": {
-        "PAPERFUL_KEY": "pfp_test_...",
         "PAPERFUL_MCP_FILES_DIR": "/path/to/pdfs-for-the-agent"
       }
     }
@@ -17,8 +16,12 @@ An MCP server (stdio) that lets an agent ask a person to sign a PDF on paper and
 }
 ```
 
+You don't need a key to start. The agent asks for one with `create_api_key` and gives you a link to approve in the browser. The server saves the key to `~/.config/paperful/config.json` and uses it from then on. To use a key you already have, set `PAPERFUL_KEY` in `env`.
+
 | Tool | What it does |
 | --- | --- |
+| `create_api_key` | Asks for a test key and returns the link to approve it. |
+| `get_api_key` | Waits for the approval, then returns the key. |
 | `create_quote` | Prices a request. Charges nothing. |
 | `create_signature_request` | Creates a request and returns `signer_url` to give to the person. |
 | `get_signature_request` | Status and, when completed, the result. |

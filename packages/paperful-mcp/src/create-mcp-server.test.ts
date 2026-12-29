@@ -14,8 +14,8 @@ import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
-import { createPaperful } from 'paperfulpost';
 import { createMCPServer, readFilesDirectory } from './create-mcp-server.ts';
+import { openKeySession } from './key-session.ts';
 
 const SECRET = 'SECRET_VALUE=not-for-upload';
 
@@ -46,15 +46,16 @@ async function arrange(pickDirectory: PickDirectory = ({ root }) => root): Promi
   await truncate(join(root, 'huge.pdf'), 100 * 1024 * 1024 + 1);
 
   const bodies: string[] = [];
-  const client = createPaperful('pfp_test_example', {
-    baseURL: 'https://api.example.test', sleep: async () => undefined,
+  const keys = await openKeySession({
+    env: { PAPERFUL_KEY: 'pfp_test_example', PAPERFUL_API_URL: 'https://api.example.test', PAPERFUL_CONFIG_DIR: join(base, 'config') },
+    sleep: async () => undefined, now: Date.now,
     fetch: async (input, init) => {
       bodies.push(await new Request(input, init).text());
       return Response.json({ id: 'sr_1', object: 'signature_request', status: 'awaiting_signer' }, { status: 201 });
     },
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await createMCPServer(client, { filesDirectory: pickDirectory({ root, base }) }).connect(serverSide);
+  await createMCPServer(keys, { filesDirectory: pickDirectory({ root, base }) }).connect(serverSide);
   const mcp = new Client({ name: 'test-agent', version: '0.0.0' });
   await mcp.connect(clientSide);
   const callWith = async (document: Record<string, string>): Promise<{ isError: boolean; text: string }> => {
@@ -127,15 +128,15 @@ describe('MCP file_path', () => {
 describe('MCP signer coordinates', () => {
   it('passes coordinates through on create_quote, and refuses an out-of-range latitude before any request', async () => {
     const bodies: string[] = [];
-    const client = createPaperful('pfp_test_example', {
-      baseURL: 'https://api.example.test', sleep: async () => undefined,
+    const keys = await openKeySession({
+      env: { PAPERFUL_KEY: 'pfp_test_example', PAPERFUL_API_URL: 'https://api.example.test' }, sleep: async () => undefined, now: Date.now,
       fetch: async (input, init) => {
         bodies.push(await new Request(input, init).text());
         return Response.json({ id: 'qt_1', object: 'quote' }, { status: 200 });
       },
     });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    await createMCPServer(client, { filesDirectory: undefined }).connect(serverSide);
+    await createMCPServer(keys, { filesDirectory: undefined }).connect(serverSide);
     const mcp = new Client({ name: 'test-agent', version: '0.0.0' });
     await mcp.connect(clientSide);
     const quote = async (coordinates: Record<string, number>) => mcp.callTool({ name: 'create_quote', arguments: { page_count: 2, signer: { name: 'Example Signer', coordinates } } });

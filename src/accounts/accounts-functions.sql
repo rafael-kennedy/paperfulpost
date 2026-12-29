@@ -165,7 +165,13 @@ begin
     perform require_step_up(interval '10 minutes');
   end if;
   insert into api_keys (id, account_id, mode, name, key_hmac, key_hint, created_at)
-  values (v_id, app_current_account_id(), app_current_mode(), p_name, p_key_hmac, p_key_hint, app_now());
+  values (v_id, app_current_account_id(), app_current_mode(), p_name, p_key_hmac, p_key_hint, app_now())
+  on conflict (key_hmac) do nothing;
+  -- Only a key approval link used before brings a key that exists, on any
+  -- account, revoked or not (key-approval-routes.ts).
+  if not found then
+    perform app_raise('ERR_LINK_INVALID');
+  end if;
   return v_id;
 end
 $$;
