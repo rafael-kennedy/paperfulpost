@@ -27,6 +27,7 @@ const CONFIGS: Record<string, unknown> = {
   auth: { name: 'pfp-auth', env: { production: { name: 'pfp-auth' } } },
   staff: { name: 'pfp-staff', main: 'staff.ts', env: { production: { name: 'pfp-staff', services: [{ binding: 'VAULT', service: 'pfp-vault' }], vars: { ACCESS_AUD: AUD } } } },
   api: { name: 'pfp-api', main: 'api.ts', env: { production: { name: 'pfp-api', kv_namespaces: [{ binding: 'OPS_ALERTS', id: 'f'.repeat(32) }], services: [{ binding: 'VAULT', service: 'pfp-vault' }] } } },
+  site: { name: 'pfp-site', main: 'site.ts', env: { production: { name: 'pfp-site' } } },
 };
 
 async function makeRepoRoot(options: { smoke: boolean }): Promise<URL> {
@@ -36,7 +37,7 @@ async function makeRepoRoot(options: { smoke: boolean }): Promise<URL> {
     await writeFile(join(root, 'workers', folder, 'wrangler.jsonc'), `// ${folder}\n${JSON.stringify(config)}\n`);
   }
   await mkdir(join(root, 'scripts'), { recursive: true });
-  await writeFile(join(root, 'scripts/deploy-order.json'), JSON.stringify(['vault', 'auth', 'staff', 'api']));
+  await writeFile(join(root, 'scripts/deploy-order.json'), JSON.stringify(['vault', 'auth', 'staff', 'api', 'site']));
   if (options.smoke) {
     await mkdir(join(root, 'e2e'), { recursive: true });
     await writeFile(join(root, 'e2e/production-smoke.e2e.ts'), '');
@@ -129,15 +130,25 @@ describe('deployProduction', () => {
       'neon delete /branches/br-old',
       'pnpm build',
       'pnpm docs:build',
+      'pnpm site:build --production',
       `neon create pre-migrate-abc1234 expires ${new Date(NOW.getTime() + 7 * DAY).toISOString()}`,
       'migrate',
       'pnpm exec wrangler deploy --env production --config workers/vault/wrangler.jsonc',
       'pnpm exec wrangler deploy --env production --config workers/staff/wrangler.jsonc',
       'pnpm exec wrangler deploy --env production --config workers/api/wrangler.jsonc',
+      'pnpm exec wrangler deploy --env production --config workers/site/wrangler.jsonc',
       'pnpm exec playwright test e2e/production-smoke.e2e.ts --trace off',
       'neon delete /branches/br-new',
     ]);
     expect(fakes.events.indexOf('access check')).toBeLessThan(fakes.events.indexOf('migrate'));
+  });
+
+  // Unapproved site copy must not hold back an app deploy.
+  it('skips only the site when its production build refuses, and deploys the rest', async () => {
+    const fakes = createFakes(pg, { repoRoot: await makeRepoRoot({ smoke: true }), failStep: 'site:build' });
+    await deployProduction(fakes.deps);
+    const deploys = fakes.events.filter((event) => event.includes('wrangler deploy'));
+    expect(deploys.map((event) => event.split('workers/')[1])).toEqual(['vault/wrangler.jsonc', 'staff/wrangler.jsonc', 'api/wrangler.jsonc']);
   });
 
   it('keeps the restore point when the smoke test fails', async () => {
@@ -149,7 +160,7 @@ describe('deployProduction', () => {
   it('keeps the restore point for Neon to expire when there is no smoke test yet', async () => {
     const fakes = createFakes(pg, { repoRoot: await makeRepoRoot({ smoke: false }) });
     await deployProduction(fakes.deps);
-    expect(fakes.events.at(-1)).toBe('pnpm exec wrangler deploy --env production --config workers/api/wrangler.jsonc');
+    expect(fakes.events.at(-1)).toBe('pnpm exec wrangler deploy --env production --config workers/site/wrangler.jsonc');
   });
 
   it('keeps the restore point, and runs no smoke test, without the smoke key', async () => {

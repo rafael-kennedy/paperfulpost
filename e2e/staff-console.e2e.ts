@@ -12,6 +12,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { z } from 'zod';
+import { readE2ECopy } from '@/test-utils/read-e2e-copy';
 
 const API = 'http://localhost:8787';
 const CONSOLE = 'http://localhost:8792/';
@@ -39,7 +40,7 @@ async function openEnvelope(page: Page, scanPath: string): Promise<void> {
   await page.goto(`${CONSOLE}#/envelope`);
   writeFileSync('tmp/console-envelope.pdf', await makeSamplePDF());
   await page.getByLabel(copy('choose the envelope image (PDF, JPEG or PNG)')).setInputFiles('tmp/console-envelope.pdf');
-  await page.getByLabel(copy('choose the scan files (PDF, JPEG or PNG)')).setInputFiles(scanPath);
+  await page.getByLabel(readE2ECopy('COPY_INTAKE_UPLOAD')).setInputFiles(scanPath);
   await page.getByRole('button', { name: copy('open and match') }).click();
   await expect(page.getByRole('button', { name: copy('finish the scan') })).toBeVisible({ timeout: 60_000 });
 }
@@ -55,7 +56,7 @@ async function createSignedScan(page: Page, liveKey: string): Promise<string> {
   const { id, signer_url: signerURL } = z.object({ id: z.string(), signer_url: z.string() }).parse(body);
   await page.goto(signerURL);
   const downloading = page.waitForEvent('download');
-  await page.getByRole('button', { name: copy('download button') }).click();
+  await page.getByRole('button', { name: readE2ECopy('COPY_SIGNER_DOWNLOAD') }).click();
   writeFileSync('tmp/console-stamped.pdf', readFileSync(await (await downloading).path()));
   const simulated = spawnSync(process.execPath, ['scripts/simulate-scan.ts', 'tmp/console-stamped.pdf', 'tmp/console-scan.pdf', id, '7'], { encoding: 'utf8' });
   expect(simulated.status, simulated.stderr).toBe(0);

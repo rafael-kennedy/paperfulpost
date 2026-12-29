@@ -16,6 +16,9 @@ export const RL_API_POLLING = 'RL_API_POLLING';
 // visit is about six calls.
 export const RL_SIGNER_CONNECTION = 'RL_SIGNER_CONNECTION';
 export const RL_FILES_CONNECTION = 'RL_FILES_CONNECTION';
+// The marketing site's page requests, by connection (assets
+// bypass the site Worker, so a page view is one request).
+export const RL_SITE_CONNECTION = 'RL_SITE_CONNECTION';
 // Every staff host request by connection, before the Access JWT is checked.
 export const RL_STAFF_CONNECTION = 'RL_STAFF_CONNECTION';
 // The auth Worker: sign up, sign in (also every step-up password) and
@@ -35,12 +38,12 @@ export const RL_PROVIDER_WEBHOOK = 'RL_PROVIDER_WEBHOOK';
 
 export type RateLimitName = typeof RL_API_CONNECTION | typeof RL_API_KEY | typeof RL_API_POLLING | typeof RL_SIGNER_CONNECTION | typeof RL_FILES_CONNECTION
   | typeof RL_STAFF_CONNECTION | typeof RL_SIGN_UP_IP | typeof RL_SIGN_IN_IP | typeof RL_SIGN_IN_EMAIL | typeof RL_RESET_IP | typeof RL_EMAIL_LINK
-  | typeof RL_AUTH_EMAIL_IP | typeof RL_DASHBOARD_SESSION | typeof RL_PROVIDER_WEBHOOK;
+  | typeof RL_AUTH_EMAIL_IP | typeof RL_DASHBOARD_SESSION | typeof RL_PROVIDER_WEBHOOK | typeof RL_SITE_CONNECTION;
 
 export type RateLimitRule = { readonly name: RateLimitName; readonly limit: number; readonly period: RateLimitPeriod };
 
 // workers/api/wrangler.jsonc (workers/files/ for RL_FILES_CONNECTION,
-// workers/staff/ for RL_STAFF_CONNECTION, workers/auth/ for the RL_SIGN_*,
+// workers/staff/ for RL_STAFF_CONNECTION, workers/site/ for RL_SITE_CONNECTION, workers/auth/ for the RL_SIGN_*,
 // RL_RESET_IP, RL_EMAIL_LINK and RL_AUTH_EMAIL_IP rules) configures one binding per rule
 // with the same limit and period; worker-config.test.ts checks they agree.
 export const RATE_LIMIT_RULES: Readonly<Record<RateLimitName, RateLimitRule>> = {
@@ -51,6 +54,7 @@ export const RATE_LIMIT_RULES: Readonly<Record<RateLimitName, RateLimitRule>> = 
   RL_DASHBOARD_SESSION: { name: RL_DASHBOARD_SESSION, limit: 250, period: 10 },
   RL_PROVIDER_WEBHOOK: { name: RL_PROVIDER_WEBHOOK, limit: 600, period: 60 },
   RL_FILES_CONNECTION: { name: RL_FILES_CONNECTION, limit: 60, period: 60 },
+  RL_SITE_CONNECTION: { name: RL_SITE_CONNECTION, limit: 600, period: 60 },
   RL_STAFF_CONNECTION: { name: RL_STAFF_CONNECTION, limit: 120, period: 60 },
   RL_SIGN_UP_IP: { name: RL_SIGN_UP_IP, limit: 2, period: 60 },
   RL_SIGN_IN_IP: { name: RL_SIGN_IN_IP, limit: 5, period: 60 },

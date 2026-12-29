@@ -1,6 +1,6 @@
 {
   "version": "0.2",
-  "$comment": "Glossary enforcement only (docs/glossary.md, paperfulpost). Run with --report flagged so ordinary unknown words are not reported. Policy folders are skipped: they change only with Rafael's approval, and legal text may need the word.",
+  "$comment": "Glossary enforcement only (docs/glossary.md, paperfulpost). Run with --report flagged so ordinary unknown words are not reported. Policy folders are skipped: they change only with Rafael's approval, and legal text may need the word. The terms, privacy policy and DPA bodies in copy-drafts.json are legal text too: \"Customer\" is a defined term there, so those three lines are skipped.",
   "flagWords": [
     "customer",
     "customers",
@@ -27,5 +27,13 @@
     "docs/process",
     "docs/compliance",
     "docs/architecture"
+  ],
+  "overrides": [
+    {
+      "filename": "src/copy/copy-drafts.json",
+      "ignoreRegExpList": [
+        "/^\\s*\"COPY_SITE_(TERMS|PRIVACY|DPA)_BODY\": \".*\",?$/gm"
+      ]
+    }
   ]
 }
