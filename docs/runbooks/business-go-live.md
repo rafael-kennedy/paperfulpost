@@ -47,10 +47,10 @@ check answer, and it never clicks a button that pays or signs.
    2026-12-21.
 4. ✅ **One company owns paperfulpost and OnlyHuman.** No data agreement
    between them is needed. Settled 2026-12-21.
-5. ❓ **Kentucky registered agent.** On the
-   [Decision desk](https://claude.ai/artifact/5Zfgoc9xdzAFjDHosquqcW):
-   you at home (free, but your home address goes on the public record) or
-   a commercial agent (about $50 to $125 a year). Needed by step 12.
+5. ✅ **Kentucky registered agent: you, at your home address.** Free.
+   Your home street address goes on Kentucky's public business search.
+   Settled 2026-12-29 on the
+   [Decision desk](https://claude.ai/artifact/5Zfgoc9xdzAFjDHosquqcW).
 
 ## Part 2: before January 1
 
@@ -102,13 +102,13 @@ check answer, and it never clicks a button that pays or signs.
 
 ## Part 4: once Delaware files (around January 4 to 7)
 
-12. 🤝 ⚖️ **Kentucky certificate of authority ($90).** Needs step 5.
+12. 🤝 ⚖️ **Kentucky certificate of authority ($90).**
     [KY FastTrack: foreign entity](https://web.sos.ky.gov/FastTrack/filefbe.aspx)
     > Entity type: Profit corporation. Claude fills: exact name as on the
     Delaware charter, state Delaware, formation date, perpetual duration,
-    principal office mailing address (the PO box), the registered agent
-    and Kentucky street address from step 5, and you as director and
-    officer. You: sign and pay. Kentucky treats you as doing business
+    principal office mailing address (the PO box), you as registered
+    agent at your home street address (step 5; you type the address),
+    and you as director and officer. You: sign and pay. Kentucky treats you as doing business
     from this date, so the company files Kentucky returns for 2027.
     [Form PDF, for reference](https://web.sos.ky.gov/forms/corp/FBE-Certificate%20of%20Authorization_Foreign%20Business%20Entity.pdf).
 13. 🤝 🔧 **Bank account.** In the
