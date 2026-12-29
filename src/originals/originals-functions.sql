@@ -1,5 +1,5 @@
 -- The paper of each request once it arrives: the custodian files it in a
--- numbered sleeve or shreds it before a witness at the end of an intake
+-- numbered sleeve or shreds it at the end of an intake
 -- (step file, under the custodian's claim), later shreds what the shred
 -- list says is due, and mails the releases account users confirmed. The
 -- caller extends a hold and asks for a release; the account user confirms
@@ -49,18 +49,6 @@ language sql stable security definer set search_path = public, pg_temp as $$
     when 'delete_data' then p_request.data_deleted_at
     else coalesce(p_request.completed_at, p_request.canceled_at, p_request.updated_at) + interval '14 days'
   end
-$$;
-
--- A witness: another enabled staff member with any role.
-create or replace function app_require_witness(p_witness_id text, p_staff_id text) returns void
-language plpgsql stable security definer set search_path = public, pg_temp as $$
-begin
-  if p_witness_id is null or p_witness_id = p_staff_id or not exists (
-    select 1 from staff s where s.id = p_witness_id and s.disabled_at is null
-      and exists (select 1 from staff_roles g where g.staff_id = s.id and g.revoked_at is null)) then
-    perform app_raise('ERR_INVALID_REQUEST');
-  end if;
-end
 $$;
 
 -- Closes a completed request whose paper has its disposition: shredded,
@@ -201,10 +189,10 @@ end
 $$;
 
 -- Shred at the file step: the paper this intake brought of one request
--- (and any of it already in a sleeve) goes into the shredder before a
--- witness, when the shred list would allow it. Answers whether the
--- request closed and the intake's state if it closed.
-create or replace function staff_original_shred_at_intake(p_intake_id text, p_request_id text, p_witness_id text)
+-- (and any of it already in a sleeve) goes into the shredder, when the
+-- shred list would allow it. Answers whether the request closed and the
+-- intake's state if it closed.
+create or replace function staff_original_shred_at_intake(p_intake_id text, p_request_id text)
 returns table (closed boolean, intake_state text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -215,21 +203,20 @@ declare
 begin
   v_intake := app_intake_claimed(p_intake_id);
   v_request := app_intake_paper_request(v_intake, p_request_id);
-  perform app_require_witness(p_witness_id, v_staff);
   select * into v_existing from originals o where o.request_id = v_request.id for update;
   if (v_existing.request_id is not null and v_existing.status <> 'held')
     or app_original_shred_reason(v_request, v_existing.hold_until, v_existing.release_status) is null then
     perform app_raise('ERR_TRANSITION_INVALID');
   end if;
-  insert into originals (request_id, account_id, mode, status, filed_at, filed_by, destroyed_at, destroyed_by, witness_id, updated_at)
-  values (v_request.id, v_request.account_id, v_request.mode, 'destroyed', app_now(), v_staff, app_now(), v_staff, p_witness_id, app_now())
+  insert into originals (request_id, account_id, mode, status, filed_at, filed_by, destroyed_at, destroyed_by, updated_at)
+  values (v_request.id, v_request.account_id, v_request.mode, 'destroyed', app_now(), v_staff, app_now(), v_staff, app_now())
   on conflict (request_id) do update set status = 'destroyed', destroyed_at = excluded.destroyed_at, destroyed_by = excluded.destroyed_by,
-    witness_id = excluded.witness_id, updated_at = excluded.updated_at;
+    updated_at = excluded.updated_at;
   perform app_original_bind(v_request.id, v_staff);
   update intake_pages p set disposed_at = app_now()
   where p.intake_id = v_intake.id and p.request_id = v_request.id and not p.test_page and not p.duplicate and p.disposed_at is null;
   perform app_custody_append_request(v_request, 'original.destroyed', jsonb_strip_nulls(jsonb_build_object(
-    'intake_id', v_intake.id, 'witness', p_witness_id, 'sleeve', v_existing.sleeve)));
+    'intake_id', v_intake.id, 'sleeve', v_existing.sleeve)));
   closed := app_request_close_if_done(v_request.id);
   intake_state := app_intake_close_if_done(v_intake.id);
   return next;
@@ -266,10 +253,10 @@ begin
 end
 $$;
 
--- Shreds a held original the shred list names, before a witness, and
--- binds its request for the event, charges and receipt that follow.
--- Answers whether the request closed.
-create or replace function staff_original_shred(p_request_id text, p_witness_id text) returns boolean
+-- Shreds a held original the shred list names, and binds its request
+-- for the event, charges and receipt that follow. Answers whether the
+-- request closed.
+create or replace function staff_original_shred(p_request_id text) returns boolean
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_staff text := app_require_staff_role('custodian');
@@ -282,25 +269,23 @@ begin
   if v_original.request_id is null then
     perform app_raise('ERR_NOT_FOUND');
   end if;
-  perform app_require_witness(p_witness_id, v_staff);
   v_reason := app_original_shred_reason(v_request, v_original.hold_until, v_original.release_status);
   if v_original.status <> 'held' or v_reason is null then
     perform app_raise('ERR_TRANSITION_INVALID');
   end if;
-  update originals set status = 'destroyed', destroyed_at = app_now(), destroyed_by = v_staff, witness_id = p_witness_id, updated_at = app_now()
+  update originals set status = 'destroyed', destroyed_at = app_now(), destroyed_by = v_staff, updated_at = app_now()
   where request_id = v_request.id;
   perform app_original_bind(v_request.id, v_staff);
   perform app_custody_append_request(v_request, 'original.destroyed', jsonb_build_object(
-    'reason', v_reason, 'witness', p_witness_id, 'sleeve', v_original.sleeve));
+    'reason', v_reason, 'sleeve', v_original.sleeve));
   return app_request_close_if_done(v_request.id);
 end
 $$;
 
--- Shreds a test page or a duplicate the shred list names, before a
--- witness, logged on its request's chain. Answers the request, and
--- whether it was bound through its original (so a receipt it has gets
--- its addendum).
-create or replace function staff_page_shred(p_intake_id text, p_scan_page integer, p_witness_id text)
+-- Shreds a test page or a duplicate the shred list names, logged on its
+-- request's chain. Answers the request, and whether it was bound
+-- through its original (so a receipt it has gets its addendum).
+create or replace function staff_page_shred(p_intake_id text, p_scan_page integer)
 returns table (request_id text, bound boolean)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -313,11 +298,10 @@ begin
   if v_page.intake_id is null or v_page.shred_due is null or v_page.disposed_at is not null or v_request.legal_hold then
     perform app_raise('ERR_NOT_FOUND');
   end if;
-  perform app_require_witness(p_witness_id, v_staff);
   update intake_pages p set disposed_at = app_now() where p.intake_id = v_page.intake_id and p.scan_page = v_page.scan_page;
   perform app_custody_append_request(v_request, 'page.shredded', jsonb_build_object(
     'intake_id', v_page.intake_id, 'scan_page', v_page.scan_page, 'page', v_page.page,
-    'reason', case when v_page.test_page then 'test_page' else 'duplicate' end, 'witness', p_witness_id));
+    'reason', case when v_page.test_page then 'test_page' else 'duplicate' end));
   request_id := v_request.id;
   bound := exists (select 1 from originals o where o.request_id = v_request.id);
   if bound then
@@ -327,10 +311,10 @@ begin
 end
 $$;
 
--- Shreds an unmatched envelope's paper 90 days after it arrived, before
--- a witness, logged on the pickups chain. The intake closes as discarded;
--- its upload goes by the retention pass.
-create or replace function staff_unmatched_shred(p_intake_id text, p_witness_id text) returns void
+-- Shreds an unmatched envelope's paper 90 days after it arrived, logged
+-- on the pickups chain. The intake closes as discarded; its upload goes
+-- by the retention pass.
+create or replace function staff_unmatched_shred(p_intake_id text) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_staff text := app_require_staff_role('custodian');
@@ -340,9 +324,8 @@ begin
   if v_intake.id is null or v_intake.state <> 'unmatched' or v_intake.closed_at is not null or v_intake.created_at > app_now() - interval '90 days' then
     perform app_raise('ERR_NOT_FOUND');
   end if;
-  perform app_require_witness(p_witness_id, v_staff);
   update intakes set state = 'discarded', closed_at = app_now(), assigned_to = null, assigned_at = null where id = v_intake.id;
-  perform app_custody_append_global('pickups', 'intake.shredded', jsonb_build_object('intake_id', v_intake.id, 'witness', p_witness_id));
+  perform app_custody_append_global('pickups', 'intake.shredded', jsonb_build_object('intake_id', v_intake.id));
   perform app_audit('AUDIT_STAFF_INTAKE_CLOSED', 'intake', v_intake.id, null, null, jsonb_build_object('state', 'discarded'));
 end
 $$;
@@ -569,8 +552,8 @@ begin
 end
 $$;
 
-grant execute on function staff_file_sheet(text), staff_original_file(text, text, text), staff_original_shred_at_intake(text, text, text),
-  staff_shred_list(), staff_original_shred(text, text), staff_page_shred(text, integer, text), staff_unmatched_shred(text, text),
+grant execute on function staff_file_sheet(text), staff_original_file(text, text, text), staff_original_shred_at_intake(text, text),
+  staff_shred_list(), staff_original_shred(text), staff_page_shred(text, integer), staff_unmatched_shred(text),
   staff_release_list(), staff_release_address(text), staff_release_mail(text, text), staff_request_close_if_done(text) to pfp_staff;
 grant execute on function original_extend(text, integer), original_release_create(text, text, text), original_release_confirm(text),
   original_release_address(text), request_close_without_paper(text) to pfp_app;

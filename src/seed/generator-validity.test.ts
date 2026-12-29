@@ -86,8 +86,6 @@ type Parents = {
   readonly userlessAccountID: string;
   readonly userID: string; readonly documentID: string; readonly topUpID: string;
   readonly staffID: string; readonly pickupID: string;
-  // Another staff member, to witness a shredding.
-  readonly witnessID: string;
 };
 // singleton: the table holds one row, already seeded, which is removed
 // inside the rolled-back transaction first.
@@ -184,7 +182,7 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateRevokedStaffRole', table: staffRolesTable, build: (p, rng) => generateRevokedStaffRole({ staffID: p.staffID }, rng) },
   { name: 'generateClosedRequest', table: requestsTable, build: (p, rng) => generateClosedRequest({ accountID: p.accountID }, rng) },
   { name: 'generateOriginal', table: originalsTable, build: (p, rng) => generateOriginal({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID }, rng) },
-  { name: 'generateDestroyedOriginal', table: originalsTable, build: (p, rng) => generateDestroyedOriginal({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID, witnessID: p.witnessID }, rng) },
+  { name: 'generateDestroyedOriginal', table: originalsTable, build: (p, rng) => generateDestroyedOriginal({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID }, rng) },
   { name: 'generateOriginalWithRelease', table: originalsTable, build: (p, rng) => generateOriginalWithRelease({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID }, rng) },
   { name: 'generateReleasedOriginal', table: originalsTable, build: (p, rng) => generateReleasedOriginal({ accountID: p.accountID, requestID: p.requestID, filedBy: p.staffID }, rng) },
   { name: 'generateWebhookEndpointMidRotation', table: webhookEndpointsTable, build: (p, rng) => generateWebhookEndpointMidRotation({ accountID: p.accountID }, rng) },
@@ -217,10 +215,8 @@ async function arrangeParents(): Promise<Parents> {
   await insertGeneratedRow(context.sql, staffTable, staff);
   const pickup = generatePickup({ staffID: staff.id }, context.rng);
   await insertGeneratedRow(context.sql, pickupsTable, pickup);
-  const witness = generateSignedInStaff({}, context.rng);
-  await insertGeneratedRow(context.sql, staffTable, witness);
   return {
-    staffID: staff.id, pickupID: pickup.id, witnessID: witness.id,
+    staffID: staff.id, pickupID: pickup.id,
     userlessAccountID: userless.accountID, userID: user.id, documentID: document.id, topUpID: topUp.id,
     accountID: account.accountID, apiKeyID: account.testKey.id, apiKeyHMAC: account.testKey.hmac, requestID: request.requestID,
     endpointID: endpoint.endpointID, eventID: event.id, outboxID: outbox.id, spareEventID: spare.id, intakeID: intake.id, fileID: file.id,

@@ -68,10 +68,9 @@ them there or in chat.
 6. 👤 **Refund on close (C8).** Refund the balance minus the Stripe fee
    Stripe keeps, or the full balance. Recommended: minus the fee. Blocks
    live close only; counsel may overrule.
-7. 👤 **Accepted risks from verification.** (a) Turning on two-factor
-   sign-in does not first ask the user to sign in again. (b) A staff member
-   who is both custodian and verifier can view a document while filing
-   the original. Recommended: accept both for v1.
+7. 👤 **Accepted risk from verification.** Turning on two-factor
+   sign-in does not first ask the user to sign in again. Recommended:
+   accept for v1.
 
 ## Part 2: accounts and paperwork (any order, start early)
 
@@ -138,7 +137,7 @@ done once. Run every command in your own terminal.
     [Authentication security](https://github.com/organizations/paperfulpost-staff/settings/security) >
     tick "Require two-factor authentication for everyone" > Save. Then
     [People](https://github.com/orgs/paperfulpost-staff/people) > Invite
-    member: yourself first, then staff.
+    member: yourself, if you are not listed already.
 16. 🤝 **Access in front of the staff console.**
     [Zero Trust](https://one.dash.cloudflare.com/): team name
     `paperfulpost`, Free plan (you: the payment method it asks for; the
@@ -222,7 +221,9 @@ done once. Run every command in your own terminal.
 23. 👤 **Deploy.** `pnpm exec playwright install chromium` once. Then, on
     a clean `main` with all five values from steps 12 to 14 in the shell:
     `pnpm deploy:production`. It refuses anything unsafe and says why.
-24. 👤 **First admin.** `pnpm staff:grant <your email> admin --production`.
+24. 👤 **Your staff roles.** You hold all five, so you can run every step
+    alone:
+    `for r in receiver verifier attester custodian admin; do pnpm staff:grant <your email> $r --production; done`
     🤖 Then Claude can open
     [the staff console](https://staff.paperfulpost.com), where you sign in
     with GitHub. Check that the admin sign-in alert reached

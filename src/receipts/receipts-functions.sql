@@ -64,16 +64,6 @@ language sql stable security definer set search_path = public, pg_temp as $$
   where s.file is not null
 $$;
 
--- Whether one staff member did more than one of receiving, verifying and
--- attesting this request.
-create or replace function app_receipt_one_person_several_roles(p_request_id text) returns boolean
-language sql stable security definer set search_path = public, pg_temp as $$
-  select exists (
-    select 1 from custody_events c
-    where c.chain = 'request:' || p_request_id and c.actor like 'staff:%' and c.role in ('receiver', 'verifier', 'attester')
-    group by c.actor having count(distinct c.role) > 1)
-$$;
-
 -- The receipt payload of a closed request of a traceability account that
 -- has none yet (completed, and its paper filed for a hold, shredded or
 -- released), and the mode whose key must sign it; no row otherwise.
@@ -91,7 +81,6 @@ begin
   payload := jsonb_build_object(
     'object', 'receipt', 'version', 1, 'request', v_request.id, 'livemode', v_request.mode = 'live', 'outcome', v_request.outcome,
     'issued', to_char(app_now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-    'one_person_several_roles', app_receipt_one_person_several_roles(v_request.id),
     'scans', app_receipt_scans(v_request), 'events', app_receipt_events(v_request.id, 0),
     'final_seq', v_head.seq, 'final_hash', v_head.hash);
   return next;

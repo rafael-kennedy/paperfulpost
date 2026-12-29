@@ -1,5 +1,5 @@
 // The original paper after the checks: the custodian files a hold in its
-// sleeve or shreds before a witness, the request closes with its receipt
+// sleeve or shreds it, the request closes with its receipt
 // and the intake with it, the caller extends a hold before it ends and
 // asks for a release it confirms with a fresh sign-in, a legal hold keeps
 // a release for an admin, the shred list names what is due, later custody
@@ -45,15 +45,16 @@ async function chargeLines(id: string): Promise<{ line: string; state: string; a
     [id, 'hold', 'hold_extension', 'release']);
 }
 
-// Scanned, checked and signed by the verifier: the intake waits at its
-// file step.
-async function checkedToFile(stamped: Stamped, results: Parameters<typeof checkAll>[2] = {}): Promise<string> {
-  const { intake } = await scan([stamped]);
-  await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {});
-  await checkAll(intake, stamped.id, results);
-  await callStaff(STAFF.verifier, `/intakes/${intake}/outcome`, { request_id: stamped.id, outcome: 'signed' });
-  expect((await callStaff(STAFF.verifier, `/intakes/${intake}/submit`, {})).body).toEqual({ step: 'file' });
-  expect((await callStaff(STAFF.custodian, `/intakes/${intake}/claim`, {})).body).toMatchObject({ step: 'file' });
+// Scanned, checked and signed, by a member per role or all by soleStaff:
+// the intake waits at its file step.
+async function checkedToFile(stamped: Stamped, results: Parameters<typeof checkAll>[2] = {}, soleStaff?: string): Promise<string> {
+  const verifier = soleStaff ?? STAFF.verifier;
+  const { intake } = await scan([stamped], soleStaff);
+  await callStaff(verifier, `/intakes/${intake}/claim`, {});
+  await checkAll(intake, stamped.id, { ...results, by: verifier });
+  await callStaff(verifier, `/intakes/${intake}/outcome`, { request_id: stamped.id, outcome: 'signed' });
+  expect((await callStaff(verifier, `/intakes/${intake}/submit`, {})).body).toEqual({ step: 'file' });
+  expect((await callStaff(soleStaff ?? STAFF.custodian, `/intakes/${intake}/claim`, {})).body).toMatchObject({ step: 'file' });
   return intake;
 }
 
@@ -87,7 +88,7 @@ function hasMarkerAt(at: string): boolean {
 
 describe('filing and shredding at the file step', () => {
   it('files a hold, closing the request with its receipt and the intake, and extends it until it ends, when it joins the shred list', async () => {
-    const { live, staffIDs } = await arrangeTraceable(701);
+    const { live } = await arrangeTraceable(701);
     const stamped = await createStamped(live, 1, { form: HOLD });
     const intake = await checkedToFile(stamped);
     expect(await readAddenda(live, stamped.id)).toEqual({ receipt: null, addenda: 0 });
@@ -95,7 +96,7 @@ describe('filing and shredding at the file step', () => {
       data: [{ request_id: stamped.id, disposition: 'hold', to_dispose: true, may_shred: false }],
     });
     // A hold before it ends is never shredded.
-    expect((await callStaff(STAFF.custodian, `/intakes/${intake}/shred`, { request_id: stamped.id, witness_id: staffIDs.get('everyone') })).body)
+    expect((await callStaff(STAFF.custodian, `/intakes/${intake}/shred`, { request_id: stamped.id })).body)
       .toEqual({ error: 'ERR_TRANSITION_INVALID' });
 
     const filed = await callStaff(STAFF.custodian, `/intakes/${intake}/file`, { request_id: stamped.id, sleeve: 'A-001' });
@@ -131,21 +132,18 @@ describe('filing and shredding at the file step', () => {
     expect((await callStaff(STAFF.custodian, '/originals/shred_list')).body).toMatchObject({
       data: [{ kind: 'original', reason: 'hold_expired', request_id: stamped.id, sleeve: 'A-001' }],
     });
-    expect((await callStaff(STAFF.custodian, '/originals/shred', { request_id: stamped.id, witness_id: staffIDs.get('custodian') })).body)
-      .toEqual({ error: 'ERR_INVALID_REQUEST' });
-    expect((await callStaff(STAFF.custodian, '/originals/shred', { request_id: stamped.id, witness_id: staffIDs.get('everyone') })).status).toBe(200);
+    expect((await callStaff(STAFF.custodian, '/originals/shred', { request_id: stamped.id })).status).toBe(200);
     expect(await readOriginal(live, stamped.id)).toMatchObject({ state: 'destroyed' });
     expect((await eventTypes(stamped.id)).filter((type) => type === 'original.disposed')).toHaveLength(2);
     expect((await readAddenda(live, stamped.id)).addenda).toBe(3);
   });
 
-  it('shreds a destroy original before a witness only, closing the request and the intake', async () => {
+  it('lets one person holding every role take an envelope from pickup to shred, closing the request and the intake', async () => {
     const { live, staffIDs } = await arrangeTraceable(702);
+    await app.sql('update staff set disabled_at = now() where id <> $1', [staffIDs.get('everyone')]);
     const stamped = await createStamped(live, 1);
-    const intake = await checkedToFile(stamped);
-    expect((await callStaff(STAFF.custodian, `/intakes/${intake}/shred`, { request_id: stamped.id, witness_id: staffIDs.get('custodian') })).body)
-      .toEqual({ error: 'ERR_INVALID_REQUEST' });
-    const shredded = await callStaff(STAFF.custodian, `/intakes/${intake}/shred`, { request_id: stamped.id, witness_id: staffIDs.get('verifier') });
+    const intake = await checkedToFile(stamped, {}, STAFF.everyone);
+    const shredded = await callStaff(STAFF.everyone, `/intakes/${intake}/shred`, { request_id: stamped.id });
     expect(shredded.body).toEqual({ intake_state: 'completed' });
     expect(await readOriginal(live, stamped.id)).toMatchObject({ disposition: 'destroy', state: 'destroyed', held_until: null });
     expect(await app.sql('select state, closed_at is not null as closed from intakes where id = $1', [intake])).toEqual([{ state: 'completed', closed: true }]);
@@ -160,7 +158,7 @@ describe('filing and shredding at the file step', () => {
 
 describe('the file step without the claim', () => {
   it('refuses filing and shredding at intake from a custodian who does not hold the intake, writing nothing', async () => {
-    const { live, staffIDs } = await arrangeTraceable(703);
+    const { live } = await arrangeTraceable(703);
     const held = await createStamped(live, 1, { form: HOLD });
     const shredded = await createStamped(live, 1);
     const heldIntake = await checkedToFile(held);
@@ -169,7 +167,7 @@ describe('the file step without the claim', () => {
     expect((await callStaff(STAFF.admin, `/intakes/${shredIntake}/release`, {})).status).toBe(200);
     expect((await callStaff(STAFF.custodian, `/intakes/${heldIntake}/file`, { request_id: held.id, sleeve: 'D-004' })).body)
       .toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
-    expect((await callStaff(STAFF.custodian, `/intakes/${shredIntake}/shred`, { request_id: shredded.id, witness_id: staffIDs.get('verifier') })).body)
+    expect((await callStaff(STAFF.custodian, `/intakes/${shredIntake}/shred`, { request_id: shredded.id })).body)
       .toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
     expect(await app.sql('select request_id from originals where request_id in ($1, $2)', [held.id, shredded.id])).toEqual([]);
     expect(await app.sql('select state from intakes where id in ($1, $2) and closed_at is not null', [heldIntake, shredIntake])).toEqual([]);

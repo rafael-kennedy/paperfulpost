@@ -110,7 +110,7 @@ Nothing goes in GitHub.
 2. The organization, **Settings**, **Authentication security**, tick
    **Require two-factor authentication for everyone in the organization**,
    **Save**.
-3. **People**, **Invite member** for each staff member (yourself first).
+3. **People**, **Invite member**: yourself, if you are not listed already.
 
 ## R6: Access in front of the staff console
 
@@ -312,16 +312,20 @@ A Worker that was never deployed is created as an empty draft by its
 first secret, then replaced by the deploy. Rerun R8 whenever a vendor
 secret arrives or a new Worker is added.
 
-## R9: first staff admin
+## R9: your staff roles
 
 After the staff Worker is deployed, with `NEON_OWNER_URL` in the shell:
 
 ```
-pnpm staff:grant <your email> admin --production
+for r in receiver verifier attester custodian admin; do pnpm staff:grant <your email> $r --production; done
 ```
 
 Open `https://staff.paperfulpost.com`, sign in with GitHub, and confirm
 the admin sign-in alert reached `OPERATOR_ALERT_EMAIL`.
+
+If the console later refuses your sign-in because your GitHub account
+changed, run `pnpm staff:grant <your email> admin --rebind --production`
+and sign in again.
 
 ## R10: smoke account
 

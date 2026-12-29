@@ -456,7 +456,7 @@ export interface components {
                     /** @enum {string} */
                     disposition: "destroy" | "hold";
                     /**
-                     * @description pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded before a witness); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
+                     * @description pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
                      * @enum {string}
                      */
                     state: "pending" | "held" | "destroyed" | "released";

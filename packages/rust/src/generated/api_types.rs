@@ -3569,7 +3569,7 @@ pub struct SignatureRequestResultOriginal {
     ///The release asked for with release_original, if any.
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub release: ::std::option::Option<SignatureRequestResultOriginalRelease>,
-    ///pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded before a witness); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
+    ///pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
     pub state: SignatureRequestResultOriginalState,
 }
 impl SignatureRequestResultOriginal {
@@ -3718,7 +3718,7 @@ impl ::std::str::FromStr for SignatureRequestResultOriginalReleaseStatus {
         }
     }
 }
-///pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded before a witness); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
+///pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,

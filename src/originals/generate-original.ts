@@ -31,8 +31,8 @@ export function generateOriginal(overrides: Partial<OriginalRow> & Owner, rng: R
   };
 }
 
-// Shredded, its witness another staff member.
-export function generateDestroyedOriginal(overrides: Partial<OriginalRow> & Owner & { readonly witnessID: string }, rng: Rng): OriginalRow {
+// Shredded by the staff member who filed it.
+export function generateDestroyedOriginal(overrides: Partial<OriginalRow> & Owner, rng: Rng): OriginalRow {
   return generateOriginal({ status: 'destroyed', destroyedAt: daysAfterSeed(0), destroyedBy: overrides.filedBy, ...overrides }, rng);
 }
 

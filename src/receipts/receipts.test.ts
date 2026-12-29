@@ -102,7 +102,7 @@ describe('receipts', () => {
     const payload = await verifyJWS(result.receipt, testKeys);
     expect(await verifyJWS(result.receipt, liveKeys)).toBeNull();
     expect(await verifyJWS(tamper(result.receipt), testKeys)).toBeNull();
-    expect(payload).toMatchObject({ object: 'receipt', request: id, livemode: false, outcome: 'signed', one_person_several_roles: false });
+    expect(payload).toMatchObject({ object: 'receipt', request: id, livemode: false, outcome: 'signed' });
     const [scan] = await app.sql<{ sha256: string }>('select sha256 from files where id = $1', [result.scan]);
     expect(payload?.['scans']).toEqual([{ file: result.scan, sha256: scan?.sha256 }]);
     const events = payload?.['events'] as ChainRow[];

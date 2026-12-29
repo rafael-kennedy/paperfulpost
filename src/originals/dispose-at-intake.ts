@@ -1,6 +1,6 @@
 // The custodian's file step at the end of an intake, under their claim:
 // each request's paper the envelope brought goes into a numbered sleeve
-// or, when nothing keeps it, into the shredder before a witness. Filing a
+// or, when nothing keeps it, into the shredder. Filing a
 // hold puts the deadline marker for its end; filing for a frozen account
 // puts the marker 90 days after receipt, when a still-suspended account's
 // paper goes down the destroy path. The intake closes once nothing is
@@ -48,12 +48,12 @@ export async function fileOriginal(call: StaffCall, intakeID: string, filed: { r
   return { intakeState: done.intakeState };
 }
 
-export async function shredAtIntake(call: StaffCall, intakeID: string, shredded: { readonly requestID: string; readonly witnessID: string }): Promise<Disposed> {
+export async function shredAtIntake(call: StaffCall, intakeID: string, shredded: { readonly requestID: string }): Promise<Disposed> {
   const { deps } = call;
   const done = await runStaffTransaction(deps, call.login, async (tx) => {
     await queryRows(tx, sql`select staff_request_bind(${intakeID}, ${shredded.requestID})`);
     const row = shreddedRowSchema.parse((await queryRows(tx,
-      sql`select * from staff_original_shred_at_intake(${intakeID}, ${shredded.requestID}, ${shredded.witnessID})`))[0]);
+      sql`select * from staff_original_shred_at_intake(${intakeID}, ${shredded.requestID})`))[0]);
     const recorded = await finishOriginalChange(tx, deps, { requestID: shredded.requestID, disposed: true, closed: row.closed });
     return { recorded, intakeState: row.intake_state };
   });

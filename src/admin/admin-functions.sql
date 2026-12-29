@@ -82,7 +82,23 @@ end
 $$;
 
 -- Clears a staff row's Access subject, so the next sign-in with its email
--- binds again (a member's GitHub account changed). Not one's own.
+-- binds again (a member's GitHub account changed). Granted to no request
+-- role: staff_clear_subject calls it for an admin, and pnpm staff:grant
+-- --rebind as definer_owner, so a sole admin needs nobody else.
+create or replace function app_staff_clear_subject(p_staff_id text) returns boolean
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  update staff s set access_subject = null where s.id = p_staff_id and s.access_subject is not null;
+  if not found then
+    return false;
+  end if;
+  perform app_audit('AUDIT_STAFF_SUBJECT_CLEARED', 'staff', p_staff_id, null, null, '{}'::jsonb);
+  return true;
+end
+$$;
+
+-- An admin clears another member's subject. Their own they clear with
+-- pnpm staff:grant --rebind, since a changed one keeps them out.
 create or replace function staff_clear_subject(p_staff_id text) returns boolean
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -91,12 +107,7 @@ begin
   if p_staff_id = v_admin then
     perform app_raise('ERR_INVALID_REQUEST');
   end if;
-  update staff s set access_subject = null where s.id = p_staff_id and s.access_subject is not null;
-  if not found then
-    return false;
-  end if;
-  perform app_audit('AUDIT_STAFF_SUBJECT_CLEARED', 'staff', p_staff_id, null, null, '{}'::jsonb);
-  return true;
+  return app_staff_clear_subject(p_staff_id);
 end
 $$;
 
