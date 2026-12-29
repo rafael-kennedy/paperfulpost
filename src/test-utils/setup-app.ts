@@ -1,7 +1,7 @@
 // The integration harness (testing.md): a real database with every role,
-// policy and function, the real vault and pdf apps, the API app (unit 2)
-// with the signer routes, the files app (unit 3), and the webhooks
-// Worker's queue consumer and sweeper (unit 4) over a timed queue and an
+// policy and function, the real vault and pdf apps, the API app
+// with the signer routes, the files app, and the webhooks
+// Worker's queue consumer and sweeper over a timed queue and an
 // in-memory KV.
 import { afterAll, beforeAll, beforeEach, inject } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
@@ -12,7 +12,7 @@ import { computeHMAC, encodeBase64URL } from '@/crypto/crypto-contract';
 import { runInTransaction, type AppDatabase, type AppTransaction, type DBRole } from '@/database/database-contract';
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { ScenarioDeps } from '@/seed/scenarios/scenario-builders';
-import { createAPIApp } from '@/server/create-api-app';
+import { createAPIApp } from '@/api/create-api-app';
 import { createFilesApp } from '@/files/create-files-app';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
@@ -80,7 +80,7 @@ export async function importTestVaultKeys(fills: { document: number; account: nu
 // The API's own origins in tests. Caller file URLs and endpoints in tests
 // use other hosts, answered by the fake fetcher below.
 export const TEST_ORIGINS = { app: 'https://app.paperfulpost.test', files: 'https://files.paperfulpost.test' } as const;
-// The intake-dev Worker's own origin (unit 5p), local only.
+// The intake-dev Worker's own origin, local only.
 export const TEST_INTAKE_ORIGIN = 'http://localhost:8788';
 
 // Outbound fetches for caller URLs: a handler per URL, set by each test.
@@ -179,7 +179,7 @@ async function setupApp() {
     resolveDeps: () => ({ database: db, vault, blobs, clock, rateLimiter, secrets: { signerLinkPepper: TEST_SECRETS.signerLinkPepper, filesLinkSigningKey: TEST_SECRETS.filesLinkSigningKey },
       appOrigin: TEST_ORIGINS.app }),
   });
-  // The dev intake (unit 5p) on its own origin, with the real decoder.
+  // The dev intake on its own origin, with the real decoder.
   const intake = createIntakeDevApp({
     resolveDeps: () => ({
       origin: TEST_INTAKE_ORIGIN, database: db, vault, pdf, blobs, clock, queue, outboxMarker, decodeQR: createQRDecoder({ wasmBinary: readReaderWasm() }),
@@ -220,7 +220,7 @@ async function setupApp() {
     hashPageCode,
     // What seed scenarios need: the test vault and the test peppers.
     scenarioDeps: { vault, hashAPIKey, hashLinkToken } satisfies ScenarioDeps,
-    // The webhooks Worker (unit 4): its deps, the queue and KV it shares
+    // The webhooks Worker: its deps, the queue and KV it shares
     // with the API, a query count of its own database, and its two
     // handlers driven by the test.
     webhooks: {

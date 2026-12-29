@@ -1,7 +1,6 @@
 // Document crypto. No route, no custom domain and workers_dev off: other
-// Workers reach it only through a service binding named VAULT (plan 0006,
-// Document encryption). Its KEKs come from .dev.vars locally and from
-// Workers secrets at deploy (plan B); nothing else is configured here.
+// Workers reach it only through a service binding named VAULT. Its KEKs come from .dev.vars locally and from
+// Workers secrets at deploy; nothing else is configured here.
 // APP_ENV is never set at top level: .dev.vars sets it locally and
 // env.production sets it for deploys.
 {

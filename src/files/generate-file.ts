@@ -5,7 +5,7 @@ import { daysAfterSeed } from '@/seed/seed-instant';
 
 export type FileRow = typeof filesTable.$inferInsert & { readonly id: string };
 
-// Plan 0002, Revision: streaming upload and incremental stamping. A file
+// A file
 // with a skeleton may be up to 100 MB; one without took the full rewrite,
 // which takes at most 15 MB.
 const MAX_INCREMENTAL_BYTES = 100 * 1024 * 1024;
@@ -35,12 +35,12 @@ export function generateFile(overrides: Partial<FileRow> & { readonly accountID:
   };
 }
 
-// A file created with metadata (V3-6): sealed under the file's own key.
+// A file created with metadata: sealed under the file's own key.
 export function generateFileWithMetadata(overrides: Partial<FileRow> & { readonly accountID: string }, rng: Rng): FileRow {
   return generateFile({ metadataSealed: `v1.${generateOpaqueText(rng, 90)}`, ...overrides }, rng);
 }
 
-// After delete_data (V3-4): the data key and metadata are gone, so the
+// After delete_data: the data key and metadata are gone, so the
 // object cannot be opened; its key stays until the object itself is
 // removed, which a failed remove can leave pending.
 export function generateFileWithDeletedData(overrides: Partial<FileRow> & { readonly accountID: string }, rng: Rng): FileRow {

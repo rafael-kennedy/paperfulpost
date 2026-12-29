@@ -1,11 +1,11 @@
-// Plan 0002, unit 5p (R4-1): the dev intake's database role and login are
+// The dev intake's database role and login are
 // named only by the dev intake itself, the SQL files that create the role,
 // give it a local login and its row policies, the role type in
 // database-contract.ts, the function grant list, the intake-dev Worker's
 // config and tests. Alarms on any other code, SQL, config, script or CI
 // file gaining a way to connect as the intake (with the dependency-cruiser
 // rule dev-intake-never-deployed for imports). Every file git sees is
-// read, tracked or not, but docs (verify-20, V20-7).
+// read, tracked or not, but docs.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

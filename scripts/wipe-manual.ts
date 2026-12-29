@@ -1,7 +1,7 @@
-// pnpm manual:wipe (plan 0002, unit 5p, R4-7): deletes what a manual run
+// pnpm manual:wipe: deletes what a manual run
 // kept, where a scan of a real signature and its signer's details may be:
 // the local R2 and KV state in .wrangler/manual/, and the manual run's own
-// database, paperfulpost_manual (verify-20, V20-10). Run it before any
+// database, paperfulpost_manual. Run it before any
 // agent session in this checkout.
 import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';

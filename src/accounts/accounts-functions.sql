@@ -1,6 +1,6 @@
 -- Accounts and keys are created only by the seed and the local dev admin
--- command in plan A (pfp_admin_dev, never in a deployed config). Live keys
--- cannot be created until plan C.
+-- command (pfp_admin_dev, never in a deployed config). Live keys cannot
+-- be created: live mode does not exist yet.
 
 create or replace function admin_create_account(p_id text, p_name text, p_index_key_wrapped text) returns text
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -39,7 +39,7 @@ begin
 end
 $$;
 
--- Account settings (plan 0002, unit 2, R1-8, R2-12), set in plan A only by
+-- Account settings, set only by
 -- the seed and pnpm admin. The admin command parses each value first
 -- (accounts-shared.ts); these functions and the table checks hold the same
 -- rules again so no other writer can skip them.

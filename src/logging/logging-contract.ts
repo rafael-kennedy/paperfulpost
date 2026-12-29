@@ -8,7 +8,7 @@ import type { ErrorCode } from '@/errors/errors-shared';
 const DEBUG_FLAG = z.object({ PFP_DEBUG: z.literal(true) });
 
 // Seconds the oldest committed event of a polled account has waited above
-// the event list's horizon, logged past a minute (verify-34, V34-4).
+// the event list's horizon, logged past a minute.
 export const METRIC_EVENTS_HORIZON_HELD = 'METRIC_EVENTS_HORIZON_HELD';
 
 export type LogEvent =

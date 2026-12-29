@@ -1,4 +1,4 @@
-// Plan 0002 Tests, Prototype loop (unit 5p, R4-1 to R4-6): the dev intake
+// The dev intake
 // matches only what the server itself decodes, keeps one request per
 // intake, lets a typed hint match only within a fixed request, completes
 // through the shared transition with a regenerated result file, refuses
@@ -27,7 +27,7 @@ describe('intake match and complete', () => {
     expect(completed.body).toMatchObject({ state: 'completed', result_url: `${INTAKE_API_PATH}/intakes/${intake}/result.pdf` });
     const request = await readRequest(client, stamped.id);
     expect(request).toMatchObject({ status: 'completed', result: { outcome: 'signed', scan: expect.stringMatching(/^file_/u) } });
-    // The order advance uses (R4-5): updated (received), then completed.
+    // The order advance uses: updated (received), then completed.
     expect(await eventTypes(stamped.id)).toEqual(['signature_request.created', 'signature_request.updated', 'signature_request.completed']);
     const scanID = (request['result'] as { scan: string }).scan;
     expect((await client.get(`/v1/files/${scanID}`)).body).toMatchObject({ id: scanID, page_count: stamped.codes.length });
@@ -46,7 +46,7 @@ describe('intake match and complete', () => {
     if (first === undefined || second === undefined) throw new TypeError('two stamped pages expected');
     // The crop shows the second page's code but claims the first's; a
     // well-formed code nobody issued; a code row whose request is another
-    // account's (V2-6), and one in another mode.
+    // account's, and one in another mode.
     const forged = `PT${'0'.repeat(26)}`;
     const crossAccount = `PT${'1'.repeat(26)}`;
     const crossMode = `PT${'2'.repeat(26)}`;
@@ -217,8 +217,7 @@ describe('fake mail', () => {
     expect(letters).toEqual([row?.letter_object_key]);
     // Sealed: the stored bytes are not a PDF; opened, the letter is the
     // whole stamped PDF, cover sheet first, as the files Worker serves it:
-    // for an incremental request the original followed by the stamped tail
-    // (plan 0002, Revision: streaming upload and incremental stamping).
+    // for an incremental request the original followed by the stamped tail.
     expect(readLatin1((app.blobs.objects.get(letters[0] ?? '')?.bytes ?? new Uint8Array()).subarray(0, 5))).not.toBe('%PDF-');
     const letter = readLatin1(new Uint8Array(await (await app.intake.request(`${TEST_INTAKE_ORIGIN}${INTAKE_API_PATH}/letters/${id}.pdf`)).arrayBuffer()));
     const served = await app.files.request(`${TEST_ORIGINS.files}${new URL(String(created.body['pdf_url'])).pathname}`);

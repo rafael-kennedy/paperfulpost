@@ -1,6 +1,7 @@
 // Reads requests the way the API returns them: every column pfp_app may
 // select (never the link token HMACs, which it cannot read), the charged
 // lines, the resolved fields, and the metadata opened by the vault.
+import { toISO } from '@/clock/clock-contract';
 import { asc, inArray, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { MODES, type Mode } from '@/accounts/accounts-shared';
@@ -11,7 +12,6 @@ import {
   BRANDING_STYLES, DELIVERY_METHODS, ORIGINAL_DISPOSITIONS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES,
 } from '@/requests/requests-shared';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
-import { toISO } from '@/server/api-schemas';
 import { openMetadataField, type SealingContext, type VaultClient } from '@/vault/vault-contract';
 
 export function toRequestSealing(row: { readonly id: string; readonly accountID: string; readonly mode: Mode; readonly dataKeyWrapped: string; readonly keyVersion: number }): SealingContext {

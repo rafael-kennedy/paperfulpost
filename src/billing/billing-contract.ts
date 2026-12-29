@@ -1,7 +1,7 @@
-// Prices from price_list (decision 12) and the lines each request was
-// charged (plan 0006, Billing). A request stores its own lines, so a price
+// Prices from price_list and the lines each request was
+// charged. A request stores its own lines, so a price
 // change never rewrites one. Test mode charges the same lines with no
-// money behind them; the ledger and top-ups are plan C.
+// money behind them; there is no ledger or top-up yet.
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
@@ -35,14 +35,14 @@ export async function readPriceList(tx: AppTransaction): Promise<ReadonlyMap<str
 }
 
 // $0.50 a page with a $2.00 minimum, as one "pages" line, plus $1.00 for
-// unbranded. When the list has a creation_fee row (5 cents, plan 0004),
+// unbranded. When the list has a creation_fee row (5 cents),
 // that much is carved out of the pages line into its own line, so the
 // total is unchanged; it is capped at the pages amount. The fee settles
 // on an end the caller caused or accepted (settles_on caller_end) and is
 // refunded when we end the request. Lines come back sorted by code, the
 // order readRequestPrices reads them, so a quote and its create agree.
-// Lines missing from the price list (postage, attestation and hold until
-// decision 12 and plan C) are not charged.
+// Lines missing from the price list (postage, attestation and hold, whose
+// prices are not set yet) are not charged.
 export function priceRequest(list: ReadonlyMap<string, number>, options: { readonly pageCount: number; readonly branding: 'standard' | 'unbranded' }): Price {
   const perPage = list.get('pages');
   if (perPage === undefined) throw createAppError('ERR_CONFIG_INVALID');
@@ -92,7 +92,7 @@ export async function readRequestPrices(tx: AppTransaction, requestIDs: readonly
 }
 
 // Refunds every line still refundable. It closes every canceled and
-// every expired request (plan 0004): work not done comes back, and so does
+// every expired request: work not done comes back, and so does
 // the creation fee unless settleCharges settled it first at a caller end, which
 // it does on an end the caller caused or accepted.
 export async function refundOpenCharges(tx: AppTransaction, requestID: string): Promise<void> {
@@ -102,8 +102,8 @@ export async function refundOpenCharges(tx: AppTransaction, requestID: string): 
 
 // Settles the refundable lines that settle on this moment:
 // - first_return_received: the pages line, when the first return arrives
-//   (unit 4's transition to processing / received).
-// - caller_end: the creation fee (plan 0004), when the request reaches an
+//   (the transition to processing / received).
+// - caller_end: the creation fee, when the request reaches an
 //   end the caller caused or accepted: first return, completed, caller
 //   cancel, account close or expiry. It stays refundable on a lob_failure
 //   or by_staff cancel, so refundOpenCharges returns it.

@@ -7,7 +7,7 @@ export const platformSettingsTable = pgTable('platform_settings', {
   id: integer('id').primaryKey().default(1),
   // Only true in local and test databases: lets the test clock move time.
   clockOverrideAllowed: boolean('clock_override_allowed').notNull().default(false),
-  // Live keys resolve to no identity until plan C turns live mode on, so
+  // Live keys resolve to no identity while live mode is off, so
   // the database refuses live mode even if a live key row exists.
   liveModeEnabled: boolean('live_mode_enabled').notNull().default(false),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

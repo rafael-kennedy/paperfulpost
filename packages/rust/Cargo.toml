@@ -1,4 +1,4 @@
-# The Rust SDK `paperful` (plan 0002, Unit 16 addendum: Rust SDK). Not
+# The Rust SDK `paperful`. Not
 # published; publishing waits for Rafael's approval.
 [workspace]
 members = [".", "codegen"]

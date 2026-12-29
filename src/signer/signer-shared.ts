@@ -1,9 +1,9 @@
-// What the signer page and its routes share (unit 3): the display data
+// What the signer page and its routes share: the display data
 // /signer/data answers with, the messages the page posts to an embedding
 // window, and the rule for whom it posts them to.
 import { z } from 'zod';
 
-// No signer name, address or status (plan 0006, The signer page).
+// No signer name, address or status.
 export const signerDataSchema = z.object({
   account_name: z.string(),
   // mailto: or https: only, checked again at render; null otherwise.
@@ -11,13 +11,13 @@ export const signerDataSchema = z.object({
   page_count: z.number().int(),
   test_mode: z.boolean(),
   // The origins of the request's mode that may embed the page; the page
-  // posts messages only to one of them (R2-12).
+  // posts messages only to one of them.
   embed_origins: z.array(z.string()),
 });
 export type SignerData = z.infer<typeof signerDataSchema>;
 
 export const signerDownloadSchema = z.object({ url: z.string() });
-// The signer URL's path ID: 128 random bits, base64url (verify-13, V13-3).
+// The signer URL's path ID: 128 random bits, base64url.
 export const SIGNER_LINK_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/u;
 
 // token: the fragment's signer token; link: the link ID in the page's
@@ -43,7 +43,7 @@ export function readSignerFragment(hash: string): { readonly token: string | nul
   return { token: params.get('token'), origin: params.get('origin') };
 }
 
-// The targetOrigin for the page's messages (R2-12): the origin the
+// The targetOrigin for the page's messages: the origin the
 // embedder claims, only when the page is framed and that origin is one the
 // account stored for the request's mode. Never "*"; null means the page
 // posts nothing.

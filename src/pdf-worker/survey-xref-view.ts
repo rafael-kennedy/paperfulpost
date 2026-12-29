@@ -48,9 +48,9 @@ function readNumber(dict: PDFDictValue, key: string, fallback: number): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : fallback;
 }
 
-// A key of a cross-reference section or its parameters, read strictly
-// (verify-23, V23-2): absent, or a direct non-negative integer. Anything
-// else is a key some viewer reads another way, so it is never defaulted.
+// A key of a cross-reference section or its parameters, read strictly:
+// absent, or a direct non-negative integer. Anything else is a key some
+// viewer reads another way, so it is never defaulted.
 function readStrictCount(dict: PDFDictValue, key: string): number | undefined {
   const value = dict.entries.get(key);
   if (value === undefined) return undefined;
@@ -156,8 +156,7 @@ function readStreamRow(layout: RowLayout, row: number): XrefRow {
   return toRow([type, readField(layout.bytes, at + typeWidth, secondWidth), readField(layout.bytes, at + typeWidth + secondWidth, thirdWidth)]);
 }
 
-// Widths of 0 0 0 make rows of no bytes, so no data bounds their count
-// (verify-21, V21-3).
+// Widths of 0 0 0 make rows of no bytes, so no data bounds their count.
 function readWidths(dict: PDFDictValue): readonly [number, number, number] {
   const widths = readNumbers(dict.entries.get('W'));
   if (widths?.length !== 3 || widths.some((width) => width > 8)) return refuse('broken_structure');
@@ -245,7 +244,7 @@ function checkTrailers(sections: readonly Section[]): void {
 }
 
 // A /Prev that is present is a direct non-negative integer: poppler
-// follows a reference as an offset (verify-23, V23-2).
+// follows a reference as an offset.
 function readPrevious(trailer: PDFDictValue): number | null {
   return readStrictCount(trailer, 'Prev') ?? null;
 }
@@ -356,7 +355,7 @@ function checkContainers(rows: ReadonlyMap<number, XrefRow>, streams: ReadonlyMa
 
 // An object that no cross-reference section names, under a number the
 // view resolves elsewhere: a viewer that repairs the file, or pdf-lib,
-// may read it instead of ours (verify-08, V8-2). The xref streams
+// may read it instead of ours. The xref streams
 // themselves are found by startxref, not by a row.
 function checkShadows(pass: SurveyPass, sections: readonly Section[], rows: ReadonlyMap<number, XrefRow>): void {
   const named = new Set<number>();

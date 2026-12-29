@@ -1,14 +1,13 @@
-// The one fetch guard for every caller-supplied URL (plan 0002, unit 2,
-// R1-7): file-by-URL, and webhook delivery (unit 4, which follows no
+// The one fetch guard for every caller-supplied URL: file-by-URL, and webhook delivery (which follows no
 // redirect). HTTPS on port 443
 // only; no IP literals, single-label or reserved hosts, credentials or our
 // own domains; redirects followed by hand, each hop checked again, at most
 // 3; a streaming byte cap; one 10 second deadline for the whole fetch.
 // Workers cannot see resolved addresses, so this guard relies on Workers
 // egress never reaching private networks. The static IP relay can, so it
-// adds address checks of its own (relay-guard.ts). The plan names this
-// file safe-fetch.ts; it is the fetch feature's contract instead, because
-// files and webhooks are other features (conventions rule 12).
+// adds address checks of its own (relay-guard.ts). This is the
+// fetch feature's contract, not a private file, because files and webhooks
+// are other features and call it (conventions rule 12).
 import { createAppError } from '@/errors/app-error';
 import { concatBytes } from '@/bytes/bytes-contract';
 
@@ -70,8 +69,8 @@ export type SafeFetchOptions = FetchGuardOptions & {
   readonly fetcher: (request: Request) => Promise<Response>;
   readonly maxBytes: number;
   readonly init?: { readonly method: 'GET' | 'POST'; readonly headers?: Readonly<Record<string, string>>; readonly body?: Uint8Array };
-  // refuse: a redirect is the answer, not followed (webhook delivery, unit
-  // 4: a signed body never goes to a host the account did not register).
+  // refuse: a redirect is the answer, not followed (webhook delivery:
+  // a signed body never goes to a host the account did not register).
   readonly redirects?: 'follow' | 'refuse';
 };
 
@@ -166,8 +165,7 @@ export type GuardedStream = {
   readonly truncated: boolean;
 };
 
-// As safeFetch, for a body too large to hold (plan 0002, Revision:
-// streaming upload and incremental stamping): the caller reads the body
+// As safeFetch, for a body too large to hold: the caller reads the body
 // as a stream.
 export async function safeFetchStream(raw: string, options: SafeFetchOptions): Promise<GuardedStream> {
   const controller = new AbortController();

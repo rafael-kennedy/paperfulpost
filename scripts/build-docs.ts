@@ -1,7 +1,7 @@
 // pnpm docs:build: builds the docs site into dist-docs/. Reference pages
 // are rendered from openapi.json and errors.md from docs/api/errors.md
 // (both into docs-site/, gitignored), vitepress builds the HTML, then every
-// page gets a .md twin and llms.txt lists them (plan 0002, unit 16).
+// page gets a .md twin and llms.txt lists them.
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { build } from 'vitepress';

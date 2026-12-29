@@ -1,5 +1,5 @@
 // Generated artifacts come from the API's own route definitions and may
-// not drift (plan 0002, unit 16): openapi.json is checked in
+// not drift: openapi.json is checked in
 // openapi.test.ts; here the TypeScript SDK's types, the Python SDK's
 // generated package and the Rust SDK's types must equal a fresh render of
 // it, and the TypeScript

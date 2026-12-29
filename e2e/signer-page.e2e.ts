@@ -81,7 +81,7 @@ test('@critical a failed download keeps the signer on the page with the error no
   await page.goto(signerURL);
   await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
   const pageURL = page.url();
-  // The files origin fails as it did on a cold stack (verify-13, V13-6).
+  // The files origin fails as it did on a cold stack.
   await page.route('http://localhost:8789/d/**', async (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal_error"}}' }));
   await page.getByRole('button', { name: DOWNLOAD }).click();
   await expect(page.getByText(DOWNLOAD_FAILED)).toBeVisible();

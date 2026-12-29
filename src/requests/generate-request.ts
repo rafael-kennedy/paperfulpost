@@ -8,7 +8,7 @@ import { DAY } from '@/clock/clock-contract';
 
 export type RequestRow = typeof requestsTable.$inferInsert & { readonly id: string; readonly status: RequestStatus };
 
-// Statuses whose signer and PDF links may be live (plan 0006 lifetime rule).
+// Statuses whose signer and PDF links may be live (signer-functions.sql has the rule).
 const LINKED_STATUSES: readonly RequestStatus[] = ['awaiting_signer', 'processing', 'requires_action'];
 
 function pickDetail(status: RequestStatus, rng: Rng): string | null {
@@ -84,7 +84,7 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
   return { ...pickPlace(row, rng), ...row };
 }
 
-// City and state (plan 0003) are drawn after every other field, so the
+// City and state are drawn after every other field, so the
 // other fields keep the values a seed gave them before. Live rows with an
 // address only, as the API stores them; an override wins.
 function pickPlace(row: RequestRow, rng: Rng): { signerCity: string | null; signerState: string | null } {
@@ -93,14 +93,13 @@ function pickPlace(row: RequestRow, rng: Rng): { signerCity: string | null; sign
   return { signerCity: place.city, signerState: place.state };
 }
 
-// A request stamped incrementally (plan 0002, Revision: streaming upload
-// and incremental stamping): its stamped object is the tail appended to
+// A request stamped incrementally: its stamped object is the tail appended to
 // its file's original, so it always names a file.
 export function generateRequestIncremental(overrides: Partial<RequestRow> & { readonly accountID: string; readonly fileID: string }, rng: Rng): RequestRow {
   return generateRequest({ stampedLayout: 'incremental', ...overrides }, rng);
 }
 
-// After delete_data (R3-2): no documents, signer fields, metadata, links
+// After delete_data: no documents, signer fields, metadata, links
 // or index HMACs remain. Only canceled or final requests get here.
 export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
   return generateRequest({
@@ -112,7 +111,7 @@ export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & 
   }, rng);
 }
 
-// A mailed test request whose letter the fake mail provider (unit 5p)
+// A mailed test request whose letter the fake mail provider
 // stored: the sealed letter's object key and its fake tracking ID.
 export function generateRequestInMail(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
   const id = overrides.id ?? generateTypedID(rng, 'sr');

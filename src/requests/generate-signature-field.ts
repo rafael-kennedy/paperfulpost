@@ -35,7 +35,7 @@ export function generateSignatureField(
   };
 }
 
-// After delete_data (V6-3): the caller's label and anchor text are gone,
+// After delete_data: the caller's label and anchor text are gone,
 // the rectangle stays.
 export function generateSignatureFieldWithDeletedData(
   overrides: Partial<SignatureFieldRow> & { readonly requestID: string; readonly accountID: string },

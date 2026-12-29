@@ -1,5 +1,4 @@
-// The incremental stamp (plan 0002, Revision: streaming upload and
-// incremental stamping): the tail appended to the caller's original. New
+// The incremental stamp: the tail appended to the caller's original. New
 // objects are drawn with pdf-lib, by the same code as the full rewrite,
 // in a scratch document whose object numbers start at the original's next
 // free number; each caller page is overridden under its own number, its
@@ -75,7 +74,7 @@ function wrapCallerContent(context: PDFContext, at: CallerPage & { readonly page
   if (skeletonPage === undefined) throw createAppError('ERR_INTERNAL');
   const content = readFormContent(at.source.checked.document.context, skeletonPage);
   // Level 1: the join is up to 12 MiB, and the default level took create
-  // to 3.3 to 3.9 s of CPU on it (verify-25, V25-6); at level 1 it is 2.3
+  // to 3.3 to 3.9 s of CPU on it; at level 1 it is 2.3
   // to 2.6 s, no more than storing the join uncompressed.
   const body = content.joined ? deflate(content.bytes, { level: 1 }) : content.bytes;
   const filters = content.joined ? ' /Filter /FlateDecode' : content.filters;

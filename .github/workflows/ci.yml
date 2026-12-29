@@ -1,4 +1,5 @@
-# Plan A12 and the Enforcement table. Free minutes only; the account's
+# The checks of the Enforcement table (docs/architecture/conventions.md).
+# Free minutes only; the account's
 # Actions spending limit is $0. No secrets: every provider is a local fake.
 name: ci
 
@@ -6,7 +7,7 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Nightly, for the prototype loop (plan 0002, unit 5p).
+  # Nightly, for the prototype loop.
   schedule:
     - cron: '17 6 * * *'
 
@@ -53,14 +54,14 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The Python SDK (plan 0002, unit 16): uv, pytest and pip-audit.
+      # The Python SDK: uv, pytest and pip-audit.
       - uses: astral-sh/setup-uv@v6
       - name: Python SDK
         run: |
           uv sync --frozen --project packages/python
           pnpm test:python
           uv run --frozen --project packages/python pip-audit --skip-editable
-      # The Rust SDK (plan 0002, Unit 16 addendum). Before pnpm test, whose
+      # The Rust SDK. Before pnpm test, whose
       # drift and end-to-end tests run the generator and the example it builds.
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -84,7 +85,7 @@ jobs:
         run: pnpm -s report:duplication || true
       - name: Playwright browser
         run: pnpm exec playwright install --with-deps chromium
-      # The full prototype loop (@loop, unit 5p) runs on pushes to main and
+      # The full prototype loop (@loop) runs on pushes to main and
       # nightly; pull requests run every other critical test.
       - name: Critical path
         run: pnpm test:e2e --grep-invert @loop

@@ -3,7 +3,7 @@
 // spec's error codes to the registry.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { renderOpenAPISpec } from '@/server/create-api-app';
+import { renderOpenAPISpec } from '@/api/create-api-app';
 
 describe('openapi.json', () => {
   it('equals a fresh emit', () => {
@@ -12,10 +12,10 @@ describe('openapi.json', () => {
   });
 
   // A pattern in the spec is what validators, mock servers and generators
-  // enforce: one that cannot match refuses every valid request (verify-33,
-  // V33-4). Each must compile as an ECMAScript regex, with and without the
-  // u flag (a JSON Schema pattern carries no flags), and accept a value the
-  // API accepts. A new pattern needs an example here.
+  // enforce: one that cannot match refuses every valid request. Each must
+  // compile as an ECMAScript regex, with and without the u flag (a JSON
+  // Schema pattern carries no flags), and accept a value the API accepts. A
+  // new pattern needs an example here.
   it('has patterns that compile and accept a valid value', () => {
     const examples: Readonly<Record<string, string>> = {
       '^-?\\d+$': '-1',

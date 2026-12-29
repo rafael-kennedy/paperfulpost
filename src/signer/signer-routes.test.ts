@@ -1,5 +1,4 @@
-// The unauthenticated routes' alarms (plan 0002, Tests, "Unauthenticated
-// routes" and "Embedding and settings"): a link serves its own request only
+// The unauthenticated routes' alarms: a link serves its own request only
 // and stops on the next call after it is revoked, cookie, bearer, pdf_url
 // or download link; the session cookie's attributes; the 5-minute download
 // link; frame-ancestors from the request's mode's stored origins only,
@@ -116,8 +115,7 @@ describe('signer links', () => {
     const second = await create(client, 3);
     expect((await callSigner('/signer/session', { method: 'POST', json: { token: 'x'.repeat(43), link: first.link } })).status).toBe(404);
     expect((await callSigner('/signer/data', { bearer: { token: 'x'.repeat(43), link: first.link } })).status).toBe(404);
-    // A token and a link ID of two different requests open neither
-    // (verify-13, V13-3), nor does a token without its link ID.
+    // A token and a link ID of two different requests open neither, nor does a token without its link ID.
     expect((await callSigner('/signer/session', { method: 'POST', json: { token: first.token, link: second.link } })).status).toBe(404);
     expect((await callSigner('/signer/data', { bearer: { token: first.token, link: second.link } })).status).toBe(404);
     expect((await callSigner('/signer/data', { bearer: { token: first.token, link: '' } })).status).toBe(404);
@@ -128,8 +126,7 @@ describe('signer links', () => {
       const signerData = signerDataSchema.parse(await (await callSigner('/signer/data', { bearer: created })).json());
       expect(signerData.page_count).toBe(pages);
       // The served PDF is the caller's original, unchanged, with the tail
-      // after it (plan 0002, Revision: streaming upload and incremental
-      // stamping); its QR codes are this request's page codes.
+      // after it; its QR codes are this request's page codes.
       const served = new Uint8Array(await (await fetchFile(created.pdfPath)).arrayBuffer());
       const original = makePlainPDF(pages);
       expect(served.subarray(0, original.length)).toEqual(original);
@@ -184,7 +181,7 @@ describe('signer links', () => {
     expect((await callSigner('/signer/session', { method: 'POST', json: { token: created.token, link: created.link } })).status).toBe(404);
   });
 
-  it('keeps test-mode links 24 hours from create, however often they are rotated (decision A4)', async () => {
+  it('keeps test-mode links 24 hours from create, however often they are rotated', async () => {
     const { client } = await arrange(305);
     const created = await create(client);
     app.clock.advance(23 * 60 * 60 * 1000);
@@ -267,7 +264,7 @@ describe('embedding', () => {
     const other = await seedAccount(startScenario(app, 322));
     await addOrigin(other.accountID, 'test', 'https://other.caller-fixture.net');
     expect(await readFrameAncestors(created.link)).toBe('http://localhost:5173 https://b.caller-fixture.net');
-    // The request ID is no signer page (verify-13, V13-3): it answers the
+    // The request ID is no signer page: it answers the
     // same 404 as any other path, with no frame origins.
     const byRequestID = await callSigner(`/signer/${created.id}`);
     expect([byRequestID.status, /frame-ancestors ([^;]+)/u.exec(byRequestID.headers.get('content-security-policy') ?? '')?.[1]]).toEqual([404, '\'none\'']);

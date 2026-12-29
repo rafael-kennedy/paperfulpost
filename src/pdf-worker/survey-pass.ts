@@ -1,5 +1,4 @@
-// The streaming survey (plan 0002, Revision: streaming upload and
-// incremental stamping). One pass over a caller's PDF as it streams in:
+// The streaming survey. One pass over a caller's PDF as it streams in:
 // every top-level object, xref table, trailer and startxref is read where
 // it starts; dictionaries are kept, stream data only where analysis may
 // need it (not images, font programs, metadata or attachments), the rest
@@ -244,7 +243,7 @@ function readLineEnd(cursor: PDFCursor): void {
 }
 
 // pdf.js and poppler renumber a subsection "1 N" whose first row is free
-// from 0, and PDFium does not (verify-21, V21-2); object 0 in use and a
+// from 0, and PDFium does not; object 0 in use and a
 // number listed twice are read differently too. All are refused.
 function readSubsection(cursor: PDFCursor, at: { readonly first: number; readonly rows: Map<number, XrefRow> }): void {
   const count = readInteger(cursor);
@@ -288,8 +287,7 @@ function peekItem(cursor: PDFCursor): number {
   return peekByte(cursor);
 }
 
-// Rows of every table count against one cap, as an xref stream's do
-// (verify-21, V21-3).
+// Rows of every table count against one cap, as an xref stream's do.
 function readTableItem(state: PassState, offset: number, table: XrefTable): void {
   state.tableRows += table.rows.size;
   if (state.tableRows > SURVEY_CAPS.objects) tooComplex(state);

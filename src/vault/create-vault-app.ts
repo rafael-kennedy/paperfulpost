@@ -4,7 +4,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { createAppError } from '@/errors/app-error';
-import { respondToError, validateRequest } from '@/server/http-security';
+import { respondToError, validateRequest } from '@/http/http-contract';
 import {
   accountIndexKeySchema, fieldMapSchema, indexLabelSchema, sealingContextSchema, sealingSubjectSchema, readDocumentContextHeader,
   VAULT_CONTEXT_HEADER, webhookSignatureRequestSchema,

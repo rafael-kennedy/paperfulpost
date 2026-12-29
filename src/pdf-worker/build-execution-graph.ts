@@ -1,14 +1,12 @@
-// Every place pdf.js runs content, as one graph (plan 0002, Revision:
-// streaming upload and incremental stamping, Security analysis, item 4;
-// verify-28). Rounds 21 to 28 kept finding that separate walks of "where
-// content runs" (the cost charge, the cell search, the Type 3 context
-// rule, the probe's cell page) disagreed: a soft mask group the charge
-// never entered held a font the context rule never saw (V28-1, V28-2).
-// So one traversal builds the graph, and every consumer reads it:
-// measure-content-streams.ts charges it (with multiplicity and a depth
-// cap) and applies the Type 3 context rule to it, and build-stamp-probe.ts
-// selects each of its tiling cells on the probe's cell pages. A new kind
-// of edge added here reaches all of them.
+// Every place pdf.js runs content, as one graph. Review after review kept
+// finding that separate walks of "where content runs" (the cost charge, the
+// cell search, the Type 3 context rule, the probe's cell page) disagreed: a
+// soft mask group the charge never entered held a font the context rule never
+// saw. So one traversal builds the graph, and every consumer reads it:
+// measure-content-streams.ts charges it (with multiplicity and a depth cap)
+// and applies the Type 3 context rule to it, and build-stamp-probe.ts selects
+// each of its tiling cells on the probe's cell pages. A new kind of edge
+// added here reaches all of them.
 //
 // Nodes are streams pdf.js runs, each with the resources pdf.js 6.5.438
 // runs it with:
@@ -30,18 +28,18 @@
 //   graphics state's /Font, whatever its type: pdf.js translates and keeps
 //   each one it sets for the whole document (loadFont), about 20 KB of
 //   heap each with its program emptied, so their number is capped a page
-//   and in all (verify-29, V29-2), and the arrays it reads again for each
-//   font dictionary are charged per font (verify-30, V30-1).
+//   and in all, and the arrays it reads again for each
+//   font dictionary are charged per font.
 // Content with no solidus names no resource (scan-content.ts), so it runs
 // the same everywhere: such a node has no resources and no edges, and is
 // one node however many contexts reach it.
 //
 // A Do or gs whose operand is a plain name token right before it is an
 // edge to the form or soft mask group of that name, as pdf.js looks it up
-// (verify-29, V29-3: LibreOffice gives every page and form one resources
+// (LibreOffice gives every page and form one resources
 // dict, and counted edges made each transparency group a caller of every
 // other, a cycle pdf.js never runs). Every other Do or gs is counted, not
-// matched (verify-07, scan-content.ts): it may draw any form or set any
+// matched (scan-content.ts): it may draw any form or set any
 // soft mask group its resources name. A stream that may select a pattern
 // builds every cell its resources name. That can only overcharge, and it
 // can only select more cells. A stream a resource map lists that is the
@@ -96,7 +94,7 @@ const GRAPH_REFUSED = Symbol('graph-refused');
 const MAX_GRAPH_NODES = 8192;
 const MAX_GRAPH_EDGES = 262_144;
 // Distinct font dictionaries the graph reaches, of any type, from one
-// page and in all (verify-29, V29-2: 10,000 Type 1 fonts on one page,
+// page and in all (10,000 Type 1 fonts on one page,
 // 1.1 MB or 190 KB with object streams, held pdf.js past 128 MB of heap).
 // The real-shaped files measured reach at most 4 a page and 4 in all;
 // a file merged from many sources may carry a few dozen subsets a page.
@@ -223,7 +221,7 @@ function readListing(build: Build, resources: PDFDict, category: PDFName): Liste
 
 // The listing, counted against the entry cap each time a context reads
 // it, so the cap bounds the entries every node's edges hold in all, and
-// so every walk of them (verify-29, V29-5: per context and map, not per
+// so every walk of them (per context and map, not per
 // map).
 function listEntries(build: Build, resources: PDFDict, category: PDFName): Listed | undefined {
   const listed = readListing(build, resources, category);
@@ -392,7 +390,7 @@ function readArrayLength(build: Build, value: PDFObject | undefined): number {
 // time it translates a font dictionary, shared arrays included: its
 // encoding's /Differences (a map, and a Unicode map built from it), its
 // widths, its matrix and boxes (Dict.getArray copies an array on each
-// read), and the same for the descendant it reads (verify-30, V30-1: one
+// read), and the same for the descendant it reads (one
 // /Differences of 20,000 names named by 199 fonts, 88 KB, held pdf.js
 // past 128 MB). The stamp probe (build-stamp-probe.ts) keeps these only
 // in Type 3 fonts, whose encoding chooses the glyph a code runs, so there
@@ -448,7 +446,7 @@ function pushUnseen(walk: { readonly seen: Set<GraphNode>; readonly stack: Graph
 }
 
 // The distinct fonts one page may set, through everything it may run,
-// glyph procedures of its Type 3 fonts included (verify-29, V29-2). Each
+// glyph procedures of its Type 3 fonts included. Each
 // node's edges are counted against the entry cap, which bounds this walk.
 function checkPageFonts(build: Build, page: GraphNode): void {
   const walk = { seen: new Set([page]), stack: [page] };

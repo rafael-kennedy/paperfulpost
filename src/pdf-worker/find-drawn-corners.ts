@@ -1,4 +1,4 @@
-// Which of a page's stamp corners hold drawing (unit 3; plan 0001, The
+// Which of a page's stamp corners hold drawing (The
 // stamped document): paths that are stroked or filled, images, inline
 // images and shadings, followed into forms. Text is measured from pdfjs's
 // text runs instead (build-page-layout.ts), so text operators are skipped
@@ -7,7 +7,7 @@
 // It reads only the analysis copy (build-analysis-copy.ts), whose content
 // streams we re-serialized and charged and which pdfjs's text extraction
 // already read, so it adds no stream kind the caps did not count
-// (Deviations, unit 3: not pdfjs's operator list, which stops a page at
+// (not pdfjs's operator list, which stops a page at
 // the first resource the copy dropped, such as a shading). In the copy an
 // image is a stub and an inline image a filled unit square, both drawn
 // where the original draws them. Clipping is ignored, so this can only

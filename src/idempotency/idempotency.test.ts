@@ -73,7 +73,7 @@ describe('Idempotency-Key', () => {
     expect(await app.sql('select signer_token_hmac, pdf_token_hmac from requests')).toEqual(tokens);
   });
 
-  // V4-1 (a): the work committed and the response was never saved (here
+  // The work committed and the response was never saved (here
   // the save's transaction fails). Past the lease, a retry must replay the
   // one request, never create and charge a second.
   it('replays the one request, with one set of charges, when the response was never saved', async () => {
@@ -96,7 +96,7 @@ describe('Idempotency-Key', () => {
     expect(again.body).toEqual(retried.body);
   });
 
-  // V4-1 (b): the first attempt is still running when its lease ends. The
+  // The first attempt is still running when its lease ends. The
   // retry may take the key over, but the first attempt must then fail
   // instead of committing a second request, and its PDF must go.
   it('lets a first attempt held past its lease create nothing once a retry took the key over', async () => {
@@ -138,7 +138,7 @@ describe('Idempotency-Key', () => {
     expect([replay.status, replay.body['id']]).toEqual([201, retried.body['id']]);
   });
 
-  // V4-2: a failure after the commit (the vault opening the metadata to
+  // A failure after the commit (the vault opening the metadata to
   // answer) must neither remove the stored PDF of a charged request nor
   // free the key for a second create.
   it('keeps the PDF and replays the one request when the vault fails once after the commit', async () => {
@@ -149,7 +149,7 @@ describe('Idempotency-Key', () => {
       return body;
     };
     // The first metadata open is the created event's snapshot, inside the
-    // commit (unit 4); the second renders the response after it.
+    // commit; the second renders the response after it.
     let failed = false;
     let opens = 0;
     app.setVaultInterceptor(async (pathname) => {
@@ -169,7 +169,7 @@ describe('Idempotency-Key', () => {
     expect(await app.sql('select id from requests')).toHaveLength(1);
   });
 
-  // Plan 0003 (R2-4, R3-3, R4-4, V1-2): delete_data overwrites the body
+  // delete_data overwrites the body
   // fingerprint, which hashed the signer's name and address, with the
   // route alone; a retry with the same key on the same route still replays
   // the one request, whatever its body.
@@ -190,7 +190,7 @@ describe('Idempotency-Key', () => {
     expect(await app.sql('select * from request_charges order by line')).toEqual(charges);
   });
 
-  // V1-2: the sentinel keeps the route, so a deleted request's key reused
+  // The sentinel keeps the route, so a deleted request's key reused
   // on another route is refused as before deletion, and the other route's
   // work does not silently not happen.
   it('refuses a deleted request\'s key on another route with idempotency_key_reused', async () => {
@@ -210,7 +210,7 @@ describe('Idempotency-Key', () => {
     expect(await app.sql('select id from requests')).toHaveLength(2);
   });
 
-  // Plan 0003 (R3-5, R4-5): expired rows go when the account and mode next
+  // Expired rows go when the account and mode next
   // claim a key, with no cron; unexpired rows and other accounts' stay.
   it('removes expired rows of the claiming account and mode on claim, and leaves the rest', async () => {
     const context = startScenario(app, 52);

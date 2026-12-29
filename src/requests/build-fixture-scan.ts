@@ -1,4 +1,4 @@
-// The test helper's synthetic scan (plan 0002, unit 4, R1-19): a one-page
+// The test helper's synthetic scan: a one-page
 // PDF that says it is a test-mode fixture, so a completed test request's
 // result names a real file_ like a live one will. Written byte by byte,
 // because the API Worker loads no PDF library (the pdf Worker alone does).

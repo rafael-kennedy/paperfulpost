@@ -1,5 +1,5 @@
 // POST /v1/test_helpers/signature_requests/{id}/advance (api.md, Test
-// mode; plan 0002, unit 4). Walks a test request to any later public
+// mode). Walks a test request to any later public
 // status and outcome through the shared transition, one step at a time, in
 // one transaction, so it writes the custody entries, charge changes,
 // events and outbox rows the real path will. Reaching completed fills
@@ -15,15 +15,18 @@ import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import { requestsTable } from '@/requests/requests-schema';
 import { isMailedDelivery, REQUEST_STATUSES } from '@/requests/requests-shared';
 import { toRequestSealing } from '@/requests/serialize-signature-request';
-import { transitionSignatureRequest } from '@/requests/requests-contract';
+import { transitionSignatureRequest, type TransitionDeps } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { RecordedEvent } from '@/events/events-contract';
 import type { AppTransaction } from '@/database/database-contract';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
+import { runAccountTransaction, type AccountScope } from '@/api-kit/api-context';
 import { enqueueOutboxRows } from '@/webhooks/webhooks-contract';
 import { openJSONField, type VaultClient } from '@/vault/vault-contract';
 
-// Magic test address (R1-19): created normally, undeliverable once mailed.
+// What this file reaches besides the database and the clock.
+type Scope = AccountScope<keyof TransitionDeps | 'blobs' | 'queue'>;
+
+// Magic test address: created normally, undeliverable once mailed.
 // 00000 is refused at create (seal-signer-and-metadata.ts).
 const UNDELIVERABLE_WHEN_MAILED_POSTAL_CODE = '00001';
 
@@ -46,7 +49,7 @@ async function isMagicUndeliverable(vault: VaultClient, row: z.infer<typeof lock
 
 type Advance = { readonly requestID: string; readonly target: WalkTarget };
 
-async function planWalk(c: APIContext, tx: AppTransaction, advance: Advance): Promise<WalkStep[]> {
+async function planWalk(scope: Scope, tx: AppTransaction, advance: Advance): Promise<WalkStep[]> {
   const { requestID, target } = advance;
   const found = (await tx.select({
     status: requestsTable.status, statusDetail: requestsTable.statusDetail, delivery: requestsTable.delivery, mode: requestsTable.mode,
@@ -56,7 +59,7 @@ async function planWalk(c: APIContext, tx: AppTransaction, advance: Advance): Pr
   if (found === undefined) throw createAppError('ERR_NOT_FOUND');
   const row = lockedSchema.parse(found);
   if (row.mode !== 'test') throw createAppError('ERR_NOT_FOUND');
-  const facts = { mailed: isMailedDelivery(row.delivery), undeliverable: await isMagicUndeliverable(c.var.deps.vault, row) };
+  const facts = { mailed: isMailedDelivery(row.delivery), undeliverable: await isMagicUndeliverable(scope.deps.vault, row) };
   const steps = planAdvanceWalk(row, target, facts);
   if (steps === null) throw createAppError('ERR_TRANSITION_INVALID');
   return steps;
@@ -64,12 +67,12 @@ async function planWalk(c: APIContext, tx: AppTransaction, advance: Advance): Pr
 
 type Walked = { readonly recorded: readonly RecordedEvent[]; readonly usedScan: boolean };
 
-async function runWalk(c: APIContext, advance: Advance, scan: StoredFile | null): Promise<Walked> {
+async function runWalk(scope: Scope, advance: Advance, scan: StoredFile | null): Promise<Walked> {
   const { requestID } = advance;
-  const deps = c.var.deps;
-  const key = readAPIKey(c);
-  return runAccountTransaction(c, async (tx) => {
-    const steps = await planWalk(c, tx, advance);
+  const deps = scope.deps;
+  const key = scope.key;
+  return runAccountTransaction(scope, async (tx) => {
+    const steps = await planWalk(scope, tx, advance);
     const usedScan = scan !== null && steps.some((step) => step.status === 'completed');
     if (usedScan) await insertStoredFile(tx, scan, { accountID: key.accountID, mode: key.mode, now: deps.clock.now() });
     const recorded: RecordedEvent[] = [];
@@ -81,16 +84,16 @@ async function runWalk(c: APIContext, advance: Advance, scan: StoredFile | null)
   });
 }
 
-export async function advanceSignatureRequest(c: APIContext, requestID: string, target: WalkTarget): Promise<SignatureRequestObject> {
-  const deps = c.var.deps;
-  const key = readAPIKey(c);
+export async function advanceSignatureRequest(scope: Scope, requestID: string, target: WalkTarget): Promise<SignatureRequestObject> {
+  const deps = scope.deps;
+  const key = scope.key;
   if (key.mode !== 'test') throw createAppError('ERR_ROUTE_NOT_FOUND');
   // The scan is sealed and stored before the transaction, as an upload is,
   // and removed if the walk does not commit or does not use it.
   const scan = target.status === 'completed' ? await sealAndStoreScan(deps, key, await buildFixtureScan()) : null;
   let walked: Walked;
   try {
-    walked = await runWalk(c, { requestID, target }, scan);
+    walked = await runWalk(scope, { requestID, target }, scan);
   } catch (error) {
     if (scan !== null) await removeStoredObjects(deps, [scan.objectKey]);
     throw error;
@@ -98,5 +101,5 @@ export async function advanceSignatureRequest(c: APIContext, requestID: string, 
   // The magic undeliverable address stops a walk to completed in the mail.
   if (scan !== null && !walked.usedScan) await removeStoredObjects(deps, [scan.objectKey]);
   await enqueueOutboxRows(deps.queue, walked.recorded.map((event) => event.outboxID));
-  return retrieveSignatureRequest(c, requestID);
+  return retrieveSignatureRequest(scope, requestID);
 }

@@ -1,7 +1,7 @@
-// Breakage alarms for the Worker configs (plan 0002: the vault and pdf
+// Breakage alarms for the Worker configs (the vault and pdf
 // and webhooks Workers have no route; APP_ENV is set only by .dev.vars locally and env.production at
-// deploy). The API Worker has no route before plan B. Unit 5p: the
-// intake-dev Worker is local only (R4-1).
+// deploy). The API Worker has no route until its first deploy. The
+// intake-dev Worker is local only.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -84,9 +84,9 @@ describe('worker configs', () => {
     expect([pdf?.name, pdf?.services, pdf?.vars]).toEqual(['pfp-pdf', undefined, undefined]);
   });
 
-  it('gives the API Worker no route or workers.dev URL before plan B, and https origins in production', () => {
+  it('gives the API Worker no route or workers.dev URL before its first deploy, and https origins in production', () => {
     const api = configs.find(({ folder }) => folder === 'api')?.config;
-    expect(api?.main).toBe('../../src/server/api-worker.ts');
+    expect(api?.main).toBe('../../src/api/api-worker.ts');
     for (const environment of [api, ...Object.values(api?.env ?? {})]) {
       expect({ workers_dev: environment?.workers_dev, preview_urls: environment?.preview_urls, route: environment?.route, routes: environment?.routes })
         .toEqual({ workers_dev: false, preview_urls: false, route: undefined, routes: undefined });
@@ -113,9 +113,9 @@ describe('worker configs', () => {
     }
   });
 
-  // verify-17 V17-4: crash retries are bounded and end in the dead-letter
+  // Crash retries are bounded and end in the dead-letter
   // queue, which the webhooks Worker consumes, so the paid operations per
-  // event stay within the plan's figure and no delivery is stranded.
+  // event stay bounded and no delivery is stranded.
   it('retries a crashed webhooks message 5 times, then dead-letters it to a queue the webhooks Worker consumes', () => {
     const consumers = configs.find(({ folder }) => folder === 'webhooks')?.config.queues?.consumers ?? [];
     expect(consumers).toEqual([
@@ -125,7 +125,7 @@ describe('worker configs', () => {
     expect(consumers[1]?.dead_letter_queue).toBeUndefined();
   });
 
-  // R4-1: the dev intake can never deploy. Its config has no environment
+  // The dev intake can never deploy. Its config has no environment
   // at all (so no env.production), no route or URL, connects only through
   // the local-only intake login, and serves only dist-intake/. No other
   // Worker's config names it, its role, its login or its assets.
@@ -135,7 +135,7 @@ describe('worker configs', () => {
     expect([intake?.env, intake?.route, intake?.routes, intake?.workers_dev, intake?.preview_urls]).toEqual([undefined, undefined, undefined, false, false]);
     expect(intake?.hyperdrive?.map((binding) => binding.localConnectionString)).toEqual(['postgres://pfp_intake_dev_login:local@localhost:5432/paperfulpost']);
     expect(intake?.assets?.directory).toBe('../../dist-intake');
-    // Its own origin, local only: the one Origin and Host it answers (V20-6).
+    // Its own origin, local only: the one Origin and Host it answers.
     expect(intake?.vars).toEqual({ INTAKE_ORIGIN: 'http://localhost:8788' });
     for (const { folder } of configs.filter((entry) => entry.folder !== 'intake-dev')) {
       const text = readFileSync(new URL(`${folder}/wrangler.jsonc`, workersRoot), 'utf8');
@@ -143,7 +143,7 @@ describe('worker configs', () => {
     }
   });
 
-  // verify-20, V20-7: dependency-cruiser's dev-intake-never-deployed rule
+  // dependency-cruiser's dev-intake-never-deployed rule
   // covers every Worker that has a config, read from the configs, not a
   // list kept by hand.
   it('derives the deployable Worker entries of the dev intake rule from every config but the dev intake\'s', () => {
@@ -162,18 +162,18 @@ describe('worker configs', () => {
     // A Worker added later is covered without editing the rule.
     const scratch = mkdtempSync(join(tmpdir(), 'pfp-workers-'));
     try {
-      for (const [folder, main] of [['api', '../../src/server/api-worker.ts'], ['added', '../../src/added/added-worker.ts'], ['intake-dev', '../../src/intake/intake-dev-worker.ts']]) {
+      for (const [folder, main] of [['api', '../../src/api/api-worker.ts'], ['added', '../../src/added/added-worker.ts'], ['intake-dev', '../../src/intake/intake-dev-worker.ts']]) {
         mkdirSync(join(scratch, 'workers', folder ?? ''), { recursive: true });
         writeFileSync(join(scratch, 'workers', folder ?? '', 'wrangler.jsonc'), `// comment\n${JSON.stringify({ name: folder, main })}\n`);
       }
       const pattern = new RegExp(listPattern(join(scratch, 'workers'), scratch), 'u');
-      expect(['src/server/api-worker.ts', 'src/added/added-worker.ts', 'src/intake/intake-dev-worker.ts'].map((path) => pattern.test(path))).toEqual([true, true, false]);
+      expect(['src/api/api-worker.ts', 'src/added/added-worker.ts', 'src/intake/intake-dev-worker.ts'].map((path) => pattern.test(path))).toEqual([true, true, false]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
   });
 
-  // verify-20, V20-10: pnpm manual points every Worker's database at the
+  // pnpm manual points every Worker's database at the
   // manual run's own database, the one pnpm manual:wipe drops, so no
   // manual request is left in the database agents use.
   it('gives a manual run its own database for every Hyperdrive binding, and the wipe drops exactly that database', async () => {

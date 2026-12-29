@@ -6,7 +6,7 @@ import { requestsTable } from '@/requests/requests-schema';
 
 const timestamps = { withTimezone: true } as const;
 
-// Prices with an effective date (decision 12); a change never rewrites a
+// Prices with an effective date; a change never rewrites a
 // charged request. Not account data: every role that prices reads it all.
 export const priceListTable = pgTable('price_list', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -26,7 +26,7 @@ export const priceListClassified = classifyTable(priceListTable, {
 });
 
 // The lines a request was charged, each refundable until its work is done,
-// then settled or refunded (plan 0006, Cleared versus refundable).
+// then settled or refunded.
 export const requestChargesTable = pgTable('request_charges', {
   id: uuid('id').primaryKey().defaultRandom(),
   requestID: text('request_id').notNull().references(() => requestsTable.id),
@@ -46,7 +46,7 @@ export const requestChargesTable = pgTable('request_charges', {
   uniqueIndex('request_charges_line_unique').on(t.requestID, t.line),
   check('request_charges_mode', sql`${t.mode} in ('test', 'live')`),
   check('request_charges_amounts', sql`${t.quantity} >= 1 and ${t.unitCents} >= 0 and ${t.cents} >= 0`),
-  // Never both settled and refunded (plan 0006, Billing).
+  // Never both settled and refunded.
   check('request_charges_state', sql`(${t.state} = 'refundable' and ${t.settledAt} is null and ${t.refundedAt} is null)
     or (${t.state} = 'settled' and ${t.settledAt} is not null and ${t.refundedAt} is null)
     or (${t.state} = 'refunded' and ${t.refundedAt} is not null and ${t.settledAt} is null)`),

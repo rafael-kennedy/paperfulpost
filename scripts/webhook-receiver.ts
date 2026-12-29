@@ -1,8 +1,8 @@
-// pnpm webhooks:receive: the local webhook receiver (plan 0002, unit 4).
+// pnpm webhooks:receive: the local webhook receiver.
 // With pnpm dev, the webhooks Worker sends every delivery here (its
 // .dev.vars sets DEV_WEBHOOK_RECEIVER_ORIGIN), whatever URL the endpoint
 // names. Each delivery is printed and kept in memory; GET /received returns
-// them as JSON (for the unit 5p Playwright loop), DELETE /received clears
+// them as JSON (for the Playwright prototype loop), DELETE /received clears
 // them. With WEBHOOK_SECRET set to an endpoint's whsec_ secret, each
 // signature is checked as a Standard Webhooks library would. Local only:
 // it listens on localhost.
@@ -13,7 +13,7 @@ const PORT = Number(process.env['WEBHOOK_RECEIVER_PORT'] ?? '8790');
 const secret = process.env['WEBHOOK_SECRET'];
 
 // raw is the body exactly as sent, for a caller that checks the signature
-// itself (the unit 5p loop test, with its own endpoint's secret).
+// itself (the prototype loop test, with its own endpoint's secret).
 type Received = { readonly path: string; readonly headers: Record<string, string>; readonly raw: string; readonly body: unknown; readonly signatureValid: boolean | null };
 const received: Received[] = [];
 

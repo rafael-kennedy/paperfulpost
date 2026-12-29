@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 
-// The dev intake's page and sandboxed renderer (plan 0002, unit 5p, R4-1),
+// The dev intake's page and sandboxed renderer,
 // built into dist-intake/, which only the local intake-dev Worker serves
 // (workers/intake-dev/wrangler.jsonc); the API Worker's dist/ never holds
 // them. scripts/run-dev.mjs builds it before wrangler dev starts.

@@ -1,6 +1,6 @@
 // The signer's name and address and the metadata are stored only sealed
 // under the request's data key; list filters and matching use keyed HMACs
-// the vault computes with the account's index key (R1-9, R2-10). Name and
+// the vault computes with the account's index key. Name and
 // address never come back in plain text (api.md: signer HMACs only).
 import type { Mode } from '@/accounts/accounts-shared';
 import { createParamError } from '@/errors/app-error';
@@ -8,7 +8,7 @@ import type { CreateRequestInput } from '@/requests/signature-request-schemas';
 import type { AccountIndexKey, IndexLabel, SealingContext, VaultClient } from '@/vault/vault-contract';
 import { isMailedDelivery } from '@/requests/requests-shared';
 
-// Magic test address (R1-19): USPS "cannot deliver" to postal_code 00000.
+// Magic test address: USPS "cannot deliver" to postal_code 00000.
 // 00001 creates normally and becomes undeliverable when advanced
 // (advance-signature-request.ts).
 const UNDELIVERABLE_TEST_POSTAL_CODE = '00000';
@@ -31,9 +31,9 @@ type Address = NonNullable<CreateRequestInput['signer']['address']>;
 
 export type SignerPlace = { readonly signerCity: string | null; readonly signerState: string | null };
 
-// The plain city and state kept for franchise planning (plan 0003): live
+// The plain city and state kept for franchise planning: live
 // requests only, since test signers are fake, and only from the postal
-// address, never from coordinates (D1). delete_data nulls both.
+// address, never from coordinates. delete_data nulls both.
 export function readSignerPlace(signer: CreateRequestInput['signer'], mode: Mode): SignerPlace {
   if (mode !== 'live' || signer.address === undefined) return { signerCity: null, signerState: null };
   return { signerCity: signer.address.city.trim(), signerState: signer.address.state };

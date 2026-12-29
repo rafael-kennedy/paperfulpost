@@ -1,4 +1,4 @@
-// R3-2, V3-2: a metadata update that reads a request just before
+// A metadata update that reads a request just before
 // delete_data commits must not write the metadata and its index HMACs back
 // afterwards. The update is held inside its transaction (at the vault call
 // between its read and its write) while delete_data runs on another
@@ -10,7 +10,7 @@ import { createFakeMailProvider } from '@/mail/mail-contract';
 import { systemClock } from '@/clock/clock-contract';
 import { createMemoryRateLimiter } from '@/rate-limits/rate-limits-contract';
 import { seedAccount, seedRequest } from '@/seed/scenarios/scenario-builders';
-import { createAPIApp } from '@/server/create-api-app';
+import { createAPIApp } from '@/api/create-api-app';
 import { createPDFApp } from '@/pdf-worker/create-pdf-app';
 import { createPDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import { openRaceDatabase, type RaceDatabase, waitForLockWait } from '@/test-utils/concurrency-database';

@@ -1,6 +1,5 @@
 // Whether content has an inline image that pdf.js 6.5.438 may decode in
-// the stamp probe (plan 0002, Revision: streaming upload and incremental
-// stamping, Security analysis, item 4; verify-31, V31-1; verify-32). The
+// the stamp probe. The
 // probe opens pdf.js with maxImageSize 0, so buildPaintImageXObject drops
 // an image before reading its data unless width and height are non-zero
 // numbers whose product is 0 or below. Two ways past that check remain,
@@ -13,14 +12,13 @@
 // - a reference, which pdf.js resolves in the probe's own objects.
 // So an inline image dictionary is accepted only if every /W, /Width,
 // /H and /Height is a plain number of at least 1 and it holds no
-// reference. Its filters do not matter: pdf.js never reaches them
-// (verify-32, V32-1).
+// reference. Its filters do not matter: pdf.js never reaches them.
 //
 // Which "BI" pdf.js reads: from the first one (scan-content.ts finds it
 // in step with pdf.js's lexer) this walks token by token, in step, and
 // after each image's ID skips the data to where pdf.js's end finders
 // resume (find-inline-image-end.ts), so "BI" pairs inside image data are
-// not read as dictionaries (verify-32, V32-2). Where it cannot stay in
+// not read as dictionaries. Where it cannot stay in
 // step (a "BI" inside a longer run of regular bytes, which pdf.js may
 // split, an ID not followed by whitespace, a dictionary whose first key
 // is no name, a lost end finder), it falls back from a place pdf.js

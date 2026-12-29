@@ -1,4 +1,4 @@
-// The dev intake's test fixtures (plan 0002, unit 5p): accounts with a
+// The dev intake's test fixtures: accounts with a
 // price list, link requests created through the API with each stamped
 // page's QR text, and calls to the intake-dev app on its own origin, as
 // the page makes them.

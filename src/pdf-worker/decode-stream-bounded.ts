@@ -1,4 +1,4 @@
-// The one decoder for streams of a caller's PDF (verify-09 follow-up).
+// The one decoder for streams of a caller's PDF.
 // pdf-lib's own Flate decoder accepts data that zlib and pako reject, such
 // as a back-reference before the start of the output, which it reads as
 // zeros, and it inflates a whole deflate block before returning any of
@@ -9,8 +9,7 @@
 // at the very end passes, since the data before it decoded cleanly. The
 // other filters pdf-lib knows (LZW, ASCII85, ASCIIHex, RunLength) produce
 // a bounded block per read, so pdf-lib decodes them, one filter at a time
-// and in slices. Damaged files are refused (plan 0002, Deviations,
-// "Strict Flate"): the caller can re-save the file.
+// and in slices. Damaged files are refused: the caller can re-save the file.
 import { constants, Inflate } from 'pako';
 import { decodePDFRawStream, PDFArray, PDFDict, PDFName, PDFRawStream, type PDFContext, type PDFObject } from 'pdf-lib';
 
@@ -55,7 +54,7 @@ function inflateInto(input: Uint8Array, maxBytes: number, output: Uint8Array | n
 
 // Inflated twice: once to learn the length, once into a buffer of exactly
 // that size. Keeping pako's chunks and then joining them held the output
-// twice at once (verify-09, Follow-up: a 60 MB object stream peaked 123
+// twice at once (a 60 MB object stream peaked 123
 // MB above baseline); a second inflate costs time, not memory.
 export function inflateBounded(input: Uint8Array, maxBytes: number): Uint8Array {
   const output = new Uint8Array(inflateInto(input, maxBytes, null));

@@ -1,4 +1,4 @@
-// The one seed scenario (plan 0002, unit 1): a developer's test-mode
+// The one seed scenario: a developer's test-mode
 // account, ready for the local stack and the end-to-end prototype.
 import {
   seedAccount, seedEmbedOrigin, seedPriceList, seedRequest, seedWebhookEndpoint,

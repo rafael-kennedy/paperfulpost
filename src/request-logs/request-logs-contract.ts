@@ -1,4 +1,4 @@
-// The account's own API calls for GET /v1/request_logs (R1-12, R2-11):
+// The account's own API calls for GET /v1/request_logs:
 // method, path without its query string, status, request ID and time. No
 // bodies, headers or query values, so metadata filters never land here.
 import type { Mode } from '@/accounts/accounts-shared';

@@ -1,4 +1,4 @@
-// WebCrypto only: runs unchanged in Workers and Node (no library, A8).
+// WebCrypto only: runs unchanged in Workers and Node (no library).
 import { createAppError } from '@/errors/app-error';
 
 const encoder = new TextEncoder();
@@ -53,7 +53,7 @@ export async function computeHMAC(secret: string, message: string): Promise<stri
 
 // A small JSON value signed with an HMAC key: "{payload}.{signature}",
 // both base64url. Used for the signer session cookie and the 5-minute
-// download link (unit 3); neither is encrypted, so neither holds a secret.
+// download link; neither is encrypted, so neither holds a secret.
 export async function createSignedValue(secret: string, value: unknown): Promise<string> {
   const payload = encodeBase64URL(encoder.encode(JSON.stringify(value)));
   return `${payload}.${await computeHMAC(secret, payload)}`;
@@ -96,7 +96,7 @@ export async function computeSHA256Hex(bytes: Uint8Array): Promise<string> {
 
 const CROCKFORD_BASE32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
-// A page code or return sheet reference (plan 0001, The stamped document):
+// A page code or return sheet reference:
 // 128 random bits as 26 Crockford base32 characters, the first holding the
 // top 3 bits. Digits and capitals only, so it fits QR alphanumeric mode
 // and can be typed or read by OCR.
@@ -113,7 +113,7 @@ export function createPageCode(): string {
 
 export type StandardWebhookMessage = { readonly id: string; readonly timestamp: number; readonly body: Uint8Array };
 
-// Standard Webhooks symmetric signing (plan 0002, unit 4): the key is the
+// Standard Webhooks symmetric signing: the key is the
 // base64 part after whsec_, the signed content is "id.timestamp." and the
 // body bytes as sent, and the header value is "v1," and the base64
 // HMAC-SHA256. Checked against the spec repository's published vectors.

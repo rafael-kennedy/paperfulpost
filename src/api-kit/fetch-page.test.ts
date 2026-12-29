@@ -1,5 +1,5 @@
 // Cursor pagination over rows whose created_at has microseconds, as rows
-// written with SQL now() do (V3-3). Paging forward and back must return
+// written with SQL now() do. Paging forward and back must return
 // every row exactly once, in the list's order: oldest first for events (the
 // polling path), newest first for signature requests.
 import { describe, expect, it } from 'vitest';

@@ -1,9 +1,9 @@
-// The intake-dev Worker's deps from its env (plan 0002, unit 5p, R4-1),
+// The intake-dev Worker's deps from its env,
 // apart from its entry module so a test can read them without the wasm
-// import (verify-20, V20-7). It refuses unless APP_ENV is local or test,
+// import. It refuses unless APP_ENV is local or test,
 // read on every request and failing closed when unset, and unless its own
 // origin, the one origin its POSTs may come from and the one host it
-// answers (V20-6), is a local http origin.
+// answers, is a local http origin.
 import { createR2BlobStore } from '@/blobs/blobs-contract';
 import { systemClock } from '@/clock/clock-contract';
 import { openPostgresDatabase } from '@/database/database-contract';

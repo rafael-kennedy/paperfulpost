@@ -1,5 +1,5 @@
-// Plan 0002, Tests, SDKs and CLI (unit 16): the TypeScript SDK, the CLI,
-// the MCP server and the Rust SDK (Unit 16 addendum) run against the real
+// The TypeScript SDK, the CLI,
+// the MCP server and the Rust SDK run against the real
 // API app (real database, vault, pdf
 // and webhooks consumers; src/test-utils/setup-app.ts). A test request is
 // created from a PDF on disk (streamed), polled, advanced, and its webhook

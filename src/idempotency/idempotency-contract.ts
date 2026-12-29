@@ -1,15 +1,15 @@
-// Idempotency-Key (api.md; plan 0006, Idempotency): optional on the wire,
+// Idempotency-Key (api.md, Idempotency): optional on the wire,
 // scoped to the key's account and mode by RLS, kept 24 hours. A replay with
 // the same request returns the saved response, which never holds signer_url,
 // pdf_url or an endpoint secret; a different request with the same key is
 // 409 idempotency_key_reused. Saved responses about a request hold its
-// metadata, so they are sealed under that request's key (R1-9), bound to
+// metadata, so they are sealed under that request's key, bound to
 // their own row. Responses about nothing personal (files, endpoints, quotes)
 // are stored as plain JSON. Failed requests save nothing, as Stripe does.
 //
 // A route whose work must never run twice (a create, a cancel, a signer
 // link rotation) binds the claim to its object inside its own commit
-// transaction (V4-1). From then on the claim is never taken over or
+// transaction. From then on the claim is never taken over or
 // deleted: a retry that finds it without a saved response renders the
 // object as it is now, saves that and answers it as a replay. A claim with
 // neither a response nor an object answers idempotency_key_in_use until
@@ -27,7 +27,7 @@ import type { SealingContext, VaultClient } from '@/vault/vault-contract';
 import { DAY } from '@/clock/clock-contract';
 
 const KEY_TTL_MS = DAY;
-// A claim with no saved response and no bound object is a lease (V3-10):
+// A claim with no saved response and no bound object is a lease:
 // if the isolate dies before the work commits, a retry after this long
 // takes the key over instead of getting idempotency_key_in_use for 24
 // hours. Nothing of the first attempt committed, or its bind would have
@@ -35,12 +35,12 @@ const KEY_TTL_MS = DAY;
 const CLAIM_LEASE_MS = 60 * 1000;
 const PLAIN_PREFIX = 'json.';
 // request_delete_data overwrites a request's fingerprints with this prefix
-// and the claim's route (plan 0003, R2-4, V1-2): the body hash covered the
+// and the claim's route: the body hash covered the
 // signer's name and address, the route holds none. It can never equal a
 // real SHA-256 hex digest.
 const DELETED_PREFIX = 'deleted:';
-// Expired rows of the key's account and mode removed per claim (plan 0003,
-// R4-5): bounded, so a claim stays fast, and no cron is needed.
+// Expired rows of the key's account and mode removed per claim: bounded, so a
+// claim stays fast, and no cron is needed.
 const EXPIRED_CLEANUP_LIMIT = 20;
 
 export function readIdempotencyKey(header: string | undefined): string | null {
@@ -202,8 +202,8 @@ export async function runIdempotent<Body>(scope: IdempotencyScope<Body>, status:
   try {
     outcome = await work(bindClaimTo(claim.claimed));
   } catch (error) {
-    // Once bound, the work committed: the claim stays so a retry replays it
-    // (V4-2). Only a claim whose work never committed is freed.
+    // Once bound, the work committed: the claim stays so a retry replays it.
+    // Only a claim whose work never committed is freed.
     await scope.transact(async (tx) => tx.delete(idempotencyKeysTable).where(and(eq(idempotencyKeysTable.id, claim.claimed), isNull(idempotencyKeysTable.requestID))));
     throw error;
   }

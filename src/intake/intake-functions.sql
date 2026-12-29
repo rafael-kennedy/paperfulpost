@@ -1,20 +1,19 @@
--- The dev intake (plan 0002, unit 5p, R4-1 to R4-3): what pfp_intake_dev,
+-- The dev intake: what pfp_intake_dev,
 -- the intake-dev Worker's role, may do. The role exists in every database
 -- but has a login only in create-local-roles.sql, and no deployed config
 -- names it. It works on test-mode requests only.
 --
--- Identity. An intake has no account until a page matches. The Worker
--- sets pfp.intake_id to the intake it works on; the helpers below honor it
--- only for a caller that is the intake role (the SET ROLE target, else the
--- login, as app_audit decides the admin). The intake reaches a request
--- only once intake_match or intake_match_hint has fixed it by a decoded
--- page code or a typed hint, and then reaches that one request's rows
--- through the policies at the end, so the shared transition
--- (transitionSignatureRequest, R4-5) runs for it as it does for an API key.
--- Only while the intake is open: a completed, missing-page or discarded
--- intake reaches no request row and appends no custody entry (verify-20,
--- V20-2). Its own state and result file stay readable through intake_read
--- and intake_result.
+-- Identity. An intake has no account until a page matches. The Worker sets
+-- pfp.intake_id to the intake it works on; the helpers below honor it only
+-- for a caller that is the intake role (the SET ROLE target, else the login,
+-- as app_audit decides the admin). The intake reaches a request only once
+-- intake_match or intake_match_hint has fixed it by a decoded page code or a
+-- typed hint, and then reaches that one request's rows through the policies
+-- at the end, so the shared transition (transitionSignatureRequest) runs for
+-- it as it does for an API key. Only while the intake is open: a completed,
+-- missing-page or discarded intake reaches no request row and appends no
+-- custody entry. Its own state and result file stay readable through
+-- intake_read and intake_result.
 
 create or replace function app_intake_caller() returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
@@ -55,7 +54,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
   from intake_pages p where p.intake_id = p_intake_id
 $$;
 
--- A request a return can still arrive for (plan 0006 lifetime rule): the
+-- A request a return can still arrive for (the links' lifetime rule): the
 -- intake refuses canceled, completed, expired and data-deleted ones.
 create or replace function app_request_accepts_return(p_request requests) returns boolean
 language sql stable set search_path = public, pg_temp as $$
@@ -115,7 +114,7 @@ $$;
 -- Records one matched scan page and appends its custody entry. When the
 -- intake already belongs to another request, nothing is written and the
 -- page's request is returned with recorded false, so the Worker can refuse
--- the whole intake (Intake sequence, step 4).
+-- the whole intake.
 create or replace function app_intake_record_page(
   p_intake intakes, p_scan_page integer, p_found page_codes, p_crop_sha256 text
 ) returns boolean
@@ -139,7 +138,7 @@ $$;
 
 -- Step 2, Match: a page code the Worker decoded from the crop itself,
 -- HMACed with the page code pepper. The code's request must be the same
--- account and mode as the code row (verify-02, V2-6), in test mode, and
+-- account and mode as the code row, in test mode, and
 -- able to take a return. No row: the page matched nothing.
 create or replace function intake_match(p_scan_page integer, p_code_hmac text, p_crop_sha256 text)
 returns table (matched_request_id text, matched_page integer, recorded boolean)
@@ -163,7 +162,7 @@ begin
 end
 $$;
 
--- Step 3, Typed hint (R4-3): only within the request this intake already
+-- Step 3, Typed hint: only within the request this intake already
 -- matched by a decoded page, or else the sr_ ID typed with the hint. The
 -- Worker sends the hint's HMAC for every page number a request can have;
 -- a hint that is not one of that request's codes matches nothing.
@@ -197,13 +196,13 @@ begin
 end
 $$;
 
--- Step 7, Complete (R4-2): says which step the Worker takes through the
+-- Step 7, Complete: says which step the Worker takes through the
 -- shared transition, with the intake locked. Refused unless the request
 -- can still take a return; signed needs every page of the request matched
 -- by this intake, else the request goes to requires_action / missing_page.
 -- p_pages is the page set the Worker read and built the result file from
 -- (intake_read's pages); if a match or hint changed it since, the call is
--- refused, so the step and the result always agree (verify-20, V20-5).
+-- refused, so the step and the result always agree.
 -- The intake stays open, so its policies still reach the request, until
 -- intake_close closes it in the same transaction.
 create or replace function intake_complete(p_outcome text, p_pages jsonb)
@@ -291,7 +290,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
   where r.id = app_current_intake_request_id() and r.mode = 'test' and f.deleted_at is null and f.data_key_wrapped is not null
 $$;
 
--- The mail stand-in's letters (R4-6), viewable only here: test-mode
+-- The mail stand-in's letters, viewable only here: test-mode
 -- requests whose letter is still stored, newest first.
 create or replace function intake_letters(p_request_id text)
 returns table (

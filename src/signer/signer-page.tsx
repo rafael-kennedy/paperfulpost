@@ -1,8 +1,8 @@
-// The signer page (plan 0006, The signer page; plan 0002, unit 3): who
+// The signer page: who
 // sent the document, how to print and mail it, the download, the
 // accommodation note and the sender's support contact. Every word is a
 // copy key. Framed, it tells the embedder it loaded and that the PDF was
-// downloaded, only at an origin selectMessageOrigin accepted (R2-12).
+// downloaded, only at an origin selectMessageOrigin accepted.
 import { useEffect, useState } from 'react';
 import { parseSupportContact } from '@/accounts/accounts-shared';
 import { readCopy } from '@/copy/copy-shared';
@@ -27,7 +27,7 @@ type DownloadState = 'idle' | 'busy' | 'done' | 'failed';
 
 // Saves the fetched PDF from memory: the page never navigates to the files
 // origin, so a failure shows the error notice here, never the files
-// origin's answer (verify-13, V13-6).
+// origin's answer.
 function saveDownload(pdf: Blob): void {
   const url = URL.createObjectURL(pdf);
   const link = document.createElement('a');

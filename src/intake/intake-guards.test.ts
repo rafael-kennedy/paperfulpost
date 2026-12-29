@@ -1,9 +1,9 @@
-// The dev intake's guards added after verify-20 (plan 0002, unit 5p):
-// scan pages numbered by the server (V20-4), completion against the page
-// set its result was built from (V20-5), the configured origin (V20-6),
-// the upload caps and the fake mail live refusal (V20-8), deleting a
-// request's data discarding an open intake on it (V20-9), and the crop
-// size cap (V20-3).
+// The dev intake's guards:
+// scan pages numbered by the server, completion against the page
+// set its result was built from, the configured origin,
+// the upload caps and the fake mail live refusal, deleting a
+// request's data discarding an open intake on it, and the crop
+// size cap.
 import { describe, expect, it } from 'vitest';
 import { MAX_SCAN_BYTES } from '@/intake/intake-shared';
 import { createFakeMailProvider } from '@/mail/mail-contract';
@@ -37,7 +37,7 @@ describe('intake scan page numbers', () => {
     const [crop] = crops;
     if (crop === undefined) throw new TypeError('a crop expected');
     // Page 3 of the two-page first file would otherwise be the second
-    // file's first page (verify-22, V22-2).
+    // file's first page.
     for (const place of [{ source: 0, page: 3 }, { source: 1, page: 5 }, { source: 2, page: 1 }]) {
       expect((await callIntake(`/intakes/${intake}/match`, { crops: [{ ...crop, ...place }] })).body).toEqual({ error: 'ERR_INVALID_REQUEST' });
     }

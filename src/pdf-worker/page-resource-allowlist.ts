@@ -1,5 +1,4 @@
-// What of a page's resources reaches the stamped document (plan 0001, The
-// stamped document, Sanitizing; verify-13, V13-1): an allowlist, per kind
+// What of a page's resources reaches the stamped document: an allowlist, per kind
 // of object, of the keys that drawing reads. A key not listed here is
 // dropped, whatever it holds, so an action, a file specification, a
 // reference XObject (/Ref), /OPI, /Alternates, a stream's external data
@@ -7,9 +6,9 @@
 // later PDF version adds never reach the signer. A dict that names an
 // action or a file, or an XObject that is neither a form nor an image, is
 // dropped whole (isHostileObject). A name map is not judged that way, since
-// its keys are resource or glyph names; its values are (verify-14, V14-1),
+// its keys are resource or glyph names; its values are,
 // and each must be a dict or a stream, or for a color space an array or a
-// device name (verify-15, V15-1).
+// device name.
 import { PDFDict, PDFName } from 'pdf-lib';
 
 // keys: each allowed key and the schema its value is copied with (an array

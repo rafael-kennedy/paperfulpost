@@ -4,19 +4,19 @@ import { classifyTable } from '@/database/classification';
 
 const timestamps = { withTimezone: true } as const;
 
-// The paying party. Plan A creates accounts with the seed and the dev admin
-// command only; signup, billing and live mode are plan C.
+// The paying party. Accounts are created by the seed and the dev admin
+// command only; signup, billing and live mode do not exist yet.
 export const accountsTable = pgTable('accounts', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   // Per-account HMAC key for metadata_index, name_hmac and address_hmac,
-  // wrapped by ACCOUNT_KEY_KEK inside the vault (R2-10). Never unwrapped
+  // wrapped by ACCOUNT_KEY_KEK inside the vault. Never unwrapped
   // outside the vault.
   indexKeyWrapped: text('index_key_wrapped').notNull(),
   indexKeyVersion: integer('index_key_version').notNull().default(1),
   apiVersion: text('api_version').notNull().default('2027-01-15'),
   features: text('features').array().notNull().default(sql`'{}'::text[]`),
-  // mailto: or https: only, checked at write (unit 2) and at render (unit 3).
+  // mailto: or https: only, checked at write and at render.
   supportContact: text('support_contact'),
   lowBalanceCents: integer('low_balance_cents'),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
@@ -74,8 +74,8 @@ export const apiKeysClassified = classifyTable(apiKeysTable, {
   revokedAt: { classification: 'internal' },
 });
 
-// Origins allowed to frame the signer page, per account and mode (R2-12).
-// Stored as the serialized origin; unit 2 parses and checks each at write.
+// Origins allowed to frame the signer page, per account and mode.
+// Stored as the serialized origin; the admin command parses and checks each at write.
 export const embedOriginsTable = pgTable('embed_origins', {
   id: uuid('id').primaryKey().defaultRandom(),
   accountID: text('account_id').notNull().references(() => accountsTable.id),
@@ -85,7 +85,7 @@ export const embedOriginsTable = pgTable('embed_origins', {
 }, (t) => [
   uniqueIndex('embed_origins_unique').on(t.accountID, t.mode, t.origin),
   check('embed_origins_mode', sql`${t.mode} in ('test', 'live')`),
-  // A last line of defense under unit 2's URL parsing: scheme, host and
+  // A last line of defense under the URL parsing in accounts-shared.ts: scheme, host and
   // optional port only, and plain http only for localhost in test mode.
   // The port, if any, is 1 to 65535 with no leading zero and never the
   // scheme's default, so the stored text equals the browser's origin.

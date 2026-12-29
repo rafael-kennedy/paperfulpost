@@ -1,13 +1,13 @@
 // GET /v1/request_logs: the last 7 days of this key's account and mode,
-// newest first (R1-12).
+// newest first.
 import { createRoute, z } from '@hono/zod-openapi';
 import { and, eq, gte } from 'drizzle-orm';
 import { requestLogsTable } from '@/request-logs/request-logs-schema';
-import { runAccountTransaction } from '@/server/api-context';
-import { ERROR_RESPONSES, jsonResponse, listSchema, paginationQuerySchema, toISO } from '@/server/api-schemas';
-import { createRouteApp } from '@/server/create-route-app';
-import { fetchPage } from '@/server/fetch-page';
-import { DAY } from '@/clock/clock-contract';
+import { runAccountTransaction, readAccountScope } from '@/api-kit/api-context';
+import { ERROR_RESPONSES, jsonResponse, listSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
+import { createRouteApp } from '@/api-kit/create-route-app';
+import { fetchPage } from '@/api-kit/fetch-page';
+import { DAY, toISO } from '@/clock/clock-contract';
 
 const RETENTION_MS = 7 * DAY;
 
@@ -37,7 +37,7 @@ export function createRequestLogsRoutes() {
   const app = createRouteApp();
   app.openapi(listRoute, async (c) => {
     const since = gte(requestLogsTable.createdAt, new Date(c.var.deps.clock.now().getTime() - RETENTION_MS));
-    const page = await runAccountTransaction(c, async (tx) => fetchPage(c.req.valid('query'), {
+    const page = await runAccountTransaction(readAccountScope(c), async (tx) => fetchPage(c.req.valid('query'), {
       direction: 'desc',
       table: requestLogsTable,
       columns: { position: [requestLogsTable.createdAt], id: requestLogsTable.id },

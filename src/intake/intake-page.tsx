@@ -1,4 +1,4 @@
-// The dev intake page (plan 0002, unit 5p, R4-1 to R4-3): upload a scan,
+// The dev intake page: upload a scan,
 // let the sandboxed renderer find and crop each QR code, send the crops
 // for the server to decode and match, type a hint for a page that did not
 // decode, then "Accept and complete" or "Refused". The mail stand-in's

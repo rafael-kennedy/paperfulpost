@@ -1,8 +1,8 @@
 // paperful listen over a fake /v1/events (the network boundary): which
 // events reach the developer's handler. Breaks when listen compares the
-// server's `created` with the local clock again (verify-33, V33-1), when an
+// server's `created` with the local clock again, when an
 // event from before the command started is replayed, or when a redirect
-// from the local handler is followed (V33-8).
+// from the local handler is followed.
 import { describe, expect, it } from 'vitest';
 import type { CLIEnvironment } from './cli-environment.ts';
 import { runCLI } from './run-cli.ts';

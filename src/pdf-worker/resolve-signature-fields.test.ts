@@ -1,4 +1,4 @@
-// Signature field alarms (plan 0002, unit 2b and Tests, PDFs): a field in
+// Signature field alarms: a field in
 // the wrong place is a wrong outcome, and a field that cannot be placed
 // must cost nothing. Expected rectangles are worked out by hand from the
 // synthetic page: Helvetica 12 "{{sign}}" is 38.04 points wide, and a
@@ -113,7 +113,7 @@ describe('signature fields', () => {
     expect(fieldsOf(response)).toEqual([field({ page: 1, ...placed }), field({ page: 2, ...placed })]);
   });
 
-  // verify-09, V9-2: the analysis copy drops font programs, so text and
+  // The analysis copy drops font programs, so text and
   // positions must come from the encoding and /Widths alone, as they did
   // with the programs.
   it('reads tags and anchors in embedded TrueType and CFF fonts from their encoding and /Widths', async () => {
@@ -143,11 +143,11 @@ describe('signature fields', () => {
       [{ text: '{{Sign}}', x: 72, y: 100 }], [{ text: '{{signature}}', x: 72, y: 100 }], [{ text: '{{date:x}}', x: 72, y: 100 }],
       [{ text: '{{si gn}}', x: 72, y: 100 }], [{ text: '{{sign} }', x: 72, y: 100 }], [{ text: '{{sign:}}', x: 72, y: 100 }],
       [{ text: '{{si', x: 72, y: 100 }, { text: 'gn}}', x: 90.98, y: 100 }],
-      // verify-07, V7-2: numbered, hyphenated and misspelled tags, and
+      // Numbered, hyphenated and misspelled tags, and
       // Adobe Sign style tags a caller migrating templates leaves behind.
       ...['{{signature1}}', '{{sign_here_1}}', '{{sign-here}}', '{{dtae}}', '{{dates}}', '{{Sig_es_:signer1:signature}}', '{{Dte_es_:signer1:date}}']
         .map((text) => [{ text, x: 72, y: 100 }]),
-      // verify-08, V8-3: date with a letter swapped, added or missing.
+      // Date with a letter swapped, added or missing.
       ...['{{daet}}', '{{ddate}}', '{{dte}}', '{{dat}}'].map((text) => [{ text, x: 72, y: 100 }]),
     ];
     for (const texts of nearMisses) {
@@ -173,7 +173,7 @@ describe('signature fields', () => {
       field({ page: 1, x: 300, y: 197, width: 180, height: 36, source: 'tag' }),
       field({ page: 2, x: 130, y: 297, width: 180, height: 36, source: 'tag', label: 'Synthetic Witness' }),
     ]);
-    // verify-08, V8-3: one replaced letter from date is a word, not a tag.
+    // One replaced letter from date is a word, not a tag.
     const placeholders = makePDF([{ texts: [
       { text: '{{signer_name}} {{date_of_birth}} {{signed_at}} {{name}}', x: 72, y: 500 },
       { text: '{{rate}} {{rate_1}} {{data}} {{late}} {{Kate}} {{Dave}}', x: 72, y: 480 },

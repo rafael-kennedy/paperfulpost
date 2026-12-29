@@ -3,7 +3,7 @@
 // resource methods named as api.md names them, auto-pagination, automatic
 // idempotency keys, streamed uploads, webhook verification and test
 // helpers. A factory rather than `new Paperful()`: the repository's
-// conventions allow classes only for errors (plan 0002, Deviations).
+// conventions allow classes only for errors.
 import type { components } from './generated/paperful-api.ts';
 import { API_VERSION, DEFAULT_BASE_URL, sendRequest, type RequestOptions, type RequestSpec, type TransportOptions } from './http-transport.ts';
 import { createPagedList, type ListPage, type PagedList } from './paginate.ts';

@@ -1,6 +1,6 @@
 -- Helpers used by every policy and function. Identity comes only from the
 -- API key HMAC set per transaction (pfp.api_key), never from a parameter or
--- from a setting that names an account or mode (R1-2, R2-2). Signer and PDF
+-- from a setting that names an account or mode. Signer and PDF
 -- tokens never reach this setting: they are arguments of signer_resolve and
 -- pdf_resolve only.
 
@@ -22,8 +22,8 @@ language sql stable security definer set search_path = public, pg_temp as $$
 $$;
 
 -- The unrevoked key of an open account whose HMAC is this transaction's
--- pfp.api_key, or nothing. Live keys resolve to nothing until plan C turns
--- live mode on.
+-- pfp.api_key, or nothing. Live keys resolve to nothing while
+-- live mode is off.
 create or replace function app_current_api_key_id() returns text
 language sql stable security definer set search_path = public, pg_temp as $$
   select k.id
@@ -45,7 +45,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
   select k.mode from api_keys k where k.id = app_current_api_key_id()
 $$;
 
--- R1-16: one audit call. The actor is derived, never passed: the current
+-- One audit call. The actor is derived, never passed: the current
 -- API key, else the local admin role, else the system (a trigger or a
 -- queue function). Rows hold IDs only. The admin test looks at the caller
 -- outside this definer function: the SET ROLE target, else the login

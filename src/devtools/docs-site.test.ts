@@ -1,8 +1,8 @@
-// The docs site (plan 0002, unit 16): every route in the spec has a
+// The docs site: every route in the spec has a
 // reference section with a curl, TypeScript, Python and Rust example (a
 // new route without an example in scripts/docs-examples.ts fails here),
 // and the built site has llms.txt and a markdown twin for every page. The
-// examples run as written (verify-33, V33-6 and V33-9); the Rust ones are
+// examples run as written; the Rust ones are
 // compiled by pnpm test:rust from a program checked here.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';

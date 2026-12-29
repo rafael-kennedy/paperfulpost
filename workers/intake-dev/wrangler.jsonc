@@ -1,8 +1,8 @@
-// The dev intake (plan 0002, unit 5p, R4-1): local only. It has no
+// The dev intake: local only. It has no
 // env.production block, no route, no workers.dev or preview URL, and no
 // other config names it (src/env/worker-config.test.ts); the Worker
 // itself refuses to run unless APP_ENV is local or test, and answers only
-// INTAKE_ORIGIN, its own local origin (verify-20, V20-6). pnpm dev runs it
+// INTAKE_ORIGIN, its own local origin. pnpm dev runs it
 // on 8788 in its own session with its own copies of the vault and pdf
 // Workers, sharing the API session's local R2 and KV state. Its database
 // login, pfp_intake_dev_login, exists only in create-local-roles.sql. Its

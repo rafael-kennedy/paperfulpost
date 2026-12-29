@@ -1,6 +1,6 @@
 // A page's visible area and turn, read with pdf-lib as pdfjs reads them
 // (build-page-layout.ts): the CropBox clipped to the MediaBox, and /Rotate
-// clockwise in quarter turns. Stamping (unit 3) draws each original page
+// clockwise in quarter turns. Stamping draws each original page
 // into a new, unrotated page of its displayed size, so everything it adds
 // (stamp, white-out, watermark) is placed in displayed space, the space
 // signature fields are stored in.

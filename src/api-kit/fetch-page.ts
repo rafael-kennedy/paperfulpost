@@ -1,12 +1,12 @@
 // Cursor pagination over (created_at, id), or over a list's own position
-// columns then id (the event log: plan 0002, Deviations, "Event log
-// position") (api.md, Pagination): limit,
+// columns then id (the event log, see events-routes.ts; api.md,
+// Pagination): limit,
 // starting_after or ending_before, and has_more. A cursor is an object ID
 // the same key can see; anything else is parameter_invalid.
 //
 // The cursor row's position is read inside the query, never through a JS
 // Date: Postgres keeps microseconds and a Date keeps milliseconds, so a
-// round trip would repeat the cursor row or skip its neighbours (V3-3).
+// round trip would repeat the cursor row or skip its neighbours.
 import { asc, desc, sql, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn, AnyPgTable } from 'drizzle-orm/pg-core';
 import { createParamError } from '@/errors/app-error';

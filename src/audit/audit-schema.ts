@@ -4,9 +4,9 @@ import { classifyTable } from '@/database/classification';
 
 const timestamps = { withTimezone: true } as const;
 
-// Security events (R1-16), written only by app_audit. Rows hold IDs only.
+// Security events, written only by app_audit. Rows hold IDs only.
 // Append-only: no role may update a row, and only pfp_purge deletes rows
-// past retention (7 years, plan B).
+// past retention (7 years; the purge job is not built yet).
 export const auditEventsTable = pgTable('audit_events', {
   id: uuid('id').primaryKey().defaultRandom(),
   actorKind: text('actor_kind').notNull(),

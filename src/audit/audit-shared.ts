@@ -1,4 +1,4 @@
-// Audit actions (R1-16, rule 9). The database writes them (app_audit, from
+// Audit actions (rule 9). The database writes them (app_audit, from
 // triggers and admin functions); check-codes fails if SQL names an action
 // not listed here.
 export const AUDIT_API_KEY_CREATED = 'AUDIT_API_KEY_CREATED';

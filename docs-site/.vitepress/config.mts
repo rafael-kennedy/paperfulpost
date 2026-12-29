@@ -1,6 +1,6 @@
 // The docs site (vitepress). Built by pnpm docs:build into dist-docs/ for
-// /docs; until decision 10 gives a domain it is served from R2 behind the
-// API Worker, which is plan B's first-deploy runbook (plan 0002, Deviations).
+// /docs; until the docs have a domain of their own they are served from R2
+// behind the API Worker, which the first deploy sets up.
 import { defineConfig } from 'vitepress';
 
 // Rule 5 waiver: vitepress requires a default export.

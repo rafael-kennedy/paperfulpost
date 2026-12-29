@@ -28,3 +28,8 @@ export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 
 export const systemClock: Clock = { now: () => new Date(), override: () => null };
+
+// ISO 8601 UTC, as every API object's created field.
+export function toISO(value: Date): string {
+  return value.toISOString();
+}

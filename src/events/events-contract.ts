@@ -1,16 +1,15 @@
-// The event log (plan 0002, unit 4). recordEvent is the one writer of
+// The event log. recordEvent is the one writer of
 // events and event_outbox rows (scripts/check-codes.mjs fails on any other
-// insert, R3-8): it touches the KV marker the idle sweeper reads, seals the
+// insert): it touches the KV marker the idle sweeper reads, seals the
 // event's snapshot and writes both rows in the caller's transaction. The
 // caller sends the outbox IDs to the queue once that transaction commits
-// (enqueueOutboxRows in webhooks-contract.ts). The plan names this
-// recordEvent's own file, record-event.ts; it lives in the events
-// contract instead, because other features call it (conventions rule 12),
-// as the fetch guard does.
+// (enqueueOutboxRows in webhooks-contract.ts). recordEvent lives in the events
+// contract, not a file of its own, because other features call it
+// (conventions rule 12).
 //
 // Each event's copy of its request is sealed under that request's key,
 // with the field named after the event, so one event's snapshot cannot be
-// swapped for another's (R1-9). delete_data sets snapshots to null (R3-2).
+// swapped for another's. delete_data sets snapshots to null.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
@@ -19,7 +18,7 @@ import { createPublicID } from '@/crypto/crypto-contract';
 import type { AppTransaction } from '@/database/database-contract';
 import { createAppError } from '@/errors/app-error';
 import type { EventType } from '@/events/events-shared';
-import { logDebugCause, logEvent } from '@/server/log-event';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import type { SealingContext, VaultClient } from '@/vault/vault-contract';
 
 function snapshotField(eventID: string): string {
@@ -47,7 +46,7 @@ export async function openEventSnapshot(vault: VaultClient, sealing: SealingCont
   return snapshotSchema.parse(raw);
 }
 
-// The idle gate (R2-1, R3-8). A state change writes the time to this KV
+// The idle gate. A state change writes the time to this KV
 // key at most about once a minute; the sweeper reads only this key and
 // queries the database only while it is under 15 minutes old.
 export const OUTBOX_MARKER_KEY = 'outbox:last_write';

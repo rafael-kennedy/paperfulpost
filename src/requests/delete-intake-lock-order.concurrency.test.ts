@@ -1,4 +1,4 @@
-// Verify-22, V22-3: delete_data on a canceled request racing a Complete on
+// Delete_data on a canceled request racing a Complete on
 // the request's open dev intake must not deadlock. intake_complete locks
 // the intake, then the request; delete_data must take them in that order.
 // The intake transaction takes its intake lock first (an intake_match that

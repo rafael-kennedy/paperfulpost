@@ -1,5 +1,4 @@
-// The manual path's own database (plan 0002, unit 5p, R4-7; verify-20,
-// V20-10). pnpm manual runs the stack against paperfulpost_manual, not
+// The manual path's own database. pnpm manual runs the stack against paperfulpost_manual, not
 // the paperfulpost database agents use, so the requests of a manual run
 // (a real signer's sealed name, address and metadata) never sit beside
 // theirs, and pnpm manual:wipe drops the whole database. CommonJS, so

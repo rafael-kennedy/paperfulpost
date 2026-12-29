@@ -1,4 +1,4 @@
-// pnpm simulate:scan (plan 0002, unit 5p): turns a stamped PDF into the
+// pnpm simulate:scan: turns a stamped PDF into the
 // kind of scan a signer would mail back, for automated runs of the loop.
 // In the Playwright browser already in the tooling, each page is rendered
 // at 200 dpi with pdfjs-dist, a synthetic scribble is drawn inside each
@@ -12,7 +12,7 @@
 // with the seed's test key (tmp/local-seed.json). Fields are drawn at
 // their displayed-page coordinates on the stamped page after the cover
 // sheet; a page shrunk to 96% for its stamp moves them slightly, which
-// is harmless here (the transform is handed to plan B).
+// is harmless here (a real intake would undo the transform).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';

@@ -1,4 +1,4 @@
-// verify-20, V20-7 and V20-6: the intake-dev Worker runs only where
+// The intake-dev Worker runs only where
 // APP_ENV is local or test (unset fails closed), and only for a local
 // http origin of its own. Every other binding and secret is present, so
 // each refusal below is the one the case names.

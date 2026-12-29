@@ -1,6 +1,6 @@
 // Synthetic signer names and addresses (generators.md, No real personal
 // data). Names are invented, with Unicode, apostrophes and hyphens; ZIP
-// codes are 000xx, which USPS never assigns, and avoid unit 2's magic test
+// codes are 000xx, which USPS never assigns, and avoid the magic test
 // codes 00000 and 00001.
 import type { Rng } from '@/seed/create-rng';
 

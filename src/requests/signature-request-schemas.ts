@@ -1,9 +1,9 @@
-// The signature_request resource's request and response schemas (api.md;
-// plan 0006, API). Registered through @hono/zod-openapi, so they are both
+// The signature_request resource's request and response schemas (api.md).
+// Registered through @hono/zod-openapi, so they are both
 // the runtime validation and the emitted spec.
 import { z } from '@hono/zod-openapi';
 import { BRANDING_STYLES, DELIVERY_METHODS, REQUEST_OUTCOMES, REQUEST_STATUSES, SIGNATURE_FIELD_KINDS, SIGNATURE_FIELD_SOURCES } from '@/requests/requests-shared';
-import { metadataSchema, prefixedIDSchema } from '@/server/api-schemas';
+import { metadataSchema, prefixedIDSchema } from '@/api-kit/api-schemas';
 
 // Multipart sends every value as a string, so these accept "true", "false"
 // and numeric strings beside the JSON types.
@@ -15,7 +15,7 @@ function numberParam(min: number, max: number) {
   return z.union([z.number(), z.string().regex(/^-?\d+(\.\d+)?([eE][-+]?\d+)?$/u).transform(Number)]).pipe(z.number().min(min).max(max));
 }
 
-// US only in v1 (plan 0006). postal_code "00000" is the test address that
+// US only in v1. postal_code "00000" is the test address that
 // USPS cannot deliver to.
 const addressSchema = z.object({
   line1: z.string().trim().min(1).max(200),
@@ -25,8 +25,8 @@ const addressSchema = z.object({
   postal_code: z.string().regex(/^\d{5}(-\d{4})?$/u),
 });
 
-// Signer coordinates (plan 0003): checked, then discarded. Nothing reads
-// them after validation until local PO boxes exist (D1), so they are never
+// Signer coordinates: checked, then discarded. Nothing reads
+// them after validation until local PO boxes exist, so they are never
 // sealed, stored, logged or echoed. Bounds and descriptions sit on each
 // property so the spec and the reference pages carry them.
 const COORDINATES_NOTE = 'Not stored: checked and discarded until local return boxes exist. Does not replace signer.address for mailed delivery. Send only coordinates you already hold; never prompt a signer for device location for this field.';
@@ -51,7 +51,7 @@ const originalSchema = z.discriminatedUnion('disposition', [
 
 // Rectangles in PDF points on the page as displayed: from the lower left
 // corner of its CropBox, after its /Rotate. Anchors and the text tags found
-// in the PDF itself resolve to rectangles in the same space (unit 2b).
+// in the PDF itself resolve to rectangles in the same space.
 const rectFieldSchema = z.object({
   page: integerParam(1, 30),
   x: numberParam(0, 14400),
@@ -172,7 +172,7 @@ export const quoteSchema = z.object({
   created: z.string(),
   page_count: z.number().int(),
   price: priceSchema,
-  // Echoed from the body: a quote stores nothing (V3-6).
+  // Echoed from the body: a quote stores nothing.
   metadata: metadataSchema,
 }).openapi('Quote');
 

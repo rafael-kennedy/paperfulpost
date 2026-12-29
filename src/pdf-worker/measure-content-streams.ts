@@ -1,32 +1,30 @@
-// Bounds the work pdfjs does on a PDF's content (verify-06, V6-2). The
+// Bounds the work pdfjs does on a PDF's content. The
 // inflate guard caps bytes, but pdf.js's work grows with every string it
 // shows, every byte it parses and every operator it keeps, and a stream
 // run many times is interpreted each time. So the execution graph of the
-// document (build-execution-graph.ts, verify-28) is charged: each page
+// document (build-execution-graph.ts) is charged: each page
 // its content's decoded bytes, string operands, string bytes and
 // operators, plus for every Do or gs the form or soft mask group its
 // plain name operand names, or, when the operand is not a plain name, the
-// costliest in reach (which can only overcharge; verify-29, V29-3), for
+// costliest in reach (which can only overcharge), for
 // content that may select a pattern every tiling cell in reach, and
 // each Type 3 glyph procedure once for the document (pdf.js caches
 // fonts), at its costliest context. A page or document over a cap is
-// refused before pdf.js runs. Caps and timings: plan 0002, Deviations,
-// unit 2b.
+// refused before pdf.js runs.
 //
 // Every stream run is charged as often as pdf.js runs it (runs, the
 // product of the multiplicities on the way), the graph must have no
 // cycle but a stream naming itself, and no path may nest more than
-// MAX_NESTING_DEPTH streams or MAX_PATTERN_DEPTH tiling cells (verify-27,
-// V27-3).
+// MAX_NESTING_DEPTH streams or MAX_PATTERN_DEPTH tiling cells.
 //
-// Since verify-08 the text caps run on the analysis copy
+// The text caps run on the analysis copy
 // (build-analysis-copy.ts), the bytes pdfjs reads, not on the caller's
-// file; since verify-26 the stamp probe is charged too, with lower caps.
+// file; the stamp probe is charged too, with lower caps.
 import type { PDFDocument } from 'pdf-lib';
 import { buildExecutionGraph, listPageRoots, type ExecutionGraph, type GraphNode } from '@/pdf-worker/build-execution-graph';
 import { MAX_PATTERN_DEPTH } from '@/pdf-worker/merge-pattern-resources';
 
-// text: the bytes of the string operands, decoded (verify-09, Follow-up).
+// text: the bytes of the string operands, decoded.
 // operators: at most how many operators pdf.js reads, which only the
 // stamp probe caps (check-stamp-order.ts). runs: streams pdf.js runs.
 type Charge = { readonly bytes: number; readonly strings: number; readonly text: number; readonly operators: number; readonly runs: number };
@@ -114,7 +112,7 @@ function maxMeasured(first: Measured, second: Measured): Measured {
 }
 
 // The costliest stream of a list, once per list: lists of a resource map
-// are shared by every context that names the map (verify-28, V28-3).
+// are shared by every context that names the map.
 // pdf.js does not run a stream inside itself (getOperatorList ignores a
 // circular reference), so a list is measured without the node running
 // it, and then not kept for others.
@@ -159,7 +157,7 @@ function measureNode(charger: Charger, node: GraphNode, depth: number): Measured
   if (known !== undefined) return known;
   if (charger.open.has(node) || depth > MAX_NESTING_DEPTH) overCap();
   // An inline image pdf.js may decode at a size nothing here charges
-  // (find-decodable-image.ts; verify-31, V31-1). Text extraction never
+  // (find-decodable-image.ts). Text extraction never
   // builds an image, so only the probe refuses it.
   if (charger.refusesImages && node.scan.decodesImage) overCap();
   charger.open.add(node);
@@ -212,13 +210,13 @@ function chargeGraph(graph: ExecutionGraph, caps: ContentCaps | undefined): Char
 // stream that cannot be decoded, a graph past its caps (nodes, entries,
 // fonts), or a cycle of two or more streams. A stream that names itself
 // is charged without that edge, as pdf.js ignores the circular
-// reference (verify-29, V29-5).
+// reference.
 export function chargeDocument(document: PDFDocument): void {
   chargeGraph(buildExecutionGraph(document.context, listPageRoots(document)), undefined);
 }
 
 // What selecting each cell once costs, by the page bytes it adds: the
-// probe's cell pages are filled up to the page cap (verify-28, V28-4).
+// probe's cell pages are filled up to the page cap.
 export function measureCellBytes(cells: readonly GraphNode[], caps: ContentCaps): number[] {
   const charger = createCharger(caps);
   return cells.map((cell) => measureNode(charger, cell, 0).charge.bytes);
@@ -227,10 +225,10 @@ export function measureCellBytes(cells: readonly GraphNode[], caps: ContentCaps)
 // pdf.js builds a Type 3 font's glyph lists once per document, with the
 // font's /Resources or, lacking them, the resources of wherever it is
 // first loaded (loadType3Data), and a viewer loads pages in the order a
-// reader shows them (verify-27, V27-2). So a font without resources
+// reader shows them. So a font without resources
 // whose glyphs name any resource, found in two contexts of the graph
 // (a page's, a form's, a soft mask group's, a glyph's, or a tiling
-// cell's merged set; verify-28, V28-1), builds differently by reading
+// cell's merged set), builds differently by reading
 // order: no probe order checks them all. The other caches pdf.js
 // 6.5.438 keeps for a document (colour spaces, images, functions) hold
 // nothing that moves a graphics state, and forms and cells are built

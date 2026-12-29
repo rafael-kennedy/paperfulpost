@@ -5,7 +5,7 @@ import { createAppError, createParamError } from '@/errors/app-error';
 import { advanceSignatureRequest } from '@/requests/advance-signature-request';
 import type { WalkTarget } from '@/requests/plan-advance-walk';
 import { readStatusDetails, REQUEST_OUTCOMES, REQUEST_STATUSES, type RequestStatus } from '@/requests/requests-shared';
-import { readPDFUploadBody, runWithUpload } from '@/files/files-contract';
+import { readPDFUploadBody, runWithUpload } from '@/uploads/uploads-contract';
 import { RATE_LIMIT_RULES, enforceRateLimit } from '@/rate-limits/rate-limits-contract';
 import { cancelSignatureRequest } from '@/requests/cancel-signature-request';
 import { createQuote } from '@/requests/create-quote';
@@ -17,13 +17,14 @@ import {
   createRequestBodySchema, listRequestsQuerySchema, metadataBodySchema, quoteBodySchema, quoteSchema, signatureRequestSchema,
 } from '@/requests/signature-request-schemas';
 import { updateRequestMetadata } from '@/requests/update-request-metadata';
-import { readAPIKey, runAccountTransaction, type APIContext } from '@/server/api-context';
-import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/server/api-schemas';
-import { createRouteApp } from '@/server/create-route-app';
-import { runIdempotentRoute } from '@/server/run-idempotent-route';
+import { readAPIKey, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
+import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
+import { createRouteApp } from '@/api-kit/create-route-app';
+import { runIdempotentRoute } from '@/api-kit/run-idempotent-route';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { readRequestSealing } from '@/requests/requests-contract';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
+import type { SealingContext } from '@/vault/vault-contract';
 
 const TAG = ['Signature requests'];
 const requestParams = idParamsSchema('sr');
@@ -124,23 +125,30 @@ const quoteRoute = createRoute({
 });
 
 // The request as it is now, without links, sealed under its own key: what
-// a replay shows when the saved response is missing (V4-1) or deleted.
+// a replay shows when the saved response is missing or deleted.
 async function renderRequest(c: APIContext, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
-  const body = await retrieveSignatureRequest(c, requestID);
-  const sealing = await runAccountTransaction(c, async (tx) => readRequestSealing(tx, requestID));
+  const body = await retrieveSignatureRequest(readAccountScope(c), requestID);
+  const sealing = await runAccountTransaction(readAccountScope(c), async (tx) => readRequestSealing(tx, requestID));
   return { body, savedBody: body, sealing };
+}
+
+// The key a request's saved response is sealed under.
+async function readSavedSealing(c: APIContext, requestID: string): Promise<SealingContext> {
+  const sealing = await runAccountTransaction(readAccountScope(c), async (tx) => readRequestSealing(tx, requestID));
+  if (sealing === null) throw createAppError('ERR_INTERNAL');
+  return sealing;
 }
 
 // Every action on one request shares this: a replay returns the saved
 // response, and a request whose data was deleted is shown as it is now.
 async function runRequestAction(c: APIContext, requestID: string, action: (bind: BindClaim) => Promise<IdempotentOutcome<SignatureRequestObject>>): Promise<SignatureRequestObject> {
   return runIdempotentRoute(c, {
-    body: { requestID }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (id) => renderRequest(c, id),
+    body: { requestID }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (id) => renderRequest(c, id), readSealing: async (id) => readSavedSealing(c, id),
   }, action);
 }
 
 async function refuseUntilLater(c: APIContext, requestID: string): Promise<never> {
-  await retrieveSignatureRequest(c, requestID);
+  await retrieveSignatureRequest(readAccountScope(c), requestID);
   throw createAppError('ERR_NOT_AVAILABLE_YET');
 }
 
@@ -150,51 +158,51 @@ export function createRequestsRoutes() {
     const body = await readPDFUploadBody(c, { schema: createRequestBodySchema, store: true });
     const created = await runWithUpload(c.var.deps, body.upload, async (claim) => runIdempotentRoute(c, {
       body: body.input, uploadSHA256: body.upload?.sha256 ?? null,
-      responseSchema: signatureRequestSchema, status: 201, renderCurrent: async (id) => renderRequest(c, id),
+      responseSchema: signatureRequestSchema, status: 201, renderCurrent: async (id) => renderRequest(c, id), readSealing: async (id) => readSavedSealing(c, id),
     }, async (bind) => {
       claim();
-      return createSignatureRequest(c, body, bind);
+      return createSignatureRequest(readAccountScope(c), body, bind);
     }));
     return c.json(created, 201);
   });
   app.openapi(listRequestsRoute, async (c) => {
     await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readAPIKey(c).accountID);
     const query = c.req.valid('query');
-    const listed = await listSignatureRequests(c, { page: query, filters: query, metadata: readMetadataFilters(c.req.queries()) });
+    const listed = await listSignatureRequests(readAccountScope(c), { page: query, filters: query, metadata: readMetadataFilters(c.req.queries()) });
     return c.json({ object: 'list' as const, ...listed }, 200);
   });
-  app.openapi(retrieveRequestRoute, async (c) => c.json(await retrieveSignatureRequest(c, c.req.valid('param').id), 200));
+  app.openapi(retrieveRequestRoute, async (c) => c.json(await retrieveSignatureRequest(readAccountScope(c), c.req.valid('param').id), 200));
   app.openapi(cancelRoute, async (c) => {
     const { id } = c.req.valid('param');
-    return c.json(await runRequestAction(c, id, async (bind) => cancelSignatureRequest(c, id, bind)), 200);
+    return c.json(await runRequestAction(c, id, async (bind) => cancelSignatureRequest(readAccountScope(c), id, bind)), 200);
   });
   app.openapi(signerLinkRoute, async (c) => {
     const { id } = c.req.valid('param');
-    return c.json(await runRequestAction(c, id, async (bind) => rotateSignerLinks(c, id, bind)), 200);
+    return c.json(await runRequestAction(c, id, async (bind) => rotateSignerLinks(readAccountScope(c), id, bind)), 200);
   });
   // Not bound: delete_data commits before it removes the stored objects, and
-  // a retry must run it again to finish a failed remove (V3-4). Running it
+  // a retry must run it again to finish a failed remove. Running it
   // twice is harmless.
   app.openapi(deleteDataRoute, async (c) => {
     const { id } = c.req.valid('param');
-    return c.json(await runRequestAction(c, id, async () => deleteRequestData(c, id)), 200);
+    return c.json(await runRequestAction(c, id, async () => deleteRequestData(readAccountScope(c), id)), 200);
   });
   app.openapi(metadataRoute, async (c) => {
     const { id } = c.req.valid('param');
     const { metadata } = c.req.valid('json');
     return c.json(await runIdempotentRoute(c, {
-      body: { requestID: id, metadata }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (requestID) => renderRequest(c, requestID),
-    }, async () => updateRequestMetadata(c, id, metadata)), 200);
+      body: { requestID: id, metadata }, responseSchema: signatureRequestSchema, status: 200, renderCurrent: async (requestID) => renderRequest(c, requestID), readSealing: async (requestID) => readSavedSealing(c, requestID),
+    }, async () => updateRequestMetadata(readAccountScope(c), id, metadata)), 200);
   });
   app.openapi(extendOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));
   app.openapi(releaseOriginalRoute, async (c) => refuseUntilLater(c, c.req.valid('param').id));
   app.openapi(advanceRoute, async (c) => {
     const target = readAdvanceTarget(c.req.valid('json'));
-    return c.json(await advanceSignatureRequest(c, c.req.valid('param').id, target), 200);
+    return c.json(await advanceSignatureRequest(readAccountScope(c), c.req.valid('param').id, target), 200);
   });
   app.openapi(quoteRoute, async (c) => {
     const body = await readPDFUploadBody(c, { schema: quoteBodySchema, store: false });
-    return c.json(await createQuote(c, body), 200);
+    return c.json(await createQuote(readAccountScope(c), body), 200);
   });
   return app;
 }

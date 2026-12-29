@@ -15,10 +15,10 @@ export function readLocalDatabaseName(): string {
   if (process.env['PFP_MANUAL'] !== '1') return LOCAL_DATABASE_NAME;
   return z.object({ MANUAL_DATABASE_NAME: z.string() }).parse(createRequire(import.meta.url)('./manual-database.cjs')).MANUAL_DATABASE_NAME;
 }
-// Plan A's Workers with a .dev.vars. The api Worker's config arrives in
-// unit 2; its .dev.vars is written now so the seed can hash its test key.
+// The Workers with a .dev.vars. The api Worker's .dev.vars lets the seed
+// hash its test key.
 // The webhooks Worker's holds no secret, only the local receiver origin.
-// intake-dev is the local-only dev intake (unit 5p).
+// intake-dev is the local-only dev intake.
 export const WORKER_NAMES = ['api', 'vault', 'files', 'webhooks', 'intake-dev'] as const;
 export type WorkerName = (typeof WORKER_NAMES)[number];
 

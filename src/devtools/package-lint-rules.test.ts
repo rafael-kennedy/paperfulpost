@@ -1,9 +1,8 @@
-// The lint rules that hold the SDK, CLI and MCP packages (verify-33,
-// V33-5). Breaks when the package exception lets classes outside the SDK's
-// error module, lets the console or process.stdout and process.stderr
-// into SDK library code (it ships to integrators and holds keys and webhook
-// secrets; verify-34, V34-6), or when Workers code
-// under src/ may import packages/ or scripts/.
+// The lint rules that hold the SDK, CLI and MCP packages. Breaks when the
+// package exception lets classes outside the SDK's error module, lets the
+// console or process.stdout and process.stderr into SDK library code (it
+// ships to integrators and holds keys and webhook secrets), or when Workers
+// code under src/ may import packages/ or scripts/.
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -49,17 +48,17 @@ describe('package lint rules', () => {
     const rule = config.forbidden.filter((forbidden) => forbidden.name === 'packages-and-scripts-stay-out-of-src');
     expect(rule).toHaveLength(1);
     const base = await mkdtemp(join(tmpdir(), 'paperful-depcruise-'));
-    for (const folder of ['src/server', 'src/devtools', 'packages/paperful/src', 'scripts']) await mkdir(join(base, folder), { recursive: true });
+    for (const folder of ['src/api', 'src/devtools', 'packages/paperful/src', 'scripts']) await mkdir(join(base, folder), { recursive: true });
     await writeFile(join(base, 'packages/paperful/src/paperful-client.ts'), 'export const PROBE = 1;\n');
     await writeFile(join(base, 'scripts/emit-probe.ts'), 'export const SCRIPT_PROBE = 1;\n');
     const imports = "import { PROBE } from '../../packages/paperful/src/paperful-client.ts';\nimport { SCRIPT_PROBE } from '../../scripts/emit-probe.ts';\nexport const PROBES = [PROBE, SCRIPT_PROBE];\n";
-    await writeFile(join(base, 'src/server/probe-route.ts'), imports);
+    await writeFile(join(base, 'src/api/probe-route.ts'), imports);
     await writeFile(join(base, 'src/devtools/probe-sdk.test.ts'), imports);
     await writeFile(join(base, 'src/devtools/probe-tool.ts'), imports);
     const result = await cruise(['src'], { validate: true, ruleSet: { forbidden: rule }, baseDir: base });
     const output = result.output;
     if (typeof output === 'string') throw new TypeError('expected a cruise result');
     const violations = output.summary.violations.map((violation) => `${violation.from} -> ${violation.to}`).sort();
-    expect(violations).toEqual(['src/server/probe-route.ts -> packages/paperful/src/paperful-client.ts', 'src/server/probe-route.ts -> scripts/emit-probe.ts']);
+    expect(violations).toEqual(['src/api/probe-route.ts -> packages/paperful/src/paperful-client.ts', 'src/api/probe-route.ts -> scripts/emit-probe.ts']);
   });
 });

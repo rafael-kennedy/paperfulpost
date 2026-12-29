@@ -6,8 +6,8 @@ import { routePath } from 'hono/route';
 import type { ZodError } from 'zod';
 import { AppError, createParamError, toAppError } from '@/errors/app-error';
 import { ERROR_DOCS_URL, PUBLIC_ERROR_CODES } from '@/errors/errors-shared';
-import { logDebugCause, logEvent } from '@/server/log-event';
-import type { APIContext } from '@/server/api-context';
+import { logDebugCause, logEvent } from '@/logging/logging-contract';
+import type { APIContext } from '@/api-kit/api-context';
 
 // Hono and the validators throw HTTPException for malformed JSON and
 // unsupported media types.

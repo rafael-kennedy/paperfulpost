@@ -1,17 +1,15 @@
 // What one content stream asks of pdf.js, read once per stream by the
 // execution graph (build-execution-graph.ts) and charged by
-// measure-content-streams.ts (verify-06, V6-2; verify-28).
+// measure-content-streams.ts.
 //
-// A Do or gs is matched to its operand only when it is a token of its
-// own right after a name token, with nothing but whitespace between
-// (verify-29, V29-3): pdf.js then runs the resource of that name, which
-// is decoded as pdf.js decodes it (#xx escapes included). Every other Do
-// or gs is counted, not matched (verify-07, V7-1): one glued to other
-// bytes ("qDo"), after a comment, a number or a bracket, or anywhere from
-// an inline image on may take an operand pdf.js left over from an earlier
-// operator, so it may run any form or soft mask group in reach. gs runs a
-// soft mask group each time it sets a graphics state that has one
-// (verify-28, V28-2).
+// A Do or gs is matched to its operand only when it is a token of its own
+// right after a name token, with nothing but whitespace between: pdf.js then
+// runs the resource of that name, which is decoded as pdf.js decodes it (#xx
+// escapes included). Every other Do or gs is counted, not matched: one glued
+// to other bytes ("qDo"), after a comment, a number or a bracket, or anywhere
+// from an inline image on may take an operand pdf.js left over from an
+// earlier operator, so it may run any form or soft mask group in reach. gs
+// runs a soft mask group each time it sets a graphics state that has one.
 import { MAX_STRING_BYTES } from '@/pdf-worker/canonicalize-content';
 import { findDecodableImage } from '@/pdf-worker/find-decodable-image';
 import { decodeNameBytes, readContentToken, skipWhitespace, type ContentToken } from '@/pdf-worker/read-content-token';
@@ -25,7 +23,7 @@ import { decodeNameBytes, readContentToken, skipWhitespace, type ContentToken } 
 // solidus, so content without one reaches no resource. overlong: a
 // string past MAX_STRING_BYTES, which building the copy refuses.
 // decodesImage: an inline image pdf.js may decode even at maxImageSize 0
-// (find-decodable-image.ts; verify-31, V31-1), which the stamp probe
+// (find-decodable-image.ts), which the stamp probe
 // refuses.
 export type ContentScan = {
   readonly strings: number; readonly draws: number; readonly states: number; readonly text: number; readonly operators: number;
