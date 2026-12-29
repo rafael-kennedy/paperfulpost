@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Approved |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.6 |
 | Date | 2026-12-29 |
@@ -233,6 +233,7 @@ and LLM sections do not apply.
 | Round | File | Verdict |
 |---|---|---|
 | 1 | [verify-01.md](verify-01.md) | FINDINGS |
+| 2 | [verify-02.md](verify-02.md) | PASS |
 
 ## Concerns
 
@@ -246,11 +247,18 @@ None.
 - ASR R2-2: a second `create_api_key` replaces the first. The tool text says to
   ask again only when the link expired. R2-4: not done, for the reason in the
   R1-2 rebuttal.
+- Left as they are: V2-1, an empty `HOME` or a relative `XDG_CONFIG_HOME` still
+  resolves under the working directory; V2-2, a plain http URL edited into
+  `config.json` by hand is not refused by the MCP server.
 
 ## Token actuals
 
-_Appended after completion._
+| # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
+|---|---|---|---|---|---|---|
+| 1 | Build, tests, docs and plan (orchestrator session) | 130k | not known | not known | not known | not reported to the session |
+| 2 | ASR rounds 1 and 2 | 300k | 344k | not split out | 1.1 | subagent usage reports |
+| 3 | Verification rounds 1 and 2 | 150k | 203k | not split out | 1.4 | subagent usage reports |
 
 ## Retrospective
 
-_Required if any ratio exceeds 1.5._
+None: no measured ratio exceeds 1.5.
