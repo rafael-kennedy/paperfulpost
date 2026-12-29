@@ -4,8 +4,7 @@ import { z } from 'zod';
 import { STAFF_API_PATH } from '@/staff/staff-shared';
 
 // pending: not filed or shredded yet. held: in a sleeve. destroyed:
-// shredded before a witness. released: mailed to the address the account
-// gave.
+// shredded. released: mailed to the address the account gave.
 export const ORIGINAL_STATES = ['pending', 'held', 'destroyed', 'released'] as const;
 
 // A release waits for the account user's confirmation, then for a
@@ -15,14 +14,13 @@ export const RELEASE_STATES = ['pending', 'confirmed', 'mailed'] as const;
 export const ORIGINALS_API_PATH = `${STAFF_API_PATH}/originals`;
 
 const sleeveSchema = z.string().regex(/^[A-Za-z0-9-]{1,32}$/u);
-const staffIDSchema = z.string().min(1).max(64);
 const requestIDSchema = z.string().regex(/^sr_[A-Za-z0-9]{1,64}$/u);
 
 export const fileBodySchema = z.object({ request_id: requestIDSchema, sleeve: sleeveSchema }).strict();
-export const shredAtIntakeBodySchema = z.object({ request_id: requestIDSchema, witness_id: staffIDSchema }).strict();
-export const shredOriginalBodySchema = z.object({ request_id: requestIDSchema, witness_id: staffIDSchema }).strict();
-export const shredPageBodySchema = z.object({ intake_id: z.string().min(1).max(80), scan_page: z.number().int().min(1).max(50), witness_id: staffIDSchema }).strict();
-export const shredUnmatchedBodySchema = z.object({ intake_id: z.string().min(1).max(80), witness_id: staffIDSchema }).strict();
+export const shredAtIntakeBodySchema = z.object({ request_id: requestIDSchema }).strict();
+export const shredOriginalBodySchema = z.object({ request_id: requestIDSchema }).strict();
+export const shredPageBodySchema = z.object({ intake_id: z.string().min(1).max(80), scan_page: z.number().int().min(1).max(50) }).strict();
+export const shredUnmatchedBodySchema = z.object({ intake_id: z.string().min(1).max(80) }).strict();
 export const mailReleaseBodySchema = z.object({ request_id: requestIDSchema, tracking_number: z.string().regex(/^[A-Za-z0-9]{8,40}$/u) }).strict();
 
 const SHRED_REASONS = ['delete_data', 'hold_expired', 'destroy_after_outcome', 'request_ended', 'test_page', 'duplicate', 'unmatched'] as const;

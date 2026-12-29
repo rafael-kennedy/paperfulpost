@@ -43,7 +43,7 @@ function addFileStepRoutes(app: Hono<StaffHonoEnv>): void {
   });
   app.post(`${intake}/shred`, async (c) => {
     const body = await readJSONBody(c, shredAtIntakeBodySchema);
-    const done = await shredAtIntake(readCall(c), readParam(c, 'id', INTAKE_ID), { requestID: body.request_id, witnessID: body.witness_id });
+    const done = await shredAtIntake(readCall(c), readParam(c, 'id', INTAKE_ID), { requestID: body.request_id });
     return c.json({ intake_state: done.intakeState });
   });
 }
@@ -52,17 +52,17 @@ function addShredListRoutes(app: Hono<StaffHonoEnv>): void {
   app.get(`${ORIGINALS_API_PATH}/shred_list`, async (c) => c.json({ data: await readShredList(readCall(c)) }));
   app.post(`${ORIGINALS_API_PATH}/shred`, async (c) => {
     const body = await readJSONBody(c, shredOriginalBodySchema);
-    await shredOriginal(readCall(c), { requestID: body.request_id, witnessID: body.witness_id });
+    await shredOriginal(readCall(c), { requestID: body.request_id });
     return c.json({ shredded: true });
   });
   app.post(`${ORIGINALS_API_PATH}/shred_page`, async (c) => {
     const body = await readJSONBody(c, shredPageBodySchema);
-    await shredPage(readCall(c), { intakeID: body.intake_id, scanPage: body.scan_page, witnessID: body.witness_id });
+    await shredPage(readCall(c), { intakeID: body.intake_id, scanPage: body.scan_page });
     return c.json({ shredded: true });
   });
   app.post(`${ORIGINALS_API_PATH}/shred_unmatched`, async (c) => {
     const body = await readJSONBody(c, shredUnmatchedBodySchema);
-    await shredUnmatched(readCall(c), { intakeID: body.intake_id, witnessID: body.witness_id });
+    await shredUnmatched(readCall(c), { intakeID: body.intake_id });
     return c.json({ shredded: true });
   });
 }

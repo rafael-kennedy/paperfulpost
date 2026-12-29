@@ -1,7 +1,7 @@
 // The custodian's work after intakes close: the shred list (held paper
 // whose hold ended, whose request ended with nothing to keep, or whose data
 // the caller deleted; test pages and duplicates; unmatched envelopes after
-// 90 days), each shredded before a witness, and the releases account users
+// 90 days), and the releases account users
 // confirmed, each mailed by USPS Priority Mail with its tracking number.
 // The release address is opened only for its label, and is deleted 90 days
 // after the release (the marker is put before the commit).
@@ -27,10 +27,10 @@ export async function readShredList(call: StaffCall): Promise<ShredListItem[]> {
 
 const closedRowSchema = z.object({ closed: z.boolean() });
 
-export async function shredOriginal(call: StaffCall, shredded: { readonly requestID: string; readonly witnessID: string }): Promise<void> {
+export async function shredOriginal(call: StaffCall, shredded: { readonly requestID: string }): Promise<void> {
   const { deps } = call;
   const recorded = await runStaffTransaction(deps, call.login, async (tx) => {
-    const row = closedRowSchema.parse((await queryRows(tx, sql`select staff_original_shred(${shredded.requestID}, ${shredded.witnessID}) as closed`))[0]);
+    const row = closedRowSchema.parse((await queryRows(tx, sql`select staff_original_shred(${shredded.requestID}) as closed`))[0]);
     return finishOriginalChange(tx, deps, { requestID: shredded.requestID, disposed: true, closed: row.closed });
   });
   if (recorded !== null) await enqueueOutboxRows(deps.queue, [recorded.outboxID]);
@@ -38,19 +38,19 @@ export async function shredOriginal(call: StaffCall, shredded: { readonly reques
 
 const pageRowSchema = z.object({ request_id: z.string(), bound: z.boolean() });
 
-type ShreddedPage = { readonly intakeID: string; readonly scanPage: number; readonly witnessID: string };
+type ShreddedPage = { readonly intakeID: string; readonly scanPage: number };
 
 export async function shredPage(call: StaffCall, shredded: ShreddedPage): Promise<void> {
   const { deps } = call;
   await runStaffTransaction(deps, call.login, async (tx) => {
     const row = pageRowSchema.parse((await queryRows(tx,
-      sql`select * from staff_page_shred(${shredded.intakeID}, ${shredded.scanPage}, ${shredded.witnessID})`))[0]);
+      sql`select * from staff_page_shred(${shredded.intakeID}, ${shredded.scanPage})`))[0]);
     if (row.bound) await finishOriginalChange(tx, deps, { requestID: row.request_id, disposed: false, closed: false });
   });
 }
 
-export async function shredUnmatched(call: StaffCall, shredded: { readonly intakeID: string; readonly witnessID: string }): Promise<void> {
-  await runStaffTransaction(call.deps, call.login, async (tx) => queryRows(tx, sql`select staff_unmatched_shred(${shredded.intakeID}, ${shredded.witnessID})`));
+export async function shredUnmatched(call: StaffCall, shredded: { readonly intakeID: string }): Promise<void> {
+  await runStaffTransaction(call.deps, call.login, async (tx) => queryRows(tx, sql`select staff_unmatched_shred(${shredded.intakeID})`));
 }
 
 const releaseRowSchema = z.object({ confirmed_at: z.coerce.date() }).loose();

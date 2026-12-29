@@ -39,10 +39,8 @@ Recommended answer first. "Yes to all recommended" is a valid reply.
 6. **Refund on close (C8).** Refund the balance minus the Stripe fee
    Stripe keeps, or the full balance. Recommended: minus the fee. Blocks
    live close only; counsel may overrule.
-7. **Accepted risks from verification.** (a) Turning on two-factor sign-in
-   does not first ask the user to sign in again. (b) A staff member who is
-   both custodian and verifier can view a document while filing the
-   original. Recommended: accept both for v1.
+7. **Accepted risk from verification.** Turning on two-factor sign-in
+   does not first ask the user to sign in again. Recommended: accept for v1.
 
 ## Part 2: accounts and paperwork (any order, start early)
 
@@ -92,7 +90,7 @@ opened (the scripts refuse to run inside an agent session or CI).
 15. **Staff GitHub organization.** github.com > **+** > New organization >
     Free, name `paperfulpost-staff`. Settings > Authentication security >
     tick "Require two-factor authentication for everyone" > Save. People >
-    Invite member: yourself first, then staff.
+    Invite member: yourself, if you are not listed already.
 16. **Access in front of the staff console.** Dashboard > Zero Trust:
     team name `paperfulpost`, Free plan.
     - GitHub: the staff org > Settings > Developer settings > OAuth Apps >
@@ -160,7 +158,8 @@ opened (the scripts refuse to run inside an agent session or CI).
 23. **Deploy.** `pnpm exec playwright install chromium` once. Then, on a
     clean `main` with all five values from steps 12 to 14 in the shell:
     `pnpm deploy:production`. It refuses anything unsafe and says why.
-24. **First admin.** `pnpm staff:grant <your email> admin --production`.
+24. **Your staff roles.** You hold all five, so you can run every step alone:
+    `for r in receiver verifier attester custodian admin; do pnpm staff:grant <your email> $r --production; done`
     Open https://staff.paperfulpost.com, sign in with GitHub, and check
     the admin sign-in alert reached `OPERATOR_ALERT_EMAIL`.
 25. **Smoke account.** Staff console > Create test account. **Save** the

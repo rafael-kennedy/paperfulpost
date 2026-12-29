@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR |
+| Status | Approved |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.6 |
 | Date | 2026-12-29 |
@@ -64,14 +64,14 @@ or an optional one, would leave a control on paper that nobody performs.
   `openapi.json` and the three SDKs are regenerated.
 - **Runbooks.** `go-live.md`: step 24 grants all five roles to Rafael (today
   only `admin`, which cannot open, check or shred mail); step 15 invites only
-  him; decision 7(b), a risk that exists only if roles are split, goes.
+  him; decision 7(b), which asks him to accept that one person holds two
+  roles, goes, since that is how he works by design.
   `first-deploy.md` R9 matches.
 - **Plans 0001 and 0007.** Current-spec lines about a witness, a two-person
   shop and a later two-person rule are edited, since agents build from them.
 
-Function argument changes: the definer functions are recreated by the schema
-load, and the old overloads must not survive it. The migration drops the four
-old signatures and the two helper functions explicitly if the loader does not.
+The schema load drops and recreates every function, so no old signature
+survives. Migration 0023 only changes the `originals` table.
 
 Rejected: a setting that switches the witness on later (unused code; add it if
 a second person ever exists).
@@ -90,7 +90,7 @@ a second person ever exists).
 
 | Change | Generator | Migration | Rollback |
 |---|---|---|---|
-| `originals.witness_id` removed, `originals_witness` removed, `originals_status` without it | `generateDestroyedOriginal` loses `witnessID` | `0023` | Adds the nullable column, key and old checks back; it fails if shredded rows exist, which is stated in the file |
+| `originals.witness_id` removed, `originals_witness` removed, `originals_status` without it | `generateDestroyedOriginal` loses `witnessID` | `0023` | Adds the nullable column, key and old checks back, `originals_status` as `NOT VALID` so rows shredded meanwhile do not block it |
 
 ## Tests
 
@@ -114,7 +114,8 @@ stay. No new input, external call or secret. Tenant isolation is unchanged.
 
 ## Compliance impact
 
-- CC6: role checks and the audit log are unchanged.
+- CC6: role checks and the audit log are unchanged. One operator holds every
+  role, by design.
 - C1: secure disposal is still logged with actor and time. SOC2 does not
   require a witness for in-house shredding.
 
@@ -131,6 +132,7 @@ None. His request decides it.
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | [asr-01.md](asr-01.md) | APPROVED, 6 minors, folded in |
 
 ### Rebuttals
 
