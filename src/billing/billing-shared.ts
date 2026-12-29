@@ -12,8 +12,9 @@ export type BalanceView = z.infer<typeof balanceViewSchema>;
 // 2026-12-15 (docs/plans/0003-marketing-site/prices.md). Each row has the
 // shape of a price_list row. A price change is a new row here with a later
 // effectiveFrom, 30 days after notice, and a site rebuild on that day.
+// Rafael confirmed this list, with the creation fee, on 2026-12-29.
 
-export type PriceLineCode = 'pages' | 'minimum' | 'unbranded' | 'attestation' | 'outbound_mail' | 'hold_first_year' | 'hold_further_year' | 'release';
+export type PriceLineCode = 'pages' | 'minimum' | 'creation_fee' | 'unbranded' | 'attestation' | 'outbound_mail' | 'hold_first_year' | 'hold_further_year' | 'release';
 
 export type ListPrice = { readonly line: PriceLineCode; readonly cents: number; readonly effectiveFrom: string };
 
@@ -22,6 +23,9 @@ const DECIDED = '2026-12-15';
 export const LIST_PRICES: readonly ListPrice[] = [
   { line: 'pages', cents: 50, effectiveFrom: DECIDED },
   { line: 'minimum', cents: 200, effectiveFrom: DECIDED },
+  // Carved out of the pages line, not added to it; kept when the caller
+  // cancels or the request expires.
+  { line: 'creation_fee', cents: 5, effectiveFrom: DECIDED },
   { line: 'unbranded', cents: 100, effectiveFrom: DECIDED },
   { line: 'attestation', cents: 500, effectiveFrom: DECIDED },
   { line: 'outbound_mail', cents: 300, effectiveFrom: DECIDED },

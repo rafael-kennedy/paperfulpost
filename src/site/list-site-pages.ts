@@ -157,6 +157,7 @@ function describeLine(line: PriceLineCode): { readonly labelKey: CopyKey; readon
   switch (line) {
     case 'pages': return { labelKey: 'COPY_SITE_PRICE_PAGES', unitKey: 'COPY_SITE_UNIT_PAGE' };
     case 'minimum': return { labelKey: 'COPY_SITE_PRICE_MINIMUM', unitKey: 'COPY_SITE_UNIT_REQUEST' };
+    case 'creation_fee': return { labelKey: 'COPY_SITE_PRICE_CREATION_FEE', unitKey: 'COPY_SITE_UNIT_CREATION_FEE' };
     case 'unbranded': return { labelKey: 'COPY_SITE_PRICE_UNBRANDED', unitKey: 'COPY_SITE_UNIT_ADD_REQUEST' };
     case 'attestation': return { labelKey: 'COPY_SITE_PRICE_ATTESTATION', unitKey: 'COPY_SITE_UNIT_ADD_REQUEST' };
     case 'outbound_mail': return { labelKey: 'COPY_SITE_PRICE_OUTBOUND_MAIL', unitKey: 'COPY_SITE_UNIT_ADD_REQUEST' };
@@ -323,7 +324,7 @@ export function listSitePages(day: string): readonly SitePage[] {
       path: '/pricing/', titleKey: 'COPY_SITE_PRICING_TITLE', descriptionKey: 'COPY_SITE_PRICING_DESCRIPTION', structuredData: buildOffers(day),
       sections: [
         { kind: 'hero', headingKey: 'COPY_SITE_PRICING_HEADING', bodyKey: 'COPY_SITE_PRICING_LEAD', actions: [READ_DOCS] },
-        { kind: 'prices', headingKey: 'COPY_SITE_PRICING_BASE_HEADING', rows: buildPriceRows(['pages', 'minimum'], day), noteKey: 'COPY_SITE_PRICING_BASE_NOTE' },
+        { kind: 'prices', headingKey: 'COPY_SITE_PRICING_BASE_HEADING', rows: buildPriceRows(['pages', 'minimum', 'creation_fee'], day), noteKey: 'COPY_SITE_PRICING_BASE_NOTE' },
         { kind: 'examples', headingKey: 'COPY_SITE_PRICING_EXAMPLES_HEADING', rows: buildExamples(day) },
         { kind: 'prices', headingKey: 'COPY_SITE_ADD_ONS_HEADING', rows: buildPriceRows(['unbranded', 'attestation', 'outbound_mail', 'hold_first_year', 'hold_further_year', 'release'], day), noteKey: 'COPY_SITE_PRICING_ADD_ONS_NOTE' },
         { kind: 'list', headingKey: 'COPY_SITE_ENTERPRISE_HEADING', bodyKey: 'COPY_SITE_PRICING_ENTERPRISE_LINE', itemKeys: ENTERPRISE_OPTIONS, action: { labelKey: 'COPY_SITE_ACTION_ENTERPRISE', href: '/enterprise/', tone: 'secondary' } },
