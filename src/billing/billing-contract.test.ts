@@ -1,13 +1,16 @@
 // The creation fee is carved out of the pages line, settles on
 // an end the caller caused or accepted, and comes back when we end the
 // request; every other line not done is refunded on cancel and expiry.
-// The hold is priced by the year begun, and a release only when listed.
-import { describe, expect, it } from 'vitest';
-import { priceRelease, priceRequest } from '@/billing/billing-contract';
+// The letter includes 3 pages and the return envelope, the hold is priced
+// by the year begun, and the migrated list is the one tests use.
+import { describe, expect, inject, it } from 'vitest';
+import { priceHoldExtension, priceRelease, priceRequest } from '@/billing/billing-contract';
+import { TEST_PRICE_LINES } from '@/billing/generate-price-line';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, type TestClient } from '@/test-utils/test-client';
+import { openSnapshot } from '@/test-utils/test-database';
 import { createRequestThroughAPI } from '@/test-utils/webhook-fixtures';
 
 const app = useTestApp();
@@ -44,7 +47,7 @@ describe('pricing with a creation fee', () => {
 
   it('charges no fee line when the list has none, and never more fee than the pages amount', () => {
     const list = new Map([['pages', 50], ['minimum', 200]]);
-    const options = { mode: 'test', pageCount: 3, branding: 'standard', attestation: false, holdDays: null, mail: 'none' } as const;
+    const options = { mode: 'test', pageCount: 3, branding: 'standard', attestation: false, holdDays: null, mail: false } as const;
     expect(priceRequest(list, options).lines.map((line) => [line.code, line.amount])).toEqual([['pages', 200]]);
     const capped = priceRequest(new Map([...list, ['creation_fee', 900]]), options);
     expect([capped.total, capped.lines.map((line) => [line.code, line.amount])]).toEqual([200, [['creation_fee', 200], ['pages', 0]]]);
@@ -104,15 +107,51 @@ describe('charges at the end of a request', () => {
   });
 });
 
-describe('pricing by the year and the release', () => {
-  it('charges the hold per year begun, and the release only when the list has a price for it', () => {
-    const list = new Map([['pages', 50], ['hold', 500]]);
-    const hold = (holdDays: number) => priceRequest(list, { mode: 'live', pageCount: 1, branding: 'standard', attestation: false, holdDays, mail: 'none' })
-      .lines.find((line) => line.code === 'hold')?.quantity;
-    expect([hold(30), hold(365), hold(366), hold(2555)]).toEqual([1, 1, 2, 7]);
-    expect(priceRelease(list)).toEqual({ currency: 'usd', total: 0, lines: [] });
-    expect(priceRelease(new Map([['release', 900]])).lines).toEqual([
-      { code: 'release', quantity: 1, unitAmount: 900, amount: 900, state: 'refundable', settlesOn: 'release_accepted' },
+describe('the shipped list', () => {
+  it('is exactly TEST_PRICE_LINES in a freshly migrated database, at the decision instant', async () => {
+    const pg = await openSnapshot(inject('testDatabaseSnapshot'));
+    try {
+      const rows = (await pg.query<{ line: string; cents: number; effective_from: Date }>('select line, cents, effective_from from price_list order by line')).rows;
+      expect(rows.map((row) => ({ line: row.line, cents: row.cents }))).toEqual([...TEST_PRICE_LINES].sort((a, b) => (a.line < b.line ? -1 : 1)));
+      expect(new Set(rows.map((row) => row.effective_from.toISOString()))).toEqual(new Set(['2026-12-29T19:30:00.000Z']));
+    } finally {
+      await pg.close();
+    }
+  });
+});
+
+describe('the letter, the hold by the year and the release', () => {
+  it('includes 3 pages and the return envelope in the letter, charging each page after those', async () => {
+    const client = await arrange(4007);
+    const signer = { name: 'Test Signer', address: { line1: '1 Synthetic Way', city: 'Testville', state: 'KY', postal_code: '40403' } };
+    const letterLines = async (pageCount: number, delivery: string) => {
+      const quoted = await client.post('/v1/quotes', { json: { page_count: pageCount, signer, delivery } });
+      expect(quoted.status, JSON.stringify(quoted.body)).toBe(200);
+      const price = quoted.body['price'] as { total: number; lines: { code: string; quantity: number; amount: number }[] };
+      return { total: price.total, lines: price.lines.filter((line) => line.code.startsWith('outbound')).map((line) => [line.code, line.quantity, line.amount]) };
+    };
+    expect(await letterLines(3, 'mail')).toEqual({ total: 500, lines: [['outbound_letter', 1, 300]] });
+    expect(await letterLines(5, 'mail')).toEqual({ total: 590, lines: [['outbound_letter', 1, 300], ['outbound_page', 2, 40]] });
+    expect(await letterLines(3, 'mail_with_return_envelope')).toEqual(await letterLines(3, 'mail'));
+  });
+
+  it('charges the first hold year and each further year begun, extensions at the further-year price', () => {
+    const list = new Map(TEST_PRICE_LINES.map((row) => [row.line, row.cents]));
+    const hold = (holdDays: number) => priceRequest(list, { mode: 'live', pageCount: 1, branding: 'standard', attestation: false, holdDays, mail: false })
+      .lines.filter((line) => line.code.startsWith('hold')).map((line) => [line.code, line.quantity, line.amount]);
+    expect(hold(365)).toEqual([['hold', 1, 200]]);
+    expect(hold(400)).toEqual([['hold', 1, 200], ['hold_further_year', 1, 150]]);
+    expect(hold(2555)).toEqual([['hold', 1, 200], ['hold_further_year', 6, 900]]);
+    expect(priceHoldExtension(list, 400).lines).toEqual([
+      { code: 'hold_extension', quantity: 2, unitAmount: 150, amount: 300, state: 'refundable', settlesOn: 'hold_filed' },
     ]);
+  });
+
+  it('charges the release fee and its postage, both settling when the release is accepted', () => {
+    const list = new Map(TEST_PRICE_LINES.map((row) => [row.line, row.cents]));
+    expect(priceRelease(list)).toEqual({ currency: 'usd', total: 1997, lines: [
+      { code: 'release', quantity: 1, unitAmount: 800, amount: 800, state: 'refundable', settlesOn: 'release_accepted' },
+      { code: 'release_postage', quantity: 1, unitAmount: 1197, amount: 1197, state: 'refundable', settlesOn: 'release_accepted' },
+    ] });
   });
 });

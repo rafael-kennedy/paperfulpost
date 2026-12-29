@@ -176,6 +176,13 @@
       "when": 1798567663347,
       "tag": "0024_simpler_intake",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798573220753,
+      "tag": "0025_dec15_prices",
+      "breakpoints": true
     }
   ]
 }

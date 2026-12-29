@@ -89,8 +89,8 @@ def sync_detailed(
     """ Extend the hold on the original
 
      Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged
-    as a hold_extension line, by the year begun at the hold price. The whole hold from receipt stays
-    within 2555 days.
+    as a hold_extension line, by the year begun at the further-year price; each hold and each extension
+    is priced by the years it begins. The whole hold from receipt stays within 2555 days.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -127,8 +127,8 @@ def sync(
     """ Extend the hold on the original
 
      Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged
-    as a hold_extension line, by the year begun at the hold price. The whole hold from receipt stays
-    within 2555 days.
+    as a hold_extension line, by the year begun at the further-year price; each hold and each extension
+    is priced by the years it begins. The whole hold from receipt stays within 2555 days.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -160,8 +160,8 @@ async def asyncio_detailed(
     """ Extend the hold on the original
 
      Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged
-    as a hold_extension line, by the year begun at the hold price. The whole hold from receipt stays
-    within 2555 days.
+    as a hold_extension line, by the year begun at the further-year price; each hold and each extension
+    is priced by the years it begins. The whole hold from receipt stays within 2555 days.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -198,8 +198,8 @@ async def asyncio(
     """ Extend the hold on the original
 
      Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged
-    as a hold_extension line, by the year begun at the hold price. The whole hold from receipt stays
-    within 2555 days.
+    as a hold_extension line, by the year begun at the further-year price; each hold and each extension
+    is priced by the years it begins. The whole hold from receipt stays within 2555 days.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.

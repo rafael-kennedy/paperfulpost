@@ -90,8 +90,8 @@ def sync_detailed(
 
      Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The
     release waits in result.original.release until the account user confirms it in the dashboard (with a
-    fresh password or authenticator check), which charges the release line. A new request replaces one
-    not yet confirmed.
+    fresh password or authenticator check), which charges the release fee and its postage. A new request
+    replaces one not yet confirmed.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -129,8 +129,8 @@ def sync(
 
      Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The
     release waits in result.original.release until the account user confirms it in the dashboard (with a
-    fresh password or authenticator check), which charges the release line. A new request replaces one
-    not yet confirmed.
+    fresh password or authenticator check), which charges the release fee and its postage. A new request
+    replaces one not yet confirmed.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -163,8 +163,8 @@ async def asyncio_detailed(
 
      Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The
     release waits in result.original.release until the account user confirms it in the dashboard (with a
-    fresh password or authenticator check), which charges the release line. A new request replaces one
-    not yet confirmed.
+    fresh password or authenticator check), which charges the release fee and its postage. A new request
+    replaces one not yet confirmed.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.
@@ -202,8 +202,8 @@ async def asyncio(
 
      Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The
     release waits in result.original.release until the account user confirms it in the dashboard (with a
-    fresh password or authenticator check), which charges the release line. A new request replaces one
-    not yet confirmed.
+    fresh password or authenticator check), which charges the release fee and its postage. A new request
+    replaces one not yet confirmed.
 
     Args:
         id (str):  Example: sr_2MqT8wY4hFz.

@@ -56,10 +56,15 @@ here as the record.
    2026-12-29.
 4. ✅ **Deploys only from your Mac (B6).** Settled: you said yes on
    2026-12-29.
-5. ✅ **Prices (C1).** Settled 2026-12-29, as listed: $0.50 a page, $2.00
-   minimum, 5 cent creation fee, $1.00 unbranded, attestation $3.00, hold
-   $5.00 a year, outbound letter $2.50, extra page $0.20, return envelope
-   $0.50. They load into production at step 40.
+5. ✅ **Prices (C1).** Settled 2026-12-29 19:30 UTC: the December 15
+   list. $0.50 a page, $2.00 minimum, 5 cent creation fee, $1.00
+   unbranded; attestation $5.00; outbound letter $3.00 with the return
+   envelope and 3 printed pages included, then $0.20 a page; hold $2.00 for
+   the first year and $1.50 for each further year; release of a held
+   original $8.00 plus postage, $11.97 (USPS Priority Mail Flat Rate
+   Envelope, Commercial price, Notice 123 effective 2026-10-04 through
+   2027-01-17). They load into production by migration
+   `0025_dec15_prices` when you deploy (plan 0013); nothing to paste.
 6. ✅ **Refund on close (C8).** Settled 2026-12-29: refund the balance
    minus the Stripe fee Stripe keeps.
 7. ✅ **Two-factor setup without a fresh sign-in.** Settled 2026-12-29:
@@ -345,13 +350,16 @@ not approve appears" in [sdk-repo/README.md](../../sdk-repo/README.md).
 39. 👤 **Copy.** Edit `src/copy/copy-drafts.json` (every word a user sees;
     the `[Placeholder: ...]` entries first). Whatever you don't edit ships
     as drafted.
-40. 👤 **Prices and legal documents.** When your terms and privacy policy
-    are ready, ask an agent for the SQL file with your prices (step 5) and
-    the documents. Neon console > SQL Editor, database `neondb` > paste >
-    Run.
+40. 👤 **Legal documents.** When your terms and privacy policy are ready,
+    ask an agent for the SQL file with the documents. Neon console > SQL
+    Editor, database `neondb` > paste > Run. Prices are already loaded by
+    the deploy (step 5).
+    Note: USPS changes the Flat Rate Envelope price on 2027-01-17. When it
+    publishes that price, ask an agent for a migration adding a dated
+    `release_postage` row; until then releases are charged $11.97.
 41. 👤 **Live keys.** Rerun `pnpm production:secrets` with the live Stripe
     and Lob values if you skipped them.
 42. 👤 **Switch on.** `pnpm admin --production` sets `live_mode_enabled`.
     Ask an agent for the exact command once steps 8, 40 and 41 are done.
-    Live requests need the PO box for returns, the prices and documents
-    loaded, and the live keys.
+    Live requests need the PO box for returns, the documents loaded, and
+    the live keys.

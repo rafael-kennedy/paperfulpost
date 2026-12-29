@@ -1,4 +1,5 @@
-// Confirmed releases to mail by USPS Priority Mail, oldest first: the
+// Confirmed releases to mail by USPS Priority Mail, oldest first, always in
+// a Flat Rate Envelope (release_postage charges that envelope's price): the
 // address is opened for the label only when asked (and audited), then the
 // tracking number closes the release. One under legal hold is an admin's.
 import { useState } from 'react';

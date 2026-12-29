@@ -84,11 +84,11 @@ function bodyActionRoute(action: string, docs: { readonly operationId: string; r
 
 const extendOriginalRoute = bodyActionRoute('extend_original', {
   operationId: 'extendOriginal', summary: 'Extend the hold on the original', body: extendOriginalBodySchema,
-  description: 'Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged as a hold_extension line, by the year begun at the hold price. The whole hold from receipt stays within 2555 days.',
+  description: 'Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged as a hold_extension line, by the year begun at the further-year price; each hold and each extension is priced by the years it begins. The whole hold from receipt stays within 2555 days.',
 });
 const releaseOriginalRoute = bodyActionRoute('release_original', {
   operationId: 'releaseOriginal', summary: 'Release the original by mail', body: releaseOriginalBodySchema,
-  description: 'Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The release waits in result.original.release until the account user confirms it in the dashboard (with a fresh password or authenticator check), which charges the release line. A new request replaces one not yet confirmed.',
+  description: 'Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The release waits in result.original.release until the account user confirms it in the dashboard (with a fresh password or authenticator check), which charges the release fee and its postage. A new request replaces one not yet confirmed.',
 });
 
 const metadataRoute = createRoute({

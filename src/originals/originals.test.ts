@@ -9,8 +9,6 @@ import { AUDIT_RELEASE_ADDRESS_VIEWED, AUDIT_STAFF_INTAKE_CLAIMED, AUDIT_STAFF_I
 import { accountSessionsTable, accountUsersTable } from '@/auth/auth-schema';
 import { generateAccountSession } from '@/auth/generate-account-session';
 import { generateAccountUser } from '@/auth/generate-account-user';
-import { priceListTable } from '@/billing/billing-schema';
-import { generatePriceLine } from '@/billing/generate-price-line';
 import { DAY, HOUR } from '@/clock/clock-contract';
 import { generateRandomToken } from '@/crypto/crypto-contract';
 import { computeSessionHMAC } from '@/http/http-contract';
@@ -41,8 +39,8 @@ async function readAddenda(client: TestClient, id: string): Promise<{ receipt: s
 }
 
 async function chargeLines(id: string): Promise<{ line: string; state: string; amount: number }[]> {
-  return app.sql('select line, state, cents as amount from request_charges where request_id = $1 and line in ($2, $3, $4) order by line, created_at',
-    [id, 'hold', 'hold_extension', 'release']);
+  return app.sql('select line, state, cents as amount from request_charges where request_id = $1 and line in ($2, $3, $4, $5) order by line, created_at',
+    [id, 'hold', 'hold_extension', 'release', 'release_postage']);
 }
 
 // Scanned and answered, all signed if not given, by one person: the intake
@@ -105,7 +103,7 @@ describe('filing and shredding at the file step', () => {
     expect(hasMarkerAt(original.held_until ?? '')).toBe(true);
     expect((await eventTypes(stamped.id)).filter((type) => type === 'original.disposed')).toHaveLength(1);
     expect((await readAddenda(live, stamped.id)).receipt).not.toBeNull();
-    expect(await chargeLines(stamped.id)).toEqual([{ line: 'hold', state: 'settled', amount: 500 }]);
+    expect(await chargeLines(stamped.id)).toEqual([{ line: 'hold', state: 'settled', amount: 200 }]);
     expect((await callStaff(STAFF.clerk, '/originals/shred_list')).body).toEqual({ data: [] });
 
     // Extended twice: a line of its own each time, settled at once, each
@@ -118,7 +116,7 @@ describe('filing and shredding at the file step', () => {
     expect(Date.parse(extended.held_until ?? '')).toBe(Date.parse(original.held_until ?? '') + 765 * DAY);
     expect(hasMarkerAt(extended.held_until ?? '')).toBe(true);
     expect(await chargeLines(stamped.id)).toEqual([
-      { line: 'hold', state: 'settled', amount: 500 }, { line: 'hold_extension', state: 'settled', amount: 500 }, { line: 'hold_extension', state: 'settled', amount: 1000 },
+      { line: 'hold', state: 'settled', amount: 200 }, { line: 'hold_extension', state: 'settled', amount: 150 }, { line: 'hold_extension', state: 'settled', amount: 300 },
     ]);
     expect((await readAddenda(live, stamped.id)).addenda).toBe(2);
 
@@ -190,9 +188,8 @@ describe('the file step without the claim', () => {
 });
 
 describe('a release', () => {
-  it('waits for a stepped-up confirmation, waits for an admin under legal hold, and settles its line when mailed', async () => {
+  it('waits for a stepped-up confirmation, waits for an admin under legal hold, and settles its lines when mailed', async () => {
     const { live, account, liveKey } = await arrangeTraceable(711);
-    await insertGeneratedRow(app.sql, priceListTable, generatePriceLine({ line: 'release', cents: 700, effectiveFrom: new Date(0) }, createRng(7110)));
     const stamped = await createStamped(live, 1, { form: HOLD });
     const intake = await reviewedToFile(stamped);
     await callStaff(STAFF.clerk, `/intakes/${intake}/file`, { request_id: stamped.id, sleeve: 'B-002' });
@@ -220,7 +217,9 @@ describe('a release', () => {
     expect([stale.status, stale.body]).toMatchObject([403, { error: { code: 'step_up_required' } }]);
     const confirmed = await callDashboard(app, confirmPath, { token: tokens.steppedUp });
     expect(confirmed.body).toMatchObject({ id: release?.id, object: 'original_release', status: 'confirmed' });
-    expect(await chargeLines(stamped.id)).toContainEqual({ line: 'release', state: 'refundable', amount: 700 });
+    expect((await chargeLines(stamped.id)).filter((line) => line.line.startsWith('release'))).toEqual([
+      { line: 'release', state: 'refundable', amount: 800 }, { line: 'release_postage', state: 'refundable', amount: 1197 },
+    ]);
     expect((await live.post(`/v1/signature_requests/${stamped.id}/release_original`, { json: { to: TO } })).body)
       .toMatchObject({ error: { code: 'original_release_exists' } });
 
@@ -235,7 +234,9 @@ describe('a release', () => {
     expect((await callStaff(STAFF.admin, '/originals/releases/mail', mail)).status).toBe(200);
 
     expect(await readOriginal(live, stamped.id)).toMatchObject({ state: 'released', release: { id: release?.id, status: 'mailed', tracking_number: mail.tracking_number } });
-    expect(await chargeLines(stamped.id)).toContainEqual({ line: 'release', state: 'settled', amount: 700 });
+    expect((await chargeLines(stamped.id)).filter((line) => line.line.startsWith('release'))).toEqual([
+      { line: 'release', state: 'settled', amount: 800 }, { line: 'release_postage', state: 'settled', amount: 1197 },
+    ]);
     expect(hasMarkerAt(new Date(app.clock.now().getTime() + 90 * DAY).toISOString())).toBe(true);
     expect(await app.sql(`select type from custody_events where request_id = $1 and type like 'original.%' order by seq`, [stamped.id]))
       .toEqual([{ type: 'original.filed' }, { type: 'original.release_requested' }, { type: 'original.release_confirmed' }, { type: 'original.released' }]);

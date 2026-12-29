@@ -129,7 +129,7 @@ export interface paths {
         put?: never;
         /**
          * Extend the hold on the original
-         * @description Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged as a hold_extension line, by the year begun at the hold price. The whole hold from receipt stays within 2555 days.
+         * @description Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged as a hold_extension line, by the year begun at the further-year price; each hold and each extension is priced by the years it begins. The whole hold from receipt stays within 2555 days.
          */
         post: operations["extendOriginal"];
         delete?: never;
@@ -149,7 +149,7 @@ export interface paths {
         put?: never;
         /**
          * Release the original by mail
-         * @description Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The release waits in result.original.release until the account user confirms it in the dashboard (with a fresh password or authenticator check), which charges the release line. A new request replaces one not yet confirmed.
+         * @description Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The release waits in result.original.release until the account user confirms it in the dashboard (with a fresh password or authenticator check), which charges the release fee and its postage. A new request replaces one not yet confirmed.
          */
         post: operations["releaseOriginal"];
         delete?: never;
@@ -491,7 +491,7 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /** @description Charged at create, in cents. A line stays refundable until its settles_on event. pages settles when the first return is received; creation_fee (part of the pages price, not added to it) settles on caller_end: a return, a caller cancel or an expiry. outbound_letter, outbound_page and return_envelope settle once the letter is mailed; attestation when the attestation is done; hold when the original is filed. A cancel or an expiry with nothing returned refunds every other line still refundable. A request we end (the letter was rejected for mailing, or staff canceled it) refunds every line, the creation fee included. amount may differ from quantity times unit_amount (the minimum, and the creation fee carved out of pages). total excludes refunded lines. */
+        /** @description Charged at create, in cents. A line stays refundable until its settles_on event. pages settles when the first return is received; creation_fee (part of the pages price, not added to it) settles on caller_end: a return, a caller cancel or an expiry. outbound_letter (which includes the return envelope and the first 3 pages of the document) and outbound_page (each page after those) settle once the letter is mailed; attestation when the attestation is done; hold (the first year) and hold_further_year (each further year begun) when the original is filed. A release, charged when it is confirmed, adds release and release_postage, which settle when staff mail the original. A cancel or an expiry with nothing returned refunds every other line still refundable. A request we end (the letter was rejected for mailing, or staff canceled it) refunds every line, the creation fee included. amount may differ from quantity times unit_amount (the minimum, and the creation fee carved out of pages). total excludes refunded lines. */
         Price: {
             /** @enum {string} */
             currency: "usd";

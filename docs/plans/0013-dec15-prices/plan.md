@@ -283,7 +283,19 @@ reviewed. Filled before `Done`._
 
 ## Deviations
 
-_Filled during execution._
+- `src/receipts/receipts.test.ts` "the custody timeline" now clears the
+  account's features before it starts. Its "no hashes without
+  traceability" check relied on seed 711 drawing an account without
+  `traceability` (a 10% chance in `generateAccount`); the two added price
+  rows shift the scenario's random sequence and that account drew it. The
+  test now states its precondition instead of depending on the draw.
+- The Flat Rate Envelope instruction sits after the bracket in
+  `COPY_STAFF_RELEASE_ROW` ("... confirmed {confirmed}] Ship in a Priority
+  Mail Flat Rate Envelope."), so it survives when the placeholder part is
+  rewritten.
+- Docs-site reference pages are rendered from `openapi.json` at
+  `pnpm docs:build` and are not tracked, so only the OpenAPI descriptions
+  changed for them.
 
 ## Token actuals
 
@@ -294,6 +306,9 @@ recorded separately. See `docs/process/planning.md`.
 
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| 0 | Plan writing | not estimated | 125.0k | not recorded | n/a | orchestrator report |
+| 2 | ASR round 1 | 120k (one round of 240k) | 129.6k | not recorded | 1.08 | orchestrator report |
+| 1 | Build, one session | 150k | about 120k | not recorded | 0.80 | executor's own estimate, no meter in session |
 
 ## Retrospective
 
