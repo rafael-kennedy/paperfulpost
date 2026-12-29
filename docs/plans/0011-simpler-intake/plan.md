@@ -39,8 +39,8 @@ intake code, on a product that is not deployed.
 - One claim carries an envelope from opening to its end.
 - One answer per document, instead of one per page and one per field.
 - A wrong answer is changed by giving the right one, with the change logged. A
-  request already completed keeps its outcome, as today: the customer has
-  been told.
+  request already completed, or waiting on a missing page, keeps its status, as
+  today: the customer has been told.
 - No pickup log, no postmark plant, postage kind or return address to key,
   no stored hash of a QR crop, no four-point ink checklist.
 
@@ -76,7 +76,9 @@ it. It no longer asks the clerk to prove each step.
 - **Split review goes.** The split already gives each request only its own
   pages, whoever owns them, so a person confirming it adds nothing.
   `staff_intake_finish_scan` may be called again while the envelope is scanned
-  but not split, so a failed split is retried with the same button. The
+  but not split, so a failed split is retried with the same button. It answers
+  `closed` when the split left nothing to do, and the console says so instead of
+  reading the envelope again. The
   separate split route goes.
 - **One review per document.** `staff_review(intake, request, answer,
   blank_fields)` replaces the content check, field check, outcome and
@@ -101,11 +103,16 @@ it. It no longer asks the clerk to prove each step.
   The ink finding of the same name stays.
 - **Changing an answer.** Calling `staff_review` again while holding the
   envelope replaces the stored answer, logs a `correction` with old and new,
-  and fires `signature_request.corrected`. The same answer again changes
-  nothing and fires nothing. A request in `requires_action` with
+  and fires `signature_request.corrected`. The same answer with the same
+  `blank_fields` again changes nothing and fires nothing; a different list is a
+  change. A request in `requires_action` with
   `blank_field`, `unreadable` or `content_mismatch`, or in `attesting`, moves to
   the new verdict. One in `missing_page` or `completed` keeps its status, as
-  today. Refused when a later envelope brought pages of the same request.
+  today. Refused with
+  `ERR_TRANSITION_INVALID` when an envelope opened later brought a page of the
+  same request that is neither a duplicate nor a test page. The older
+  envelope's next step ignores a request that a later one is being checked for,
+  so its paper can still be filed.
 - **Reopening.** `staff_reopen_intake(intake)` stays for `admin`, for the same
   states as today, and assigns the envelope to the admin who asks instead of a
   staff ID they type. The audit entry and the one-open-claim check stay. The
@@ -122,7 +129,7 @@ it. It no longer asks the clerk to prove each step.
 - **Public timeline.** `content.checked` and `field.checked` become
   `request.reviewed`, with `answer` and `blank_fields`. `role` is `staff` or
   `admin`. A `correction` holds `corrects_seq` (the log entry of the previous
-  answer, kept on `intake_reviews`), `value` and `previous`; `field` and
+  answer, kept on `intake_reviews`), `value` and `previous`, each `{answer, blank_fields}`; `field` and
   `reason` go. `attestation.recorded` loses its checklist. There is no
   production data, so no reader for old entries is kept. This touches
   `read-custody-timeline.ts`, `receipts-routes.ts`, `custody-timeline.tsx` and
@@ -157,7 +164,8 @@ to show and makes an edited page easy to see).
 | `staff_roles.role` in `staff`, `admin`. A person with at least one active grant of the four old roles gets one active `staff` row, dated from the earliest. All rows of the old roles, revoked ones too, are deleted; the audit log keeps the history. `admin` rows are untouched | staff generator and local seed | `0024` | `staff` rows become `receiver`; the other roles are granted again by hand |
 
 `src/deadlines/retention-functions.sql` loses the return-address clock. The
-image, upload and custody clocks do not change.
+image, upload and custody clocks do not change. `app_request_delete_rows`
+deletes the request's `intake_reviews` rows.
 
 ## Tests
 
@@ -175,6 +183,8 @@ All integration (vitest) unless noted. Tests of removed rules are deleted.
 - A failed split succeeds on a second finish.
 - An envelope with pages of two accounts splits at once, and each request's
   scan holds only its own pages. Alarms on a cross-customer leak.
+- The 7-year deletion test holds a reviewed request.
+- Correcting which field is blank is a change and fires the event.
 - Each row of the answer table leads to its status and field results; the same
   answer twice fires no event; an older envelope is refused.
 - Changing an answer cures a `requires_action` request, logs old and new, and
@@ -221,6 +231,7 @@ here.
 | Round | File | Verdict |
 |---|---|---|
 | 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED, 1 blocker, 6 majors, 5 minors; all folded in |
+| 2 | [asr-02.md](asr-02.md) | CHANGES REQUIRED, 2 majors, 3 minors; all folded in |
 
 ### Rebuttals
 
@@ -237,7 +248,8 @@ None.
 
 ## Deviations
 
-None yet.
+- ASR round 2 was written by the round 1 reviewer, not a new one. Round 3 uses a
+  new reviewer.
 
 ## Token actuals
 
