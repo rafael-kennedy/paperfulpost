@@ -224,7 +224,7 @@ Do each step twice: first in **Test mode** (toggle top right), then live.
 ### Production prices and legal documents
 
 Production `price_list` and `legal_documents` rows are loaded once you
-approve the prices (decision C1) and the documents (counsel). No script
+approve the prices (decision C1) and the documents. No script
 loads them yet: ask an agent for a reviewed SQL file, then run it in the
 Neon console, the project, **SQL Editor**, database `neondb`. Live mode
 (`live_mode_enabled`) is switched on last, after everything else here.
@@ -395,7 +395,7 @@ that must land before code.
   use **Branches**, the default branch, **Restore**, a time just before
   the deploy (within your plan's restore window, R3 step 5).
 
-## R11: restore rehearsal (once, before live mode)
+## R11: restore rehearsal (optional)
 
 1. Neon console, **Branches**, **New branch**. Parent: a
    `pre-migrate-` branch from the last 7 days (or the default branch with
@@ -418,5 +418,6 @@ keeps test mode usable meanwhile.
 
 ## Live mode
 
-Live mode also needs plan C's gates and parent decisions 9 (counsel
-packet), 12 (prices) and 20 (DPIA). Switch `live_mode_enabled` on last.
+Live mode needs the PO box address, the production prices and legal
+documents loaded, and the live Stripe and Lob keys. Switch
+`live_mode_enabled` on last.

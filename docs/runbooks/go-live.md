@@ -46,13 +46,10 @@ here as the record.
 
 1. ✅ **Processor approvals (B1, C2).** Settled: you approved all five
    (Cloudflare, Neon, GitHub, Stripe, Lob) on 2026-12-29; the rows are in
-   [processors.md](../compliance/processors.md). Still to do before any
-   public traffic: 🤝 get each vendor's DPA and SOC 2 report on file. Most
-   DPAs are part of the terms you accept at sign-up; the SOC 2 reports
-   come from each vendor's trust portal, some only after an NDA click or a
-   paid plan. Claude can find and download them in your browser once you
-   are signed in; you accept any NDA. Then tell an agent which files you
-   have, and it updates the last two columns.
+   [processors.md](../compliance/processors.md). Nothing else blocks
+   launch. If a vendor's data processing terms need a separate
+   click-through rather than coming with the terms you accept at sign-up,
+   🤝 Claude can find it during that vendor's step and you accept it.
 2. ✅ **Test documents readable for 24 hours (B5, decision A4).** Settled:
    confirmed on 2026-12-29, by link for 24 hours, as built.
 3. ✅ **Key escrow (B3).** Settled: you alone, in your password manager,
@@ -64,7 +61,7 @@ here as the record.
    $5.00 a year, outbound letter $2.50, extra page $0.20, return envelope
    $0.50. They load into production at step 40.
 6. ✅ **Refund on close (C8).** Settled 2026-12-29: refund the balance
-   minus the Stripe fee Stripe keeps. Counsel may still overrule.
+   minus the Stripe fee Stripe keeps.
 7. ✅ **Two-factor setup without a fresh sign-in.** Settled 2026-12-29:
    accepted for v1.
 
@@ -81,9 +78,9 @@ here as the record.
    account > request a Mailer ID and Informed Visibility (IV-MTR). Claude
    can fill the business details and the two service requests. Not
    blocking: without it, no barcode prints and scans aren't pulled.
-10. 👤 **Counsel packet (decision 9) and DPIA (decision 20).** Ask an agent
-    for the packet (the ten legal points plus the DPIA draft), then send it
-    to counsel. Blocks live mode only.
+10. 👤 **Lawyer review (optional).** If you want a lawyer to read the terms
+    and privacy policy you will publish, ask an agent for a short packet
+    and send it. Nothing waits on it.
 11. 🤝 **Stripe and Lob accounts.**
     [Stripe sign up](https://dashboard.stripe.com/register) > activate the
     account in the business's name (you: identity, bank and tax details).
@@ -325,7 +322,9 @@ between.
     paste the MCP key. 🤖 Claude can confirm the listing at
     [the MCP registry](https://registry.modelcontextprotocol.io/).
 37. 👤 **Docs site.** Only now, since the install lines name packages that
-    now exist: `pnpm deploy:production` from `main` publishes the docs at
+    now exist, and once the MCP key-creation feature, the optional signer
+    name and your approved home page wording are on `main` (an agent tells
+    you when): `pnpm deploy:production` from `main` publishes the docs at
     [app.paperfulpost.com/docs](https://app.paperfulpost.com/docs).
 
 If a release you did not start ever appears, follow "If a release you did
@@ -333,7 +332,8 @@ not approve appears" in [sdk-repo/README.md](../../sdk-repo/README.md).
 
 ## Part 5: before live mode (real money, real mail)
 
-38. 🤖 **Restore rehearsal.**
+38. 🤖 **Restore rehearsal (optional).** Worth doing once so a restore
+    isn't new on a bad day. Nothing waits on it.
     [Neon: projects](https://console.neon.tech/app/projects) >
     `paperfulpost` > Branches > New branch from a `pre-migrate-` branch,
     with a compute > Create. SQL Editor on it:
@@ -345,12 +345,13 @@ not approve appears" in [sdk-repo/README.md](../../sdk-repo/README.md).
 39. 👤 **Copy.** Edit `src/copy/copy-drafts.json` (every word a user sees;
     the `[Placeholder: ...]` entries first). Whatever you don't edit ships
     as drafted.
-40. 👤 **Prices and legal documents.** After counsel signs off (step 10),
-    ask an agent for the reviewed SQL file with your prices (step 5) and
+40. 👤 **Prices and legal documents.** When your terms and privacy policy
+    are ready, ask an agent for the SQL file with your prices (step 5) and
     the documents. Neon console > SQL Editor, database `neondb` > paste >
     Run.
 41. 👤 **Live keys.** Rerun `pnpm production:secrets` with the live Stripe
     and Lob values if you skipped them.
 42. 👤 **Switch on.** `pnpm admin --production` sets `live_mode_enabled`.
-    Ask an agent for the exact command when steps 1, 5, 6, 8, 10 and 38
-    to 41 are done; it checks those gates first.
+    Ask an agent for the exact command once steps 8, 40 and 41 are done.
+    Live requests need the PO box for returns, the prices and documents
+    loaded, and the live keys.
