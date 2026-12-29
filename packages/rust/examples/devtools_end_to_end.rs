@@ -13,8 +13,7 @@
 //! checks. Synthetic names only.
 use paperfulpost::types::{
     SignatureRequestAdvance, SignatureRequestAdvanceOutcome, SignatureRequestAdvanceStatus, SignatureRequestCreate,
-    SignatureRequestCreateSigner, WebhookEndpoint, WebhookEndpointCreate, WebhookEndpointCreateEnabledEventsItem,
-    WebhookEndpointUpdate,
+    WebhookEndpoint, WebhookEndpointCreate, WebhookEndpointCreateEnabledEventsItem, WebhookEndpointUpdate,
 };
 use paperfulpost::webhooks::{VerifyOptions, sign_webhook, verify_webhook};
 use paperfulpost::{
@@ -64,7 +63,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .signature_requests()
         .create_with_upload(
             SignatureRequestCreate::builder()
-                .signer(SignatureRequestCreateSigner::builder().name("Example Holdings Test Co"))
                 .metadata(metadata([("ref", "rust-e2e")]))
                 .webhook_endpoint(endpoint.id.clone()),
             Upload::from_path(variable("PAPERFUL_PDF")),

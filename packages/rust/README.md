@@ -16,8 +16,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let request = pf
         .signature_requests()
         .create_with_upload(
-            types::SignatureRequestCreate::builder()
-                .signer(types::SignatureRequestCreateSigner::builder().name("Example Holdings Test Co")),
+            types::SignatureRequestCreate::builder(),
             Upload::from_path("agreement.pdf"),
         )
         .await?;

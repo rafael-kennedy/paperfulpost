@@ -1365,7 +1365,7 @@ impl Quote {
     }
 }
 ///`QuoteCreate`
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default, PartialEq)]
 pub struct QuoteCreate {
     #[serde(
         default,
@@ -1433,7 +1433,12 @@ pub struct QuoteCreate {
     pub signature_fields: ::std::option::Option<
         ::std::vec::Vec<QuoteCreateSignatureFieldsItem>,
     >,
-    pub signer: QuoteCreateSigner,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub signer: ::std::option::Option<QuoteCreateSigner>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1920,7 +1925,15 @@ impl ::std::convert::From<SignatureFieldAnchor> for QuoteCreateSignatureFieldsIt
     }
 }
 ///`QuoteCreateSigner`
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    PartialOrd
+)]
 pub struct QuoteCreateSigner {
     #[serde(
         default,
@@ -1940,7 +1953,13 @@ pub struct QuoteCreateSigner {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub email: ::std::option::Option<::std::string::String>,
-    pub name: ::std::string::String,
+    ///Required for mail and mail_with_return_envelope delivery, to address the letter. Optional otherwise: the signer signs on paper.
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub name: ::std::option::Option<::std::string::String>,
 }
 impl QuoteCreateSigner {
     pub fn builder() -> builder::QuoteCreateSigner {
@@ -2614,7 +2633,7 @@ impl ::std::str::FromStr for SignatureRequestAdvanceStatus {
     }
 }
 ///`SignatureRequestCreate`
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default, PartialEq)]
 pub struct SignatureRequestCreate {
     #[serde(
         default,
@@ -2681,7 +2700,12 @@ pub struct SignatureRequestCreate {
     pub signature_fields: ::std::option::Option<
         ::std::vec::Vec<SignatureRequestCreateSignatureFieldsItem>,
     >,
-    pub signer: SignatureRequestCreateSigner,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub signer: ::std::option::Option<SignatureRequestCreateSigner>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -3155,7 +3179,15 @@ for SignatureRequestCreateSignatureFieldsItem {
     }
 }
 ///`SignatureRequestCreateSigner`
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    PartialOrd
+)]
 pub struct SignatureRequestCreateSigner {
     #[serde(
         default,
@@ -3175,7 +3207,13 @@ pub struct SignatureRequestCreateSigner {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub email: ::std::option::Option<::std::string::String>,
-    pub name: ::std::string::String,
+    ///Required for mail and mail_with_return_envelope delivery, to address the letter. Optional otherwise: the signer signs on paper.
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub name: ::std::option::Option<::std::string::String>,
 }
 impl SignatureRequestCreateSigner {
     pub fn builder() -> builder::SignatureRequestCreateSigner {
@@ -6648,7 +6686,10 @@ pub mod builder {
             >,
             ::std::string::String,
         >,
-        signer: ::std::result::Result<super::QuoteCreateSigner, ::std::string::String>,
+        signer: ::std::result::Result<
+            ::std::option::Option<super::QuoteCreateSigner>,
+            ::std::string::String,
+        >,
         webhook_endpoint: ::std::result::Result<
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
@@ -6668,7 +6709,7 @@ pub mod builder {
                 page_count: Ok(::std::default::Default::default()),
                 scan_retention_days: Ok(::std::default::Default::default()),
                 signature_fields: Ok(::std::default::Default::default()),
-                signer: Err("no value supplied for signer".to_string()),
+                signer: Ok(::std::default::Default::default()),
                 webhook_endpoint: Ok(::std::default::Default::default()),
             }
         }
@@ -6830,7 +6871,7 @@ pub mod builder {
         }
         pub fn signer<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::QuoteCreateSigner>,
+            T: ::std::convert::TryInto<::std::option::Option<super::QuoteCreateSigner>>,
             T::Error: ::std::fmt::Display,
         {
             self.signer = value
@@ -6906,7 +6947,10 @@ pub mod builder {
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
         >,
-        name: ::std::result::Result<::std::string::String, ::std::string::String>,
+        name: ::std::result::Result<
+            ::std::option::Option<::std::string::String>,
+            ::std::string::String,
+        >,
     }
     impl ::std::default::Default for QuoteCreateSigner {
         fn default() -> Self {
@@ -6914,7 +6958,7 @@ pub mod builder {
                 address: Ok(::std::default::Default::default()),
                 coordinates: Ok(::std::default::Default::default()),
                 email: Ok(::std::default::Default::default()),
-                name: Err("no value supplied for name".to_string()),
+                name: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -6957,7 +7001,7 @@ pub mod builder {
         }
         pub fn name<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::string::String>,
+            T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
             T::Error: ::std::fmt::Display,
         {
             self.name = value
@@ -7994,7 +8038,7 @@ pub mod builder {
             ::std::string::String,
         >,
         signer: ::std::result::Result<
-            super::SignatureRequestCreateSigner,
+            ::std::option::Option<super::SignatureRequestCreateSigner>,
             ::std::string::String,
         >,
         webhook_endpoint: ::std::result::Result<
@@ -8015,7 +8059,7 @@ pub mod builder {
                 original: Ok(::std::default::Default::default()),
                 scan_retention_days: Ok(::std::default::Default::default()),
                 signature_fields: Ok(::std::default::Default::default()),
-                signer: Err("no value supplied for signer".to_string()),
+                signer: Ok(::std::default::Default::default()),
                 webhook_endpoint: Ok(::std::default::Default::default()),
             }
         }
@@ -8163,7 +8207,9 @@ pub mod builder {
         }
         pub fn signer<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::SignatureRequestCreateSigner>,
+            T: ::std::convert::TryInto<
+                ::std::option::Option<super::SignatureRequestCreateSigner>,
+            >,
             T::Error: ::std::fmt::Display,
         {
             self.signer = value
@@ -8238,7 +8284,10 @@ pub mod builder {
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
         >,
-        name: ::std::result::Result<::std::string::String, ::std::string::String>,
+        name: ::std::result::Result<
+            ::std::option::Option<::std::string::String>,
+            ::std::string::String,
+        >,
     }
     impl ::std::default::Default for SignatureRequestCreateSigner {
         fn default() -> Self {
@@ -8246,7 +8295,7 @@ pub mod builder {
                 address: Ok(::std::default::Default::default()),
                 coordinates: Ok(::std::default::Default::default()),
                 email: Ok(::std::default::Default::default()),
-                name: Err("no value supplied for name".to_string()),
+                name: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -8289,7 +8338,7 @@ pub mod builder {
         }
         pub fn name<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::string::String>,
+            T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
             T::Error: ::std::fmt::Display,
         {
             self.name = value

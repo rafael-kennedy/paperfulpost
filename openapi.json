@@ -630,7 +630,8 @@
               "name": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 200
+                "maxLength": 200,
+                "description": "Required for mail and mail_with_return_envelope delivery, to address the letter. Optional otherwise: the signer signs on paper."
               },
               "address": {
                 "type": "object",
@@ -675,9 +676,7 @@
                 "format": "email"
               }
             },
-            "required": [
-              "name"
-            ]
+            "default": {}
           },
           "delivery": {
             "type": "string",
@@ -821,10 +820,7 @@
           "metadata": {
             "$ref": "#/components/schemas/Metadata"
           }
-        },
-        "required": [
-          "signer"
-        ]
+        }
       },
       "SignerCoordinates": {
         "type": "object",
@@ -1166,7 +1162,8 @@
               "name": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 200
+                "maxLength": 200,
+                "description": "Required for mail and mail_with_return_envelope delivery, to address the letter. Optional otherwise: the signer signs on paper."
               },
               "address": {
                 "type": "object",
@@ -1211,9 +1208,7 @@
                 "format": "email"
               }
             },
-            "required": [
-              "name"
-            ]
+            "default": {}
           },
           "delivery": {
             "type": "string",
@@ -1357,10 +1352,7 @@
           "metadata": {
             "$ref": "#/components/schemas/Metadata"
           }
-        },
-        "required": [
-          "signer"
-        ]
+        }
       },
       "CustodyTimeline": {
         "type": "object",

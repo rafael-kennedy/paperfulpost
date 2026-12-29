@@ -15,7 +15,6 @@
 //!     .signature_requests()
 //!     .create_with_upload(
 //!         types::SignatureRequestCreate::builder()
-//!             .signer(types::SignatureRequestCreateSigner::builder().name("Example Holdings Test Co"))
 //!             .metadata(metadata([("ref", "agreement-1")])),
 //!         Upload::from_path("agreement.pdf"),
 //!     )

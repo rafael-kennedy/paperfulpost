@@ -128,7 +128,9 @@ fn failure(status: u16, code: &str) -> Answer {
 }
 
 fn signer() -> paperfulpost::types::builder::SignatureRequestCreate {
-    SignatureRequestCreate::builder().signer(SignatureRequestCreateSigner::builder().name("Example Signer"))
+    SignatureRequestCreate::builder().signer(Some(
+        SignatureRequestCreateSigner::builder().name(Some("Example Signer".parse().unwrap())).try_into().unwrap(),
+    ))
 }
 
 fn seen(server: &FakeServer) -> Vec<Seen> {

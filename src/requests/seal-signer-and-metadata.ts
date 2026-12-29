@@ -21,7 +21,10 @@ function checkEmailDelivery(input: Pick<CreateRequestInput, 'delivery' | 'signer
 }
 
 export function checkRequestOptions(input: Pick<CreateRequestInput, 'delivery' | 'signer'>, account: { readonly mode: Mode; readonly features: readonly string[] }): void {
-  if (isMailedDelivery(input.delivery) && input.signer.address === undefined) throw createParamError('ERR_PARAMETER_MISSING', 'signer.address');
+  if (isMailedDelivery(input.delivery)) {
+    if (input.signer.name === undefined) throw createParamError('ERR_PARAMETER_MISSING', 'signer.name');
+    if (input.signer.address === undefined) throw createParamError('ERR_PARAMETER_MISSING', 'signer.address');
+  }
   checkEmailDelivery(input, account.features);
   checkMailAddressFits({ delivery: input.delivery, address: input.signer.address });
   if (account.mode === 'test' && input.signer.address?.postal_code.startsWith(UNDELIVERABLE_TEST_POSTAL_CODE) === true) {
@@ -54,8 +57,8 @@ export type SealedMetadata = { readonly metadataSealed: string | null; readonly 
 
 export type SealedSigner = {
   readonly columns: {
-    readonly signerNameSealed: string; readonly signerAddressSealed: string | null;
-    readonly nameHMAC: string; readonly addressHMAC: string | null; readonly metadataSealed: string | null;
+    readonly signerNameSealed: string | null; readonly signerAddressSealed: string | null;
+    readonly nameHMAC: string | null; readonly addressHMAC: string | null; readonly metadataSealed: string | null;
   };
   readonly metadataHMACs: readonly string[];
 };
@@ -72,17 +75,18 @@ export async function sealMetadata(vault: VaultClient, keys: Keys, metadata: Rea
 }
 
 export async function sealSignerAndMetadata(vault: VaultClient, keys: Keys, input: Pick<CreateRequestInput, 'signer' | 'metadata'>): Promise<SealedSigner> {
-  const address = input.signer.address === undefined ? null : canonicalAddress(input.signer.address);
-  const fields: Record<string, string> = { signer_name: input.signer.name };
-  if (address !== null) fields['signer_address'] = address;
-  const sealed = await vault.sealFields(keys.sealing, fields);
-  const labels: IndexLabel[] = address === null ? [['name', input.signer.name]] : [['name', input.signer.name], ['address', address]];
-  const [nameHMAC, addressHMAC] = await vault.computeIndexHMACs(keys.indexKey, labels);
+  // Only what was sent is sealed and indexed.
+  const labels: IndexLabel[] = [];
+  if (input.signer.name !== undefined) labels.push(['name', input.signer.name]);
+  if (input.signer.address !== undefined) labels.push(['address', canonicalAddress(input.signer.address)]);
+  const sealed = labels.length === 0 ? {} : await vault.sealFields(keys.sealing, Object.fromEntries(labels.map(([kind, value]) => [`signer_${kind}`, value])));
+  const hmacs = labels.length === 0 ? [] : await vault.computeIndexHMACs(keys.indexKey, labels);
+  const findHMAC = (kind: 'name' | 'address'): string | null => hmacs[labels.findIndex((label) => label[0] === kind)] ?? null;
   const metadata = await sealMetadata(vault, keys, input.metadata ?? {});
   return {
     columns: {
-      signerNameSealed: sealed['signer_name'] ?? '', signerAddressSealed: sealed['signer_address'] ?? null,
-      nameHMAC: nameHMAC ?? '', addressHMAC: addressHMAC ?? null, metadataSealed: metadata.metadataSealed,
+      signerNameSealed: sealed['signer_name'] ?? null, signerAddressSealed: sealed['signer_address'] ?? null,
+      nameHMAC: findHMAC('name'), addressHMAC: findHMAC('address'), metadataSealed: metadata.metadataSealed,
     },
     metadataHMACs: metadata.metadataHMACs,
   };

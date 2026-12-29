@@ -13,7 +13,7 @@ from pathlib import Path
 from paperfulpost import Paperful
 
 pf = Paperful(os.environ["PAPERFUL_KEY"])
-request = pf.signature_requests.create(file=Path("agreement.pdf"), signer={"name": "Example Holdings Test Co"})
+request = pf.signature_requests.create(file=Path("agreement.pdf"))
 print(request.signer_url)  # shown once: give it to the signer
 ```
 

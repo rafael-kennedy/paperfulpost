@@ -27,14 +27,15 @@ T = TypeVar("T", bound="QuoteCreateSigner")
 class QuoteCreateSigner:
     """ 
         Attributes:
-            name (str):
+            name (str | Unset): Required for mail and mail_with_return_envelope delivery, to address the letter. Optional
+                otherwise: the signer signs on paper.
             address (QuoteCreateSignerAddress | Unset): The postal address. Required for mail and mail_with_return_envelope
                 delivery. Its city and state are kept with the request until its data is deleted.
             coordinates (SignerCoordinates | Unset):
             email (str | Unset):
      """
 
-    name: str
+    name: str | Unset = UNSET
     address: QuoteCreateSignerAddress | Unset = UNSET
     coordinates: SignerCoordinates | Unset = UNSET
     email: str | Unset = UNSET
@@ -63,8 +64,9 @@ class QuoteCreateSigner:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
-            "name": name,
         })
+        if name is not UNSET:
+            field_dict["name"] = name
         if address is not UNSET:
             field_dict["address"] = address
         if coordinates is not UNSET:
@@ -81,7 +83,7 @@ class QuoteCreateSigner:
         from ..models.quote_create_signer_address import QuoteCreateSignerAddress # noqa: PLC0415
         from ..models.signer_coordinates import SignerCoordinates # noqa: PLC0415
         d = dict(src_dict)
-        name = d.pop("name")
+        name = d.pop("name", UNSET)
 
         _address = d.pop("address", UNSET)
         address: QuoteCreateSignerAddress | Unset

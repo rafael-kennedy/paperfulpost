@@ -128,6 +128,9 @@ describe('admin', () => {
     const mine = await createStamped(live, 2);
     const theirs = await createStamped(otherLive, 2);
     await createStamped(live, 3);
+    // Right page count, but its caller sent no signer name.
+    const nameless = await createStamped(live, 2);
+    await app.sql('update requests set signer_name_sealed = null, name_hmac = null where id = $1', [nameless.id]);
     const intake = await openUnmatched();
     const search = { signer_name: 'Test Signer', page_count: 2 };
 
