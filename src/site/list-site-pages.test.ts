@@ -6,7 +6,7 @@ import { priceRequest } from '@/billing/billing-contract';
 import { listSitePages } from '@/site/list-site-pages';
 
 function pricingSections() {
-  const pricing = listSitePages('2026-12-17').find((page) => page.path === '/pricing/');
+  const pricing = listSitePages('2026-12-17', { effectiveDate: null, mailingAddress: null }).find((page) => page.path === '/pricing/');
   return pricing?.sections ?? [];
 }
 

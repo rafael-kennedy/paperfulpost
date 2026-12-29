@@ -1,7 +1,8 @@
 // Breakage alarms for the built marketing site: every page has
 // HTML and a Markdown twin, both indexes list it, internal links resolve,
 // marketing pages carry no script but JSON-LD and no inline style (their
-// CSP would block them), and a production build refuses unapproved copy.
+// CSP would block them), and a production build refuses unapproved copy
+// or a legal page with a blank effective date or mailing address.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +13,8 @@ import { serializeStructuredData, writeSite, type WriteSiteResult } from '@/site
 const root = mkdtempSync(join(tmpdir(), 'pfp-site-'));
 const docsDirectory = join(root, 'docs-fixture');
 const outDirectory = join(root, 'out');
+const UNKNOWN = { effectiveDate: null, mailingAddress: null };
+const KNOWN = { effectiveDate: 'December 30, 2026', mailingAddress: 'PO Box 1, Berea, KY 40403' };
 let result: WriteSiteResult;
 
 function htmlOf(path: string): string {
@@ -25,7 +28,7 @@ beforeAll(async () => {
     writeFileSync(join(docsDirectory, `${page}.html`), '<!doctype html>');
   }
   writeFileSync(join(docsDirectory, 'llms.txt'), '# docs');
-  result = await writeSite({ outDirectory, css: 'body{}', day: '2026-12-17', docsDirectory, approvedCopyKeys: new Set(), production: false });
+  result = await writeSite({ outDirectory, css: 'body{}', day: '2026-12-17', docsDirectory, approvedCopyKeys: new Set(), production: false, legal: UNKNOWN });
 });
 
 describe('writeSite', () => {
@@ -70,13 +73,20 @@ describe('writeSite', () => {
     expect(pricing).toContain('Cost-effective multi-page documents');
   });
 
-  it('refuses a production build while any site copy key lacks approval, and writes nothing', async () => {
+  it('refuses a production build while any site copy key lacks approval or a legal fact is blank, and writes nothing', async () => {
     const production = join(root, 'production');
-    const refused = await writeSite({ outDirectory: production, css: '', day: '2026-12-17', docsDirectory, approvedCopyKeys: new Set(), production: true });
-    expect(refused.refused).toBe(true);
-    expect(existsSync(production)).toBe(false);
     const allApproved = new Set(listCopyKeys());
-    const accepted = await writeSite({ outDirectory: production, css: '', day: '2026-12-17', docsDirectory, approvedCopyKeys: allApproved, production: true });
+    const unapproved = await writeSite({ outDirectory: production, css: '', day: '2026-12-17', docsDirectory, approvedCopyKeys: new Set(), production: true, legal: KNOWN });
+    expect(unapproved.refused).toBe(true);
+    const noAddress = await writeSite({ outDirectory: production, css: '', day: '2026-12-17', docsDirectory, approvedCopyKeys: allApproved, production: true, legal: { ...KNOWN, mailingAddress: null } });
+    expect(noAddress.missingFacts).toEqual(['mailingAddress']);
+    expect(noAddress.refused).toBe(true);
+    expect(existsSync(production)).toBe(false);
+    const accepted = await writeSite({ outDirectory: production, css: '', day: '2026-12-17', docsDirectory, approvedCopyKeys: allApproved, production: true, legal: KNOWN });
     expect(accepted.refused).toBe(false);
+    const terms = readFileSync(join(production, 'legal/terms/index.html'), 'utf8');
+    expect(terms).toContain('December 30, 2026');
+    expect(terms).toContain('PO Box 1, Berea, KY 40403');
+    expect(terms).not.toMatch(/\{(effective|address)\}|\[(EFFECTIVE DATE|MAILING ADDRESS)\]/u);
   });
 });

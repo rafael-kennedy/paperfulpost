@@ -11,7 +11,7 @@ import { listCopyKeys, readCopy } from '@/copy/copy-shared';
 import { NOT_FOUND_PAGE, SITE_FOOTER, SITE_NAV, listSitePages } from '@/site/list-site-pages';
 import { renderSiteMarkdown } from '@/site/render-site-markdown';
 import { SitePageView } from '@/site/site-page-view';
-import { SITE_ORIGIN, type SitePage } from '@/site/site-shared';
+import { SITE_ORIGIN, type LegalFacts, type SitePage } from '@/site/site-shared';
 
 export type WriteSiteOptions = {
   readonly outDirectory: string;
@@ -25,13 +25,16 @@ export type WriteSiteOptions = {
   // build passes listApprovedCopyKeys() from src/copy/read-copy-approvals.
   readonly approvedCopyKeys: ReadonlySet<string>;
   readonly production: boolean;
+  readonly legal: LegalFacts;
 };
 
-// refused: a production build with unapproved copy, which writes nothing.
+// refused: a production build with unapproved copy or a legal fact still
+// unknown, which writes nothing.
 export type WriteSiteResult = {
   readonly refused: boolean;
   readonly pages: readonly SitePage[];
   readonly unapprovedKeys: readonly string[];
+  readonly missingFacts: readonly (keyof LegalFacts)[];
   readonly brokenLinks: readonly string[];
 };
 
@@ -184,9 +187,10 @@ async function findBrokenLinks(outDirectory: string, pages: readonly SitePage[])
 }
 
 export async function writeSite(options: WriteSiteOptions): Promise<WriteSiteResult> {
-  const pages = listSitePages(options.day);
+  const pages = listSitePages(options.day, options.legal);
   const unapprovedKeys = listCopyKeys().filter((key) => key.split('_')[1] === 'SITE' && !options.approvedCopyKeys.has(key));
-  if (options.production && unapprovedKeys.length > 0) return { refused: true, pages, unapprovedKeys, brokenLinks: [] };
+  const missingFacts = (['effectiveDate', 'mailingAddress'] as const).filter((fact) => options.legal[fact] === null);
+  if (options.production && (unapprovedKeys.length > 0 || missingFacts.length > 0)) return { refused: true, pages, unapprovedKeys, missingFacts, brokenLinks: [] };
   const stylesheet = await writeStatic(options);
   for (const page of [...pages, NOT_FOUND_PAGE]) {
     await writeOut(options.outDirectory, htmlFileOf(page.path), renderDocument(page, stylesheet));
@@ -197,5 +201,5 @@ export async function writeSite(options: WriteSiteOptions): Promise<WriteSiteRes
   await writeOut(options.outDirectory, 'llms-full.txt', indexes.llmsFull);
   await writeOut(options.outDirectory, 'sitemap.xml', indexes.sitemap);
   await writeOut(options.outDirectory, 'robots.txt', `User-agent: *\nAllow: /\n\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`);
-  return { refused: false, pages, unapprovedKeys, brokenLinks: await findBrokenLinks(options.outDirectory, pages) };
+  return { refused: false, pages, unapprovedKeys, missingFacts, brokenLinks: await findBrokenLinks(options.outDirectory, pages) };
 }

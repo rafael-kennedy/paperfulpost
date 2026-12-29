@@ -95,7 +95,7 @@ function DocumentSection({ section }: { readonly section: Extract<SiteSection, {
     <Band>
       <article className="site-document max-w-3xl">
         <h1 className="m-0 mb-8 text-4xl"><Copy copyKey={section.headingKey} /></h1>
-        <div data-copy-key={marked ? section.bodyKey : undefined} dangerouslySetInnerHTML={{ __html: documentMarkdown.render(readCopy(section.bodyKey)) }} />
+        <div data-copy-key={marked ? section.bodyKey : undefined} dangerouslySetInnerHTML={{ __html: documentMarkdown.render(readCopy(section.bodyKey, section.values)) }} />
       </article>
     </Band>
   );
