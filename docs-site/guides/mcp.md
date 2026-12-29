@@ -1,16 +1,15 @@
 # MCP server
 
-`@paperful/mcp` is an MCP server on stdio for agents that need to hand a document to a human signer and follow it. It takes a test key only.
+`paperfulpost-mcp` is an MCP server on stdio for agents that need to hand a document to a human signer and follow it. It takes a test key only.
 
 ```json
 {
   "mcpServers": {
-    "paperful": {
-      "command": "node",
-      "args": ["packages/paperful-mcp/dist/mcp-main.js"],
+    "paperfulpost": {
+      "command": "npx",
+      "args": ["-y", "paperfulpost-mcp@0.1.0"],
       "env": {
         "PAPERFUL_KEY": "pfp_test_...",
-        "PAPERFUL_API_URL": "http://localhost:8787",
         "PAPERFUL_MCP_FILES_DIR": "/path/to/pdfs-for-the-agent"
       }
     }
@@ -18,7 +17,16 @@
 }
 ```
 
-Build it first with `pnpm --filter paperful build && pnpm --filter @paperful/mcp build`.
+In Claude Code:
+
+```bash
+claude mcp add paperfulpost \
+  -e PAPERFUL_KEY=pfp_test_... \
+  -e PAPERFUL_MCP_FILES_DIR=/path/to/pdfs-for-the-agent \
+  -- npx -y paperfulpost-mcp@0.1.0
+```
+
+To use a local stack, also set `PAPERFUL_API_URL=http://localhost:8787`.
 
 | Tool | Input | Output |
 | --- | --- | --- |

@@ -1,4 +1,4 @@
-// paperful listen --forward-to URL: polls /v1/events and replays each new
+// paperfulpost listen --forward-to URL: polls /v1/events and replays each new
 // event to a local handler, signed with a local secret printed at start,
 // as Stripe's CLI does. The developer puts that secret in their handler;
 // it is not the endpoint's real secret. At start the cursor moves to the
@@ -63,7 +63,7 @@ async function pollOnce(client: Paperful, forwarding: Forwarding, state: ListenS
 
 function describePollFailure(error: unknown): CLIFailure | string {
   if (!(error instanceof PaperfulError)) return '  (poll failed, trying again: no response)';
-  if (error.status === 401) return { kind: 'api', message: 'The API refused the key. Run `paperful login` again.' };
+  if (error.status === 401) return { kind: 'api', message: 'The API refused the key. Run `paperfulpost login` again.' };
   return `  (poll failed, trying again: ${error.code})`;
 }
 
@@ -91,7 +91,7 @@ export async function runListen(args: readonly string[], environment: CLIEnviron
     }
     const decision = decidePoll(environment.nowMilliseconds() - state.lastEventAt);
     if (decision.stop) {
-      environment.out('No events for 8 hours; stopping. Run `paperful listen` again to resume.');
+      environment.out('No events for 8 hours; stopping. Run `paperfulpost listen` again to resume.');
       return null;
     }
     await environment.sleep(decision.waitMilliseconds, environment.signal);

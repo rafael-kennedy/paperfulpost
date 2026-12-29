@@ -65,6 +65,7 @@ describe('sealing bindings', () => {
     const mailed = await client.post('/v1/signature_requests', { form });
     expect(mailed.status, JSON.stringify(mailed.body)).toBe(201);
     const mailedID = String(mailed.body['id']);
+    await app.tasks.drain();
     const advanced = await client.post(`/v1/test_helpers/signature_requests/${mailedID}/advance`, { json: { status: 'completed' } });
     expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
 

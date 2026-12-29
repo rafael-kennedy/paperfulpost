@@ -1,5 +1,5 @@
 // ~/.config/paperful/config.json (mode 0600, in a 0700 directory), where
-// `paperful login` keeps a test key, as the GitHub CLI does without a
+// `paperfulpost login` keeps a test key, as the GitHub CLI does without a
 // keychain helper. The file is the only place the CLI writes a secret.
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';

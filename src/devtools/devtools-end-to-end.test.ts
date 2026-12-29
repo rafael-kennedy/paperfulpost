@@ -23,10 +23,10 @@ import { seedAccount, seedPriceList, type SeededAccount } from '@/seed/scenarios
 import { makePlainPDF } from '@/test-utils/make-documents';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
-import { createPaperful, type Paperful } from 'paperful';
-import { PaperfulError } from 'paperful/errors';
-import { uploadFromPath } from 'paperful/node';
-import { signWebhook, verifyWebhook } from 'paperful/webhooks';
+import { createPaperful, type Paperful } from 'paperfulpost';
+import { PaperfulError } from 'paperfulpost/errors';
+import { uploadFromPath } from 'paperfulpost/node';
+import { signWebhook, verifyWebhook } from 'paperfulpost/webhooks';
 import type { CLIEnvironment } from '@sdk/cli-environment';
 import { runCLI } from '@sdk/run-cli';
 

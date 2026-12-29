@@ -6,7 +6,10 @@
 // them. With WEBHOOK_SECRET set to an endpoint's whsec_ secret, each
 // signature is checked as a Standard Webhooks library would. Local only:
 // it listens on localhost.
-import { createServer, type IncomingMessage } from 'node:http';
+//
+// It is also the local mailbox: the Workers POST each email to /mail, GET
+// /mail returns them and DELETE /mail clears them.
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { signStandardWebhook } from '@/crypto/crypto-contract';
 
 const PORT = Number(process.env['WEBHOOK_RECEIVER_PORT'] ?? '8790');
@@ -16,6 +19,7 @@ const secret = process.env['WEBHOOK_SECRET'];
 // itself (the prototype loop test, with its own endpoint's secret).
 type Received = { readonly path: string; readonly headers: Record<string, string>; readonly raw: string; readonly body: unknown; readonly signatureValid: boolean | null };
 const received: Received[] = [];
+const mail: unknown[] = [];
 
 async function readBody(incoming: IncomingMessage): Promise<Uint8Array> {
   const parts: Uint8Array[] = [];
@@ -45,12 +49,27 @@ function parseJSON(text: string): unknown {
   }
 }
 
+function answerList(incoming: IncomingMessage, outgoing: ServerResponse, kept: unknown[]): void {
+  if (incoming.method === 'DELETE') kept.length = 0;
+  outgoing.writeHead(200, { 'content-type': 'application/json' });
+  outgoing.end(JSON.stringify(kept));
+}
+
+async function keepMail(incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
+  mail.push(parseJSON(new TextDecoder().decode(await readBody(incoming))));
+  outgoing.writeHead(200);
+  outgoing.end('ok');
+}
+
 createServer((incoming, outgoing) => {
   void (async () => {
     if (incoming.url === '/received') {
-      if (incoming.method === 'DELETE') received.length = 0;
-      outgoing.writeHead(200, { 'content-type': 'application/json' });
-      outgoing.end(JSON.stringify(received));
+      answerList(incoming, outgoing, received);
+      return;
+    }
+    if (incoming.url === '/mail') {
+      if (incoming.method === 'POST') await keepMail(incoming, outgoing);
+      else answerList(incoming, outgoing, mail);
       return;
     }
     const body = await readBody(incoming);

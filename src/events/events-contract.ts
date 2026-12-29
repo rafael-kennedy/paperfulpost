@@ -13,9 +13,10 @@
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
-import type { Clock } from '@/clock/clock-contract';
+import { DAY, type Clock } from '@/clock/clock-contract';
 import { createPublicID } from '@/crypto/crypto-contract';
 import type { AppTransaction } from '@/database/database-contract';
+import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
 import { createAppError } from '@/errors/app-error';
 import type { EventType } from '@/events/events-shared';
 import { logDebugCause, logEvent } from '@/logging/logging-contract';
@@ -65,19 +66,23 @@ export function createKVMarkerStore(binding: KVBinding): MarkerStore {
 }
 
 // Tests: counts reads and writes, and can refuse writes as KV does past
-// one write a second per key.
-export function createMemoryMarkerStore(): MarkerStore & { readonly values: Map<string, string>; readonly counts: { reads: number; writes: number }; refuseWrites: boolean } {
+// one write a second per key, or fail them as an unreachable KV does.
+export function createMemoryMarkerStore(): MarkerStore & {
+  readonly values: Map<string, string>; readonly counts: { reads: number; writes: number }; refuseWrites: boolean; failWrites: boolean;
+} {
   const values = new Map<string, string>();
   const store = {
     values,
     counts: { reads: 0, writes: 0 },
     refuseWrites: false,
+    failWrites: false,
     get: async (key: string) => {
       store.counts.reads += 1;
       return values.get(key) ?? null;
     },
     put: async (key: string, value: string) => {
       if (store.refuseWrites) throw createAppError('ERR_RATE_LIMITED');
+      if (store.failWrites) throw createAppError('ERR_INTERNAL');
       store.counts.writes += 1;
       values.set(key, value);
     },
@@ -109,7 +114,11 @@ export async function touchOutboxMarker(store: MarkerStore, now: Date): Promise<
   }
 }
 
-export type EventDeps = { readonly vault: VaultClient; readonly clock: Clock; readonly outboxMarker: MarkerStore };
+// deadlines: the DEADLINES marker store, for each event's deletion 30
+// days on.
+export type EventDeps = { readonly vault: VaultClient; readonly clock: Clock; readonly outboxMarker: MarkerStore; readonly deadlines: MarkerStore };
+
+const EVENT_RETENTION_MS = 30 * DAY;
 
 export type NewEvent = {
   readonly type: EventType;
@@ -128,7 +137,9 @@ export type RecordedEvent = { readonly eventID: string; readonly outboxID: strin
 // so two events of one transaction, such as advance's received then
 // completed, list and deliver in the order they happened.
 export async function recordEvent(tx: AppTransaction, deps: EventDeps, event: NewEvent): Promise<RecordedEvent> {
-  await touchOutboxMarker(deps.outboxMarker, deps.clock.now());
+  const now = deps.clock.now();
+  await touchOutboxMarker(deps.outboxMarker, now);
+  await putDeadlineMarker(deps.deadlines, { dueAt: new Date(now.getTime() + EVENT_RETENTION_MS), granularity: 'day' }, now);
   const eventID = createPublicID('evt');
   const outboxID = crypto.randomUUID();
   const snapshotSealed = event.request === null ? null

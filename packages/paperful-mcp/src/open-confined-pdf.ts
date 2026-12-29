@@ -21,7 +21,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readlink, realpath, type FileHandle } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
-import type { uploadFromPath } from 'paperful/node';
+import type { uploadFromPath } from 'paperfulpost/node';
 
 const MAX_PDF_BYTES = 100 * 1024 * 1024;
 

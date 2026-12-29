@@ -16,6 +16,10 @@ export const webhookEndpointsTable = pgTable('webhook_endpoints', {
   // Wrapped by WEBHOOK_SECRET_KEK inside the vault; shown once at issue.
   secretWrapped: text('secret_wrapped').notNull(),
   secretKeyVersion: integer('secret_key_version').notNull().default(1),
+  // After a rotation, the old secret also signs for 24 hours.
+  previousSecretWrapped: text('previous_secret_wrapped'),
+  previousKeyVersion: integer('previous_key_version'),
+  previousSecretExpiresAt: timestamp('previous_secret_expires_at', timestamps),
   payloadStyle: text('payload_style').notNull().default('rich'),
   // {*} means every event type, as Stripe's ["*"]; never empty.
   enabledEvents: text('enabled_events').array().notNull().default(sql`'{*}'::text[]`),
@@ -36,6 +40,8 @@ export const webhookEndpointsTable = pgTable('webhook_endpoints', {
   check('webhook_endpoints_https', sql`${t.url} like 'https://%'`),
   check('webhook_endpoints_id_prefix', sql`${t.id} like 'we\\_%'`),
   check('webhook_endpoints_metadata_key', sql`${t.metadataSealed} is null or (${t.dataKeyWrapped} is not null and ${t.keyVersion} is not null)`),
+  check('webhook_endpoints_previous_secret', sql`(${t.previousSecretWrapped} is null) = (${t.previousKeyVersion} is null)
+    and (${t.previousSecretWrapped} is null) = (${t.previousSecretExpiresAt} is null)`),
   check('webhook_endpoints_enabled_events', sql`cardinality(${t.enabledEvents}) >= 1 and ('*' <> all(${t.enabledEvents}) or cardinality(${t.enabledEvents}) = 1)`),
 ]);
 
@@ -46,6 +52,9 @@ export const webhookEndpointsClassified = classifyTable(webhookEndpointsTable, {
   url: { classification: 'internal' },
   secretWrapped: { classification: 'restricted' },
   secretKeyVersion: { classification: 'internal' },
+  previousSecretWrapped: { classification: 'restricted' },
+  previousKeyVersion: { classification: 'internal' },
+  previousSecretExpiresAt: { classification: 'internal' },
   payloadStyle: { classification: 'internal' },
   enabledEvents: { classification: 'internal' },
   dataKeyWrapped: { classification: 'restricted' },

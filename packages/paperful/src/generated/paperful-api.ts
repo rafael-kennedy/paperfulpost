@@ -52,7 +52,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel a signature request
-         * @description Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee, which settles. Only while awaiting the signer or requiring action. A request that expires with nothing returned is refunded the same way.
+         * @description Revokes the signer and PDF links and refunds every line not yet settled, except the creation fee, which settles. Only while awaiting the signer or requiring action; a mailed request at status_detail printing only once the printer has accepted its letter (until then cancel answers request_not_cancelable; retry in a few minutes). A request that expires with nothing returned is refunded the same way.
          */
         post: operations["cancelSignatureRequest"];
         delete?: never;
@@ -92,7 +92,7 @@ export interface paths {
         put?: never;
         /**
          * Delete a request's data
-         * @description Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open. The custody record stays.
+         * @description Deletes documents, signer fields and every copy of metadata. 409 request_open while the request is open, and 409 legal_hold while it is under legal hold. The custody record stays.
          */
         post: operations["deleteSignatureRequestData"];
         delete?: never;
@@ -129,7 +129,7 @@ export interface paths {
         put?: never;
         /**
          * Extend the hold on the original
-         * @description Not available yet.
+         * @description Moves result.original.held_until later by hold_days, before it passes, for a held original. Charged as a hold_extension line, by the year begun at the hold price. The whole hold from receipt stays within 2555 days.
          */
         post: operations["extendOriginal"];
         delete?: never;
@@ -149,7 +149,7 @@ export interface paths {
         put?: never;
         /**
          * Release the original by mail
-         * @description Not available yet.
+         * @description Asks for a held original to be mailed to a US address by USPS Priority Mail with tracking. The release waits in result.original.release until the account user confirms it in the dashboard (with a fresh password or authenticator check), which charges the release line. A new request replaces one not yet confirmed.
          */
         post: operations["releaseOriginal"];
         delete?: never;
@@ -192,6 +192,26 @@ export interface paths {
          * @description The same body as a create, or page_count in place of file. No side effects.
          */
         post: operations["createQuote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature_requests/{id}/custody_events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve the custody timeline
+         * @description Every custody entry of the request, oldest first: what happened, when, who acted and in which staff role, and each correction beside the entry it corrects. Traceability accounts also get each entry's hash, the signed receipt once the request is final, and signed addenda for later entries.
+         */
+        get: operations["retrieveCustodyTimeline"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -405,9 +425,23 @@ export interface components {
                 /** @enum {string} */
                 source: "tag" | "anchor" | "rect" | "appended";
                 label: string | null;
+                /**
+                 * @description What staff found in the field on the returned page; null until it is checked. A correction may change it (signature_request.corrected).
+                 * @enum {string|null}
+                 */
+                result: "signed" | "blank" | "unclear" | "alternative_method" | null;
             }[];
             tracking: {
-                outbound: null;
+                /** @description The outbound letter's journey, oldest first, for mail deliveries; null for others. Test mode letters report no events. */
+                outbound: {
+                    /** @enum {string} */
+                    carrier: "usps";
+                    events: {
+                        /** @description mailed, in_transit, in_local_area, re-routed, processed_for_delivery, delivered or returned_to_sender. */
+                        type: string;
+                        occurred: string;
+                    }[];
+                } | null;
             };
             price: components["schemas"]["Price"];
             result: {
@@ -416,12 +450,35 @@ export interface components {
                 received_at: string | null;
                 postmark: null;
                 scan: string | null;
-                receipt: null;
+                /** @description Traceability accounts only: the signed custody receipt, a compact JWS (EdDSA) to verify against the published key set of the request's mode; null otherwise or until the request is final. Test receipts say livemode false and verify only against the test keys. */
+                receipt: string | null;
                 original: {
                     /** @enum {string} */
                     disposition: "destroy" | "hold";
+                    /**
+                     * @description pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded before a witness); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
+                     * @enum {string}
+                     */
+                    state: "pending" | "held" | "destroyed" | "released";
+                    /** @description For a hold, the end of the hold; extend it before then with extend_original. */
                     held_until: string | null;
+                    /** @description The release asked for with release_original, if any. */
+                    release: {
+                        id: string;
+                        /**
+                         * @description pending until the account user confirms it in the dashboard; confirmed until we mail it; mailed with a tracking number.
+                         * @enum {string}
+                         */
+                        status: "pending" | "confirmed" | "mailed";
+                        /** @description USPS Priority Mail tracking, once mailed. */
+                        tracking_number: string | null;
+                    } | null;
                 };
+                /**
+                 * @description The attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
+                 * @enum {string|null}
+                 */
+                attestation: "no_sign_of_printing" | "printed" | "alternative_method" | null;
             } | null;
             webhook_endpoint: string | null;
             expires_at: string;
@@ -434,7 +491,7 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /** @description Charged at create, in cents. A line stays refundable until its settles_on event. pages settles when the first return is received; creation_fee (part of the pages price, not added to it) settles on caller_end: a return, a caller cancel or an expiry. A cancel or an expiry with nothing returned refunds every other line still refundable. A request we end (the letter was rejected for mailing, or staff canceled it) refunds every line, the creation fee included. amount may differ from quantity times unit_amount (the minimum, and the creation fee carved out of pages). total excludes refunded lines. */
+        /** @description Charged at create, in cents. A line stays refundable until its settles_on event. pages settles when the first return is received; creation_fee (part of the pages price, not added to it) settles on caller_end: a return, a caller cancel or an expiry. outbound_letter, outbound_page and return_envelope settle once the letter is mailed; attestation when the attestation is done; hold when the original is filed. A cancel or an expiry with nothing returned refunds every other line still refundable. A request we end (the letter was rejected for mailing, or staff canceled it) refunds every line, the creation fee included. amount may differ from quantity times unit_amount (the minimum, and the creation fee carved out of pages). total excludes refunded lines. */
         Price: {
             /** @enum {string} */
             currency: "usd";
@@ -454,7 +511,7 @@ export interface components {
                 /** @enum {string} */
                 type: "invalid_request_error" | "authentication_error" | "balance_error" | "rate_limit_error" | "api_error";
                 /** @enum {string} */
-                code: "parameter_invalid" | "parameter_missing" | "resource_missing" | "route_not_found" | "unsupported_media_type" | "api_version_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "not_available_yet" | "feature_unavailable" | "endpoint_limit_reached" | "embed_origin_limit_reached" | "setting_invalid" | "address_undeliverable" | "request_open" | "request_not_cancelable" | "transition_invalid" | "request_data_deleted" | "links_unavailable" | "file_not_pdf" | "file_too_large" | "file_already_used" | "pdf_encrypted" | "pdf_too_many_pages" | "pdf_unprocessable" | "pdf_rewrite_too_large" | "signature_field_not_found" | "url_refused" | "url_fetch_failed" | "custody_body_invalid" | "api_key_missing" | "invalid_api_key" | "live_mode_unavailable" | "file_link_invalid" | "csrf_rejected" | "test_mode_daily_limit" | "rate_limited" | "service_misconfigured" | "internal_error" | "delivery_mismatch" | "document_unavailable";
+                code: "parameter_invalid" | "parameter_missing" | "resource_missing" | "route_not_found" | "unsupported_media_type" | "api_version_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "original_not_held" | "hold_ended" | "original_release_exists" | "feature_unavailable" | "endpoint_limit_reached" | "embed_origin_limit_reached" | "setting_invalid" | "address_undeliverable" | "page_limit_for_return_envelope" | "request_open" | "legal_hold" | "request_not_cancelable" | "transition_invalid" | "request_data_deleted" | "links_unavailable" | "file_not_pdf" | "file_too_large" | "file_already_used" | "pdf_encrypted" | "pdf_too_many_pages" | "pdf_unprocessable" | "pdf_rewrite_too_large" | "signature_field_not_found" | "url_refused" | "url_fetch_failed" | "custody_body_invalid" | "api_key_missing" | "invalid_api_key" | "live_mode_unavailable" | "file_link_invalid" | "csrf_rejected" | "live_not_ready" | "account_frozen" | "staff_access_refused" | "staff_role_required" | "staff_claim_refused" | "staff_claim_required" | "checks_incomplete" | "link_invalid" | "mfa_state_invalid" | "not_signed_in" | "sign_in_failed" | "second_factor_invalid" | "bot_check_failed" | "account_closed" | "step_up_required" | "terms_unavailable" | "export_too_large" | "insufficient_balance" | "outbound_capacity" | "test_mode_daily_limit" | "rate_limited" | "service_misconfigured" | "internal_error" | "export_failed" | "delivery_mismatch" | "receipt_mode_mismatch" | "document_unavailable";
                 message: string;
                 param: string | null;
                 doc_url: string;
@@ -479,6 +536,7 @@ export interface components {
                 email?: string;
             };
             /**
+             * @description mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either fails with outbound_capacity when the signer email share is used up.
              * @default link
              * @enum {string}
              */
@@ -556,6 +614,21 @@ export interface components {
         SignatureRequestMetadataUpdate: {
             metadata: components["schemas"]["Metadata"];
         };
+        OriginalExtend: {
+            /** @description Days to add to held_until. */
+            hold_days: number;
+        };
+        OriginalRelease: {
+            /** @description Who receives the original, at a US address. Sealed under the request's key and deleted 90 days after the release. */
+            to: {
+                line1: string;
+                line2?: string;
+                city: string;
+                state: string;
+                postal_code: string;
+                name: string;
+            };
+        };
         /** @description A later status. completed takes an outcome (default signed); processing defaults to received and canceled to by_staff; awaiting_signer and requires_action need a status_detail. */
         SignatureRequestAdvance: {
             /** @enum {string} */
@@ -592,6 +665,7 @@ export interface components {
                 email?: string;
             };
             /**
+             * @description mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either fails with outbound_capacity when the signer email share is used up.
              * @default link
              * @enum {string}
              */
@@ -627,6 +701,49 @@ export interface components {
             webhook_endpoint?: string;
             metadata?: components["schemas"]["Metadata"];
         };
+        CustodyTimeline: {
+            /** @enum {string} */
+            object: "custody_timeline";
+            signature_request: string;
+            livemode: boolean;
+            events: components["schemas"]["CustodyEvent"][];
+            /** @description Traceability accounts only: the signed receipt (a compact JWS), once the request is final. */
+            receipt: string | null;
+            /** @description Signed addenda for entries after the receipt, oldest first. */
+            receipt_addenda: string[];
+        };
+        CustodyEvent: {
+            /** @description Position in the request's chain, from 1. */
+            seq: number;
+            /** @example content.checked */
+            type: string;
+            /** Format: date-time */
+            created: string;
+            /**
+             * @description account: your key or dashboard; staff: one of our staff; carrier: the mail carrier's tracking; system: paperfulpost itself.
+             * @enum {string}
+             */
+            actor: "account" | "staff" | "carrier" | "system";
+            /** @description The staff role that acted (receiver, verifier, attester, custodian or admin); null for other actors. */
+            role: string | null;
+            /** @description For a correction, the seq of the entry it corrects. That entry stays as it was. */
+            corrects_seq: number | null;
+            correction: components["schemas"]["CustodyCorrection"];
+            /** @description IDs, codes and results the entry recorded. Never personal data or scan content; hashes only for traceability accounts. */
+            details: {
+                [key: string]: unknown;
+            };
+            /** @description Traceability accounts only: SHA-256 of prev_hash and the entry (see the receipt verification guide). */
+            hash: string | null;
+            prev_hash: string | null;
+        };
+        CustodyCorrection: {
+            field: string;
+            value: string;
+            previous: string;
+            /** @description miskeyed, wrong_page_match, wrong_field_result, wrong_postmark or other. */
+            reason: string;
+        } | null;
         File: {
             id: string;
             /** @enum {string} */
@@ -675,7 +792,7 @@ export interface components {
              *       "*"
              *     ]
              */
-            enabled_events?: ("*" | "signature_request.created" | "signature_request.updated" | "signature_request.requires_action" | "signature_request.completed" | "signature_request.canceled" | "signature_request.expired" | "original.disposed" | "balance.low" | "account.suspended")[];
+            enabled_events?: ("*" | "signature_request.created" | "signature_request.updated" | "signature_request.requires_action" | "signature_request.completed" | "signature_request.canceled" | "signature_request.expired" | "original.disposed" | "balance.low" | "account.suspended" | "signature_request.corrected")[];
             /**
              * @default rich
              * @enum {string}
@@ -691,7 +808,7 @@ export interface components {
              *       "*"
              *     ]
              */
-            enabled_events?: ("*" | "signature_request.created" | "signature_request.updated" | "signature_request.requires_action" | "signature_request.completed" | "signature_request.canceled" | "signature_request.expired" | "original.disposed" | "balance.low" | "account.suspended")[];
+            enabled_events?: ("*" | "signature_request.created" | "signature_request.updated" | "signature_request.requires_action" | "signature_request.completed" | "signature_request.canceled" | "signature_request.expired" | "original.disposed" | "balance.low" | "account.suspended" | "signature_request.corrected")[];
             /** @enum {string} */
             payload_style?: "rich" | "doorbell";
             metadata?: components["schemas"]["Metadata"] & unknown;
@@ -1056,7 +1173,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OriginalExtend"];
+            };
+        };
         responses: {
             /** @description The signature request. */
             200: {
@@ -1096,7 +1217,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OriginalRelease"];
+            };
+        };
         responses: {
             /** @description The signature request. */
             200: {
@@ -1192,6 +1317,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Quote"];
+                };
+            };
+            /** @description A request error. See error.code. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Our error; safe to retry. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    retrieveCustodyTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The custody timeline. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustodyTimeline"];
                 };
             };
             /** @description A request error. See error.code. */

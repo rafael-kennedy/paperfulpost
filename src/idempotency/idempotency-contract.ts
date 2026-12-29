@@ -21,6 +21,8 @@ import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
 import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import type { AppTransaction } from '@/database/database-contract';
+import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
+import type { MarkerStore } from '@/events/events-contract';
 import { createAppError, createParamError } from '@/errors/app-error';
 import { idempotencyKeysTable } from '@/idempotency/idempotency-schema';
 import type { SealingContext, VaultClient } from '@/vault/vault-contract';
@@ -74,6 +76,8 @@ export type IdempotencyScope<Body> = {
   readonly owner: { readonly accountID: string; readonly mode: Mode; readonly now: Date };
   readonly transact: <T>(work: (tx: AppTransaction) => Promise<T>) => Promise<T>;
   readonly vault: VaultClient;
+  // The DEADLINES marker store, for each key's deletion at its expiry.
+  readonly deadlines: MarkerStore;
   readonly responseSchema: z.ZodType<Body>;
   // The object as it is now, without one-time values: for a claim bound to
   // an object whose response was never saved, and for a saved response
@@ -114,7 +118,10 @@ async function claimKey<Body>(scope: IdempotencyScope<Body>, key: string): Promi
       createdAt: scope.owner.now, expiresAt: new Date(scope.owner.now.getTime() + KEY_TTL_MS),
     }).onConflictDoNothing().returning({ id: idempotencyKeysTable.id });
     const claimed = inserted[0]?.id;
-    if (claimed !== undefined) return { claimed };
+    if (claimed !== undefined) {
+      await putDeadlineMarker(scope.deadlines, { dueAt: new Date(scope.owner.now.getTime() + KEY_TTL_MS), granularity: 'day' }, scope.owner.now);
+      return { claimed };
+    }
     const rows = await tx.select({
       id: idempotencyKeysTable.id, requestSHA256: idempotencyKeysTable.requestSHA256, responseStatus: idempotencyKeysTable.responseStatus,
       requestID: idempotencyKeysTable.requestID, responseSealed: idempotencyKeysTable.responseSealed,

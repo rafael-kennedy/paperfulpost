@@ -13,6 +13,7 @@ import {
 import { createAppError } from '@/errors/app-error';
 import { createKVMarkerStore } from '@/events/events-contract';
 import { createBindingQueue } from '@/queues/queues-contract';
+import { createWorkerAlertSender } from '@/ops-alerts/ops-alerts-contract';
 import { createRelayClient } from '@/relay/relay-contract';
 import { logDebugCause, logEvent } from '@/logging/logging-contract';
 import { createVaultClient } from '@/vault/vault-contract';
@@ -69,6 +70,7 @@ function readWebhookDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) =
     queue: createBindingQueue<WebhookMessage>(readBinding(env, 'WEBHOOK_QUEUE', hasMethods('sendBatch'))),
     outboxMarker: createKVMarkerStore(readBinding(env, 'OUTBOX_STATE', hasMethods('get', 'put'))),
     clock: systemClock,
+    alertOperator: createWorkerAlertSender(env),
     fetcher,
     ownHosts: [new URL(readRequiredURL(env['APP_ORIGIN'])).hostname, new URL(readRequiredURL(env['FILES_ORIGIN'])).hostname],
     relay: readRelay(env, fetcher),

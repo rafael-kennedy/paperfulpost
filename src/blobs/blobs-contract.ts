@@ -44,16 +44,22 @@ type R2Like = {
 };
 
 // R2 multipart parts must all be one size but the last, and at least 5
-// MiB; a stream that ends within one part is a plain put.
-const R2_PART_BYTES = 8 * 1024 * 1024;
+// MiB (R2's minimum, which is also the most an account export may hold in
+// one part); a stream that ends within one part is a plain put.
+const R2_PART_BYTES = 5 * 1024 * 1024;
 
-type PartFiller = { readonly reader: ReadableStreamDefaultReader<Uint8Array>; pending: Uint8Array | null; done: boolean };
+type PartFiller = {
+  readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+  readonly partBytes: number;
+  pending: Uint8Array | null;
+  done: boolean;
+};
 
-// The next part: exactly R2_PART_BYTES, or less only at the end.
+// The next part: exactly partBytes, or less only at the end.
 async function readPart(filler: PartFiller): Promise<Uint8Array> {
-  const part = new Uint8Array(R2_PART_BYTES);
+  const part = new Uint8Array(filler.partBytes);
   let size = 0;
-  while (size < R2_PART_BYTES) {
+  while (size < filler.partBytes) {
     let chunk = filler.pending;
     filler.pending = null;
     if (chunk === null) {
@@ -64,7 +70,7 @@ async function readPart(filler: PartFiller): Promise<Uint8Array> {
       }
       chunk = next.value;
     }
-    const taken = Math.min(chunk.length, R2_PART_BYTES - size);
+    const taken = Math.min(chunk.length, filler.partBytes - size);
     part.set(chunk.subarray(0, taken), size);
     size += taken;
     if (taken < chunk.length) filler.pending = chunk.subarray(taken);
@@ -88,13 +94,15 @@ async function putMultipart(bucket: R2Like, key: string, upload: { readonly firs
   }
 }
 
-export function createR2BlobStore(bucket: R2Like): BlobStore {
+// partBytes is R2's minimum in every Worker; a test of the part logic
+// passes a smaller size to a fake bucket.
+export function createR2BlobStore(bucket: R2Like, partBytes: number = R2_PART_BYTES): BlobStore {
   return {
     put: async (key, bytes, contentType) => {
       await bucket.put(key, bytes, { httpMetadata: { contentType } });
     },
     putStream: async (key, stream, contentType) => {
-      const filler: PartFiller = { reader: stream.getReader(), pending: null, done: false };
+      const filler: PartFiller = { reader: stream.getReader(), partBytes, pending: null, done: false };
       const first = await readPart(filler);
       if (filler.done && filler.pending === null) {
         await bucket.put(key, first, { httpMetadata: { contentType } });

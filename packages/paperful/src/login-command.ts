@@ -1,4 +1,4 @@
-// paperful login: stores a test key in the config file (mode 0600). The
+// paperfulpost login: stores a test key in the config file (mode 0600). The
 // key is checked with one call before it is kept; live keys are refused,
 // since live mode does not exist yet.
 import { parseArgs } from 'node:util';

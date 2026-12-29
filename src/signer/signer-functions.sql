@@ -98,4 +98,16 @@ language sql stable security definer set search_path = public, pg_temp as $$
     and (r.stamped_layout = 'whole' or (f.object_key is not null and f.data_key_wrapped is not null))
 $$;
 
-grant execute on function signer_resolve(text, text), pdf_resolve(text), signer_frame_origins(text), files_resolve_download(text, text, text) to pfp_public;
+-- The files Worker's door for the dashboard's scan link (/r/{link}): how to
+-- open the returned scan the request names now. No row once the request's
+-- data is deleted.
+create or replace function files_resolve_result_scan(p_request_id text, p_file_id text)
+returns table (account_id text, mode text, object_key text, data_key_wrapped text, key_version integer)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select f.account_id, f.mode, f.object_key, f.data_key_wrapped, f.key_version
+  from requests r join files f on f.id = r.result_scan_file_id and f.account_id = r.account_id and f.mode = r.mode
+  where r.id = p_request_id and f.id = p_file_id and r.data_deleted_at is null and f.deleted_at is null
+    and f.object_key is not null and f.data_key_wrapped is not null
+$$;
+
+grant execute on function signer_resolve(text, text), pdf_resolve(text), signer_frame_origins(text), files_resolve_download(text, text, text), files_resolve_result_scan(text, text) to pfp_public;

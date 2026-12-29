@@ -28,7 +28,7 @@ function setup(answers: (() => Response | Promise<Response>)[], options: Paperfu
 const REQUEST = { id: 'sr_1', object: 'signature_request' };
 const ERROR_500 = { error: { type: 'api_error', code: 'internal_error', message: 'try again', param: null, doc_url: 'https://docs.example.test/errors#internal_error', request_id: 'req_1' } };
 
-describe('paperful client', () => {
+describe('paperfulpost client', () => {
   it('sends auth, the dated version and an idempotency key that survives a retry', async () => {
     const { client, seen, waits } = setup([() => json(500, ERROR_500), () => json(503, ERROR_500), () => json(201, REQUEST)]);
     expect(await client.signatureRequests.create({ file: 'file_1', signer: { name: 'Example Signer' } })).toEqual(REQUEST);

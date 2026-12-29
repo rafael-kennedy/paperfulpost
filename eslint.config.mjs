@@ -23,6 +23,17 @@ const wholeBagSyntax = [
 const forgedKeySyntax = [
   { selector: ":matches(TSAsExpression, TSTypeAssertion) > TSTypeReference[typeName.name='AuthenticatedKey']", message: 'Only authenticateAPIKey (src/api-kit/authenticate-api-key.ts) makes an AuthenticatedKey. Get one through the app.' },
 ];
+// An authenticated dashboard session is made only by authenticateSession,
+// from the database's answer.
+const forgedSessionSyntax = [
+  { selector: ":matches(TSAsExpression, TSTypeAssertion) > TSTypeReference[typeName.name='AuthenticatedSession']", message: 'Only authenticateSession (src/api-kit/authenticate-session.ts) makes an AuthenticatedSession. Get one through the dashboard API.' },
+];
+
+// A verified staff login is made only by src/staff/verify-access-jwt.ts,
+// from a checked Access JWT or the local stand-in.
+const forgedStaffLoginSyntax = [
+  { selector: ":matches(TSAsExpression, TSTypeAssertion) > TSTypeReference[typeName.name='VerifiedStaffLogin']", message: 'Only src/staff/verify-access-jwt.ts makes a VerifiedStaffLogin. Get one from verifyAccessJWT or readDevStaffLogin.' },
+];
 
 const restrictedSyntax = [
   { selector: 'ImportExpression', message: `No dynamic import(); import statically so grep finds the caller. See ${RULES}#greppability rule 6.` },
@@ -37,6 +48,8 @@ const restrictedSyntax = [
   { selector: "TSAsExpression:not([typeAnnotation.type='TSTypeReference'][typeAnnotation.typeName.name='const'])", message: `\`as\` only inside boundary validators (files named *-shared.ts, *-contract.ts, env, database). Narrow with a schema instead. See ${RULES}#code rule 20.` },
   ...wholeBagSyntax,
   ...forgedKeySyntax,
+  ...forgedSessionSyntax,
+  ...forgedStaffLoginSyntax,
 ];
 
 // Boundary code (validators, tests, tooling): `as` and JSON.parse allowed.
@@ -47,7 +60,7 @@ const boundarySyntax = restrictedSyntax.filter((rule) => !rule.selector.startsWi
 const packageSyntax = boundarySyntax.filter((rule) => !rule.selector.startsWith('ThrowStatement'));
 
 export default tseslint.config(
-  { ignores: ['.dependency-cruiser.cjs', '.dependency-cruiser.runtime.cjs', 'scripts/*.cjs', 'dist/**', 'dist-intake/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'dist-docs/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
+  { ignores: ['.dependency-cruiser.cjs', '.dependency-cruiser.runtime.cjs', 'scripts/*.cjs', 'dist/**', 'dist-staff/**', 'dist-auth/**', 'drizzle/**', 'node_modules/**', 'tmp/**', '.wrangler/**', 'workers/**', 'eslint.config.mjs', 'packages/*/src/generated/**', 'packages/*/dist/**', 'packages/python/**', 'docs-site/.vitepress/**', 'docs-site/reference/**'] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
@@ -104,7 +117,7 @@ export default tseslint.config(
   },
   {
     // Boundary modules: the one place `as` and JSON.parse may appear.
-    files: ['src/**/*-shared.ts', 'src/**/*-contract.ts', 'src/**/*-worker.ts', 'src/env/**', 'src/database/**', 'src/signer/signer-api-client.ts', 'scripts/**', 'e2e/**', 'src/**/*.test.ts', 'src/test-utils/**', 'src/seed/**'],
+    files: ['src/**/*-shared.ts', 'src/**/*-contract.ts', 'src/**/*-worker.ts', 'src/env/**', 'src/database/**', 'src/signer/signer-api-client.ts', 'scripts/**', 'packages/tools/**', 'e2e/**', 'src/**/*.test.ts', 'src/test-utils/**', 'src/seed/**'],
     rules: { 'no-restricted-syntax': ['error', ...boundarySyntax] },
   },
   {
@@ -150,7 +163,7 @@ export default tseslint.config(
   },
   {
     // Worker and Vite entries and tool configs need a default export.
-    files: ['src/**/*-worker.ts', '*.config.ts'],
+    files: ['src/**/*-worker.ts', '*.config.ts', 'sdk-repo/*.config.ts'],
     rules: { 'import-x/no-default-export': 'off' },
   },
   {
@@ -165,6 +178,17 @@ export default tseslint.config(
     // Local tooling runs in Node, owns the process, and reads pg's untyped rows.
     files: ['scripts/**'],
     rules: { 'no-restricted-imports': 'off', '@typescript-eslint/no-unsafe-return': 'off' },
+  },
+  {
+    // The public SDK repository's release scripts and their tests. They are
+    // copied there as they are, so like a package they import from the
+    // same folder with ./name.ts and throw plain errors; they read
+    // registries and run tools, so they are boundary code.
+    files: ['sdk-repo/scripts/**'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [{ group: ['../*', '@/*', '@scripts/*'], message: 'The release scripts are copied to the public SDK repository: import from the same folder with ./name.ts.' }] }],
+      'no-restricted-syntax': ['error', ...packageSyntax],
+    },
   },
   {
     files: ['src/**/*.ts', 'src/**/*.tsx'],
@@ -214,5 +238,15 @@ export default tseslint.config(
     // one maker of an AuthenticatedKey.
     files: ['src/api-kit/authenticate-api-key.ts'],
     rules: { 'no-restricted-syntax': ['error', ...boundarySyntax.filter((rule) => !forgedKeySyntax.includes(rule))] },
+  },
+  {
+    // The same for a dashboard session.
+    files: ['src/api-kit/authenticate-session.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...boundarySyntax.filter((rule) => !forgedSessionSyntax.includes(rule))] },
+  },
+  {
+    // The Access JWT parser, and the one maker of a VerifiedStaffLogin.
+    files: ['src/staff/verify-access-jwt.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...boundarySyntax.filter((rule) => !forgedStaffLoginSyntax.includes(rule))] },
   },
 );

@@ -66,6 +66,7 @@ describe('advance', () => {
 
     const objectsBefore = app.blobs.objects.size;
     const magic = await createRequestThroughAPI(client, { fields: mailedFields('00001') });
+    await app.tasks.drain();
     const stopped = await client.post(advancePath(magic), { json: { status: 'completed' } });
     expect(stopped.body).toMatchObject({ status: 'requires_action', status_detail: 'undeliverable', result: null });
     // The unused scan is not left behind: only the request's original,

@@ -1,8 +1,13 @@
 // The seed scenario must build a world the app itself accepts: its test key
 // is an identity, its sealed fields open, its live link resolves with the
-// local embed origin, and its metadata is filterable.
+// local embed origin, its metadata is filterable, and its ledger, balance,
+// user and acceptances are readable and agree.
 import { describe, expect, it } from 'vitest';
 import { LOCAL_EMBED_ORIGIN, scenarioDeveloperAccount } from '@/seed/scenarios/scenario-developer-account';
+import { SEEDED_TOP_UP_CENTS } from '@/seed/scenarios/seed-dashboard-account';
+import { LOCAL_STAFF_EMAIL } from '@/seed/scenarios/seed-local-staff';
+import { signInStaff } from '@/staff/sign-in-staff';
+import { readDevStaffLogin } from '@/staff/verify-access-jwt';
 import { useTestApp } from '@/test-utils/setup-app';
 import { startScenario } from '@/test-utils/scenario';
 
@@ -40,7 +45,24 @@ describe('developer account scenario', () => {
     const [hmac] = await app.vault.computeIndexHMACs(world.indexKey, [['metadata', 'caller_ref', (metadata as { caller_ref: string }).caller_ref]]);
     expect(await asKey('select request_id from metadata_index where entry_hmac = $1', [hmac])).toEqual([{ request_id: waiting.requestID }]);
     expect(await asKey('select line, cents from price_list order by line')).toEqual([
-      { line: 'creation_fee', cents: 5 }, { line: 'minimum', cents: 200 }, { line: 'pages', cents: 50 }, { line: 'unbranded', cents: 100 },
+      { line: 'attestation', cents: 300 }, { line: 'creation_fee', cents: 5 }, { line: 'hold', cents: 500 }, { line: 'minimum', cents: 200 },
+      { line: 'outbound_letter', cents: 250 }, { line: 'outbound_page', cents: 20 }, { line: 'pages', cents: 50 }, { line: 'return_envelope', cents: 50 },
+      { line: 'unbranded', cents: 100 },
     ]);
+
+    // The ledger agrees with the requests' charges and the cached balance:
+    // the top-up less three $2.00 creates, two of them settled.
+    expect(await asKey(`select kind, sum(cents)::int as cents from ledger_entries group by kind order by kind`)).toEqual([
+      { kind: 'charge', cents: -600 }, { kind: 'settle', cents: 400 }, { kind: 'top_up', cents: SEEDED_TOP_UP_CENTS },
+    ]);
+    expect(await asKey('select available_cents from account_balances')).toEqual([{ available_cents: SEEDED_TOP_UP_CENTS - 600 }]);
+    expect(await asKey('select email from account_users')).toEqual([{ email: world.dashboard.email }]);
+    expect(await asKey(`select d.kind from legal_acceptances a join legal_documents d on d.id = a.document_id order by d.kind`))
+      .toEqual([{ kind: 'aup' }, { kind: 'dpa' }, { kind: 'terms' }]);
+
+    // The local staff Worker's stand-in login signs in as the seeded
+    // staff member, with every role.
+    const staff = await signInStaff({ database: app.db, clock: app.clock, alertOperator: async () => true }, readDevStaffLogin(LOCAL_STAFF_EMAIL, app.clock.now()));
+    expect(staff).toEqual({ staff_id: world.staff.staffID, email: LOCAL_STAFF_EMAIL, roles: ['admin', 'attester', 'custodian', 'receiver', 'verifier'] });
   });
 });

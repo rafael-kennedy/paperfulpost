@@ -3,7 +3,7 @@
 
 import pytest
 
-from paperful import PaperfulWebhookError, create_webhook_headers, sign_webhook, verify_webhook
+from paperfulpost import PaperfulWebhookError, create_webhook_headers, sign_webhook, verify_webhook
 
 SECRET = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
 MESSAGE_ID = "msg_p5jXN8AQM9LWM0D4loKWxJek"

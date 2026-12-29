@@ -66,6 +66,7 @@ describe('GET /v1/events and the horizon', () => {
       spy.mockRestore();
     }
     expect(lines).toEqual([JSON.stringify({ level: 'info', metric: 'METRIC_EVENTS_HORIZON_HELD', seconds: 300 })]);
+    expect(app.operatorAlerts).toEqual(['ALERT_EVENTS_HORIZON_HELD']);
   });
 });
 

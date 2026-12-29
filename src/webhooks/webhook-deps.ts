@@ -4,6 +4,8 @@
 import type { Clock } from '@/clock/clock-contract';
 import { runInTransaction, type AppDatabase, type AppTransaction } from '@/database/database-contract';
 import type { MarkerStore } from '@/events/events-contract';
+import type { AlertIDs } from '@/ops-alerts/ops-alerts-contract';
+import type { AlertCode } from '@/ops-alerts/ops-alerts-shared';
 import type { RelayClient } from '@/relay/relay-contract';
 import type { VaultClient } from '@/vault/vault-contract';
 import type { WebhookQueue } from '@/webhooks/webhooks-contract';
@@ -14,6 +16,7 @@ export type WebhookDeps = {
   readonly queue: WebhookQueue;
   readonly outboxMarker: MarkerStore;
   readonly clock: Clock;
+  readonly alertOperator: (code: AlertCode, ids: AlertIDs) => Promise<unknown>;
   // Outbound fetch for endpoint URLs, always through the fetch guard.
   readonly fetcher: (request: Request) => Promise<Response>;
   // The fetch guard refuses these hosts besides paperfulpost.com.

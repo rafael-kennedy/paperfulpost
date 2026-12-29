@@ -1,4 +1,4 @@
-// Browser only (import from "paperful/embed"): frames the signer page in
+// Browser only (import from "paperfulpost/embed"): frames the signer page in
 // the account's own page. The embedder adds its own origin as a fragment
 // parameter (#origin=); the signer page accepts it only when it is one of
 // the account's registered embed origins, and then posts its messages to

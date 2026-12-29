@@ -23,7 +23,7 @@ the dev runner fix (B5) has none, since it only changes a local script.
 | A client hanging up mid-body crashed the relay process; an over-size body got 401 | `src/relay/relay-server.ts` | `void (async () => ...)()` with no catch. A fire-and-forget promise has no one to report to. |
 | `signer_resolve` returned six columns no caller read to the public role | `src/signer/signer-functions.sql` | A function result grew with each feature and nothing pinned it. |
 | One crashed dev session let the others overwrite its exit code with 0 | `scripts/run-dev.mjs` | Shutdown handlers all wrote the same variable. |
-| `Retry-After: nan` crashed the Python SDK's sleep | `packages/python/src/paperful/_transport.py` | The TypeScript SDK had the guard; the port did not. |
+| `Retry-After: nan` crashed the Python SDK's sleep | `packages/python/src/paperfulpost/_transport.py` | The TypeScript SDK had the guard; the port did not. |
 
 Lesson: the bugs were not in the hard code (the pdf parsers, the vault).
 They were where one path was a near copy of another, or where an

@@ -1,5 +1,5 @@
 // The API client a command uses: key and URL from a flag, then the
-// environment, then the config file `paperful login` wrote.
+// environment, then the config file `paperfulpost login` wrote.
 import { createPaperful, type Paperful } from './paperful-client.ts';
 import { DEFAULT_BASE_URL } from './http-transport.ts';
 import type { CLIEnvironment, CLIFailure } from './cli-environment.ts';
@@ -20,7 +20,7 @@ function pickAPIURL(environment: CLIEnvironment, flags: ConnectionFlags, configu
 export async function resolveClient(environment: CLIEnvironment, flags: ConnectionFlags): Promise<{ readonly client: Paperful; readonly apiURL: string } | CLIFailure> {
   const config = await readConfig(environment.configDirectory);
   const apiKey = flags['api-key'] ?? environment.env['PAPERFUL_KEY'] ?? config?.apiKey;
-  if (apiKey === undefined || apiKey === '') return { kind: 'usage', message: 'No API key. Run `paperful login`, set PAPERFUL_KEY, or pass --api-key.' };
+  if (apiKey === undefined || apiKey === '') return { kind: 'usage', message: 'No API key. Run `paperfulpost login`, set PAPERFUL_KEY, or pass --api-key.' };
   const apiURL = pickAPIURL(environment, flags, config?.apiURL);
   const refusal = checkAPIURL(apiURL);
   if (refusal !== null) return refusal;

@@ -72,10 +72,10 @@ describe('signer and PDF link resolution', () => {
       expect(await resolvesBoth(request)).toBe(true);
       const params = change.includes('$2') ? [request.requestID, app.clock.now().toISOString()] : [request.requestID];
       await app.sql(`update requests set ${change} where id = $1`, params);
-      if (name === 'accountClosed') await app.sql('update accounts set closed_at = now() where id = $1', [account.accountID]);
+      if (name === 'accountClosed') await app.sql(`update accounts set close_state = 'closed', closing_at = now(), closed_at = now() where id = $1`, [account.accountID]);
       if ((await resolve('signer_resolve', request.signerToken, request.signerLinkID)).length > 0) stillResolving.push(`${name} signer`);
       if ((await resolve('pdf_resolve', request.pdfToken)).length > 0) stillResolving.push(`${name} pdf`);
-      if (name === 'accountClosed') await app.sql('update accounts set closed_at = null where id = $1', [account.accountID]);
+      if (name === 'accountClosed') await app.sql('update accounts set close_state = null, closing_at = null, closed_at = null where id = $1', [account.accountID]);
     }
     expect(stillResolving).toEqual([]);
   });
@@ -99,7 +99,7 @@ describe('signer and PDF link resolution', () => {
     const functions = await app.sql<{ name: string }>(`
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and has_function_privilege('pfp_public', p.oid, 'execute') order by 1`);
-    expect(functions.map((row) => row.name)).toEqual(['files_resolve_download', 'pdf_resolve', 'signer_frame_origins', 'signer_resolve']);
+    expect(functions.map((row) => row.name)).toEqual(['files_resolve_download', 'files_resolve_result_scan', 'files_resolve_staff_link', 'pdf_resolve', 'signer_frame_origins', 'signer_resolve']);
   });
 
   // signer_resolve hands the signer page what it shows and nothing else:

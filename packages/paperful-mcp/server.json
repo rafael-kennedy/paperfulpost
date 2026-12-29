@@ -1,0 +1,41 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.paperfulpost/mcp",
+  "title": "paperfulpost",
+  "description": "Ask a person to sign a PDF on paper and follow the request to its result. Test keys only.",
+  "version": "0.1.0",
+  "websiteUrl": "https://app.paperfulpost.com/docs",
+  "repository": {
+    "url": "https://github.com/rafael-kennedy/paperfulpost-sdks",
+    "source": "github",
+    "subfolder": "packages/paperful-mcp"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "paperfulpost-mcp",
+      "version": "0.1.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "PAPERFUL_KEY",
+          "description": "A paperfulpost test key (pfp_test_...).",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "PAPERFUL_MCP_FILES_DIR",
+          "description": "The one directory file_path may read PDFs from. Unset turns file_path off.",
+          "format": "filepath"
+        },
+        {
+          "name": "PAPERFUL_API_URL",
+          "description": "API base URL, for a local or test stack."
+        }
+      ]
+    }
+  ]
+}

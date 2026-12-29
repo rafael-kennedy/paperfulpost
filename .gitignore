@@ -163,7 +163,8 @@ vite.config.ts.timestamp-*
 playwright-report/
 test-results/
 tmp/
-dist-intake/
+dist-staff/
+dist-auth/
 
 # Python SDK
 .venv/
@@ -173,8 +174,8 @@ __pycache__/
 
 # Rust SDK
 packages/rust/target/
+packages/rust/codegen/target/
 
 # Docs site: generated pages (pnpm docs:build)
 docs-site/reference/
 docs-site/errors.md
-dist-docs/

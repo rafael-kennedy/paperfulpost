@@ -71,12 +71,15 @@ export function generateRequest(overrides: Partial<RequestRow> & { readonly acco
     addressHMAC: mailed ? generateOpaqueText(rng) : null,
     metadataSealed: rng.chance(0.7) ? `v1.${generateOpaqueText(rng, 90)}` : null,
     resultScanFileID: null,
+    imbDigits: null,
     letterObjectKey: null,
     mailTrackingID: null,
     apiVersion: '2027-01-15',
     expiresAt: new Date(createdAt.getTime() + rng.integer(7, 180) * DAY),
     ...pickTimeline(status, rng),
     dataDeletedAt: null,
+    documentsDeletedAt: null,
+    scansDeletedAt: null,
     createdAt,
     updatedAt: createdAt,
     ...overrides,
@@ -111,6 +114,17 @@ export function generateRequestWithDeletedData(overrides: Partial<RequestRow> & 
   }, rng);
 }
 
+// Ended over 90 days ago, so the retention pass has deleted the signer's
+// name and address and the PDFs, and the scans past scan_retention_days.
+export function generateRequestPastRetention(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
+  return generateRequest({
+    status: 'completed', statusDetail: null, outcome: 'signed', stampedObjectKey: null, signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null,
+    linksIssuedAt: null, signerNameSealed: null, signerAddressSealed: null, nameHMAC: null, addressHMAC: null, signerCity: null, signerState: null,
+    receivedAt: daysAfterSeed(-400), completedAt: daysAfterSeed(-400), documentsDeletedAt: daysAfterSeed(-310), scansDeletedAt: daysAfterSeed(-35),
+    scanRetentionDays: 365, ...overrides,
+  }, rng);
+}
+
 // A mailed test request whose letter the fake mail provider
 // stored: the sealed letter's object key and its fake tracking ID.
 export function generateRequestInMail(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
@@ -120,5 +134,14 @@ export function generateRequestInMail(overrides: Partial<RequestRow> & { readonl
     signerAddressSealed: `v1.${generateOpaqueText(rng, 140)}`, addressHMAC: generateOpaqueText(rng),
     letterObjectKey: `documents/test/${overrides.accountID}/${id}/letter`, mailTrackingID: `trk_test_${generateOpaqueText(rng, 20)}`,
     ...overrides,
+  }, rng);
+}
+
+// Done: completed, and its paper disposed of (or a test request, which has
+// none), so internally closed.
+export function generateClosedRequest(overrides: Partial<RequestRow> & { readonly accountID: string }, rng: Rng): RequestRow {
+  return generateRequest({
+    status: 'completed', statusDetail: null, signerTokenHMAC: null, signerLinkHMAC: null, pdfTokenHMAC: null, linksIssuedAt: null,
+    closedAt: daysAfterSeed(0), ...overrides,
   }, rng);
 }

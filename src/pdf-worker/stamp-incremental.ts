@@ -17,8 +17,8 @@ import { multiplyMatrices, type Matrix, type PageFrame } from '@/pdf-worker/page
 import { createCompleteCursor, readPDFValue } from '@/pdf-worker/read-pdf-object';
 import { formatNumber, type StampCorner } from '@/pdf-worker/stamp-corner';
 import {
-  addClosingSheets, addCover, addRawContent, checkInstructions, chooseCorners, finishPage, formatMatrix, formatWhiteOut, shrinkMatrix, startStamping,
-  type StampSource, type Stamping,
+  addClosingSheets, addCover, addRawContent, checkInstructions, chooseCorners, finishPage, formatMatrix, formatWhiteOut, readPageMatrices, shrinkMatrix,
+  startStamping, type StampedOutput, type StampSource, type Stamping,
 } from '@/pdf-worker/stamp-pdf';
 import { readFormContent } from '@/pdf-worker/read-form-content';
 import { deflate } from 'pako';
@@ -236,6 +236,7 @@ function writeXrefStream(writer: TailWriter, at: { readonly context: PDFContext;
 
 type Drawn = {
   readonly context: PDFContext; readonly pagesRef: PDFRef; readonly objects: Map<number, PDFObject>; readonly overrides: readonly Override[]; readonly wrappers: readonly Wrapper[];
+  readonly matrices: StampedOutput['matrices'];
 };
 
 // Draws every new object in the scratch document and links our page tree:
@@ -256,17 +257,18 @@ async function drawTail(source: IncrementalSource): Promise<Drawn> {
   const kids = [...sheets.first.map((page) => page.ref), ...pageMap.pages.map((page) => PDFRef.of(page.ref[0], page.ref[1])), ...sheets.last.map((page) => page.ref)];
   context.assign(pagesRef, context.obj({ Type: 'Pages', Kids: kids, Count: kids.length }));
   const objects = collectObjects(context, [pagesRef, ...drawn.flatMap((page) => page.refs)], pageMap.nextObject);
-  return { context, pagesRef, objects, overrides: drawn.map((page) => page.override), wrappers: drawn.map((page) => page.wrapper) };
+  const matrices = readPageMatrices(corners, source.instructions.branding === 'standard');
+  return { context, pagesRef, objects, overrides: drawn.map((page) => page.override), wrappers: drawn.map((page) => page.wrapper), matrices };
 }
 
 
-export async function stampIncremental(source: IncrementalSource): Promise<Uint8Array> {
+export async function stampIncremental(source: IncrementalSource): Promise<StampedOutput> {
   const { pageMap } = source;
   checkPageMap(pageMap);
   if (source.checked.inspected.pageCount !== pageMap.pages.length) throw createParamError('ERR_PDF_UNPROCESSABLE', PDF_PARAM);
   const [root] = pageMap.roots;
   if (root === undefined) throw createAppError('ERR_INTERNAL');
-  const { context, pagesRef, objects, overrides, wrappers } = await drawTail(source);
+  const { context, pagesRef, objects, overrides, wrappers, matrices } = await drawTail(source);
   const writer: TailWriter = { base: pageMap.size, parts: [], size: 0, rows: new Map() };
   writeBytes(writer, '\n');
   for (const [num, object] of [...objects].sort(([left], [right]) => left - right)) writeObject(writer, { num, gen: 0 }, object);
@@ -278,5 +280,5 @@ export async function stampIncremental(source: IncrementalSource): Promise<Uint8
   const trailer = `/Size ${size} /Root ${root[0]} ${root[1]} R /Prev ${pageMap.startxref}${pageMap.id === null ? '' : ` /ID ${pageMap.id}`}`;
   if (pageMap.lastKind === 'stream') writeXrefStream(writer, { context, trailer, num: xrefNum });
   else writeXrefTable(writer, trailer);
-  return concatBytes(writer.parts);
+  return { bytes: concatBytes(writer.parts), matrices };
 }

@@ -64,7 +64,7 @@ function buildConditions(filters: ListRequestsFilters, metadataHMACs: readonly s
 }
 
 export async function listSignatureRequests(scope: Scope, query: { readonly page: PageQuery; readonly filters: ListRequestsFilters; readonly metadata: Readonly<Record<string, string>> }): Promise<{ data: SignatureRequestObject[]; has_more: boolean }> {
-  const key = scope.key;
+  const key = scope.principal;
   const vault = scope.deps.vault;
   const loaded = await runAccountTransaction(scope, async (tx) => {
     const metadataHMACs = Object.keys(query.metadata).length === 0 ? [] : await computeMetadataFilterHMACs(vault, (await readAccountProfile(tx, key.accountID)).indexKey, query.metadata);

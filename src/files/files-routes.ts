@@ -13,7 +13,7 @@ import { createAppError } from '@/errors/app-error';
 import { filesTable } from '@/files/files-schema';
 import { insertStoredFile, removeStoredObjects } from '@/files/files-contract';
 import { listUploadObjects, readPDFSource, readPDFUploadBody, receivePDFFromURL, runWithUpload, toStoredFile, type ReceivedPDF } from '@/uploads/uploads-contract';
-import { readAPIKey, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
+import { readPrincipal, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, metadataSchema } from '@/api-kit/api-schemas';
 import { createRouteApp } from '@/api-kit/create-route-app';
 import { runIdempotentRoute } from '@/api-kit/run-idempotent-route';
@@ -108,7 +108,7 @@ type FileBody = { readonly input: z.infer<typeof fileBodySchema>; readonly uploa
 // transaction, or the sealing before it, failed.
 async function createFile(c: APIContext, body: FileBody, bind: BindClaim): Promise<{ file: FileObject; sealing: SealingContext | null }> {
   const deps = c.var.deps;
-  const key = readAPIKey(c);
+  const key = readPrincipal(c);
   const source = readPDFSource(body.input.file, body.upload, 'file');
   if ('fileID' in source) throw createAppError('ERR_INVALID_REQUEST');
   const received = 'received' in source ? source.received : await receivePDFFromURL(deps, source.url, { owner: key, param: 'file' });

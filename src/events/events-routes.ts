@@ -15,10 +15,11 @@ import { openEventSnapshot, touchOutboxMarker } from '@/events/events-contract';
 import { eventsTable } from '@/events/events-schema';
 import { queryRows, type AppTransaction } from '@/database/database-contract';
 import { logDebugCause, logEvent, METRIC_EVENTS_HORIZON_HELD } from '@/logging/logging-contract';
+import { ALERT_EVENTS_HORIZON_HELD } from '@/ops-alerts/ops-alerts-shared';
 import { enqueueFirstAttempts, WEBHOOK_QUEUE_NAME } from '@/webhooks/webhooks-contract';
 import { enforceRateLimit, RATE_LIMIT_RULES } from '@/rate-limits/rate-limits-contract';
 import { readRequestSealings } from '@/requests/requests-contract';
-import { readAPIKey, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
+import { readPrincipal, runAccountTransaction, type APIContext, readAccountScope } from '@/api-kit/api-context';
 import { ERROR_RESPONSES, idParamsSchema, jsonResponse, listSchema, paginationQuerySchema } from '@/api-kit/api-schemas';
 import { createRouteApp } from '@/api-kit/create-route-app';
 import { fetchPage } from '@/api-kit/fetch-page';
@@ -117,15 +118,18 @@ function retainedFrom(c: APIContext): SQL {
 // How long the oldest committed event of this account and mode has waited
 // above the horizon. Every tenant's list waits on the oldest transaction
 // on the instance, and nothing else measures it. Read
-// only when a list is caught up; logged past a minute, a metric for
-// monitoring to alert on.
-async function logHeldEvents(c: APIContext, tx: AppTransaction): Promise<void> {
+// only when a list is caught up; logged past a minute, and the caller
+// alerts the operator on the seconds returned.
+async function logHeldEvents(c: APIContext, tx: AppTransaction): Promise<number | null> {
   const rows = await tx.select({ createdAt: sql<Date | null>`min(${eventsTable.createdAt})`.mapWith(eventsTable.createdAt) }).from(eventsTable)
     .where(and(gte(eventsTable.createdAt, retentionStart(c)), sql`${eventsTable.transactionID} >= pg_snapshot_xmin(pg_current_snapshot())`));
   const oldest = rows[0]?.createdAt ?? null;
-  if (oldest === null) return;
+  if (oldest === null) return null;
   const heldMs = c.var.deps.clock.now().getTime() - oldest.getTime();
-  if (heldMs >= HORIZON_HELD_LOG_MS) logEvent({ level: 'info', metric: METRIC_EVENTS_HORIZON_HELD, seconds: Math.floor(heldMs / 1000) });
+  if (heldMs < HORIZON_HELD_LOG_MS) return null;
+  const seconds = Math.floor(heldMs / 1000);
+  logEvent({ level: 'info', metric: METRIC_EVENTS_HORIZON_HELD, seconds });
+  return seconds;
 }
 
 async function retrieveEvent(c: APIContext, eventID: string): Promise<EventObject> {
@@ -140,7 +144,7 @@ async function retrieveEvent(c: APIContext, eventID: string): Promise<EventObjec
 export function createEventsRoutes() {
   const app = createRouteApp();
   app.openapi(routes.list, async (c) => {
-    await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readAPIKey(c).accountID);
+    await enforceRateLimit(c.var.deps.rateLimiter, RATE_LIMIT_RULES.RL_API_POLLING, readPrincipal(c).accountID);
     const since = gte(eventsTable.createdAt, retentionStart(c));
     // The horizon: every transaction below it has ended, so no event can
     // still appear before the last one listed. Read in the same statement
@@ -155,10 +159,13 @@ export function createEventsRoutes() {
         cursorExists: async (id) => (await tx.select({ id: eventsTable.id }).from(eventsTable).where(eq(eventsTable.id, id))).length > 0,
         select: async (cursor, orderBy, limit) => tx.select(eventColumns).from(eventsTable).where(and(since, retained, settled, cursor)).orderBy(...orderBy).limit(limit),
       });
-      if (!page.hasMore) await logHeldEvents(c, tx);
-      return { data: await serializeEvents(c, tx, page.rows), has_more: page.hasMore };
+      const held = page.hasMore ? null : await logHeldEvents(c, tx);
+      return { data: await serializeEvents(c, tx, page.rows), has_more: page.hasMore, held };
     });
-    return c.json({ object: 'list' as const, ...listed }, 200);
+    const { held, ...found } = listed;
+    // After the transaction: sending must not hold one open.
+    if (held !== null) await c.var.deps.alertOperator(ALERT_EVENTS_HORIZON_HELD, { seconds: held });
+    return c.json({ object: 'list' as const, ...found }, 200);
   });
   app.openapi(routes.retrieve, async (c) => c.json(await retrieveEvent(c, c.req.valid('param').id), 200));
   app.openapi(routes.resend, async (c) => {

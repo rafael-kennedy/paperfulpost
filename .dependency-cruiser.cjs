@@ -1,13 +1,11 @@
 // Rules 11, 12 and 31 of docs/architecture/conventions.md. Config files use
 // the tool's required CommonJS shape.
-const path = require('node:path');
-const { listDeployedWorkerPattern } = require('./scripts/list-deployed-workers.cjs');
 
 const FEATURE = '^src/([^/]+)/';
 // Not features (no contract): the browser shell, the API Worker's shell
-// that mounts every feature's routes, the kit route files build from,
-// seed and test utilities.
-const NOT_FEATURES = '^src/(ui|web|api|api-kit|seed|test-utils)/';
+// that mounts every feature's routes, the dashboard API's shell it mounts,
+// the kit route files build from, seed and test utilities.
+const NOT_FEATURES = '^src/(ui|web|api|dashboard-api|api-kit|seed|test-utils)/';
 // Named exceptions: the one error constructor (rule 22 names it), and Drizzle schemas, which must reference
 // each other's tables for foreign keys.
 const SHARED_INFRASTRUCTURE = ['^src/errors/app-error\\.ts$', '^src/database/classification\\.ts$'];
@@ -15,16 +13,18 @@ const SHARED_INFRASTRUCTURE = ['^src/errors/app-error\\.ts$', '^src/database/cla
 const PDF_PARSERS = 'node_modules/(pdf-lib|@pdf-lib|unpdf|pdfjs-dist|pako)/';
 // The signer page's one fetch boundary: browser code, held to the same rule as .tsx files.
 const SIGNER_API_CLIENT = '^src/signer/signer-api-client\\.ts$';
-// The dev intake page's fetch boundary, the
-// second recorded rule 29 exception, held to the same rule.
+// The intake screens' fetch boundary, the second recorded rule 29
+// exception, held to the same rule.
 const INTAKE_API_CLIENT = '^src/intake/intake-api-client\\.ts$';
-// The dev intake's sandboxed renderer: browser code that
-// runs pdfjs-dist on a scan inside a sandboxed frame, never in a Worker.
+// The staff console page's fetch boundary, the third recorded rule 29
+// exception, held to the same rule.
+const STAFF_API_CLIENT = '^src/staff/staff-api-client\\.ts$';
+// The auth pages' fetch boundary, the fourth recorded rule 29 exception,
+// held to the same rule.
+const AUTH_API_CLIENT = '^src/auth/auth-api-client\\.ts$';
+// The intake's sandboxed renderer: browser code that runs pdfjs-dist on a
+// scan inside a sandboxed frame, never in a Worker.
 const INTAKE_RENDERER = '^src/intake/render-scan-browser\\.ts$';
-// Every deployable Worker entry: the main of each workers/*/wrangler.jsonc
-// but the dev intake's, read from the configs so a new Worker is covered
-// as soon as it has a config.
-const DEPLOYED_WORKERS = listDeployedWorkerPattern(path.join(__dirname, 'workers'), __dirname);
 const PDF_WORKER_CONTRACT = '^src/pdf-worker/pdf-worker-contract\\.ts$';
 
 module.exports = {
@@ -55,10 +55,17 @@ module.exports = {
       to: { path: '^src/api/' },
     },
     {
+      name: 'dashboard-api-shell-is-mounted-only-by-the-api',
+      comment: 'src/dashboard-api/ is the dashboard API shell: only the API Worker\'s shell mounts it, and nothing else builds on it. Type-only imports count.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: ['^src/(api|dashboard-api)/', '^src/test-utils/', '\\.test\\.tsx?$'] },
+      to: { path: '^src/dashboard-api/' },
+    },
+    {
       name: 'api-kit-is-for-the-api',
       comment: 'src/api-kit/ is what route files and the operations behind them build from. Allowed importers are listed, so a new folder is refused until it is added here on purpose. Type-only imports count. .dependency-cruiser.runtime.cjs checks the same boundary on what each Worker bundles.',
       severity: 'error',
-      from: { path: '^src/', pathNot: ['^src/(api|api-kit|requests|uploads|test-utils)/', '-routes\\.ts$', '\\.test\\.tsx?$'] },
+      from: { path: '^src/', pathNot: ['^src/(api|dashboard-api|api-kit|requests|uploads|test-utils)/', '-routes\\.ts$', '\\.test\\.tsx?$'] },
       to: { path: '^src/api-kit/' },
     },
     {
@@ -72,10 +79,10 @@ module.exports = {
       name: 'browser-never-reaches-server',
       comment: 'Rule 31: browser code imports server modules only with import type.',
       severity: 'error',
-      from: { path: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, INTAKE_API_CLIENT] },
+      from: { path: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, INTAKE_API_CLIENT, STAFF_API_CLIENT, AUTH_API_CLIENT] },
       to: {
         path: '^src/',
-        pathNot: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, INTAKE_API_CLIENT, '-shared\\.ts$', '^src/copy/copy-drafts\\.json$', '^src/errors/app-error\\.ts$'],
+        pathNot: ['\\.tsx$', '-browser\\.ts$', '^src/ui/', '^src/web/', SIGNER_API_CLIENT, INTAKE_API_CLIENT, STAFF_API_CLIENT, AUTH_API_CLIENT, '-shared\\.ts$', '^src/copy/copy-drafts\\.json$', '^src/errors/app-error\\.ts$'],
         dependencyTypesNot: ['type-only'],
       },
     },
@@ -101,13 +108,6 @@ module.exports = {
       to: { path: ['node_modules/(pdf-lib|@pdf-lib|unpdf|pako)/', '^src/pdf-worker/'] },
     },
     {
-      name: 'dev-intake-never-deployed',
-      comment: 'No module a deployable Worker bundles reaches src/intake/, the local-only dev intake.',
-      severity: 'error',
-      from: { path: DEPLOYED_WORKERS },
-      to: { path: '^src/intake/', reachable: true },
-    },
-    {
       name: 'pdf-worker-contract-stays-api-code',
       comment: 'The same, for the contract itself: the API bundles it, so it imports no parser and no other pdf Worker module.',
       severity: 'error',
@@ -123,7 +123,7 @@ module.exports = {
     },
     {
       name: 'packages-and-scripts-stay-out-of-src',
-      comment: 'The SDK, CLI, MCP server (packages/) and local tooling (scripts/) are Node code that never runs in a Worker. Only the devtools tests in src/devtools/ and test files may import them, through the @sdk, @mcp, @scripts and paperful aliases.',
+      comment: 'The SDK, CLI, MCP server (packages/) and local tooling (scripts/) are Node code that never runs in a Worker. Only the devtools tests in src/devtools/ and test files may import them, through the @sdk, @mcp, @scripts and paperfulpost aliases.',
       severity: 'error',
       from: { path: '^src/', pathNot: ['^src/devtools/', '\\.test\\.tsx?$'] },
       to: { path: ['^packages/', '^scripts/'] },

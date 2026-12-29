@@ -17,6 +17,8 @@
   --color-ink-blue: #1c3a73;
   --color-ink-red: #9b2226;
   --color-ink-green: #1f7a52;
+  /* The logo's pill: a fill behind navy text, too light to carry white. */
+  --color-brand-green: #29b77f;
 
   --font-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
   --font-display: 'Newsreader', 'Source Serif 4', Georgia, serif;
@@ -73,6 +75,22 @@
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Print is black only. */
+@media print {
+  :root {
+    --color-paper-deep: #ffffff;
+    --color-brand-green: #ffffff;
+    --color-rule: #000000;
+    --color-rule-strong: #000000;
+    --color-ink: #000000;
+    --color-ink-soft: #000000;
+    --color-ink-faint: #000000;
+    --color-ink-blue: #000000;
+    --color-ink-red: #000000;
+    --color-ink-green: #000000;
   }
 }
 

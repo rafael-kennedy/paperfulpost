@@ -30,6 +30,7 @@ export function generateSignatureField(
     width,
     height,
     result: null,
+    checkedBy: null,
     dataDeletedAt: null,
     ...overrides,
   };
@@ -42,4 +43,14 @@ export function generateSignatureFieldWithDeletedData(
   rng: Rng,
 ): SignatureFieldRow {
   return generateSignatureField({ label: null, anchorText: null, dataDeletedAt: daysAfterSeed(0), ...overrides }, rng);
+}
+
+const FIELD_RESULTS = ['signed', 'signed', 'signed', 'blank', 'unclear', 'alternative_method'] as const;
+
+// Checked by a verifier at intake, mostly signed.
+export function generateCheckedSignatureField(
+  overrides: Partial<SignatureFieldRow> & { readonly requestID: string; readonly accountID: string; readonly checkedBy: string },
+  rng: Rng,
+): SignatureFieldRow {
+  return generateSignatureField({ result: rng.pick(FIELD_RESULTS), ...overrides }, rng);
 }

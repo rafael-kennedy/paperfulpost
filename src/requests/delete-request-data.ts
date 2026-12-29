@@ -6,7 +6,8 @@
 // the objects still stored, also on a repeat call; each is removed and then
 // forgotten one by one. If a remove fails the call fails, and a retry
 // finishes what is left before the response says the data is gone. The
-// custody chain stays.
+// custody chain stays, and a request with a receipt gets a signed
+// addendum for the deletion entry.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { queryRows } from '@/database/database-contract';
@@ -15,6 +16,7 @@ import { retrieveSignatureRequest } from '@/requests/read-signature-requests';
 import type { SignatureRequestObject } from '@/requests/signature-request-schemas';
 import type { IdempotentOutcome } from '@/idempotency/idempotency-contract';
 import { runAccountTransaction, type AccountScope } from '@/api-kit/api-context';
+import { signReceiptAddendum } from '@/receipts/receipts-contract';
 
 // What this file reaches besides the database and the clock.
 type Scope = AccountScope<'vault' | 'blobs'>;
@@ -22,8 +24,11 @@ type Scope = AccountScope<'vault' | 'blobs'>;
 const keyRowSchema = z.object({ object_key: z.string() });
 
 export async function deleteRequestData(scope: Scope, requestID: string): Promise<IdempotentOutcome<SignatureRequestObject>> {
-  const objectKeys = await runAccountTransaction(scope, async (tx) =>
-    (await queryRows(tx, sql`select object_key from request_delete_data(${requestID})`)).map((row) => keyRowSchema.parse(row).object_key));
+  const objectKeys = await runAccountTransaction(scope, async (tx) => {
+    const keys = (await queryRows(tx, sql`select object_key from request_delete_data(${requestID})`)).map((row) => keyRowSchema.parse(row).object_key);
+    await signReceiptAddendum(tx, scope.deps.vault, { requestID, mode: scope.principal.mode });
+    return keys;
+  });
   for (const objectKey of objectKeys) {
     await removeStoredObjects(scope.deps, [objectKey]);
     await runAccountTransaction(scope, async (tx) => tx.execute(sql`select request_object_removed(${requestID}, ${objectKey})`));

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 
 const ROOTS = ['src', 'workers', 'scripts', 'e2e', 'packages', 'containers', '.github', '.githooks'];
 const ROOT_FILES = ['.dependency-cruiser.cjs', '.dependency-cruiser.runtime.cjs', 'eslint.config.mjs', 'knip.json', 'cspell.json', '.gitignore',
-  'vite.config.ts', 'vite.intake.config.ts', 'vitest.config.ts', 'vitest.concurrency.config.ts', 'playwright.config.ts', 'drizzle.config.ts', 'docs-site/.vitepress/config.mts'];
+  'vite.config.ts', 'vitest.config.ts', 'vitest.concurrency.config.ts', 'playwright.config.ts', 'drizzle.config.ts', 'docs-site/.vitepress/config.mts'];
 const SKIP_DIRECTORIES = new Set(['node_modules', '.wrangler', 'dist', 'generated', '_generated', 'target', '.venv', '__pycache__', '.pytest_cache', '.ruff_cache']);
 const SKIP_FILES = new Set(['scripts/check-comment-ids.mjs', 'pnpm-lock.yaml', 'uv.lock', 'Cargo.lock']);
 const TEXT = /\.(ts|tsx|mts|mjs|cjs|js|sql|json|jsonc|css|html|py|rs|toml|yml|yaml|sh)$|(^|\/)(Dockerfile|\.gitignore|commit-msg|pre-commit)$/u;

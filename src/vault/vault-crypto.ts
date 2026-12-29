@@ -1,9 +1,11 @@
 // All document and field crypto. Runs only inside the vault Worker, which alone holds the KEKs, so
 // no data key, index key or webhook secret leaves it unwrapped.
-import { decodeBase64URL, encodeBase64, encodeBase64URL, signStandardWebhook } from '@/crypto/crypto-contract';
+import { decodeBase64URL, encodeBase64, encodeBase64URL, generateTOTPSecret, signStandardWebhook, verifyTOTPCode } from '@/crypto/crypto-contract';
 import { createAppError } from '@/errors/app-error';
-import type { DocumentSealingContext, IndexLabel, SealingContext, SealingSubject } from '@/vault/vault-contract';
+import type { DocumentSealingContext, IndexLabel, SealingSubject, TOTPCheck, VaultContext, VaultSubject } from '@/vault/vault-contract';
 import { concatBytes } from '@/bytes/bytes-contract';
+import type { Mode } from '@/accounts/accounts-shared';
+import type { ReceiptSigningKey } from '@/vault/sign-receipt';
 
 // WebCrypto AES-GCM does not stream, so documents are sealed in 64 KB
 // chunks, each with its index and a final flag in the associated data:
@@ -22,6 +24,9 @@ export type VaultKeys = {
   readonly documentKEK: CryptoKey;
   readonly accountKeyKEK: CryptoKey;
   readonly webhookSecretKEK: CryptoKey;
+  readonly accountSecretKEK: CryptoKey;
+  // Each mode's receipt signing key; null refuses that mode's receipts.
+  readonly receiptKeys: Readonly<Record<Mode, ReceiptSigningKey | null>>;
 };
 
 const encoder = new TextEncoder();
@@ -65,7 +70,7 @@ async function decryptBytes(key: CryptoKey, sealed: Uint8Array, aad: Uint8Array<
   }
 }
 
-function subjectParts(subject: SealingSubject): string[] {
+function subjectParts(subject: VaultSubject): string[] {
   return [subject.accountID, subject.mode, subject.subjectID];
 }
 
@@ -82,13 +87,13 @@ async function unwrapAESKey(kek: CryptoKey, wrapped: string, aad: Uint8Array<Arr
 // A random data key for one request (or one file not yet attached to a
 // request), wrapped by DOCUMENT_KEK and bound to its account, mode and
 // subject, so a wrapped key copied to another row cannot be unwrapped.
-export async function createDataKey(keys: VaultKeys, subject: SealingSubject): Promise<{ dataKeyWrapped: string; keyVersion: number }> {
+export async function createDataKey(keys: VaultKeys, subject: VaultSubject): Promise<{ dataKeyWrapped: string; keyVersion: number }> {
   const raw = crypto.getRandomValues(new Uint8Array(32));
   const wrapped = await encryptBytes(keys.documentKEK, raw, associatedData(['pfp-data-key-v1', ...subjectParts(subject)]));
   return { dataKeyWrapped: encodeBase64URL(wrapped), keyVersion: 1 };
 }
 
-async function unwrapDataKey(keys: VaultKeys, context: SealingContext): Promise<CryptoKey> {
+async function unwrapDataKey(keys: VaultKeys, context: VaultContext): Promise<CryptoKey> {
   requireKeyVersion(context.keyVersion);
   return unwrapAESKey(keys.documentKEK, context.dataKeyWrapped, associatedData(['pfp-data-key-v1', ...subjectParts(context)]));
 }
@@ -207,7 +212,7 @@ export async function createOpenTransform(keys: VaultKeys, context: DocumentSeal
 // each bound to its field name as well, so two fields cannot be swapped.
 export async function sealFields(
   keys: VaultKeys,
-  context: SealingContext,
+  context: VaultContext,
   fields: Readonly<Record<string, string>>,
 ): Promise<Record<string, string>> {
   const key = await unwrapDataKey(keys, context);
@@ -221,7 +226,7 @@ export async function sealFields(
 
 export async function openFields(
   keys: VaultKeys,
-  context: SealingContext,
+  context: VaultContext,
   sealed: Readonly<Record<string, string>>,
 ): Promise<Record<string, string>> {
   const key = await unwrapDataKey(keys, context);
@@ -283,4 +288,21 @@ export async function signWebhook(
   const raw = await decryptBytes(keys.webhookSecretKEK, decodeBase64URL(request.secretWrapped), associatedData(['pfp-webhook-secret-v1', ...subjectParts(request.endpoint)]));
   const { id, timestamp, body } = request.message;
   return signStandardWebhook(decoder.decode(raw), { id, timestamp, body: encoder.encode(body) });
+}
+
+// An account user's TOTP secret, wrapped by ACCOUNT_SECRET_KEK and bound
+// to the user. The secret leaves the vault once, at enrollment, for the
+// authenticator app; every code is checked here.
+export async function issueTOTPSecret(keys: VaultKeys, userID: string): Promise<{ secret: string; secretSealed: string; keyVersion: number }> {
+  const secret = generateTOTPSecret();
+  const sealed = await encryptBytes(keys.accountSecretKEK, encoder.encode(secret), associatedData(['pfp-totp-secret-v1', userID]));
+  return { secret, secretSealed: encodeBase64URL(sealed), keyVersion: 1 };
+}
+
+// The step the code matched, or null; a step at or before lastStep never
+// matches, so a code is used once.
+export async function verifyTOTP(keys: VaultKeys, check: TOTPCheck): Promise<number | null> {
+  requireKeyVersion(check.keyVersion);
+  const raw = await decryptBytes(keys.accountSecretKEK, decodeBase64URL(check.secretSealed), associatedData(['pfp-totp-secret-v1', check.userID]));
+  return verifyTOTPCode({ secret: decoder.decode(raw), code: check.code, at: new Date(check.at), lastStep: check.lastStep });
 }

@@ -1,8 +1,9 @@
 // The creation fee is carved out of the pages line, settles on
 // an end the caller caused or accepted, and comes back when we end the
 // request; every other line not done is refunded on cancel and expiry.
+// The hold is priced by the year begun, and a release only when listed.
 import { describe, expect, it } from 'vitest';
-import { priceRequest } from '@/billing/billing-contract';
+import { priceRelease, priceRequest } from '@/billing/billing-contract';
 import { seedAccount, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { startScenario } from '@/test-utils/scenario';
 import { useTestApp } from '@/test-utils/setup-app';
@@ -43,8 +44,9 @@ describe('pricing with a creation fee', () => {
 
   it('charges no fee line when the list has none, and never more fee than the pages amount', () => {
     const list = new Map([['pages', 50], ['minimum', 200]]);
-    expect(priceRequest(list, { pageCount: 3, branding: 'standard' }).lines.map((line) => [line.code, line.amount])).toEqual([['pages', 200]]);
-    const capped = priceRequest(new Map([...list, ['creation_fee', 900]]), { pageCount: 3, branding: 'standard' });
+    const options = { mode: 'test', pageCount: 3, branding: 'standard', attestation: false, holdDays: null, mail: 'none' } as const;
+    expect(priceRequest(list, options).lines.map((line) => [line.code, line.amount])).toEqual([['pages', 200]]);
+    const capped = priceRequest(new Map([...list, ['creation_fee', 900]]), options);
     expect([capped.total, capped.lines.map((line) => [line.code, line.amount])]).toEqual([200, [['creation_fee', 200], ['pages', 0]]]);
   });
 });
@@ -99,5 +101,18 @@ describe('charges at the end of a request', () => {
     expect(await states(id)).toEqual([{ line: 'creation_fee', state: 'settled' }, { line: 'pages', state: 'settled' }]);
     expect((await client.post(advancePath(id), { json: { status: 'expired' } })).body).toMatchObject({ status: 'expired' });
     expect(await states(id)).toEqual([{ line: 'creation_fee', state: 'settled' }, { line: 'pages', state: 'settled' }]);
+  });
+});
+
+describe('pricing by the year and the release', () => {
+  it('charges the hold per year begun, and the release only when the list has a price for it', () => {
+    const list = new Map([['pages', 50], ['hold', 500]]);
+    const hold = (holdDays: number) => priceRequest(list, { mode: 'live', pageCount: 1, branding: 'standard', attestation: false, holdDays, mail: 'none' })
+      .lines.find((line) => line.code === 'hold')?.quantity;
+    expect([hold(30), hold(365), hold(366), hold(2555)]).toEqual([1, 1, 2, 7]);
+    expect(priceRelease(list)).toEqual({ currency: 'usd', total: 0, lines: [] });
+    expect(priceRelease(new Map([['release', 900]])).lines).toEqual([
+      { code: 'release', quantity: 1, unitAmount: 900, amount: 900, state: 'refundable', settlesOn: 'release_accepted' },
+    ]);
   });
 });

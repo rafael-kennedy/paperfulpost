@@ -367,7 +367,7 @@ mod tests {
     }
 
     // A rich event signed by the TypeScript SDK's signWebhook with a local
-    // secret in the format `paperful listen` prints (whsec_local plus 31
+    // secret in the format `paperfulpost listen` prints (whsec_local plus 31
     // base64 characters), sent with a second signature and verified while
     // the secret is rotated.
     const LOCAL_SECRET: &str = "whsec_localAbCdEfGhIjKlMnOpQrStUvWxYz01234";
