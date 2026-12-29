@@ -521,8 +521,10 @@ export interface components {
         SignatureRequestCreate: {
             /** @description A file_ ID from POST /v1/files, an https URL we fetch once, or (multipart) the PDF itself. */
             file?: string;
-            signer: {
-                name: string;
+            /** @default {} */
+            signer?: {
+                /** @description Required for mail and mail_with_return_envelope delivery, to address the letter. Optional otherwise: the signer signs on paper. */
+                name?: string;
                 /** @description The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted. */
                 address?: {
                     line1: string;
@@ -650,8 +652,10 @@ export interface components {
         QuoteCreate: {
             file?: string;
             page_count?: number | string;
-            signer: {
-                name: string;
+            /** @default {} */
+            signer?: {
+                /** @description Required for mail and mail_with_return_envelope delivery, to address the letter. Optional otherwise: the signer signs on paper. */
+                name?: string;
                 /** @description The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted. */
                 address?: {
                     line1: string;

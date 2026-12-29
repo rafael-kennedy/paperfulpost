@@ -34,8 +34,7 @@ Create a signature request:
 ```bash
 curl "${PAPERFUL_API_URL:-https://api.paperfulpost.com}/v1/signature_requests" -H "Authorization: Bearer $PAPERFUL_KEY" \
   -H "Idempotency-Key: $(uuidgen)" \
-  -F file=@agreement.pdf \
-  -F "signer[name]=Example Holdings Test Co"
+  -F file=@agreement.pdf
 ```
 
 Give the response's `signer_url` (shown once) to the person who signs, and follow the request with `GET /v1/signature_requests/{id}`.

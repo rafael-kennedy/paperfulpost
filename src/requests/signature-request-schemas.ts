@@ -39,7 +39,9 @@ const coordinatesSchema = z.object({
 }).openapi('SignerCoordinates');
 
 const signerSchema = z.object({
-  name: z.string().trim().min(1).max(200),
+  name: z.string().trim().min(1).max(200).optional().openapi({
+    description: 'Required for mail and mail_with_return_envelope delivery, to address the letter. Optional otherwise: the signer signs on paper.',
+  }),
   address: addressSchema.optional().openapi({
     description: 'The postal address. Required for mail and mail_with_return_envelope delivery. Its city and state are kept with the request until its data is deleted.',
   }),
@@ -77,7 +79,7 @@ const anchorFieldSchema = z.object({
 });
 
 const requestOptionsShape = {
-  signer: signerSchema,
+  signer: signerSchema.default({}),
   delivery: z.enum(DELIVERY_METHODS).default('link').openapi({
     description: 'mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account\'s own email address, marked [TEST], and never to the signer. Either can fail with outbound_capacity.',
   }),

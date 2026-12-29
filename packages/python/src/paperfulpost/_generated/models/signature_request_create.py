@@ -37,8 +37,8 @@ T = TypeVar("T", bound="SignatureRequestCreate")
 class SignatureRequestCreate:
     """ 
         Attributes:
-            signer (SignatureRequestCreateSigner):
             file (str | Unset): A file_ ID from POST /v1/files, an https URL we fetch once, or (multipart) the PDF itself.
+            signer (SignatureRequestCreateSigner | Unset):
             delivery (SignatureRequestCreateDelivery | Unset): mail_with_return_envelope holds at most 4 pages, counting a
                 signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live
                 mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either
@@ -60,8 +60,8 @@ class SignatureRequestCreate:
                 On signature requests, top-level string values can be filtered on.
      """
 
-    signer: SignatureRequestCreateSigner
     file: str | Unset = UNSET
+    signer: SignatureRequestCreateSigner | Unset = UNSET
     delivery: SignatureRequestCreateDelivery | Unset = SignatureRequestCreateDelivery.LINK
     branding: SignatureRequestCreateBranding | Unset = SignatureRequestCreateBranding.STANDARD
     attestation: bool | SignatureRequestCreateAttestationType1 | Unset = False
@@ -85,9 +85,11 @@ class SignatureRequestCreate:
         from ..models.signature_request_create_original_type_0 import SignatureRequestCreateOriginalType0 # noqa: PLC0415
         from ..models.signature_request_create_original_type_1 import SignatureRequestCreateOriginalType1 # noqa: PLC0415
         from ..models.signature_request_create_signer import SignatureRequestCreateSigner # noqa: PLC0415
-        signer = self.signer.to_dict()
-
         file = self.file
+
+        signer: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.signer, Unset):
+            signer = self.signer.to_dict()
 
         delivery: str | Unset = UNSET
         if not isinstance(self.delivery, Unset):
@@ -160,10 +162,11 @@ class SignatureRequestCreate:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
-            "signer": signer,
         })
         if file is not UNSET:
             field_dict["file"] = file
+        if signer is not UNSET:
+            field_dict["signer"] = signer
         if delivery is not UNSET:
             field_dict["delivery"] = delivery
         if branding is not UNSET:
@@ -197,12 +200,13 @@ class SignatureRequestCreate:
         from ..models.signature_request_create_signer import SignatureRequestCreateSigner # noqa: PLC0415
         files: types.RequestFiles = []
 
-        files.append(("signer", (None, json.dumps( self.signer.to_dict()).encode(), "application/json")))
-
-
-
         if not isinstance(self.file, Unset):
             files.append(("file", (None, str(self.file).encode(), "text/plain")))
+
+
+
+        if not isinstance(self.signer, Unset):
+            files.append(("signer", (None, json.dumps( self.signer.to_dict()).encode(), "application/json")))
 
 
 
@@ -294,12 +298,17 @@ class SignatureRequestCreate:
         from ..models.signature_request_create_original_type_1 import SignatureRequestCreateOriginalType1 # noqa: PLC0415
         from ..models.signature_request_create_signer import SignatureRequestCreateSigner # noqa: PLC0415
         d = dict(src_dict)
-        signer = SignatureRequestCreateSigner.from_dict(d.pop("signer"))
-
-
-
-
         file = d.pop("file", UNSET)
+
+        _signer = d.pop("signer", UNSET)
+        signer: SignatureRequestCreateSigner | Unset
+        if isinstance(_signer,  Unset):
+            signer = UNSET
+        else:
+            signer = SignatureRequestCreateSigner.from_dict(_signer)
+
+
+
 
         _delivery = d.pop("delivery", UNSET)
         delivery: SignatureRequestCreateDelivery | Unset
@@ -439,8 +448,8 @@ class SignatureRequestCreate:
 
 
         signature_request_create = cls(
-            signer=signer,
             file=file,
+            signer=signer,
             delivery=delivery,
             branding=branding,
             attestation=attestation,

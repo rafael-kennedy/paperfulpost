@@ -52,7 +52,7 @@ import { generateRequestLog } from '@/request-logs/generate-request-log';
 import { metadataIndexTable, pageCodesTable, requestsTable, signatureFieldsTable } from '@/requests/requests-schema';
 import { generateMetadataIndexEntry } from '@/requests/generate-metadata-index-entry';
 import { generatePageCode, generateShrunkPageCode } from '@/requests/generate-page-code';
-import { generateClosedRequest, generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestPastRetention, generateRequestWithDeletedData } from '@/requests/generate-request';
+import { generateClosedRequest, generateRequest, generateRequestIncremental, generateRequestInMail, generateRequestPastRetention, generateRequestWithDeletedData, generateRequestWithoutSignerName } from '@/requests/generate-request';
 import { attestationsTable, intakePagesTable, intakeReviewsTable, intakesTable } from '@/intake/intake-schema';
 import { generateAttestation } from '@/intake/generate-attestation';
 import {
@@ -119,6 +119,7 @@ const ROW_GENERATORS: readonly RowGenerator[] = [
   { name: 'generateDisposedIntakePage', table: intakePagesTable, build: (p, rng) => generateDisposedIntakePage({ intakeID: p.intakeID, requestID: p.requestID }, rng) },
   { name: 'generateAttestation', table: attestationsTable, build: (p, rng) => generateAttestation({ accountID: p.accountID, requestID: p.requestID, intakeID: p.intakeID, staffID: p.staffID }, rng) },
   { name: 'generateIntakeReview', table: intakeReviewsTable, build: (p, rng) => generateIntakeReview({ intakeID: p.intakeID, requestID: p.requestID, reviewedBy: p.staffID }, rng) },
+  { name: 'generateRequestWithoutSignerName', table: requestsTable, build: (p, rng) => generateRequestWithoutSignerName({ accountID: p.accountID }, rng) },
   { name: 'generateRequestWithDeletedData', table: requestsTable, build: (p, rng) => generateRequestWithDeletedData({ accountID: p.accountID }, rng) },
   { name: 'generateRequestPastRetention', table: requestsTable, build: (p, rng) => generateRequestPastRetention({ accountID: p.accountID }, rng) },
   { name: 'generateSignatureField', table: signatureFieldsTable, build: (p, rng) => generateSignatureField({ accountID: p.accountID, requestID: p.requestID, position: 2 }, rng) },

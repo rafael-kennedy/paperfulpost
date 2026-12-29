@@ -65,21 +65,26 @@ class _Resource:
         return self._transport.request("POST", path, upload=(fields, to_upload_source(file)), idempotency_key=idempotency_key)
 
 
+def _signer(signer: Mapping[str, Any] | None) -> dict[str, Any]:
+    return {} if signer is None else {"signer": dict(signer)}
+
+
 class SignatureRequests(_Resource):
     def create(
         self,
         *,
-        signer: Mapping[str, Any],
         file: Any = None,
+        signer: Mapping[str, Any] | None = None,
         idempotency_key: str | None = None,
         **options: Any,
     ) -> SignatureRequest:
         """file: a file_ ID or an https URL (a str, sent as is), or the PDF
         itself (bytes, a pathlib.Path, an open binary file), streamed to the
-        API. A str is never read as a local path. options: delivery,
+        API. A str is never read as a local path. signer: its name and
+        address are needed only for mail delivery. options: delivery,
         branding, attestation, original, expires_in_days, signature_fields,
         webhook_endpoint, metadata, and the other create fields."""
-        body = self._create("/v1/signature_requests", {"file": file, "signer": dict(signer), **options}, idempotency_key)
+        body = self._create("/v1/signature_requests", {"file": file, **_signer(signer), **options}, idempotency_key)
         return SignatureRequest.from_dict(body)
 
     def retrieve(self, request_id: str) -> SignatureRequest:
@@ -118,8 +123,10 @@ class SignatureRequests(_Resource):
 
 
 class Quotes(_Resource):
-    def create(self, *, signer: Mapping[str, Any], file: Any = None, page_count: int | None = None, **options: Any) -> Quote:
-        body = self._create("/v1/quotes", {"file": file, "page_count": page_count, "signer": dict(signer), **options}, None)
+    def create(
+        self, *, file: Any = None, page_count: int | None = None, signer: Mapping[str, Any] | None = None, **options: Any
+    ) -> Quote:
+        body = self._create("/v1/quotes", {"file": file, "page_count": page_count, **_signer(signer), **options}, None)
         return Quote.from_dict(body)
 
 

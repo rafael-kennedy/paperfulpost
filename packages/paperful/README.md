@@ -17,7 +17,6 @@ import { uploadFromPath } from 'paperfulpost/node';
 const pf = createPaperful(process.env.PAPERFUL_KEY!);
 const request = await pf.signatureRequests.create({
   file: uploadFromPath('agreement.pdf'),
-  signer: { name: 'Example Holdings Test Co' },
 });
 console.log(request.signer_url); // shown once: give it to the signer
 ```

@@ -20,9 +20,9 @@ function post(path: string, body?: string): string {
 
 export const DOCS_EXAMPLES: Readonly<Record<string, DocsExample>> = {
   createSignatureRequest: {
-    curl: `curl ${URL_BASE}/v1/signature_requests ${AUTH} \\\n  ${KEY_HEADER} \\\n  -F file=@agreement.pdf \\\n  -F "signer[name]=Example Holdings Test Co" \\\n  -F "metadata[ref]=agreement-1"`,
-    typescript: `import { createPaperful } from 'paperfulpost';\nimport { uploadFromPath } from 'paperfulpost/node';\n\nconst pf = createPaperful(process.env.PAPERFUL_KEY!);\nconst request = await pf.signatureRequests.create({\n  file: uploadFromPath('agreement.pdf'), // streamed, never read whole\n  signer: { name: 'Example Holdings Test Co' },\n  metadata: { ref: 'agreement-1' },\n});`,
-    python: `import os\nfrom pathlib import Path\n\nfrom paperfulpost import Paperful\n\npf = Paperful(os.environ["PAPERFUL_KEY"])\nrequest = pf.signature_requests.create(\n    file=Path("agreement.pdf"),  # streamed, never read whole\n    signer={"name": "Example Holdings Test Co"},\n    metadata={"ref": "agreement-1"},\n)`,
+    curl: `curl ${URL_BASE}/v1/signature_requests ${AUTH} \\\n  ${KEY_HEADER} \\\n  -F file=@agreement.pdf \\\n  -F "metadata[ref]=agreement-1"`,
+    typescript: `import { createPaperful } from 'paperfulpost';\nimport { uploadFromPath } from 'paperfulpost/node';\n\nconst pf = createPaperful(process.env.PAPERFUL_KEY!);\nconst request = await pf.signatureRequests.create({\n  file: uploadFromPath('agreement.pdf'), // streamed, never read whole\n  metadata: { ref: 'agreement-1' },\n});`,
+    python: `import os\nfrom pathlib import Path\n\nfrom paperfulpost import Paperful\n\npf = Paperful(os.environ["PAPERFUL_KEY"])\nrequest = pf.signature_requests.create(\n    file=Path("agreement.pdf"),  # streamed, never read whole\n    metadata={"ref": "agreement-1"},\n)`,
     rust: `use paperfulpost::{Paperful, Upload, metadata, types};
 
 let pf = Paperful::new(std::env::var("PAPERFUL_KEY")?)?;
@@ -30,7 +30,6 @@ let request = pf
     .signature_requests()
     .create_with_upload(
         types::SignatureRequestCreate::builder()
-            .signer(types::SignatureRequestCreateSigner::builder().name("Example Holdings Test Co"))
             .metadata(metadata([("ref", "agreement-1")])),
         Upload::from_path("agreement.pdf"), // streamed, never read whole
     )
@@ -132,17 +131,16 @@ pf.test_helpers()
     .await?;`,
   },
   createQuote: {
-    curl: post('/v1/quotes', '{"page_count":3,"signer":{"name":"Example Holdings Test Co"}}'),
-    typescript: `const quote = await pf.quotes.create({ page_count: 3, signer: { name: 'Example Holdings Test Co' } });`,
-    python: `quote = pf.quotes.create(page_count=3, signer={"name": "Example Holdings Test Co"})`,
-    rust: `use paperfulpost::types::{QuoteCreate, QuoteCreatePageCount, QuoteCreateSigner};
+    curl: post('/v1/quotes', '{"page_count":3}'),
+    typescript: `const quote = await pf.quotes.create({ page_count: 3 });`,
+    python: `quote = pf.quotes.create(page_count=3)`,
+    rust: `use paperfulpost::types::{QuoteCreate, QuoteCreatePageCount};
 
 let quote = pf
     .quotes()
     .create(
         QuoteCreate::builder()
-            .page_count(QuoteCreatePageCount::Number(3.0))
-            .signer(QuoteCreateSigner::builder().name("Example Holdings Test Co")),
+            .page_count(QuoteCreatePageCount::Number(3.0)),
     )
     .await?;`,
   },

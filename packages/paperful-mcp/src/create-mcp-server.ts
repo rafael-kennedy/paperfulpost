@@ -12,7 +12,7 @@ import type { KeyAnswer, KeySession } from './key-session.ts';
 import { openConfinedPDF, type ConfinedPDF } from './open-confined-pdf.ts';
 
 const signerSchema = z.object({
-  name: z.string().min(1).max(200).describe('The signer\'s name, as it should appear.'),
+  name: z.string().min(1).max(200).optional().describe('The name on the letter. Needed only for mail delivery.'),
   address: z.object({
     line1: z.string().min(1).max(200), line2: z.string().max(200).optional(), city: z.string().min(1).max(100),
     state: z.string().regex(/^[A-Z]{2}$/u).describe('Two-letter state code.'), postal_code: z.string().regex(/^\d{5}(-\d{4})?$/u),
@@ -27,7 +27,7 @@ const signerSchema = z.object({
 const documentShape = {
   file: z.string().max(2048).optional().describe('A file_ ID from an earlier upload, or an https URL of the PDF. Give this or file_path.'),
   file_path: z.string().max(4096).optional().describe('Path of a PDF inside the directory this server is allowed to read (PAPERFUL_MCP_FILES_DIR; refused when that is not set), relative to it or absolute. A regular file of at most 100 MB and 30 pages, starting with %PDF-. It is streamed from disk.'),
-  signer: signerSchema,
+  signer: signerSchema.optional(),
   delivery: z.enum(['link', 'mail', 'mail_with_return_envelope', 'email']).optional().describe('Default link: the response has a signer_url to give the signer.'),
   branding: z.enum(['standard', 'unbranded']).optional(),
   metadata: z.record(z.string(), z.string()).optional().describe('Your own references, up to 4 KB. No personal data.'),

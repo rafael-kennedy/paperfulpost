@@ -13,7 +13,6 @@ mod snippets {
             .signature_requests()
             .create_with_upload(
                 types::SignatureRequestCreate::builder()
-                    .signer(types::SignatureRequestCreateSigner::builder().name("Example Holdings Test Co"))
                     .metadata(metadata([("ref", "agreement-1")])),
                 Upload::from_path("agreement.pdf"), // streamed, never read whole
             )
@@ -102,14 +101,13 @@ mod snippets {
     }
 
     async fn snippet_11(pf: paperfulpost::Paperful, last_seen: String) -> Result<(), Box<dyn std::error::Error>> {
-        use paperfulpost::types::{QuoteCreate, QuoteCreatePageCount, QuoteCreateSigner};
+        use paperfulpost::types::{QuoteCreate, QuoteCreatePageCount};
 
         let quote = pf
             .quotes()
             .create(
                 QuoteCreate::builder()
-                    .page_count(QuoteCreatePageCount::Number(3.0))
-                    .signer(QuoteCreateSigner::builder().name("Example Holdings Test Co")),
+                    .page_count(QuoteCreatePageCount::Number(3.0)),
             )
             .await?;
         Ok(())
@@ -217,7 +215,6 @@ mod snippets {
                 .signature_requests()
                 .create_with_upload(
                     types::SignatureRequestCreate::builder()
-                        .signer(types::SignatureRequestCreateSigner::builder().name("Example Holdings Test Co"))
                         .metadata(metadata([("ref", "agreement-1")])),
                     Upload::from_path("agreement.pdf"),
                 )
@@ -240,7 +237,6 @@ mod snippets {
             .signature_requests()
             .create_with_upload(
                 types::SignatureRequestCreate::builder()
-                    .signer(types::SignatureRequestCreateSigner::builder().name("Example Holdings Test Co"))
                     .metadata(metadata([("ref", "agreement-1")])),
                 Upload::from_path("agreement.pdf"),
             )
