@@ -18,4 +18,4 @@ Every command takes `--api-key` and `--api-url`; `PAPERFUL_KEY`, `PAPERFUL_API_U
 
 ## trigger
 
-`signature_request.created`, `.updated`, `.requires_action`, `.completed` (with `--outcome`), `.canceled` and `.expired`. The other event types have no test helper yet.
+`signature_request.created`, `.updated`, `.requires_action`, `.completed` (with `--outcome`), `.canceled` and `.expired`.

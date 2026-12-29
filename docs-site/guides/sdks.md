@@ -1,7 +1,5 @@
 # SDKs
 
-Each SDK is generated from the API's OpenAPI spec (`openapi.json`, emitted from the routes) plus a thin hand-written client. A check fails the build when any of them drifts from the spec.
-
 **IDs.** Every SDK refuses an ID that is empty, `.` or `..`, or holds `/`, `?`, `#`, `%` or whitespace, before anything is sent (TypeScript throws a `TypeError`, Python raises `ValueError`, Rust returns `Error::InvalidParams`), and percent-encodes any other ID as one path segment, so an ID from user input cannot reach another route.
 
 ## TypeScript: `paperfulpost`
@@ -65,7 +63,7 @@ cargo add paperfulpost
 cargo add tokio --features macros,rt-multi-thread
 ```
 
-Async on tokio, HTTP by `reqwest` with rustls (no OpenSSL). The request and response types are in `paperfulpost::types`, generated from the spec by typify; each has a `builder()`. Methods take the type or its builder.
+Async on tokio, HTTP by `reqwest` with rustls (no OpenSSL). The request and response types are in `paperfulpost::types`; each has a `builder()`. Methods take the type or its builder.
 
 ```rust
 use paperfulpost::{ListSignatureRequests, Paperful, TryStreamExt, Upload, metadata, types};

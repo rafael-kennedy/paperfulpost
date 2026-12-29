@@ -1379,7 +1379,7 @@ pub struct QuoteCreate {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub branding: ::std::option::Option<QuoteCreateBranding>,
-    ///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either fails with outbound_capacity when the signer email share is used up.
+    ///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either can fail with outbound_capacity.
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1627,7 +1627,7 @@ impl ::std::str::FromStr for QuoteCreateBranding {
         }
     }
 }
-///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either fails with outbound_capacity when the signer email share is used up.
+///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either can fail with outbound_capacity.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -2647,7 +2647,7 @@ pub struct SignatureRequestCreate {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub branding: ::std::option::Option<SignatureRequestCreateBranding>,
-    ///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either fails with outbound_capacity when the signer email share is used up.
+    ///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either can fail with outbound_capacity.
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2897,7 +2897,7 @@ impl ::std::str::FromStr for SignatureRequestCreateBranding {
         }
     }
 }
-///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either fails with outbound_capacity when the signer email share is used up.
+///mail_with_return_envelope holds at most 4 pages, counting a signature page we add and the unbranded return sheet; more fails with page_limit_for_return_envelope. A live mail delivery verifies the address first, and fails with outbound_capacity when the month is full. For either mail delivery, address line1 and line2 together are at most 50 characters. email needs the email_delivery feature and signer.email, and emails the signer link once the request is created: in live mode to signer.email; in test mode only to your account's own email address, marked [TEST], and never to the signer. Either can fail with outbound_capacity.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -3623,7 +3623,7 @@ pub struct SignatureRequestResultOriginal {
     ///The release asked for with release_original, if any.
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub release: ::std::option::Option<SignatureRequestResultOriginalRelease>,
-    ///pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
+    ///pending until the paper is filed or destroyed; held; destroyed; released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
     pub state: SignatureRequestResultOriginalState,
 }
 impl SignatureRequestResultOriginal {
@@ -3772,7 +3772,7 @@ impl ::std::str::FromStr for SignatureRequestResultOriginalReleaseStatus {
         }
     }
 }
-///pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
+///pending until the paper is filed or destroyed; held; destroyed; released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,

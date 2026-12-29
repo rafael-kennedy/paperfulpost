@@ -17,9 +17,11 @@ const BASE = '/docs/';
 const INLINE_SCRIPT = /<script(?![^>]*\ssrc=)([^>]*)>([\s\S]*?)<\/script>/gu;
 
 // errors.md keeps the anchors check-codes.mjs holds to the registry; the
-// link to the API design file becomes a link inside the site.
+// public page drops the sections of codes only the staff console answers,
+// and the link to the API design file becomes a link inside the site.
 function renderErrorsPage(source: string): string {
-  return source.replace('(../plans/0001-paperfulpost/api.md#errors)', '(/guides/conventions#errors)');
+  const sections = source.split(/(?=^<a id=)/mu).filter((section) => !section.includes('Staff console only;'));
+  return sections.join('').replace('(../plans/0001-paperfulpost/api.md#errors)', '(/guides/conventions#errors)');
 }
 
 async function writeSitePage(path: string, text: string): Promise<void> {
