@@ -179,3 +179,6 @@ packages/rust/codegen/target/
 # Docs site: generated pages (pnpm docs:build)
 docs-site/reference/
 docs-site/errors.md
+# Marketing site
+dist-site/
+dist-site-preview/

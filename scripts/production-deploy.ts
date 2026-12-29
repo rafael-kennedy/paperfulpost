@@ -2,8 +2,11 @@
 // refuse unless on a clean main that passed CI, refuse pending
 // placeholders, build, check Access and Logpush, take a restore point and
 // migrate, deploy the Workers in deploy order, then run the smoke test and
-// remove the restore point once it passes.
+// remove the restore point once it passes. The marketing site deploys only
+// when its production build passes, which needs all its copy approved; until
+// then it is skipped and the app deploys without it.
 import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { SQLRunner } from '@/database/apply-database';
 import { reportStaffAccess } from './production-access.ts';
@@ -34,6 +37,8 @@ const MAIN_BRANCH = 'main';
 const CI_WORKFLOW = 'ci.yml';
 const LOGPUSH_CHECK = 'scripts/check-logpush.ts';
 const SMOKE_TEST = 'e2e/production-smoke.e2e.ts';
+const SITE_LAUNCH = 'src/site/site-launch.json';
+const siteLaunchSchema = z.object({ effectiveDate: z.string().nullable() });
 
 async function readOutput(deps: DeployDeps, command: string, args: readonly string[]): Promise<string> {
   const answer = await deps.run(command, args, { cwd: deps.repoRoot.pathname });
@@ -93,6 +98,28 @@ async function runPreflightChecks(deps: DeployDeps, workers: readonly WorkerConf
   if (!await reportStaffAccess(deps.cloudflare, workers, deps.print)) stopScript('The Access check failed; nothing was migrated or deployed.');
 }
 
+const SITE_FOLDER = 'site';
+
+// The site's production build refuses unapproved copy. A refusal skips the
+// site rather than stopping the app's deploy.
+async function buildSite(deps: DeployDeps, workers: readonly WorkerConfig[]): Promise<WorkerConfig[]> {
+  if (!workers.some((config) => config.folder === SITE_FOLDER)) return [...workers];
+  deps.print('\n== Site build');
+  if (await deps.runStep('pnpm', ['site:build', '--production']) === 0) return [...workers];
+  deps.print('Skipping pfp-site: its production build refused (copy awaiting approval, or a build error above). The rest deploys.');
+  return workers.filter((config) => config.folder !== SITE_FOLDER);
+}
+
+// The legal pages' effective date is the day the site first went live. The
+// first site build printed today, in the owner's time zone; keep it for every later build.
+async function recordSiteLaunch(deps: DeployDeps): Promise<void> {
+  const file = new URL(SITE_LAUNCH, deps.repoRoot);
+  const launch = siteLaunchSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+  if (launch.effectiveDate !== null) return;
+  await writeFile(file, `${JSON.stringify({ effectiveDate: deps.now().toLocaleDateString('en-CA') }, null, 2)}\n`);
+  deps.print(`The site is live for the first time. ${SITE_LAUNCH} now holds today as the legal pages' effective date: have an agent commit it before the next deploy.`);
+}
+
 async function migrate(deps: DeployDeps): Promise<void> {
   const database = await deps.openDatabase();
   try {
@@ -105,16 +132,18 @@ async function migrate(deps: DeployDeps): Promise<void> {
 export async function deployProduction(deps: DeployDeps): Promise<void> {
   const commit = await checkSourceIsCleanMain(deps);
   const workersRoot = new URL('workers/', deps.repoRoot);
-  const workers = planWorkers(await readWorkerConfigs(workersRoot), await readDeployOrder(new URL('scripts/', deps.repoRoot)), deps.print);
+  const planned = planWorkers(await readWorkerConfigs(workersRoot), await readDeployOrder(new URL('scripts/', deps.repoRoot)), deps.print);
   await deleteExpiredSnapshots(deps, deps.print);
   await runRequiredStep(deps, 'Build', ['pnpm', 'build']);
   await runRequiredStep(deps, 'Docs build', ['pnpm', 'docs:build']);
+  const workers = await buildSite(deps, planned);
   await runPreflightChecks(deps, workers);
   const snapshot = await createSnapshotBranch(deps, commit);
   deps.print(`Restore point: Neon branch ${snapshot.name}.`);
   await migrate(deps);
   for (const config of workers) {
     await runRequiredStep(deps, `Deploy ${config.name}`, ['pnpm', 'exec', 'wrangler', 'deploy', '--env', 'production', '--config', `workers/${config.folder}/wrangler.jsonc`]);
+    if (config.folder === SITE_FOLDER) await recordSiteLaunch(deps);
   }
   if (!existsSync(new URL(SMOKE_TEST, deps.repoRoot))) {
     deps.print(`Deployed ${commit.slice(0, 7)}. No smoke test yet, so ${snapshot.name} stays until Neon removes it in 7 days.`);

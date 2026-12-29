@@ -4,7 +4,7 @@
 // order or with a pending placeholder, deploys a Worker that binds one
 // still unwritten, keeps a restore point past a passed smoke test, or
 // drops one after a failed smoke test or once it is older than 7 days.
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -27,6 +27,7 @@ const CONFIGS: Record<string, unknown> = {
   auth: { name: 'pfp-auth', env: { production: { name: 'pfp-auth' } } },
   staff: { name: 'pfp-staff', main: 'staff.ts', env: { production: { name: 'pfp-staff', services: [{ binding: 'VAULT', service: 'pfp-vault' }], vars: { ACCESS_AUD: AUD } } } },
   api: { name: 'pfp-api', main: 'api.ts', env: { production: { name: 'pfp-api', kv_namespaces: [{ binding: 'OPS_ALERTS', id: 'f'.repeat(32) }], services: [{ binding: 'VAULT', service: 'pfp-vault' }] } } },
+  site: { name: 'pfp-site', main: 'site.ts', env: { production: { name: 'pfp-site' } } },
 };
 
 async function makeRepoRoot(options: { smoke: boolean }): Promise<URL> {
@@ -36,7 +37,9 @@ async function makeRepoRoot(options: { smoke: boolean }): Promise<URL> {
     await writeFile(join(root, 'workers', folder, 'wrangler.jsonc'), `// ${folder}\n${JSON.stringify(config)}\n`);
   }
   await mkdir(join(root, 'scripts'), { recursive: true });
-  await writeFile(join(root, 'scripts/deploy-order.json'), JSON.stringify(['vault', 'auth', 'staff', 'api']));
+  await mkdir(join(root, 'src/site'), { recursive: true });
+  await writeFile(join(root, 'src/site/site-launch.json'), JSON.stringify({ effectiveDate: null }));
+  await writeFile(join(root, 'scripts/deploy-order.json'), JSON.stringify(['vault', 'auth', 'staff', 'api', 'site']));
   if (options.smoke) {
     await mkdir(join(root, 'e2e'), { recursive: true });
     await writeFile(join(root, 'e2e/production-smoke.e2e.ts'), '');
@@ -129,15 +132,39 @@ describe('deployProduction', () => {
       'neon delete /branches/br-old',
       'pnpm build',
       'pnpm docs:build',
+      'pnpm site:build --production',
       `neon create pre-migrate-abc1234 expires ${new Date(NOW.getTime() + 7 * DAY).toISOString()}`,
       'migrate',
       'pnpm exec wrangler deploy --env production --config workers/vault/wrangler.jsonc',
       'pnpm exec wrangler deploy --env production --config workers/staff/wrangler.jsonc',
       'pnpm exec wrangler deploy --env production --config workers/api/wrangler.jsonc',
+      'pnpm exec wrangler deploy --env production --config workers/site/wrangler.jsonc',
       'pnpm exec playwright test e2e/production-smoke.e2e.ts --trace off',
       'neon delete /branches/br-new',
     ]);
     expect(fakes.events.indexOf('access check')).toBeLessThan(fakes.events.indexOf('migrate'));
+  });
+
+  // The legal pages' effective date is the site's first live day, recorded
+  // once and never moved by a later deploy.
+  it('records the first day the site goes live, and keeps it', async () => {
+    const repoRoot = await makeRepoRoot({ smoke: true });
+    const launchFile = new URL('src/site/site-launch.json', repoRoot);
+    await deployProduction(createFakes(pg, { repoRoot, failStep: 'site:build' }).deps);
+    expect(JSON.parse(await readFile(launchFile, 'utf8'))).toEqual({ effectiveDate: null });
+    await deployProduction(createFakes(pg, { repoRoot }).deps);
+    expect(JSON.parse(await readFile(launchFile, 'utf8'))).toEqual({ effectiveDate: NOW.toLocaleDateString('en-CA') });
+    await writeFile(launchFile, JSON.stringify({ effectiveDate: '2026-12-01' }));
+    await deployProduction(createFakes(pg, { repoRoot }).deps);
+    expect(JSON.parse(await readFile(launchFile, 'utf8'))).toEqual({ effectiveDate: '2026-12-01' });
+  });
+
+  // Unapproved site copy must not hold back an app deploy.
+  it('skips only the site when its production build refuses, and deploys the rest', async () => {
+    const fakes = createFakes(pg, { repoRoot: await makeRepoRoot({ smoke: true }), failStep: 'site:build' });
+    await deployProduction(fakes.deps);
+    const deploys = fakes.events.filter((event) => event.includes('wrangler deploy'));
+    expect(deploys.map((event) => event.split('workers/')[1])).toEqual(['vault/wrangler.jsonc', 'staff/wrangler.jsonc', 'api/wrangler.jsonc']);
   });
 
   it('keeps the restore point when the smoke test fails', async () => {
@@ -149,7 +176,7 @@ describe('deployProduction', () => {
   it('keeps the restore point for Neon to expire when there is no smoke test yet', async () => {
     const fakes = createFakes(pg, { repoRoot: await makeRepoRoot({ smoke: false }) });
     await deployProduction(fakes.deps);
-    expect(fakes.events.at(-1)).toBe('pnpm exec wrangler deploy --env production --config workers/api/wrangler.jsonc');
+    expect(fakes.events.at(-1)).toBe('pnpm exec wrangler deploy --env production --config workers/site/wrangler.jsonc');
   });
 
   it('keeps the restore point, and runs no smoke test, without the smoke key', async () => {

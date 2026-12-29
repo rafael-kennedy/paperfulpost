@@ -14,11 +14,12 @@ import { z } from 'zod';
 import { acceptScanAtIntake } from '@/test-utils/accept-scan-at-intake';
 import { makeSamplePDF } from '@/test-utils/make-sample-pdf';
 import { readDeliveries, signDelivery } from '@/test-utils/read-deliveries';
+import { readE2ECopy } from '@/test-utils/read-e2e-copy';
 
 const APP = 'http://localhost:8787';
 const MAILBOX = 'http://localhost:8790/mail';
 const PASSWORD = 'synthetic horse battery staple';
-const DOWNLOAD = '[Placeholder: download button]';
+const DOWNLOAD = readE2ECopy('COPY_SIGNER_DOWNLOAD');
 const CONSOLE_CALLS = 'http://localhost:8792/**';
 
 const mailSchema = z.array(z.object({ to: z.string(), template: z.string(), text: z.string() }));

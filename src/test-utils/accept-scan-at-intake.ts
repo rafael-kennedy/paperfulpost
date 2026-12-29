@@ -5,10 +5,11 @@
 import { writeFileSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
 import { makeSamplePDF } from '@/test-utils/make-sample-pdf';
+import { readE2ECopy } from '@/test-utils/read-e2e-copy';
 
 const CONSOLE = 'http://localhost:8792/';
 const ENVELOPE = '[Placeholder: choose the envelope image (PDF, JPEG or PNG)]';
-const UPLOAD = '[Placeholder: choose the scan files (PDF, JPEG or PNG)]';
+const UPLOAD = readE2ECopy('COPY_INTAKE_UPLOAD');
 const OPEN_ENVELOPE = '[Placeholder: open and match]';
 const FINISH_SCAN = '[Placeholder: finish the scan]';
 const ANSWER = '[Placeholder: answer for these pages]';

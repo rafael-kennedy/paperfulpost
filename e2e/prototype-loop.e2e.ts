@@ -14,13 +14,14 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { z } from 'zod';
+import { readE2ECopy } from '@/test-utils/read-e2e-copy';
 import { acceptScanAtIntake } from '@/test-utils/accept-scan-at-intake';
 import { makeSamplePDF } from '@/test-utils/make-sample-pdf';
 import { readDeliveries, signDelivery } from '@/test-utils/read-deliveries';
 
 const API = 'http://localhost:8787';
-const DOWNLOAD = '[Placeholder: download button]';
-const UNAVAILABLE = '[Placeholder: this link is not available]';
+const DOWNLOAD = readE2ECopy('COPY_SIGNER_DOWNLOAD');
+const UNAVAILABLE = readE2ECopy('COPY_SIGNER_UNAVAILABLE');
 
 type Call = { readonly status: number; readonly body: Record<string, unknown> };
 

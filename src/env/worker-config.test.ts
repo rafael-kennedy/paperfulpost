@@ -136,7 +136,7 @@ describe('worker configs', () => {
     }
   });
 
-  it('routes only the app, api, files and staff hosts, and only in production', () => {
+  it('routes only the app, api, files, staff and marketing site hosts, and only in production', () => {
     const routed = configs.flatMap(({ folder, config }) => {
       expect([config.route, config.routes, config.env?.['production']?.route], folder).toEqual([undefined, undefined, undefined]);
       return (config.env?.['production']?.routes ?? []).map((route) => [folder, route.pattern, route.custom_domain]);
@@ -145,6 +145,8 @@ describe('worker configs', () => {
       ['api', 'app.paperfulpost.com', true],
       ['api', 'api.paperfulpost.com', true],
       ['files', 'files.paperfulpost.com', true],
+      ['site', 'paperfulpost.com', true],
+      ['site', 'www.paperfulpost.com', true],
       ['staff', 'staff.paperfulpost.com', true],
     ]);
   });
@@ -205,7 +207,7 @@ describe('worker configs', () => {
 
   it('deploys every Worker with a production block once, each after the Workers it binds', () => {
     const deployOrder = z.array(z.string()).parse(JSON.parse(readFileSync(new URL('../../scripts/deploy-order.json', import.meta.url), 'utf8')));
-    expect(deployOrder).toEqual(['vault', 'pdf', 'auth', 'webhooks', 'deadlines', 'files', 'staff', 'api']);
+    expect(deployOrder).toEqual(['vault', 'pdf', 'auth', 'webhooks', 'deadlines', 'files', 'staff', 'api', 'site']);
     expect(deployOrder.toSorted()).toEqual(configs.filter(({ config }) => config.env?.['production'] !== undefined).map(({ folder }) => folder).toSorted());
   });
 
@@ -228,8 +230,8 @@ describe('worker configs', () => {
     }
   });
 
-  it('binds each rate limit, in the api, files, staff or auth Worker, with the numbers in RATE_LIMIT_RULES', () => {
-    const bound = ['api', 'files', 'staff', 'auth'].flatMap((name) => configs.find(({ folder }) => folder === name)?.config.ratelimits ?? [])
+  it('binds each rate limit, in the api, files, site, staff or auth Worker, with the numbers in RATE_LIMIT_RULES', () => {
+    const bound = ['api', 'files', 'site', 'staff', 'auth'].flatMap((name) => configs.find(({ folder }) => folder === name)?.config.ratelimits ?? [])
       .map((binding) => ({ name: binding.name, limit: binding.simple.limit, period: binding.simple.period }));
     expect(bound).toEqual(Object.values(RATE_LIMIT_RULES).map((rule) => ({ name: rule.name, limit: rule.limit, period: rule.period })));
   });
