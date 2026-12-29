@@ -232,6 +232,7 @@ and LLM sections do not apply.
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | [verify-01.md](verify-01.md) | FINDINGS |
 
 ## Concerns
 
@@ -239,7 +240,12 @@ None.
 
 ## Deviations
 
-None yet.
+- `resolveConfigDirectory` uses the home directory when `HOME` is unset, for
+  the CLI too (verification V1-1). `checkAPIURL` moved to `cli-config.ts` so
+  the MCP server applies it.
+- ASR R2-2: a second `create_api_key` replaces the first. The tool text says to
+  ask again only when the link expired. R2-4: not done, for the reason in the
+  R1-2 rebuttal.
 
 ## Token actuals
 

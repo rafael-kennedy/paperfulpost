@@ -7,12 +7,19 @@
 // error naming it, and the file_id, URL and get tools still work.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { checkAPIURL } from 'paperfulpost/cli-config';
 import { createMCPServer, readFilesDirectory } from './create-mcp-server.ts';
 import { openKeySession } from './key-session.ts';
 
 const environmentKey = process.env['PAPERFUL_KEY'] ?? '';
 if (environmentKey !== '' && !environmentKey.startsWith('pfp_test_')) {
   process.stderr.write('PAPERFUL_KEY must be a test key (pfp_test_...). Live keys are not supported yet. Leave it unset to create a key from your agent.\n');
+  process.exit(2);
+}
+const apiURL = process.env['PAPERFUL_API_URL'] ?? '';
+const urlRefusal = apiURL === '' ? null : checkAPIURL(apiURL);
+if (urlRefusal !== null) {
+  process.stderr.write(`PAPERFUL_API_URL: ${urlRefusal.message}\n`);
   process.exit(2);
 }
 const keys = await openKeySession({ env: process.env, fetch, sleep: async (milliseconds) => sleep(milliseconds), now: Date.now });

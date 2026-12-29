@@ -32,7 +32,7 @@ Ask your agent for a paperfulpost key. It gives you a link. Open it, sign in or 
 
 The agent then gets the key, so it can set `PAPERFUL_KEY` in your project. The server saves the key to `~/.config/paperful/config.json`, the file `paperfulpost login` uses, and uses it from then on.
 
-If you already have a key, set `PAPERFUL_KEY` in the server's `env`. It takes precedence over the saved key. You can see and revoke every key in the [dashboard](https://app.paperfulpost.com/keys).
+If you already have a key, set `PAPERFUL_KEY` in the server's `env`. It takes precedence over the saved key. You can see and revoke every key in the [dashboard](https://app.paperfulpost.com/keys). If you approved a key by mistake, also remove any [webhook endpoint](https://app.paperfulpost.com/webhooks) you did not add.
 
 ## Tools
 

@@ -52,6 +52,12 @@ function asFailure(error: unknown): ToolResult {
   return asRefusal(text);
 }
 
+function describeUse(answer: Extract<KeyAnswer, { status: 'active' }>): string {
+  if (!answer.inUse) return 'This server keeps using the PAPERFUL_KEY it was started with, not this key.';
+  if (answer.savedTo === null) return 'This server now uses the key, but could not save it: after a restart, set PAPERFUL_KEY to it.';
+  return 'This server now uses the key.';
+}
+
 function describeKey(answer: KeyAnswer): ToolResult {
   switch (answer.status) {
     case 'none':
@@ -61,10 +67,7 @@ function describeKey(answer: KeyAnswer): ToolResult {
     case 'pending':
       return asText({ status: 'pending', next: 'Not approved yet. Check that the person has the link, then call get_api_key again.' });
     case 'active':
-      return asText({
-        status: 'active', key: answer.key, saved_to: answer.savedTo,
-        next: answer.savedTo === null ? 'This server keeps using PAPERFUL_KEY.' : 'This server now uses the key.',
-      });
+      return asText({ status: 'active', key: answer.key, saved_to: answer.savedTo, next: describeUse(answer) });
   }
 }
 

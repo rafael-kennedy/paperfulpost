@@ -10,10 +10,11 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, symlink, truncate, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
+import { resolveConfigDirectory } from 'paperfulpost/cli-config';
 import { createMCPServer, readFilesDirectory } from './create-mcp-server.ts';
 import { openKeySession } from './key-session.ts';
 
@@ -148,5 +149,24 @@ describe('MCP signer coordinates', () => {
     const refused = await quote({ latitude: 90.01, longitude: -123.3933 });
     expect(refused.isError).toBe(true);
     expect(bodies).toHaveLength(1);
+  });
+});
+
+describe('MCP key session', () => {
+  it('saves outside the working directory with no HOME, and hands over an approved key it cannot save', async () => {
+    expect(isAbsolute(resolveConfigDirectory({}))).toBe(true);
+    expect(resolveConfigDirectory({}).startsWith(homedir())).toBe(true);
+
+    const base = await mkdtemp(join(tmpdir(), 'paperful-mcp-'));
+    await writeFile(join(base, 'not-a-folder'), '');
+    const keys = await openKeySession({
+      env: { PAPERFUL_API_URL: 'https://api.example.test', PAPERFUL_CONFIG_DIR: join(base, 'not-a-folder') }, sleep: async () => undefined, now: Date.now,
+      fetch: async (input) => (new Request(input).url.endsWith('/v1/api_key_approvals')
+        ? Response.json({ key: 'pfp_test_example', hint: 'mple', approval_url: 'https://app.example.test/keys/approve', expires: '2027-01-15T12:00:00.000Z' }, { status: 201 })
+        : Response.json({ object: 'balance' })),
+    });
+    await keys.requestKey('Example');
+    expect(await keys.awaitKey()).toEqual({ status: 'active', key: 'pfp_test_example', savedTo: null, inUse: true });
+    expect(keys.readClient()).not.toBeNull();
   });
 });

@@ -17,13 +17,22 @@ const approvalSchema = z.object({
   key: z.string().startsWith('pfp_test_'), hint: z.string(), approval_url: z.url(), expires: z.iso.datetime(),
 });
 
+// The API's error body, for the same tool error every other call gives.
+const refusalSchema = z.object({ error: z.object({ type: z.string(), code: z.string(), message: z.string(), param: z.string().nullable(), doc_url: z.string().nullable() }) });
+
+async function readRefusal(response: Response): Promise<PaperfulError> {
+  const unreadable = { type: 'api_error', code: 'unknown_error', message: `HTTP ${String(response.status)}`, param: null, doc_url: null };
+  const { doc_url: docURL, ...error } = refusalSchema.safeParse(await response.json().catch(() => null)).data?.error ?? unreadable;
+  return new PaperfulError({ ...error, docURL, status: response.status, requestID: response.headers.get('request-id') });
+}
+
 type RequestedKey = { readonly key: string; readonly client: Paperful; readonly expiresAt: number };
 
 export type KeyAnswer =
   | { readonly status: 'none' }
   | { readonly status: 'pending' }
   | { readonly status: 'expired' }
-  | { readonly status: 'active'; readonly key: string; readonly savedTo: string | null };
+  | { readonly status: 'active'; readonly key: string; readonly savedTo: string | null; readonly inUse: boolean };
 
 export type KeySessionOptions = {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -73,16 +82,25 @@ export async function openKeySession(options: KeySessionOptions): Promise<KeySes
     const response = await options.fetch(new URL('/v1/api_key_approvals', baseURL), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
     });
-    if (!response.ok) throw new Error(`The API answered ${String(response.status)} to the key request.`);
+    if (!response.ok) throw await readRefusal(response);
     const { key, hint, approval_url: approvalURL, expires } = approvalSchema.parse(await response.json());
     requested = { key, client: openClient(key), expiresAt: Date.parse(expires) };
     return { approvalURL, hint, expires };
   };
 
-  const adoptKey = async (approved: RequestedKey): Promise<string | null> => {
-    if (environmentKey !== undefined) return null;
-    client = approved.client;
-    return writeConfig(configDirectory, { apiKey: approved.key, ...(apiURL === undefined ? {} : { apiURL }) });
+  // Null when the file cannot be written: the key still works until restart.
+  const saveKey = async (key: string): Promise<string | null> => {
+    try {
+      return await writeConfig(configDirectory, { apiKey: key, ...(apiURL === undefined ? {} : { apiURL }) });
+    } catch {
+      return null;
+    }
+  };
+
+  const adoptKey = async (approved: RequestedKey): Promise<KeyAnswer> => {
+    const inUse = environmentKey === undefined;
+    if (inUse) client = approved.client;
+    return { status: 'active', key: approved.key, inUse, savedTo: inUse ? await saveKey(approved.key) : null };
   };
 
   const awaitKey: KeySession['awaitKey'] = async () => {
@@ -90,7 +108,7 @@ export async function openKeySession(options: KeySessionOptions): Promise<KeySes
     if (waiting === null) return { status: 'none' };
     const until = options.now() + MAX_WAIT_MS;
     for (;;) {
-      if (await isActive(waiting.client)) return { status: 'active', key: waiting.key, savedTo: await adoptKey(waiting) };
+      if (await isActive(waiting.client)) return adoptKey(waiting);
       if (options.now() >= waiting.expiresAt) return { status: 'expired' };
       if (options.now() >= until) return { status: 'pending' };
       await options.sleep(POLL_MS);

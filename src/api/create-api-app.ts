@@ -87,8 +87,8 @@ function authenticate(): MiddlewareHandler<APIHonoEnv> {
   };
 }
 
-// The API host (api.paperfulpost.com) serves key-authenticated calls only,
-// with the signed provider webhooks, the receipt key sets and the docs: no
+// The API host (api.paperfulpost.com) serves key-authenticated calls and
+// the call that asks for a key, with the signed provider webhooks, the receipt key sets and the docs: no
 // sign in, dashboard call, page or signer session, so a session cookie is
 // never set or accepted there and stays on the app host.
 const API_HOST_PATHS = ['/v1/', '/.well-known/', '/docs', '/webhooks/stripe/', '/webhooks/lob/'] as const;
