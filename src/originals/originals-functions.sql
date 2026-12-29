@@ -253,8 +253,9 @@ begin
 end
 $$;
 
--- Shreds a held original the shred list names, and binds its request for the event, charges and receipt that follow.
--- Answers whether the request closed.
+-- Shreds a held original the shred list names, and binds its request
+-- for the event, charges and receipt that follow. Answers whether the
+-- request closed.
 create or replace function staff_original_shred(p_request_id text) returns boolean
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -281,9 +282,9 @@ begin
 end
 $$;
 
--- Shreds a test page or a duplicate the shred list names, logged on its request's chain. Answers the request, and
--- whether it was bound through its original (so a receipt it has gets
--- its addendum).
+-- Shreds a test page or a duplicate the shred list names, logged on its
+-- request's chain. Answers the request, and whether it was bound
+-- through its original (so a receipt it has gets its addendum).
 create or replace function staff_page_shred(p_intake_id text, p_scan_page integer)
 returns table (request_id text, bound boolean)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -310,8 +311,9 @@ begin
 end
 $$;
 
--- Shreds an unmatched envelope's paper 90 days after it arrived, logged on the pickups chain. The intake closes as discarded;
--- its upload goes by the retention pass.
+-- Shreds an unmatched envelope's paper 90 days after it arrived, logged
+-- on the pickups chain. The intake closes as discarded; its upload goes
+-- by the retention pass.
 create or replace function staff_unmatched_shred(p_intake_id text) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare

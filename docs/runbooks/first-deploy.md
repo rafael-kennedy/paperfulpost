@@ -323,6 +323,10 @@ for r in receiver verifier attester custodian admin; do pnpm staff:grant <your e
 Open `https://staff.paperfulpost.com`, sign in with GitHub, and confirm
 the admin sign-in alert reached `OPERATOR_ALERT_EMAIL`.
 
+If the console later refuses your sign-in because your GitHub account
+changed, run `pnpm staff:grant <your email> admin --rebind --production`
+and sign in again.
+
 ## R10: smoke account
 
 On the staff console, **Create test account** (or sign up at

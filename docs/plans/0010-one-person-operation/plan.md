@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Approved |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.6 |
 | Date | 2026-12-29 |
@@ -142,6 +142,7 @@ None yet.
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | [verify-01.md](verify-01.md) | PASS, 5 minors |
 
 ## Concerns
 
@@ -149,13 +150,27 @@ None.
 
 ## Deviations
 
-None yet.
+- V1-1 fixed: only a second admin could clear a sole admin's old sign-in
+  binding. `pnpm staff:grant <email> admin --rebind` now does it (new
+  definer function `app_staff_clear_subject`, granted to no request role).
+  Checked by hand against a local database, not covered by a committed test.
+- V1-4 and V1-5 fixed. V1-2 left: "someone else holds it" is true if staff are
+  ever added, and gates nothing. V1-3 left: it predates this plan.
 
 ## Token actuals
 
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| 1 | Build, docs and plan (orchestrator session, shared by paperfulpost plan 0010 and OnlyHuman plan 0008) | 100k | about 200k for both plans | not known | not known | estimated |
+| 2 | ASR round 1 | 50k | 138k | not split out | 2.8 | subagent usage report |
+| 3 | Verification round 1 | 50k | 168k | not split out | 3.4 | subagent usage report |
 
 ## Retrospective
 
-Not yet known.
+- **Where the tokens went.** Review and verification, one round each.
+- **Root cause.** A fresh reviewer reads the policy files, conventions and the
+  named code before it starts. That costs about 100k whatever the plan's size.
+- **Estimate or work?** The estimate. It used the low end of the calibration
+  table's per-round rows and ignored its 120k subagent floor.
+- **Process change.** None to policy: the table already has the floor. Authors
+  apply it to ASR and verification rows on small plans too.
