@@ -141,28 +141,20 @@ begin
 end
 $$;
 
--- The original an intake's paper joins, locked. One already shredded or
--- released is replaced by the paper of the envelope that now decides the
--- request, so its row goes (the custody log keeps what happened to it) and
--- there is none yet; an older envelope still sees it.
-create or replace function app_intake_original(p_intake intakes, p_request requests) returns originals
-language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare
-  v_original originals;
-begin
-  select * into v_original from originals o where o.request_id = p_request.id for update;
-  if v_original.status in ('destroyed', 'released') and not app_intake_superseded(p_intake.id, p_request.id) then
-    delete from originals o where o.request_id = p_request.id;
-    return null;
-  end if;
-  return v_original;
-end
+-- Makes way for new paper: an original already shredded or released is
+-- replaced by the paper of the envelope that now decides the request, so
+-- its row goes (the custody log keeps what happened to it). It stays for
+-- an older envelope, which only has leftovers to shred.
+create or replace function app_original_replace_gone(p_intake_id text, p_request_id text) returns void
+language sql volatile security definer set search_path = public, pg_temp as $$
+  delete from originals o
+  where o.request_id = p_request_id and o.status in ('destroyed', 'released') and not app_intake_superseded(p_intake_id, p_request_id)
 $$;
 
 -- File in sleeve: the paper this intake brought of one request goes into
 -- the sleeve (the sleeve it is already in, for a request filed before).
 -- New paper after an earlier original was shredded or released is a new
--- original (app_intake_original).
+-- original (app_original_replace_gone).
 -- A hold is held until received_at plus hold_days. Allowed for a frozen
 -- account's paper. Answers what the Worker does next: whether this filed
 -- the original for its hold (original.disposed), whether the request
@@ -184,7 +176,8 @@ begin
   if p_sleeve is null or p_sleeve !~ '^[A-Za-z0-9-]{1,32}$' then
     perform app_raise('ERR_INVALID_REQUEST');
   end if;
-  v_existing := app_intake_original(v_intake, v_request);
+  perform app_original_replace_gone(v_intake.id, v_request.id);
+  select * into v_existing from originals o where o.request_id = v_request.id for update;
   if v_existing.request_id is not null and v_existing.status <> 'held' then
     perform app_raise('ERR_TRANSITION_INVALID');
   end if;
@@ -226,7 +219,8 @@ declare
 begin
   v_intake := app_intake_claimed(p_intake_id);
   v_request := app_intake_paper_request(v_intake, p_request_id);
-  v_existing := app_intake_original(v_intake, v_request);
+  perform app_original_replace_gone(v_intake.id, v_request.id);
+  select * into v_existing from originals o where o.request_id = v_request.id for update;
   disposed := v_existing.request_id is null or v_existing.status = 'held';
   if v_request.legal_hold
     or (disposed and app_original_shred_reason(v_request, v_existing.hold_until, v_existing.release_status) is null) then

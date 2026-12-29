@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Executing |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.6 |
 | Date | 2026-12-29 |
@@ -250,6 +250,7 @@ None yet.
 |---|---|---|
 | 1 | [verify-01.md](verify-01.md) | FINDINGS, 2 majors, 5 minors; all fixed |
 | 2 | [verify-02.md](verify-02.md) | FINDINGS, 1 major, 2 minors; all fixed |
+| 3 | [verify-03.md](verify-03.md) | PASS, 2 minors, in Deviations |
 
 ## Concerns
 
@@ -267,8 +268,33 @@ None.
   that is filed as a new original.
 - A page another envelope was split with since the scan was matched becomes a
   duplicate at the split.
+- Left as is (V3-1): a whole envelope matched, put back, and split only after a
+  partial one keeps just the pages the partial one lacked, so it reads as
+  `missing_page`. Matching it after the partial one already did that.
+- Left as is (V3-2): two envelopes holding paper of one `destroy` request send
+  `original.disposed` once each when the older is shredded first.
+- Round 3 ran on a commit whose full test run had one failure, a down
+  migration blocked by a new function's row type. Fixed right after by a
+  function with no row type; same rule, no other change.
 
 ## Token actuals
 
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| 1 to 3 | Schema, code, tests, docs | 330k | about 400k | not measured | 1.2 | estimated, one session |
+| 4 | ASR, 3 rounds | 450k | about 450k | not measured | 1.0 | estimated |
+| 5 | Verification, 3 rounds | 170k | 482k | included | 2.8 | harness subagent totals (242k, 136k, 103k) |
+| | **Total** | 950k | about 1.33M | | 1.4 | |
+
+## Retrospective
+
+Unit 5 ran at 2.8x.
+
+1. **Where:** three rounds where one was estimated.
+2. **Why:** the paper of a request with two envelopes had no written rule for
+   which envelope owns it once the first original is gone. Each fix met the next
+   untested order of events.
+3. **Estimate or work:** both. One round was optimistic for a claims change.
+4. **Prevention:** a plan that changes envelope order lists the two-envelope
+   sequences as a table of tests, before the build. The two now in
+   `intake-checks.test.ts` and one in `originals.test.ts` are the starting set.
