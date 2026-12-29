@@ -29,8 +29,8 @@ class SignatureRequestResultType0Original:
         Attributes:
             disposition (SignatureRequestResultType0OriginalDisposition):
             state (SignatureRequestResultType0OriginalState): pending until the paper is filed or shredded; held in a
-                numbered sleeve; destroyed (cross-cut shredded before a witness); released by tracked mail. original.disposed
-                fires when it is filed for a hold, destroyed or released.
+                numbered sleeve; destroyed (cross-cut shredded); released by tracked mail. original.disposed fires when it is
+                filed for a hold, destroyed or released.
             held_until (None | str): For a hold, the end of the hold; extend it before then with extend_original.
             release (None | SignatureRequestResultType0OriginalReleaseType0): The release asked for with release_original,
                 if any.

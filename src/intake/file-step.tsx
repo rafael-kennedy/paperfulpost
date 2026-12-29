@@ -1,6 +1,6 @@
 // The custodian's file step: each request's paper from this envelope goes
-// into a numbered sleeve or, when nothing keeps it, into the shredder
-// before a witness. The intake closes once nothing is left.
+// into a numbered sleeve or, when nothing keeps it, into the
+// shredder. The intake closes once nothing is left.
 import { useState } from 'react';
 import { readCopy } from '@/copy/copy-shared';
 import { fileSheetItemSchema, type FileSheetItem } from '@/originals/originals-shared';
@@ -19,7 +19,6 @@ type RowProps = { readonly intakeID: string; readonly row: FileSheetItem; readon
 
 function FileRow({ intakeID, row, onDisposed }: RowProps) {
   const [sleeve, setSleeve] = useState(row.sleeve ?? '');
-  const [witness, setWitness] = useState('');
   const { busy, error, run } = useStaffAction();
   const dispose = async (action: 'file' | 'shred', body: Readonly<Record<string, string>>) =>
     run(async () => staffAPI.post({ path: `/intakes/${intakeID}/${action}`, body: { request_id: row.request_id, ...body } }, disposedSchema),
@@ -35,10 +34,7 @@ function FileRow({ intakeID, row, onDisposed }: RowProps) {
         </>
       ) : <p>{readCopy('COPY_STAFF_FILED', { sleeve: row.sleeve ?? '' })}</p>}
       {row.to_dispose && row.may_shred ? (
-        <>
-          <Field label={readCopy('COPY_STAFF_WITNESS')}>{({ id }) => <TextInput id={id} value={witness} onChange={(event) => setWitness(event.target.value)} />}</Field>
-          {witness.trim() === '' ? null : <ConfirmButton label="COPY_STAFF_SHRED" confirm="COPY_STAFF_SHRED_CONFIRM" busy={busy} onConfirm={() => void dispose('shred', { witness_id: witness.trim() })} />}
-        </>
+        <ConfirmButton label="COPY_STAFF_SHRED" confirm="COPY_STAFF_SHRED_CONFIRM" busy={busy} onConfirm={() => void dispose('shred', {})} />
       ) : null}
       <StaffError code={error} />
     </div>

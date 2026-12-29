@@ -1,9 +1,9 @@
 // @smoke: the staff console's screens against the full local stack (pnpm
 // dev), one envelope from pickup to shred, with axe on each screen. The
-// admin grants a witness and works a new test account; the verifier checks
+// admin grants a role and works a new test account; the verifier checks
 // each page beside the stamped one, its fields outlined, and corrects one
-// check; the attester records the attestation; the custodian shreds before
-// the witness; an envelope that matches nothing is claimed, searched and
+// check; the attester records the attestation; the custodian shreds
+// the paper; an envelope that matches nothing is claimed, searched and
 // sent back. Each run makes its own request and leaves no claim.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { z } from 'zod';
 
 const API = 'http://localhost:8787';
 const CONSOLE = 'http://localhost:8792/';
-const WITNESS = 'witness.e2e@example.com';
+const GRANTEE = 'grantee.e2e@example.com';
 
 function copy(text: string): string {
   return `[Placeholder: ${text}]`;
@@ -64,15 +64,13 @@ async function createSignedScan(page: Page, liveKey: string): Promise<string> {
   return id;
 }
 
-// Grants a second staff member, who witnesses the shred, and works a new
-// test account through suspension.
-async function workAdminScreen(page: Page): Promise<string> {
+// Grants a staff member a role, and works a new test account through
+// suspension.
+async function workAdminScreen(page: Page): Promise<void> {
   await page.goto(`${CONSOLE}#/admin`);
-  await page.getByLabel(copy('staff email')).fill(WITNESS);
+  await page.getByLabel(copy('staff email')).fill(GRANTEE);
   await page.getByRole('button', { name: copy('grant role') }).click();
-  const member = page.getByRole('row').filter({ hasText: WITNESS });
-  await expect(member).toBeVisible();
-  const witnessID = await member.getByRole('cell').first().innerText();
+  await expect(page.getByRole('row').filter({ hasText: GRANTEE })).toBeVisible();
   await page.getByLabel(copy('account name')).fill('Console Smoke Test Co');
   await page.getByRole('button', { name: copy('create test account') }).click();
   await expect(page.getByTestId('revealed-secret')).toContainText('pfp_test_');
@@ -83,14 +81,13 @@ async function workAdminScreen(page: Page): Promise<string> {
   await page.getByRole('button', { name: copy('lift suspension') }).click();
   await expect(page.getByText(copy('done'))).toBeVisible();
   await expectNoViolations(page);
-  return witnessID;
 }
 
 test('@smoke the staff console takes one envelope from pickup to shred, each screen passing axe', async ({ page }) => {
   test.setTimeout(240_000);
   const { liveKey } = z.object({ liveKey: z.string() }).parse(JSON.parse(readFileSync('tmp/local-seed.json', 'utf8')));
   const id = await createSignedScan(page, liveKey);
-  const witnessID = await workAdminScreen(page);
+  await workAdminScreen(page);
 
   await openEnvelope(page, 'tmp/console-scan.pdf');
   await expectNoViolations(page);
@@ -134,10 +131,9 @@ test('@smoke the staff console takes one envelope from pickup to shred, each scr
 
   await page.goto(`${CONSOLE}#/`);
   await page.getByRole('row').filter({ hasText: copy('file') }).first().getByRole('button', { name: copy('claim') }).click();
-  await page.getByLabel(copy('witness staff ID')).fill(witnessID);
   await expectNoViolations(page);
   await page.getByRole('button', { name: copy('shred'), exact: true }).click();
-  await page.getByRole('button', { name: copy('shred now, the witness is watching') }).click();
+  await page.getByRole('button', { name: copy('shred now') }).click();
   await expect(page.getByText(copy('intake closed: completed'))).toBeVisible();
 
   for (const [path, heading] of [['#/shred', 'shred list'], ['#/releases', 'releases']] as const) {

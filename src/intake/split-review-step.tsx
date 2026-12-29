@@ -1,5 +1,5 @@
 // Split review: an envelope whose pages belong to more than one account or
-// mode is split only after a second person has looked at which pages go to
+// mode is split only after a verifier has looked at which pages go to
 // which request.
 import { readCopy } from '@/copy/copy-shared';
 import { intakeAPI, type IntakeState } from '@/intake/intake-api-client';

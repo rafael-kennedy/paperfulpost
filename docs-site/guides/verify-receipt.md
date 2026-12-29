@@ -2,7 +2,7 @@
 
 Accounts with traceability get a signed receipt for each signature request once it is final, in `result.receipt` and in [the custody timeline](/reference/signature-requests). You can check it offline, years later, without calling us.
 
-A receipt states only what our staff observed: that paper bearing this request's page codes came back by mail, which checks were made on it and by which staff role, the attester's finding when attestation was ordered, and whether one person did more than one of receiving, verifying and attesting. It never says a signature was made by hand by a particular person.
+A receipt states only what our staff observed: that paper bearing this request's page codes came back by mail, which checks were made on it and by which staff role, and the attester's finding when attestation was ordered. It never says a signature was made by hand by a particular person.
 
 ## What you get
 
@@ -23,7 +23,6 @@ The payload:
 | `livemode` | `false` for a test receipt. Check it. |
 | `outcome` | `signed`, `refused` or `rejected` |
 | `issued` | When we signed it |
-| `one_person_several_roles` | `true` when one staff member did more than one of receiving, verifying and attesting |
 | `scans` | Each scan file ID with its SHA-256, so you can check a scan you downloaded |
 | `events` | Every custody entry, oldest first, with its hash |
 | `final_seq`, `final_hash` | The last entry the receipt covers, and its hash |

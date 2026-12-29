@@ -81,7 +81,7 @@ every view is task-scoped and audited.
 - Vision-model page matching (handed from plan A). It needs a processor
   that is not in `docs/compliance/processors.md`; staff match by eye as
   plan 0001 allows. Deferred to a later plan, recorded under Deviations.
-- Two-person rule, automatic scan to original comparison, certified
+- Automatic scan to original comparison, certified
   destruction vendor, virtual-mailbox intake (plan 0001 Later list).
 - Publishing SDKs, CLI or MCP server to registries.
 - Counsel's text (terms, DPA, AUP, attestation wording). Copy stays
@@ -330,7 +330,7 @@ dependency-cruiser's `dev-intake-never-deployed` rule is removed with it.
 ### Originals
 
 - **Store or shred** (`custodian`): "File in sleeve" (sleeve number,
-  `hold_until = received_at + hold_days`) or "Shred" (witness staff ID).
+  `hold_until = received_at + hold_days`) or "Shred".
   Fires `original.disposed`. Filing and shredding at the end of an
   intake need the custodian's claim on it (step `file`). Later
   shred-list disposals (hold expiry, `delete_data`, unmatched) act on an
@@ -416,8 +416,7 @@ the owner connection (runbook step R9).
   `traceability` accounts. Added to the OpenAPI spec; SDKs regenerate.
 - At `closed`, for `traceability` accounts, the server builds the
   receipt (request ID, `livemode`, outcome, every event, every scan's
-  SHA-256, the final hash, and whether one person did more than one of
-  receiving, verifying and attesting) and the **vault** signs it as a
+  SHA-256 and the final hash) and the **vault** signs it as a
   JWS (EdDSA, Ed25519, WebCrypto) with `RECEIPT_KEY_LIVE` or
   `RECEIPT_KEY_TEST`, chosen by the request's mode inside the vault.
   The vault reads `livemode` from the payload and refuses unless it
@@ -791,7 +790,7 @@ them.
 | B1 | Staff identity: `staff`, `staff_roles`, `pfp_staff`, `app_require_staff_role`, subject binding, sign-in audit, Access JWT check, local dev identity, staff Worker shell and SPA entry (`workers/staff/`, `src/staff/`, `staff.html`, `vite.staff.config.ts`), catalog test | Opus | Auth and permission logic; a missed role check exposes every account's documents | 220k |
 | B2 | Real intake: pickup, envelope upload, mode-neutral sealing, match promoted from `src/intake/`, intake claim (`assigned_to`), split into derived scans and intake upload deletion, test-code logging, duplicates, files staff door, intake-dev retired, e2e loop and `pnpm manual` moved | Opus | Cross-account split and task-scoped document access are the insider controls | 360k |
 | B3 | Content check, field check through `stamp_matrix` (pdf Worker records it), attestation, outcome, corrections, `signature_request.corrected`, frozen-account refusals | Opus | A wrong field mapping or transition gives a caller a false outcome | 280k |
-| B4 | Originals: file, shred list, witness, `original.disposed`, `closed`, `extend_original`, `release_original` with step-up check, legal-hold release by admin | Opus | Physical custody and money for holds and releases | 220k |
+| B4 | Originals: file, shred list, `original.disposed`, `closed`, `extend_original`, `release_original` with step-up check, legal-hold release by admin | Opus | Physical custody and money for holds and releases | 220k |
 | B5 | Admin: role grants, admin-only suspension wrappers over plan C's freeze, staff cancel, legal hold, bounded unmatched search, list of plan C's `refund_owed` admin tasks, `pnpm staff:grant`; `pnpm admin --production` with `pfp_admin`, `admin_set_account_feature`, `admin_ledger_adjustment` (no KEK or pepper input); "Create test account" screen through the vault | Opus | Privilege changes, a cross-account search and a production write path for money and features | 230k |
 | B6a | Console screens: pickup, new envelope, match, split review (pdf.js sandbox reused) | Sonnet | Forms over B1 and B2 functions, following plan A's intake page | 180k |
 | B6b | Console screens: content and field check, attestation, custodian, shred list, unmatched, corrections, admin | Sonnet | Forms over B3 to B5 functions | 220k |
@@ -857,7 +856,7 @@ test covers it.
 | `page_codes.stamp_matrix` (real[6], default identity) | B3 | `generate-page-code.ts` | drop column |
 | `signature_fields.result` values gain `alternative_method`; `checked_by` | B3 | `generate-signature-field.ts` | drop column, narrow check |
 | `attestations` (request_id, account_id, mode, staff_id, checklist jsonb, outcome, attested_at) | B3 | `src/intake/generate-attestation.ts` | drop table |
-| `originals` (request_id, account_id, mode, status held, destroyed, released, sleeve, hold_until, destroyed_at, witness_id, release_address_sealed, release_status, release_confirmed_at, tracking_number) | B4 | `src/originals/generate-original.ts`, every status | drop table |
+| `originals` (request_id, account_id, mode, status held, destroyed, released, sleeve, hold_until, destroyed_at, release_address_sealed, release_status, release_confirmed_at, tracking_number) | B4 | `src/originals/generate-original.ts`, every status | drop table |
 | `requests.closed_at` | B4 | `generate-request.ts` | drop column |
 | `receipts` (request_id, account_id, mode, jws, final_hash, created_at), `receipt_addenda` (request_id, account_id, mode, seq, jws) | B7 | `src/receipts/generate-receipt.ts` | drop tables |
 | `postal_events` (request_id, account_id, mode, occurred_at, facility_zip, operation, kind) and `requests.imb_serial` | B13b, B13a | `src/postal/generate-postal-event.ts` | drop |
@@ -1047,7 +1046,7 @@ the dev intake (test-mode only, single request), replaced above.
 | Return address, postmark, postage kind | Return address `confidential` sealed; others `internal` | Owning account, staff in task | Receiver | Return address no | 90 days after outcome; postmark with request |
 | Intake uploads and derived scans | `restricted`, encrypted | Staff in task, owning account (5-minute link) | Receiver, system | Key and hash | Upload deleted after its split, unmatched after 90 days; derived per `scan_retention_days` |
 | Content and field results, attestations, corrections | `internal` | Owning account, staff | Verifier, attester | Yes | With request; custody 7 years |
-| Originals: sleeve, witness, release address, tracking | Release address `confidential` sealed; rest `internal` | Custodian, owning account | Custodian, caller | Release address no | Release address 90 days after release (own marker) |
+| Originals: sleeve, release address, tracking | Release address `confidential` sealed; rest `internal` | Custodian, owning account | Custodian, caller | Release address no | Release address 90 days after release (own marker) |
 | Receipts and addenda | `internal` (IDs, hashes) | Owning account | Vault (signing) | Yes | 7 years after the request's close |
 | Suspension (plan C's freeze reason `staff_suspension`) | `confidential` | Admin | Admin, through `staff_suspend_account` | Audit event | 7 years |
 | Postal events | `internal` | Owning account, staff | Deadlines Worker | Yes | With request |
@@ -1435,8 +1434,7 @@ _Filled during execution._ Recorded at plan time:
 - B7: `receipts` and `receipt_addenda` also carry `through_seq` (and
   addenda `final_hash` and `created_at`), so an addendum knows where the
   last one ended. The payload holds every custody row with the columns
-  its hash covers, the scans with SHA-256, the outcome and
-  `one_person_several_roles`; postmark, IMb and the signer email HMAC
+  its hash covers, the scans with SHA-256, and the outcome; postmark, IMb and the signer email HMAC
   are not in it yet (their sources are B13 and later).
 - B7: only test mode builds receipts today, in `advance` to `completed`
   (a test request has no paper, so completed is final). `requests.closed_at`
@@ -1716,7 +1714,7 @@ _Required if any ratio exceeds 1.5. See
   (new `draw` message) and converts the field rectangles through each
   page's viewport. The console's calls all go through
   `src/web/staff-api.ts`.
-- B6b: a shred witness and an admin's account, request and intake IDs are
+- B6b: an admin's account, request and intake IDs are
   typed by hand (no staff list outside admin, no account or request
   search); the console shows each member their own staff ID.
 - B6b: the file step's screen is in `src/intake/`, beside the other steps

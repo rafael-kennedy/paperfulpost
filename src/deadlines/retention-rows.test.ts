@@ -106,8 +106,7 @@ describe('row retention', () => {
     await seedPriceList(context);
     const account = await seedAccount(context);
     const staff = generateStaff({}, context.rng);
-    const witness = generateStaff({}, context.rng);
-    for (const member of [staff, witness]) await insertGeneratedRow(app.sql, staffTable, member);
+    await insertGeneratedRow(app.sql, staffTable, staff);
     const now = app.clock.now().getTime();
     const held = await seedRequest(context, account, { status: 'completed' });
     await app.sql(`update requests set received_at = $2, closed_at = $2 where id = $1`, [held.requestID, new Date(now)]);
@@ -133,7 +132,7 @@ describe('row retention', () => {
     const shredAt = now + 2600 * DAY;
     await app.sql(`delete from originals where request_id = $1`, [held.requestID]);
     await insertGeneratedRow(app.sql, originalsTable, generateDestroyedOriginal({
-      requestID: held.requestID, accountID: account.accountID, filedBy: staff.id, witnessID: witness.id, filedAt: new Date(now), destroyedAt: new Date(shredAt),
+      requestID: held.requestID, accountID: account.accountID, filedBy: staff.id, filedAt: new Date(now), destroyedAt: new Date(shredAt),
     }, context.rng));
     await passAt(shredAt + 7 * 365 * DAY);
     expect(await kept()).toEqual([true, true, true]);

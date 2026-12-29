@@ -72,6 +72,8 @@ const STAFF_GRANTS: readonly (readonly [StaffName, readonly StaffRole[]])[] = [
 type StampedExtra = { readonly pdf?: Uint8Array; readonly form?: Readonly<Record<string, string>> };
 
 type CheckResults = {
+  // The staff member checking, the verifier if not given.
+  readonly by?: string;
   readonly content?: (page: number) => 'matches' | 'differs';
   readonly field?: (position: number) => 'signed' | 'blank' | 'unclear' | 'alternative_method';
 };
@@ -161,12 +163,12 @@ export function createIntakeFixtures(app: TestApp) {
   };
 
   // A receiver's whole scan step: open, match every crop, finish.
-  const scan = async (stamped: readonly Stamped[]): Promise<{ readonly intake: string; readonly outcome: unknown }> => {
-    const intake = await open(stamped.map((one) => one.pdf));
+  const scan = async (stamped: readonly Stamped[], email: string = STAFF.receiver): Promise<{ readonly intake: string; readonly outcome: unknown }> => {
+    const intake = await open(stamped.map((one) => one.pdf), email);
     const crops = (await Promise.all(stamped.map(async (one, source) => cropsFor(one, source)))).flat();
-    const matched = await callStaff(STAFF.receiver, `/intakes/${intake}/match`, { crops });
+    const matched = await callStaff(email, `/intakes/${intake}/match`, { crops });
     expect(matched.status, JSON.stringify(matched.body)).toBe(200);
-    const finished = await callStaff(STAFF.receiver, `/intakes/${intake}/finish`, {});
+    const finished = await callStaff(email, `/intakes/${intake}/finish`, {});
     expect(finished.status, JSON.stringify(finished.body)).toBe(200);
     return { intake, outcome: finished.body['outcome'] };
   };
@@ -175,15 +177,16 @@ export function createIntakeFixtures(app: TestApp) {
   // given (by default every page matches and every field is signed).
   // Answers the check sheet as it was before them.
   const checkAll = async (intake: string, requestID: string, results: CheckResults = {}): Promise<CheckSheet> => {
-    const sheet = checkSheetSchema.parse((await callStaff(STAFF.verifier, `/intakes/${intake}/requests/${requestID}`)).body);
+    const email = results.by ?? STAFF.verifier;
+    const sheet = checkSheetSchema.parse((await callStaff(email, `/intakes/${intake}/requests/${requestID}`)).body);
     for (const page of sheet.pages) {
       const result = results.content?.(page.page) ?? 'matches';
-      const checked = await callStaff(STAFF.verifier, `/intakes/${intake}/content`, { request_id: requestID, scan_page: page.scan_page, result });
+      const checked = await callStaff(email, `/intakes/${intake}/content`, { request_id: requestID, scan_page: page.scan_page, result });
       expect(checked.status, JSON.stringify(checked.body)).toBe(200);
     }
     for (const field of sheet.fields) {
       const result = results.field?.(field.position) ?? 'signed';
-      const checked = await callStaff(STAFF.verifier, `/intakes/${intake}/field`, { request_id: requestID, position: field.position, result });
+      const checked = await callStaff(email, `/intakes/${intake}/field`, { request_id: requestID, position: field.position, result });
       expect(checked.status, JSON.stringify(checked.body)).toBe(200);
     }
     return sheet;

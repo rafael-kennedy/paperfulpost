@@ -179,7 +179,7 @@ export const signatureRequestSchema = z.object({
     receipt: z.string().nullable().openapi({ description: 'Traceability accounts only: the signed custody receipt, a compact JWS (EdDSA) to verify against the published key set of the request\'s mode; null otherwise or until the request is final. Test receipts say livemode false and verify only against the test keys.' }),
     original: z.object({
       disposition: z.enum(['destroy', 'hold']),
-      state: z.enum(ORIGINAL_STATES).openapi({ description: 'pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded before a witness); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.' }),
+      state: z.enum(ORIGINAL_STATES).openapi({ description: 'pending until the paper is filed or shredded; held in a numbered sleeve; destroyed (cross-cut shredded); released by tracked mail. original.disposed fires when it is filed for a hold, destroyed or released.' }),
       held_until: z.string().nullable().openapi({ description: 'For a hold, the end of the hold; extend it before then with extend_original.' }),
       release: z.object({
         id: z.string(),

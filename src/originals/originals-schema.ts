@@ -9,8 +9,8 @@ const timestamps = { withTimezone: true } as const;
 
 // The paper of one request once a custodian has it: held in a numbered
 // sleeve (until hold_until for a hold; until it is shredded for a destroy
-// disposition or a request that ended without an outcome), destroyed with a
-// witness, or released by tracked mail to an address the account gave and
+// disposition or a request that ended without an outcome), destroyed, or
+// released by tracked mail to an address the account gave and
 // its user confirmed. A release address is sealed under the request's key
 // and deleted 90 days after the release (release_address_delete_due).
 export const originalsTable = pgTable('originals', {
@@ -25,7 +25,6 @@ export const originalsTable = pgTable('originals', {
   filedBy: text('filed_by').notNull().references(() => staffTable.id),
   destroyedAt: timestamp('destroyed_at', timestamps),
   destroyedBy: text('destroyed_by').references(() => staffTable.id),
-  witnessID: text('witness_id').references(() => staffTable.id),
   releaseID: text('release_id'),
   // pending until the account user confirms with a fresh step-up,
   // confirmed until a custodian mails it, then mailed.
@@ -48,11 +47,10 @@ export const originalsTable = pgTable('originals', {
   uniqueIndex('originals_release_unique').on(t.releaseID),
   check('originals_mode', sql`${t.mode} in ('test', 'live')`),
   check('originals_status', sql`(${t.status} = 'held' and ${t.sleeve} is not null and ${t.destroyedAt} is null and ${t.releasedAt} is null)
-    or (${t.status} = 'destroyed' and ${t.destroyedAt} is not null and ${t.destroyedBy} is not null and ${t.witnessID} is not null and ${t.releasedAt} is null)
+    or (${t.status} = 'destroyed' and ${t.destroyedAt} is not null and ${t.destroyedBy} is not null and ${t.releasedAt} is null)
     or (${t.status} = 'released' and ${t.releasedAt} is not null and ${t.releasedBy} is not null and ${t.trackingNumber} is not null
       and ${t.releaseStatus} = 'mailed' and ${t.destroyedAt} is null)`),
   check('originals_sleeve', sql`${t.sleeve} is null or ${t.sleeve} ~ '^[A-Za-z0-9-]{1,32}$'`),
-  check('originals_witness', sql`${t.witnessID} is null or ${t.witnessID} <> ${t.destroyedBy}`),
   check('originals_release', sql`(${t.releaseID} is null) = (${t.releaseStatus} is null)
     and (${t.releaseID} is null or (${t.releaseID} like 'rel\\_%' and ${t.releaseRequestedAt} is not null))
     and (${t.releaseStatus} is null or ${t.releaseStatus} in ('pending', 'confirmed', 'mailed'))
@@ -73,7 +71,6 @@ export const originalsClassified = classifyTable(originalsTable, {
   filedBy: { classification: 'internal' },
   destroyedAt: { classification: 'internal' },
   destroyedBy: { classification: 'internal' },
-  witnessID: { classification: 'internal' },
   releaseID: { classification: 'internal' },
   releaseStatus: { classification: 'internal' },
   releaseAddressSealed: { classification: 'confidential' },

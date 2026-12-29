@@ -127,7 +127,7 @@ direct, which is the claim. Receipts state only:
 3. Optionally, a named person examined the paper and saw no sign that the
    marks were printed (toner, inkjet dot pattern, no pen impression). The
    receipt never says "signed by hand by a human".
-4. Who did each step, and whether one person did several.
+4. Which role did each step.
 
 ## Approach
 
@@ -328,7 +328,7 @@ sub-resources, as Stripe does. No PATCH on a signature request; only `metadata` 
   or `{ "disposition": "hold", "hold_days": 30..2555 }`), `expires_in_days`
   (7 to 180, default 60), `scan_retention_days` (30 to 2555, default 365),
   `keep_envelope_image` (default false). v1 destroys by in-house
-  cross-cut shredding with a logged witness; no "certified destruction"
+  cross-cut shredding, logged; no "certified destruction"
   until a NAID AAA vendor is under contract (decision 8).
 - `webhook_endpoint`: optional `we_` ID to route this request's events,
   which must be one of the account's registered endpoints. That keeps the
@@ -558,8 +558,7 @@ so it is specified:
 
 A person does the physical work; the software makes each step a small
 form that cannot be skipped and records who did it. Uploading and
-confirming are separate roles, so in a two-person shop one person's claim
-is checked by another.
+confirming are separate roles, and one person may hold both.
 
 | Step | Role | Console screen | Record |
 |---|---|---|---|
@@ -570,7 +569,7 @@ is checked by another.
 | Content check | verifier | Each scanned page shown beside our stamped page. "Content matches" or "content differs" per page | Per-page result; who ticked it |
 | Check signature blocks | verifier | The full page with each block's rectangle drawn approximately; signed / blank / unclear / alternative method | Per-block result |
 | Attest (if ordered) | attester | Fixed checklist: pen impression visible under raking light; ink on the surface with no dot pattern under a 10x loupe; varying stroke pressure; no toner sheen. Outcomes: "no sign of printing", "printed or machine-applied", or "accepted alternative method" (a stamp, a mark, an assistive device). Then "I examined the original" | `attestations` row |
-| Store or shred | custodian | "File in sleeve" with sleeve number, or "Shred" with witness | Location code or destruction event |
+| Store or shred | custodian | "File in sleeve" with sleeve number, or "Shred" | Location code or destruction event |
 
 **Why the server decodes crops.** Reading QR codes from a whole scanned
 PDF is heavy on Workers. The browser finds them and sends small crops
@@ -593,13 +592,11 @@ the drawn rectangle is approximate. Staff judge from the whole page.
 Block coordinates honor the page's `/Rotate` and CropBox.
 
 **Roles.** `receiver`, `verifier`, `attester`, `custodian`, `admin`. In v1
-one person may hold every role, and the log records which role acted. The
-receipt says when one person did more than one of receiving, verifying
-and attesting.
+one person may hold every role, and the log records which role acted.
 
 **Insider limit, stated openly.** A single staff member holding every role
-can still swap paper or tick boxes falsely. Crop hashes and separate roles
-make that visible after the fact; a two-person rule is later work.
+can still swap paper or tick boxes falsely. Crop hashes make that visible
+after the fact.
 
 **Unmatched mail.** An envelope with no readable page code goes to an
 "unmatched" list. A verifier opens one unmatched intake and searches from
@@ -644,7 +641,7 @@ follow the request's `destroy` path and the requests close.
 role; a separate `pfp_purge` role deletes chains past retention. Each row
 holds: request ID (nullable for pickups), chain, `seq`, event type, actor
 (staff ID or `system`), role, time, a JSON body (scan hashes, crop hashes,
-sleeve number, witness), `prev_hash`, and `hash = SHA-256(prev_hash ||
+sleeve number), `prev_hash`, and `hash = SHA-256(prev_hash ||
 RFC 8785 canonical JSON of the row)`. `(chain, seq)` is unique, so two
 appends racing on one chain cannot both win; the loser retries. One chain
 per request, plus one global chain for pickups so a missing envelope
@@ -704,7 +701,7 @@ cleared, data deletions and exports, and account close.
 
 | Item | v1 rule |
 |---|---|
-| Original paper, `destroy` | Shredded within 14 days of the outcome, cross-cut, witness logged |
+| Original paper, `destroy` | Shredded within 14 days of the outcome, cross-cut, logged |
 | Original paper, `hold` | Numbered sleeve in a locked cabinet until `hold_days` after receipt, then shredded and logged. A caller may extend before expiry |
 | Original, legal hold | An admin can flag a request; no automatic destruction or deletion while flagged. Set and clear are audit events |
 | Page scans (R2, encrypted) | `scan_retention_days` from the request (30 to 2555, default 365), then deleted by the daily job. Independent of `hold_days`, which is about paper |
@@ -1032,7 +1029,7 @@ postage for releases; PO box and cabinet fixed.
   changes, not a one-character edit in small print.
 - Does not verify identity.
 - Postal data is partial and plant-level.
-- One person may do every staff step; the receipt says so.
+- One person may do every staff step.
 
 ### v1 scope (decision 2, decided)
 
@@ -1055,7 +1052,7 @@ Rafael chose v1 with billing and self-serve (decision card, 2026-12-15
   otherwise v1.1.
 
 Later: invoicing, team accounts, auto top-up, pixel-count signature
-pre-fill, two-person attestation, scan to original comparison, certified
+pre-fill, scan to original comparison, certified
 destruction vendor, virtual-mailbox intake,
 international.
 
@@ -1111,7 +1108,7 @@ table with caller data has `account_id` and an RLS policy on it.
 | `page_codes` | code (unique), request_id, page, mode | with requests |
 | `intake_pages` | intake_id, request_id, page, crop_sha256, content_result, derived_scan_key, match_method (`qr_crop`, `manual_code`, `return_sheet`), duplicate (bool) | with intakes |
 | `attestations` | request_id, staff_id, checklist, outcome (`no_sign_of_printing`, `printed`, `alternative_method`), attested_at | `generate-attestation.ts` |
-| `originals` | request_id, status (`held`, `destroyed`, `released`), sleeve, hold_until, legal_hold, destroyed_at, witness_id, release_address (encrypted), release_status, release_confirmed_at, tracking_number | `generate-original.ts` |
+| `originals` | request_id, status (`held`, `destroyed`, `released`), sleeve, hold_until, legal_hold, destroyed_at, release_address (encrypted), release_status, release_confirmed_at, tracking_number | `generate-original.ts` |
 | `postal_events` | request_id, occurred_at, facility_zip, operation, kind (`scan`, `assumed`, `logical`) | `generate-postal-event.ts` |
 | `custody_events` | id, request_id, chain, seq, type, actor, role, body, prev_hash, hash, created_at | built by the functions under test, not inserted raw |
 | `account_users` | id, account_id, email, password hash, MFA secret (encrypted), verified_at | `generate-account-user.ts` |
@@ -1447,7 +1444,7 @@ customers but are the people whose data we hold.
 | 5 | API and webhook shape | decided: api.md approved (Rafael, chat, 2026-12-15 23:35 UTC); rich, doorbell and polling in v1 with static IPs as an add-on (22:25 UTC) | As in api.md | Stripe conventions developers already know; adds 0.91M tokens for SDKs, CLI, MCP, placement and delivery styles | none |
 | 6 | Register a USPS Mailer ID and IV-MTR (Business Customer Gateway account in Rafael's name or the company's) | blocking (outward-facing account) | Yes, now | Only source of scan-level origin data; an account to keep, and data is partial | 7 |
 | 7 | Lob as outbound processor, Developer plan, return envelope that the signer stamps (not a prepaid SASE) | blocking (new processor) | Yes | No idle cost, test keys, tracking webhooks. Signer still buys a stamp; a prepaid SASE needs Lob Enterprise and a BRM permit with an annual fee | 11 on live data |
-| 8 | Custody and destruction: hash chain for every request, Ed25519-signed receipt for `traceability` accounts (decision 21); in-house shredding with witness; no "certified destruction" until a NAID AAA vendor | default-proceeds | As specified | Cheap and verifiable offline; in-house shredding is not a certificate a lawyer will accept | none |
+| 8 | Custody and destruction: hash chain for every request, Ed25519-signed receipt for `traceability` accounts (decision 21); in-house shredding, logged; no "certified destruction" until a NAID AAA vendor | default-proceeds | As specified | Cheap and verifiable offline; in-house shredding is not a certificate a lawyer will accept | none |
 | 9 | Send the ten legal points in Compliance impact to counsel with the plan 0004 and 0005 questions | blocking for go-live only | Yes, one packet | Delays go-live, not build | Go-live |
 | 10 | Register paperfulpost.com | blocking (spend) | Yes | About the price of any .com; check availability first | Go-live |
 | 11 | Live keys issue automatically after terms and a top-up; staff can suspend afterwards. MFA optional for callers | default-proceeds | As specified (revision 7: manual approval and a 7-day outbound hold removed as friction Rafael did not ask for) | Fastest self-serve; misuse is handled after the fact | none |
