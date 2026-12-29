@@ -32,7 +32,7 @@ check answer, and it never clicks a button that pays or signs.
 
 **Required or not.**
 
-- ⚖️ **Required by law** for a Delaware corporation run from Lexington.
+- ⚖️ **Required by law** for a Delaware corporation run from Berea, in Madison County.
 - 🔧 **Needed in practice**: no law requires it, but launch does.
 - ➕ **Optional**: nothing waits on it.
 
@@ -77,7 +77,7 @@ check answer, and it never clicks a button that pays or signs.
    | Officers | You, as President and Secretary |
    | Vesting | 4 years, 1-year cliff, start date December 9, 2026 (first OnlyHuman commit). Atlas allows up to 24 months back |
 
-   You type: company address (your Lexington street address; the IRS
+   You type: company address (your Berea street address; the IRS
    mails the EIN letter there, and it is not public), your mobile number,
    your legal name as on your ID, date of birth, SSN and home address.
    Stop on the summary page.
@@ -133,19 +133,41 @@ check answer, and it never clicks a button that pays or signs.
     720). Leave withholding off until you pay a salary. Sales tax: see
     step 19 first; if the answer is yes, add a sales and use tax account
     here.
-16. 👤 ⚖️ **Lexington occupational license ($100).** Every business in
-    Fayette County needs one before it starts doing business there.
-    [How to start a business in Lexington](https://lexingtonky.gov/node/351)
-    > the occupational license application. Mail it with a $100 check to
-    LFUCG, PO Box 14058, Lexington, KY 40512, or take it to 218 E Main St,
-    2nd floor. Claude can fill the application PDF for you to print and
-    sign. After that, the company files a net profit return (Form 228)
-    each year, at 2.25% of Lexington net profit.
-17. 🤝 ⚖️ **Home office certificate ($10).** Zoning permission for a
-    home-based business.
-    [lexingtonky.gov/permits](https://www.lexingtonky.gov/node/354) >
-    apply online (you: account and payment). Claude fills the business
-    details.
+16. 🤝 ⚖️ **Berea and Madison County business licenses.** Both tax
+    the same net profit, so register with both before doing business.
+    These steps assume your home is inside Berea city limits; if it is
+    outside, skip the Berea half and tell Claude, and the county half
+    covers you.
+    - **Berea ($25, one time).**
+      [Berea financial forms](https://bereaky.gov/government/city-departments/finance-department/financial-forms/)
+      > Business License Application. Claude can fill the PDF for you to
+      sign. Return it with $25 to the Finance Department, 212 Chestnut St,
+      Berea, KY 40403, (859) 986-7218. The license renews each year when
+      you file the net profit return: 2% of net profit earned in Berea,
+      $25 minimum, due April 15
+      ([Berea net profit fee](https://bereaky.gov/government/city-departments/finance-department/net-profit-license-fee/)).
+      A 2% payroll fee applies only once you pay wages.
+    - **Madison County ($50, one time).** Madison County Planning and
+      Development > New Business License Application, online, with
+      payment (you: payment). Claude fills the business details. The
+      county's occupational tax is 1% of net profit, due April 15 with a
+      copy of the federal return
+      ([county ordinance 06-18](https://cc.madisoncountyky.us/CountyWeb/dist/saas/Ordinances/2006-18.pdf),
+      [license ordinance 2022-11](https://cc.madisoncountyky.us/CountyWeb/dist/saas/Ordinances/2022-11.pdf)).
+      When you call, ask one thing: whether the $50 license applies
+      inside Berea city limits, since Berea issues its own.
+17. 👤 ⚖️ **Berea home occupation permit.** In Berea, a home business is a
+    conditional use in every residential district: you apply to Codes
+    and Planning, the Board of Adjustment holds a hearing, and neighbors
+    get written notice 14 days before. Rules that matter to you: at most
+    one non-family employee, no more than 25% of the home's floor area,
+    no outside sign over 6 square feet, nothing visible from the street
+    ([Berea development ordinance, section 408.B](https://bereaky.gov/wp-content/uploads/2025/04/2024-Land-Management-and-Development-Ordinance-Updated-APR-2025.pdf)).
+    Mail intake and paper storage fit inside those rules. The fee is in
+    the ordinance's Appendix I, which I could not read. Call Codes and
+    Planning first and ask whether an office with no visitors still needs
+    the hearing; some cities waive it. Allow a month for the hearing, so
+    start in early January.
 18. 🤖 **Update the company details everywhere.** Claude replaces the
     placeholders in the terms, privacy policy and data processing
     addendum with the exact legal name and the PO box, and records the
@@ -176,7 +198,7 @@ check answer, and it never clicks a button that pays or signs.
 | 11, Lob | 13 | Lob bills the company card |
 | 12 to 37, domain, Cloudflare, Neon, GitHub, npm, PyPI, crates.io | Nothing | Free plans in your name are fine. Move billing to the company card once you pay for any of them |
 | 40, prices and legal documents | 18 | The documents name the company and its address |
-| 42, live mode | 9, 12, 14 and 15 | Live mode takes real money in the company's name, in Kentucky |
+| 42, live mode | 9, 12, 14, 15 and 16 | Live mode takes real money in the company's name, in Kentucky |
 
 ## Part 7: deadlines this creates
 
@@ -186,7 +208,7 @@ check answer, and it never clicks a button that pays or signs.
 | Jan 1, 2028 | Delaware registered agent renews through Atlas, $100 | ⚖️ |
 | Mar 1, 2028 | Delaware annual report ($50) and franchise tax for 2027. File by the assumed par value method: minimum $400. The default notice will show a huge number; ignore it | ⚖️ $200 late fee plus 1.5% a month |
 | Apr 15, 2028 | Federal Form 1120 and Kentucky Form 720 for 2027 | ⚖️ |
-| Apr 15, 2028 | Lexington net profit return (Form 228) for 2027 | ⚖️ |
+| Apr 15, 2028 | Berea net profit return (2%, $25 minimum) and Madison County occupational tax return (1%) for 2027 | ⚖️ |
 | Jan 1 to Jun 30, 2028 | Kentucky annual report, $15. Missing it loses the certificate of authority | ⚖️ |
 
 Sources: [Atlas](https://docs.stripe.com/atlas/signup),
@@ -195,5 +217,6 @@ Sources: [Atlas](https://docs.stripe.com/atlas/signup),
 [Delaware franchise tax](https://corp.delaware.gov/frtax/),
 [Kentucky annual reports](https://sos.ky.gov/bus/business-filings/Pages/Annual-Reports.aspx),
 [Kentucky DOR registration](https://revenue.ky.gov/Business/Pages/Register-Business.aspx),
-[Lexington occupational tax](https://lexingtonky.gov/node/659),
+[Berea finance](https://bereaky.gov/government/city-departments/finance-department/financial-forms/),
+[Madison County occupational tax](https://cc.madisoncountyky.us/CountyWeb/dist/saas/Ordinances/2006-18.pdf),
 [FinCEN rule](https://www.mofo.com/resources/insights/260820-fincen-ends-beneficial-ownership-reporting).
