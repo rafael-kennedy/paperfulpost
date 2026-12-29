@@ -316,7 +316,7 @@ HTTP 400, `invalid_request_error`. `delivery` is `mail_with_return_envelope` and
 
 ## staff_claim_refused
 
-409, `invalid_request_error`. This envelope cannot be claimed: its next step needs another role, someone else holds it, or you already hold one. Finish or release yours first. Staff console only; API keys never see it.
+409, `invalid_request_error`. This envelope cannot be claimed: someone else holds it, or you already hold one. Finish or release yours first. Staff console only; API keys never see it.
 
 <a id="staff_claim_required"></a>
 

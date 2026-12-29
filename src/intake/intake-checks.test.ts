@@ -220,6 +220,22 @@ describe('a changed answer', () => {
     expect(await shred(second)).toEqual({ intake_state: 'completed' });
     expect((await eventTypes(stamped.id)).filter((type) => type === 'original.disposed')).toHaveLength(1);
   });
+
+  it('still works after an envelope matched before it, but split later, brings only duplicates', async () => {
+    const { live } = await arrange(617);
+    const stamped = await createStamped(live, 1);
+    const early = await open([stamped.pdf]);
+    await callStaff(STAFF.clerk, `/intakes/${early}/match`, { crops: await cropsFor(stamped) });
+    await putBack(early);
+    const { intake } = await scan([stamped]);
+    await reviewed(intake, stamped.id);
+    await putBack(intake);
+    app.clock.advance(1000);
+    await callStaff(STAFF.clerk, `/intakes/${early}/claim`, {});
+    expect((await callStaff(STAFF.clerk, `/intakes/${early}/finish`, {})).body).toEqual({ outcome: 'closed' });
+    await callStaff(STAFF.clerk, `/intakes/${intake}/claim`, {});
+    await reviewed(intake, stamped.id, { answer: 'unreadable' });
+  });
 });
 
 describe('a refusal', () => {

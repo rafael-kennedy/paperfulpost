@@ -152,6 +152,25 @@ describe('filing and shredding at the file step', () => {
   });
 });
 
+describe('new paper after the first original was shredded', () => {
+  it('is filed for the hold as the original, and never offered for shredding', async () => {
+    const { live } = await arrangeTraceable(704);
+    const stamped = await createStamped(live, 1, { form: { ...HOLD, expires_in_days: '180' } });
+    const first = await reviewedToFile(stamped, { answer: 'unreadable' });
+    expect((await callStaff(STAFF.clerk, `/intakes/${first}/file`, { request_id: stamped.id, sleeve: 'F-001' })).status).toBe(200);
+    app.clock.advance(31 * DAY);
+    expect((await callStaff(STAFF.clerk, '/originals/shred', { request_id: stamped.id })).status).toBe(200);
+    const second = await reviewedToFile(stamped);
+    expect((await callStaff(STAFF.clerk, `/intakes/${second}/file_sheet`)).body).toMatchObject({ data: [{ to_dispose: true, may_shred: false, original_status: null }] });
+    expect((await callStaff(STAFF.clerk, `/intakes/${second}/shred`, { request_id: stamped.id })).body).toEqual({ error: 'ERR_TRANSITION_INVALID' });
+    expect((await callStaff(STAFF.clerk, `/intakes/${second}/file`, { request_id: stamped.id, sleeve: 'F-002' })).body).toEqual({ intake_state: 'completed' });
+    const original = await readOriginal(live, stamped.id);
+    expect(original).toMatchObject({ disposition: 'hold', state: 'held' });
+    expect(Date.parse(original.held_until ?? '')).toBeGreaterThan(app.clock.now().getTime() + 29 * DAY);
+    expect((await readAddenda(live, stamped.id)).receipt).not.toBeNull();
+  });
+});
+
 describe('the file step without the claim', () => {
   it('refuses filing and shredding at intake from staff who do not hold the intake, writing nothing', async () => {
     const { live } = await arrangeTraceable(703);

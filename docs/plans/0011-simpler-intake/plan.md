@@ -249,6 +249,7 @@ None yet.
 | Round | File | Verdict |
 |---|---|---|
 | 1 | [verify-01.md](verify-01.md) | FINDINGS, 2 majors, 5 minors; all fixed |
+| 2 | [verify-02.md](verify-02.md) | FINDINGS, 1 major, 2 minors; all fixed |
 
 ## Concerns
 
@@ -262,7 +263,10 @@ None.
 - Reopening takes a finished envelope only. An unclaimed split one is claimed
   from the work list, so it needs no reopening.
 - Paper left in an older envelope after the original was shredded or released
-  can be shredded; it could not before this plan.
+  can be shredded; it could not before this plan. New paper that arrives after
+  that is filed as a new original.
+- A page another envelope was split with since the scan was matched becomes a
+  duplicate at the split.
 
 ## Token actuals
 

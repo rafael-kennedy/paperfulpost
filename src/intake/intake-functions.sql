@@ -435,6 +435,13 @@ begin
     or jsonb_array_length(p_scans) <> (select count(*) from app_intake_split_groups(v_intake.id)) then
     perform app_raise('ERR_TRANSITION_INVALID');
   end if;
+  -- A page another envelope brought and was split with since this one was
+  -- matched is a duplicate now (app_intake_record_page).
+  update intake_pages p set duplicate = true, shred_due = app_now() + interval '14 days'
+  where p.intake_id = v_intake.id and not p.test_page and not p.duplicate
+    and exists (select 1 from requests r where r.id = p.request_id and r.status <> 'requires_action')
+    and exists (select 1 from intake_pages q where q.request_id = p.request_id and q.page = p.page and q.intake_id <> v_intake.id
+      and q.derived_scan_file_id is not null and not q.duplicate);
   for v_group in select * from app_intake_split_groups(v_intake.id) loop
     select s into v_scan from jsonb_array_elements(p_scans) s where s->>'request_id' = v_group.request_id;
     if v_scan is null or (v_scan->'scan_pages') is distinct from to_jsonb(v_group.scan_pages) then
