@@ -101,7 +101,7 @@ const approvalRecords: Readonly<Record<string, { readonly sha256: string; readon
 const tacitKeys = new Set([...approvedNow].filter((key) => approvalRecords[key]?.basis === 'tacit'));
 const text = drafts.en as Readonly<Record<string, string>>;
 const items = new Map<string, ReviewItem>();
-const pages = [...listSitePages(new Date().toISOString().slice(0, 10)), NOT_FOUND_PAGE];
+const pages = [...listSitePages(new Date().toISOString().slice(0, 10), { effectiveDate: null, mailingAddress: null }), NOT_FOUND_PAGE];
 const pageCount = new Map<string, number>();
 await mkdir(join(OUT, 'pages'), { recursive: true });
 

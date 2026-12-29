@@ -84,7 +84,7 @@ function renderSection(section: SiteSection): string {
     case 'code':
       return [heading(section.headingKey), readCopy(section.bodyKey), renderSamples(section.samples)].join('\n\n');
     case 'document':
-      return readCopy(section.bodyKey);
+      return readCopy(section.bodyKey, section.values);
   }
 }
 

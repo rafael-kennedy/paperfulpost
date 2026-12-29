@@ -6,6 +6,7 @@
 // when its production build passes, which needs all its copy approved; until
 // then it is skipped and the app deploys without it.
 import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { SQLRunner } from '@/database/apply-database';
 import { reportStaffAccess } from './production-access.ts';
@@ -36,6 +37,8 @@ const MAIN_BRANCH = 'main';
 const CI_WORKFLOW = 'ci.yml';
 const LOGPUSH_CHECK = 'scripts/check-logpush.ts';
 const SMOKE_TEST = 'e2e/production-smoke.e2e.ts';
+const SITE_LAUNCH = 'src/site/site-launch.json';
+const siteLaunchSchema = z.object({ effectiveDate: z.string().nullable() });
 
 async function readOutput(deps: DeployDeps, command: string, args: readonly string[]): Promise<string> {
   const answer = await deps.run(command, args, { cwd: deps.repoRoot.pathname });
@@ -107,6 +110,16 @@ async function buildSite(deps: DeployDeps, workers: readonly WorkerConfig[]): Pr
   return workers.filter((config) => config.folder !== SITE_FOLDER);
 }
 
+// The legal pages' effective date is the day the site first went live. The
+// first site build printed today, in the owner's time zone; keep it for every later build.
+async function recordSiteLaunch(deps: DeployDeps): Promise<void> {
+  const file = new URL(SITE_LAUNCH, deps.repoRoot);
+  const launch = siteLaunchSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+  if (launch.effectiveDate !== null) return;
+  await writeFile(file, `${JSON.stringify({ effectiveDate: deps.now().toLocaleDateString('en-CA') }, null, 2)}\n`);
+  deps.print(`The site is live for the first time. ${SITE_LAUNCH} now holds today as the legal pages' effective date: have an agent commit it before the next deploy.`);
+}
+
 async function migrate(deps: DeployDeps): Promise<void> {
   const database = await deps.openDatabase();
   try {
@@ -130,6 +143,7 @@ export async function deployProduction(deps: DeployDeps): Promise<void> {
   await migrate(deps);
   for (const config of workers) {
     await runRequiredStep(deps, `Deploy ${config.name}`, ['pnpm', 'exec', 'wrangler', 'deploy', '--env', 'production', '--config', `workers/${config.folder}/wrangler.jsonc`]);
+    if (config.folder === SITE_FOLDER) await recordSiteLaunch(deps);
   }
   if (!existsSync(new URL(SMOKE_TEST, deps.repoRoot))) {
     deps.print(`Deployed ${commit.slice(0, 7)}. No smoke test yet, so ${snapshot.name} stays until Neon removes it in 7 days.`);

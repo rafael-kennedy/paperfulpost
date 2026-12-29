@@ -485,3 +485,10 @@ These supersede earlier text where they differ.
 About 0.8M tokens across authoring, four ASR rounds (about 0.42M) and
 verification (about 0.09M), against the 0.75M estimate. Under 1.5x, so no
 retrospective.
+
+### Legal facts and copy approval (2026-12-29)
+
+- Rafael approved the terms, privacy policy and DPA as drafted (Decision desk, site-legal, 20:26 UTC). Their `[EFFECTIVE DATE]` and `[MAILING ADDRESS]` blanks became `{effective}` and `{address}` tokens, and the approval records hash the token form.
+- `{address}` comes from the api Worker's production `MAIL_FROM_ADDRESS`, so the PO box is entered once, at provisioning. `{effective}` comes from `src/site/site-launch.json`. The first production build prints the owner's local date, and `pnpm deploy:production` records it there after the site deploys. An agent commits that file afterward.
+- `pnpm site:build --production` refuses while `MAIL_FROM_ADDRESS` is pending.
+- Rafael approved the remaining 26 site strings (site-copy, 20:31 UTC) and cut the custody fact from the security page. The security description no longer mentions it.

@@ -4,7 +4,7 @@
 // order or with a pending placeholder, deploys a Worker that binds one
 // still unwritten, keeps a restore point past a passed smoke test, or
 // drops one after a failed smoke test or once it is older than 7 days.
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -37,6 +37,8 @@ async function makeRepoRoot(options: { smoke: boolean }): Promise<URL> {
     await writeFile(join(root, 'workers', folder, 'wrangler.jsonc'), `// ${folder}\n${JSON.stringify(config)}\n`);
   }
   await mkdir(join(root, 'scripts'), { recursive: true });
+  await mkdir(join(root, 'src/site'), { recursive: true });
+  await writeFile(join(root, 'src/site/site-launch.json'), JSON.stringify({ effectiveDate: null }));
   await writeFile(join(root, 'scripts/deploy-order.json'), JSON.stringify(['vault', 'auth', 'staff', 'api', 'site']));
   if (options.smoke) {
     await mkdir(join(root, 'e2e'), { recursive: true });
@@ -141,6 +143,20 @@ describe('deployProduction', () => {
       'neon delete /branches/br-new',
     ]);
     expect(fakes.events.indexOf('access check')).toBeLessThan(fakes.events.indexOf('migrate'));
+  });
+
+  // The legal pages' effective date is the site's first live day, recorded
+  // once and never moved by a later deploy.
+  it('records the first day the site goes live, and keeps it', async () => {
+    const repoRoot = await makeRepoRoot({ smoke: true });
+    const launchFile = new URL('src/site/site-launch.json', repoRoot);
+    await deployProduction(createFakes(pg, { repoRoot, failStep: 'site:build' }).deps);
+    expect(JSON.parse(await readFile(launchFile, 'utf8'))).toEqual({ effectiveDate: null });
+    await deployProduction(createFakes(pg, { repoRoot }).deps);
+    expect(JSON.parse(await readFile(launchFile, 'utf8'))).toEqual({ effectiveDate: NOW.toLocaleDateString('en-CA') });
+    await writeFile(launchFile, JSON.stringify({ effectiveDate: '2026-12-01' }));
+    await deployProduction(createFakes(pg, { repoRoot }).deps);
+    expect(JSON.parse(await readFile(launchFile, 'utf8'))).toEqual({ effectiveDate: '2026-12-01' });
   });
 
   // Unapproved site copy must not hold back an app deploy.

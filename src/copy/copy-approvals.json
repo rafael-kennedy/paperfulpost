@@ -675,9 +675,8 @@
       "basis": "tacit"
     },
     "COPY_SITE_PRIVACY_BODY": {
-      "sha256": "14a3d1938a0a4d7eb45c96eb75434d99d634bea2330436485bfee4e1bfcfcf3f",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
+      "sha256": "e2c12991a27ad2135d662bf7f46df265a48ba95c3831ba0b37f3517cf42003d3",
+      "approvedAt": "2026-12-29"
     },
     "COPY_SITE_PRIVACY_DESCRIPTION": {
       "sha256": "14c871980e75cf285edd1a795f87d6f19bd7d5c4177d84d951c92781e8088730",
@@ -784,9 +783,8 @@
       "basis": "tacit"
     },
     "COPY_SITE_TERMS_BODY": {
-      "sha256": "85ddf402e965fe12c9f28c10fb762566be30441ee0772fbbe95204c921e430c4",
-      "approvedAt": "2026-12-18",
-      "basis": "tacit"
+      "sha256": "0a41a9a7efa20b9b3dff0894a755f44a72e2cc3942456735eac68ea713bcac81",
+      "approvedAt": "2026-12-29"
     },
     "COPY_SITE_TERMS_DESCRIPTION": {
       "sha256": "ca2afc67dd154a33c43fd2d2ab7fe00030a2c5465815f0caac58d872da6408a0",
@@ -922,6 +920,122 @@
       "sha256": "ff27a991e8559d6a53024fb888d0b9f062f31154593bf4db2c6431ace2d7d05a",
       "approvedAt": "2026-12-18",
       "basis": "tacit"
+    },
+    "COPY_SITE_DPA_BODY": {
+      "sha256": "cdb1e180325c0645d6ef8435c5aabf602bba3887eb52d65f903e88dfe9a40fb1",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_DPA_TITLE": {
+      "sha256": "a8029cf90609bfaa4c625075c44c818440d79721e3224cf7f3f1c840d8a0ffc3",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_DPA_DESCRIPTION": {
+      "sha256": "303af7909babc45fc64b64948abcd65769e84d0f3018f3d955ee4816b3b3272e",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_ATTESTATION_BODY": {
+      "sha256": "041a30609c8aa562b67abdfa8adc4e9d871185a0fc5a91e915975b46e0cccb00",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_CHECKPOINTS_HEADING": {
+      "sha256": "f2e0995af857cefc87e052772c1191bdda6126a3354e070b20900165eefecaaa",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_CHECKPOINTS_LEAD": {
+      "sha256": "407bd7a41e61e335ce5c55b366cf6b52c3432cce4a4f826c52cb55cb51d550dd",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_CHECKPOINTS_PROBLEM_BODY": {
+      "sha256": "dde1c05b5d62b1255f492e8884f5916d94ea655890b2510e8b7b905b26349d41",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_CHECKPOINTS_PROBLEM_HEADING": {
+      "sha256": "3ef091e00d9480be91c1be1648a0f764ee5ed626b948bb147d1e8453f89a81b6",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_HIRING_FIT_BODY": {
+      "sha256": "5b5418c608aaa1b37a7858db8a223e156fb115c5143ba1a425dc48cf2fd29d89",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_HIRING_HEADING": {
+      "sha256": "54916b6b8573becdf30ce7b1f713e80a98a04992dff8f2f6926c9b8d45685c39",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_HIRING_LEAD": {
+      "sha256": "ab10fd49f4361854b744d15779a940d57fedb899ed651f29e01b2af2c1e2a62e",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_HIRING_PROBLEM_BODY": {
+      "sha256": "8e716951c82dff9aed4a365004558afd9a0f333d8494ae508707e5863fb2356b",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_HIRING_PROBLEM_HEADING": {
+      "sha256": "ae715b1501c80a425af93745443466b01d7138f3df9044df52666d6a1a7595fd",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_IMMIGRATION_HEADING": {
+      "sha256": "f677400b516b3c959aab406f354701c9c39df188ba73eff25a70d91fd520b03a",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_IMMIGRATION_LEAD": {
+      "sha256": "953377e4e8d7d46d1c65e5f6c794b642dcb907b057981a4eed3274d9cbf8fe34",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_IMMIGRATION_PROBLEM_BODY": {
+      "sha256": "d9b609f95839cb443a3c8363f67cd86e3a48d7846055c5a7d220f47ab2c8151b",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_IMMIGRATION_PROBLEM_HEADING": {
+      "sha256": "7501140755e0f624a768cf61b4b655a17746c0e7ce83fdca73636f667c15916f",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_PRICE_CREATION_FEE": {
+      "sha256": "2282de86e8b8cb53fc50a582d0ee0b21d2e748c0012c42fa8ca3bdc961290367",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_PRODUCT_HEADING": {
+      "sha256": "40d15031a9ad6b64258237818c918740a1e425a92adb66b9cedd6099a0a0ce4a",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_PRODUCT_LEAD": {
+      "sha256": "d0eea632f285dd7251387fe749c97330427b4cd1226ffb45f08d6954346ae89b",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_SECURITY_DESCRIPTION": {
+      "sha256": "2121a1080ccda7fd7c114fbb061a40a42e3c7e36660ea41a36ecfb60ade7cf6c",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_SECURITY_FACT_DELETE": {
+      "sha256": "fc3e2747c4dd358189a33d8cc5c8bdb03bd22b97248836525be172fbdd710220",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_SECURITY_FACT_ENCRYPTION": {
+      "sha256": "e701ececc6d64b2222b4ea63143fc9dd60bc3ef806960bcb11a1e49b145f11cc",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_SECURITY_FACT_SCANS": {
+      "sha256": "11928def305affe0493f11a3dad2e471876d6a473fd6f09f4e98c46f774761cc",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_SECURITY_FACT_SIGNER_DATA": {
+      "sha256": "ab451a251c0fa4c03baa70e54583c13535c7bc6dc899aa1e16c25fd0baca69f0",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_SECURITY_HEADING": {
+      "sha256": "146f2d3502c7a52db5fe541c2fb34221f1b8b23fb1864ae0cb5e2252b602cfd2",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_SECURITY_LEAD": {
+      "sha256": "84c899aa63f2c27f501432860c725f7b7daef680a0da6ca18cdf738641616d73",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_UNIT_CREATION_FEE": {
+      "sha256": "00024cb6525bf4ca1598a94c407d32fa1f85640450bb53f258b370d32daf1542",
+      "approvedAt": "2026-12-29"
+    },
+    "COPY_SITE_USE_CASES_LEAD": {
+      "sha256": "608a91aeb04b9f51af99924051526657c18b25f602fb2273103cb065deaf80c9",
+      "approvedAt": "2026-12-29"
     }
   }
 }

@@ -44,7 +44,17 @@ export type SiteSection =
   | { readonly kind: 'list'; readonly headingKey: CopyKey; readonly bodyKey?: CopyKey; readonly itemKeys: readonly CopyKey[]; readonly action?: SiteAction }
   | { readonly kind: 'call'; readonly headingKey: CopyKey; readonly bodyKey: CopyKey; readonly actions: readonly SiteAction[] }
   // A long document (terms, privacy, DPA) whose body is one Markdown copy key.
-  | { readonly kind: 'document'; readonly headingKey: CopyKey; readonly bodyKey: CopyKey };
+  // values fill its {effective} and {address} tokens.
+  | { readonly kind: 'document'; readonly headingKey: CopyKey; readonly bodyKey: CopyKey; readonly values: Readonly<Record<string, string>> };
+
+// The facts the legal pages print. null until known: the mailing address is
+// the api Worker's production MAIL_FROM_ADDRESS, and the effective date is
+// the day the site first went live (src/site/site-launch.json). A production
+// build refuses while either is null.
+export type LegalFacts = {
+  readonly effectiveDate: string | null;
+  readonly mailingAddress: string | null;
+};
 
 export type SitePage = {
   // The served path: '/' or '/pricing/' style, always with a trailing slash.

@@ -5,7 +5,7 @@
 import { LIST_PRICES, selectPricesInEffect, selectUpcomingPrices, type PriceLineCode } from '@/billing/billing-shared';
 import { priceRequest } from '@/billing/billing-contract';
 import type { CopyKey } from '@/copy/copy-shared';
-import { ENTERPRISE_CONTACT_HREF, SITE_ORIGIN, type SiteAction, type SiteCodeSample, type SiteExampleRow, type SiteNavLink, type SitePage, type SitePriceRow, type SiteSection } from '@/site/site-shared';
+import { ENTERPRISE_CONTACT_HREF, SITE_ORIGIN, type SiteAction, type SiteCodeSample, type SiteExampleRow, type SiteNavLink, type LegalFacts, type SitePage, type SitePriceRow, type SiteSection } from '@/site/site-shared';
 
 export const SITE_NAV: readonly SiteNavLink[] = [
   { labelKey: 'COPY_SITE_NAV_PRODUCT', href: '/product/' },
@@ -255,8 +255,14 @@ function listUseCasePages(): readonly SitePage[] {
   ];
 }
 
+// A preview prints a visible blank for each fact still unknown.
+function legalValues(legal: LegalFacts): Readonly<Record<string, string>> {
+  return { effective: legal.effectiveDate ?? '[EFFECTIVE DATE]', address: legal.mailingAddress ?? '[MAILING ADDRESS]' };
+}
+
 // Every page, priced as of `day` (an ISO date; the build passes today).
-export function listSitePages(day: string): readonly SitePage[] {
+export function listSitePages(day: string, legal: LegalFacts): readonly SitePage[] {
+  const values = legalValues(legal);
   return [
     {
       path: '/', titleKey: 'COPY_SITE_HOME_TITLE', descriptionKey: 'COPY_SITE_HOME_DESCRIPTION',
@@ -341,12 +347,12 @@ export function listSitePages(day: string): readonly SitePage[] {
       path: '/security/', titleKey: 'COPY_SITE_SECURITY_TITLE', descriptionKey: 'COPY_SITE_SECURITY_DESCRIPTION',
       sections: [
         { kind: 'hero', headingKey: 'COPY_SITE_SECURITY_HEADING', bodyKey: 'COPY_SITE_SECURITY_LEAD', actions: [READ_DOCS] },
-        { kind: 'list', headingKey: 'COPY_SITE_SECURITY_FACTS_HEADING', itemKeys: ['COPY_SITE_SECURITY_FACT_ENCRYPTION', 'COPY_SITE_SECURITY_FACT_SIGNER_DATA', 'COPY_SITE_SECURITY_FACT_SCANS', 'COPY_SITE_SECURITY_FACT_DELETE', 'COPY_SITE_SECURITY_FACT_CUSTODY'] },
+        { kind: 'list', headingKey: 'COPY_SITE_SECURITY_FACTS_HEADING', itemKeys: ['COPY_SITE_SECURITY_FACT_ENCRYPTION', 'COPY_SITE_SECURITY_FACT_SIGNER_DATA', 'COPY_SITE_SECURITY_FACT_SCANS', 'COPY_SITE_SECURITY_FACT_DELETE'] },
       ],
     },
-    { path: '/legal/terms/', titleKey: 'COPY_SITE_TERMS_TITLE', descriptionKey: 'COPY_SITE_TERMS_DESCRIPTION', sections: [{ kind: 'document', headingKey: 'COPY_SITE_TERMS_TITLE', bodyKey: 'COPY_SITE_TERMS_BODY' }] },
-    { path: '/legal/privacy/', titleKey: 'COPY_SITE_PRIVACY_TITLE', descriptionKey: 'COPY_SITE_PRIVACY_DESCRIPTION', sections: [{ kind: 'document', headingKey: 'COPY_SITE_PRIVACY_TITLE', bodyKey: 'COPY_SITE_PRIVACY_BODY' }] },
-    { path: '/legal/dpa/', titleKey: 'COPY_SITE_DPA_TITLE', descriptionKey: 'COPY_SITE_DPA_DESCRIPTION', sections: [{ kind: 'document', headingKey: 'COPY_SITE_DPA_TITLE', bodyKey: 'COPY_SITE_DPA_BODY' }] },
+    { path: '/legal/terms/', titleKey: 'COPY_SITE_TERMS_TITLE', descriptionKey: 'COPY_SITE_TERMS_DESCRIPTION', sections: [{ kind: 'document', headingKey: 'COPY_SITE_TERMS_TITLE', bodyKey: 'COPY_SITE_TERMS_BODY', values }] },
+    { path: '/legal/privacy/', titleKey: 'COPY_SITE_PRIVACY_TITLE', descriptionKey: 'COPY_SITE_PRIVACY_DESCRIPTION', sections: [{ kind: 'document', headingKey: 'COPY_SITE_PRIVACY_TITLE', bodyKey: 'COPY_SITE_PRIVACY_BODY', values }] },
+    { path: '/legal/dpa/', titleKey: 'COPY_SITE_DPA_TITLE', descriptionKey: 'COPY_SITE_DPA_DESCRIPTION', sections: [{ kind: 'document', headingKey: 'COPY_SITE_DPA_TITLE', bodyKey: 'COPY_SITE_DPA_BODY', values }] },
   ];
 }
 
