@@ -388,7 +388,7 @@ HTTP 429, `rate_limit_error`. The live letters or address verifications for this
 
 ## receipt_mode_mismatch
 
-500, `api_error`. A receipt was refused by an internal check. Contact support with the request ID. The signing service refused a receipt whose `livemode` disagreed with the key it was asked to sign with, so no test receipt can carry a live signature.
+500, `api_error`. A receipt was refused by an internal check. Contact support with the request ID.
 
 <a id="document_unavailable"></a>
 
