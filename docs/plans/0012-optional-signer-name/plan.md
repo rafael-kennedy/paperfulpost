@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Executing |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.6 |
 | Date | 2026-12-29 |
@@ -139,6 +139,7 @@ None yet.
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | [verify-01.md](verify-01.md) | PASS, 2 minors, both fixed |
 
 ## Concerns
 
@@ -146,9 +147,23 @@ None.
 
 ## Deviations
 
-None yet.
+None.
 
 ## Token actuals
 
 | # | Unit | Estimate | Input + output | Cache reads | Ratio | Source |
 |---|---|---|---|---|---|---|
+| 1 | Schema, sealing, SDKs, MCP, docs, tests | 60k | about 80k | not measured | 1.3 | estimated, shared session |
+| 2 | ASR, 2 rounds | 50k | about 100k | not measured | 2.0 | estimated |
+| 3 | Verification, 1 round | 60k | 121k | included | 2.0 | harness subagent total |
+| | **Total** | 170k | about 300k | | 1.8 | |
+
+## Retrospective
+
+1. **Where:** the review and verification readers, not the build.
+2. **Why:** each fresh agent loads the process documents, the plan and the diff
+   before it checks anything, whatever the size of the change.
+3. **Estimate or work:** the estimate. The change was small, so the fixed cost
+   of a reader was most of it.
+4. **Prevention:** estimate at least 100k for each fresh review or verification
+   round, however small the change.

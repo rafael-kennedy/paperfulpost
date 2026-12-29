@@ -2,6 +2,8 @@
 reading the code. The real API is exercised by the TypeScript end-to-end
 test in the repository's src/devtools folder."""
 
+import json
+
 import httpx
 import pytest
 
@@ -50,7 +52,8 @@ def test_a_retry_after_that_is_not_a_finite_number_falls_back_to_backoff():
     seen, waits = [], []
     busy = [httpx.Response(429, json=EVENT_ERROR, headers={"retry-after": value}) for value in ("nan", "inf")]
     client = make_client([*busy, httpx.Response(201, json=REQUEST)], seen, waits)
-    client.signature_requests.create(file="file_1", signer={"name": "Example Signer"})
+    client.signature_requests.create(file="file_1")
+    assert "signer" not in json.loads(seen[0].content)
     assert len(waits) == 2 and all(0 < wait <= 8 for wait in waits)
 
 

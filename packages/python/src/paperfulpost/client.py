@@ -81,7 +81,8 @@ class SignatureRequests(_Resource):
         """file: a file_ ID or an https URL (a str, sent as is), or the PDF
         itself (bytes, a pathlib.Path, an open binary file), streamed to the
         API. A str is never read as a local path. signer: its name and
-        address are needed only for mail delivery. options: delivery, branding, attestation, original, expires_in_days, signature_fields,
+        address are needed only for mail delivery. options: delivery,
+        branding, attestation, original, expires_in_days, signature_fields,
         webhook_endpoint, metadata, and the other create fields."""
         body = self._create("/v1/signature_requests", {"file": file, **_signer(signer), **options}, idempotency_key)
         return SignatureRequest.from_dict(body)
