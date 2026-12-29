@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Verifying |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-22 |
@@ -922,8 +922,9 @@ The estimate. Units that ran to the estimate's shape (1, 4) landed near
 1. `docs/process/planning.md` calibration table (policy, needs Rafael):
    add a per-subagent floor of about 120k for a unit run as its own agent
    on a plan over 500 lines, and a verification round on a supply-chain
-   or multi-unit diff at 150k to 200k. The orchestrator puts this, with
-   the table above as evidence, to Rafael and links the message here.
+   or multi-unit diff at 150k to 200k. Put to Rafael on 2026-12-29; he
+   approved it ("2 yes", project chat message
+   cmsg_01Mxh7QwKYH6aLMZAifKzArHDuush1rNZLQDq5mu5ULA1A) and it is applied.
 2. Unit briefs (orchestrator practice, not policy): name only the plan
    sections a unit needs by heading and line range, instead of the full
    list, so the reading floor falls.
