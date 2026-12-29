@@ -1,6 +1,9 @@
 # Go live: every step only Rafael can do, in order
 
-This is the one list. Do it top to bottom. Each step is either a decision
+This is the one technical list. Do it top to bottom. Forming and
+registering the company is the business half,
+[business-go-live.md](business-go-live.md); its Part 6 shows where the
+two lists wait on each other. Each step is either a decision
 (answer it in chat, one word is enough) or a click path with a link. Long
 reference tables stay in [first-deploy.md](first-deploy.md) (the app) and
 [sdk-repo/README.md](../../sdk-repo/README.md) (the SDKs); this list links
@@ -74,18 +77,21 @@ here as the record.
    in chat; it goes on the cover sheet.
 9. 🤝 **USPS Mailer ID and IV-MTR (B4).**
    [gateway.usps.com](https://gateway.usps.com) > Register (you: account
-   and identity check) > business account in the company's name > Manage
-   account > request a Mailer ID and Informed Visibility (IV-MTR). Claude
+   and identity check) > business account in the company's name (after
+   [business step 9](business-go-live.md) forms it) > Manage account > request a Mailer ID and Informed Visibility (IV-MTR). Claude
    can fill the business details and the two service requests. Not
    blocking: without it, no barcode prints and scans aren't pulled.
 10. 👤 **Lawyer review (optional).** If you want a lawyer to read the terms
     and privacy policy you will publish, ask an agent for a short packet
     and send it. Nothing waits on it.
 11. 🤝 **Stripe and Lob accounts.**
-    [Stripe sign up](https://dashboard.stripe.com/register) > activate the
-    account in the business's name (you: identity, bank and tax details).
+    Stripe: Atlas creates the account, so do not sign up separately.
+    Activate it at [business step 14](business-go-live.md) (you:
+    identity, bank and tax details).
     [Lob sign up](https://dashboard.lob.com/register) > Developer plan
-    (you: billing). The keys come later, in steps 20 and 21.
+    (you: billing, on the company card from
+    [business step 13](business-go-live.md)). The keys come later, in
+    steps 20 and 21.
 
 ## Part 3: deploy the app
 
@@ -346,7 +352,8 @@ not approve appears" in [sdk-repo/README.md](../../sdk-repo/README.md).
     the `[Placeholder: ...]` entries first). Whatever you don't edit ships
     as drafted.
 40. 👤 **Prices and legal documents.** When your terms and privacy policy
-    are ready, ask an agent for the SQL file with your prices (step 5) and
+    are ready and name the company
+    ([business step 18](business-go-live.md)), ask an agent for the SQL file with your prices (step 5) and
     the documents. Neon console > SQL Editor, database `neondb` > paste >
     Run.
 41. 👤 **Live keys.** Rerun `pnpm production:secrets` with the live Stripe
