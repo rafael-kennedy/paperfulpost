@@ -10,14 +10,15 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Download, type Page } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { z } from 'zod';
+import { readE2ECopy } from '@/test-utils/read-e2e-copy';
 
 const API = 'http://localhost:8787';
 const EMBEDDER = 'http://localhost:5173/e2e/embed-example.html';
 // The same file on another origin, which the seed never stored.
 const STRANGER = 'http://127.0.0.1:5173/e2e/embed-example.html';
-const TITLE = '[Placeholder: signer page heading]';
-const DOWNLOAD = '[Placeholder: download button]';
-const DOWNLOAD_FAILED = '[Placeholder: download failed, try again]';
+const TITLE = readE2ECopy('COPY_SIGNER_TITLE');
+const DOWNLOAD = readE2ECopy('COPY_SIGNER_DOWNLOAD');
+const DOWNLOAD_FAILED = readE2ECopy('COPY_SIGNER_DOWNLOAD_FAILED');
 
 // Two synthetic pages, the second with a {{sign}} tag.
 async function makeSamplePDF(): Promise<Uint8Array<ArrayBuffer>> {

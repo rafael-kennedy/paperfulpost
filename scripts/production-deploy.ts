@@ -2,7 +2,9 @@
 // refuse unless on a clean main that passed CI, refuse pending
 // placeholders, build, check Access and Logpush, take a restore point and
 // migrate, deploy the Workers in deploy order, then run the smoke test and
-// remove the restore point once it passes.
+// remove the restore point once it passes. The marketing site deploys only
+// when its production build passes, which needs all its copy approved; until
+// then it is skipped and the app deploys without it.
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import type { SQLRunner } from '@/database/apply-database';
@@ -93,6 +95,18 @@ async function runPreflightChecks(deps: DeployDeps, workers: readonly WorkerConf
   if (!await reportStaffAccess(deps.cloudflare, workers, deps.print)) stopScript('The Access check failed; nothing was migrated or deployed.');
 }
 
+const SITE_FOLDER = 'site';
+
+// The site's production build refuses unapproved copy. A refusal skips the
+// site rather than stopping the app's deploy.
+async function buildSite(deps: DeployDeps, workers: readonly WorkerConfig[]): Promise<WorkerConfig[]> {
+  if (!workers.some((config) => config.folder === SITE_FOLDER)) return [...workers];
+  deps.print('\n== Site build');
+  if (await deps.runStep('pnpm', ['site:build', '--production']) === 0) return [...workers];
+  deps.print('Skipping pfp-site: its production build refused (copy awaiting approval, or a build error above). The rest deploys.');
+  return workers.filter((config) => config.folder !== SITE_FOLDER);
+}
+
 async function migrate(deps: DeployDeps): Promise<void> {
   const database = await deps.openDatabase();
   try {
@@ -105,10 +119,11 @@ async function migrate(deps: DeployDeps): Promise<void> {
 export async function deployProduction(deps: DeployDeps): Promise<void> {
   const commit = await checkSourceIsCleanMain(deps);
   const workersRoot = new URL('workers/', deps.repoRoot);
-  const workers = planWorkers(await readWorkerConfigs(workersRoot), await readDeployOrder(new URL('scripts/', deps.repoRoot)), deps.print);
+  const planned = planWorkers(await readWorkerConfigs(workersRoot), await readDeployOrder(new URL('scripts/', deps.repoRoot)), deps.print);
   await deleteExpiredSnapshots(deps, deps.print);
   await runRequiredStep(deps, 'Build', ['pnpm', 'build']);
   await runRequiredStep(deps, 'Docs build', ['pnpm', 'docs:build']);
+  const workers = await buildSite(deps, planned);
   await runPreflightChecks(deps, workers);
   const snapshot = await createSnapshotBranch(deps, commit);
   deps.print(`Restore point: Neon branch ${snapshot.name}.`);

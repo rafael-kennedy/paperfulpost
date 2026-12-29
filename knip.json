@@ -3,6 +3,9 @@
   "ignoreExportsUsedInFile": false,
   "ignoreDependencies": [
     "tailwindcss",
+    "@fontsource-variable/newsreader",
+    "@fontsource-variable/source-serif-4",
+    "@fontsource/fira-mono", "@fontsource/caveat",
     "wrangler"
   ],
   "ignoreIssues": {

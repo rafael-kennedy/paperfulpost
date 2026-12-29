@@ -1,6 +1,7 @@
 // The docs site (vitepress). Built by pnpm docs:build into dist/docs/,
 // which the API Worker's assets serve under /docs on the app origin
-// (src/api/docs-routes.ts).
+// (src/api/docs-routes.ts). The site build copies the same output to
+// paperfulpost.com/docs.
 import { defineConfig } from 'vitepress';
 
 // Rule 5 waiver: vitepress requires a default export.
@@ -11,6 +12,9 @@ export default defineConfig({
   srcDir: '.',
   outDir: '../dist/docs',
   cleanUrls: true,
+  // Light and dark follow the system, with no stored preference: VitePress
+  // writes nothing to the visitor's browser.
+  appearance: 'force-auto',
   srcExclude: ['README.md'],
   markdown: {
     // Inline code may hold double braces ({{sign}}, the text tag); Vue
