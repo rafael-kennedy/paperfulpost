@@ -27,9 +27,10 @@ Handling one returned envelope takes five staff roles, repeated claims, a
 trip log, a verdict on every page and every signature, and a formal
 correction procedure. This plan cuts it to: open the envelope, look at each
 document once, say "all signed" or pick the problem, then file or shred.
-Customers still get the scan, the outcome, and which fields were blank. Public
-API changes are small: one field result goes, and corrections lose their
-reason code. No money cost. About 450k tokens. Main risk: a wide change to
+Customers still get the scan, the outcome, and which fields were blank. The
+public event timeline gets simpler: one "reviewed" entry per document in place
+of one per page and field, and two role names in place of five. No money cost.
+About 800k tokens, much of it the two review passes. Main risk: a wide change to
 intake code, on a product that is not deployed.
 
 ## Goals
@@ -37,7 +38,9 @@ intake code, on a product that is not deployed.
 - One staff role, `staff`, plus `admin`. An admin can do everything staff can.
 - One claim carries an envelope from opening to its end.
 - One answer per document, instead of one per page and one per field.
-- A wrong answer is changed by giving the right one. The change is logged.
+- A wrong answer is changed by giving the right one, with the change logged. A
+  request already completed keeps its outcome, as today: the customer has
+  been told.
 - No pickup log, no postmark plant, postage kind or return address to key,
   no stored hash of a QR crop, no four-point ink checklist.
 
@@ -62,31 +65,70 @@ it. It no longer asks the clerk to prove each step.
   `app_require_staff_role` treat `admin` as holding `staff`, so a sole
   operator needs one grant. Every step function asks for `staff`.
 - **Claims.** Finishing a scan and closing a split keep the claim. The
-  envelope is released when it closes, goes to the unmatched list, or is
-  put back by hand. `staff_intake_submit` goes. The one-open-claim rule stays:
-  it stops two people working one envelope.
+  envelope is released when it closes, goes to the unmatched list, or is put
+  back by hand. The one-open-claim rule stays: it stops two people working one
+  envelope.
+- **Closing.** `staff_intake_submit` goes. `staff_intake_split_close` and
+  `staff_release_intake` call `app_intake_close_if_done`, as filing and
+  shredding do. So an envelope of only test or duplicate pages closes at its
+  split, and a reopened one whose paper is already gone closes when it is put
+  back. A review does not close it, so one can change several answers.
 - **Split review goes.** The split already gives each request only its own
   pages, whoever owns them, so a person confirming it adds nothing.
+  `staff_intake_finish_scan` may be called again while the envelope is scanned
+  but not split, so a failed split is retried with the same button. The
+  separate split route goes.
 - **One review per document.** `staff_review(intake, request, answer,
   blank_fields)` replaces the content check, field check, outcome and
-  correction functions. Answers: `signed`, `blank_field` (with the positions
-  that are blank), `content_mismatch`, `unreadable`, `refused`. A missing page
-  is still found by the system. The console shows scan and original side by
-  side, as now, with the answers underneath. The verdict sets each field's
-  public result: `signed`, `blank` or `unclear`; null for a mismatch or a
-  refusal. The public result `alternative_method` for a field goes: a mark or
-  stamp is a signature. A request's status details do not change.
+  correction functions. The current answer is stored in a new table,
+  `intake_reviews`, one row per envelope and request. The console shows scan
+  and original side by side, as now. The clerk picks an answer and then
+  presses Save, so no single click completes a request.
+
+  | Answer | Page missing | Request goes to | Field results on these pages |
+  |---|---|---|---|
+  | `signed` | no | `completed` / `signed`, or `attesting` if ordered | all `signed` |
+  | `signed` | yes | `requires_action` / `missing_page` | all `signed` |
+  | `blank_field` | no | `requires_action` / `blank_field` | listed ones `blank`, others `signed` |
+  | `unreadable` | no | `requires_action` / `unreadable` | all `unclear` |
+  | `content_mismatch` | no | `requires_action` / `content_mismatch` | null |
+  | those three | yes | `requires_action` / `missing_page` | as above |
+  | `refused` | either | `completed` / `refused` | null |
+
+  `blank_fields` must be a non-empty list of positions on pages this envelope
+  brought with `blank_field`, and absent otherwise; else `ERR_INVALID_REQUEST`.
+  The field result `alternative_method` goes: a mark or stamp is a signature.
+  The ink finding of the same name stays.
 - **Changing an answer.** Calling `staff_review` again while holding the
-  envelope records the new answer and the old one on the request's log and
-  fires `signature_request.corrected`, as a correction does today. A request
-  still waiting on its checks moves to the new verdict; a completed one keeps
-  its status, as today. `staff_reopen_intake` lets any staff member take a
-  finished envelope back; today an admin assigns it by staff ID.
+  envelope replaces the stored answer, logs a `correction` with old and new,
+  and fires `signature_request.corrected`. The same answer again changes
+  nothing and fires nothing. A request in `requires_action` with
+  `blank_field`, `unreadable` or `content_mismatch`, or in `attesting`, moves to
+  the new verdict. One in `missing_page` or `completed` keeps its status, as
+  today. Refused when a later envelope brought pages of the same request.
+- **Reopening.** `staff_reopen_intake(intake)` stays for `admin`, for the same
+  states as today, and assigns the envelope to the admin who asks instead of a
+  staff ID they type. The audit entry and the one-open-claim check stay. The
+  admin finds it by ID on the screen that has the form today.
 - **Ink check.** `staff_attest(intake, request, outcome)` takes one finding.
-  The checklist column goes.
+  The checklist column goes. The finding is final, as today; it is also picked
+  and then saved.
 - **Opening.** The form is the envelope image, the scan and an optional
-  postmark date. The `pickups` table and its log chain go; the audit log
-  already records each opening, closing and shredding.
+  postmark date. The `pickups` table goes and nothing is written to the
+  pickup chain any more. The audit log keeps each opening and closing;
+  filing and shredding stay on the request's log. The stored hashes of the raw
+  upload and envelope image go with the chain; each request's scan keeps its
+  own.
+- **Public timeline.** `content.checked` and `field.checked` become
+  `request.reviewed`, with `answer` and `blank_fields`. `role` is `staff` or
+  `admin`. A `correction` holds `corrects_seq` (the log entry of the previous
+  answer, kept on `intake_reviews`), `value` and `previous`; `field` and
+  `reason` go. `attestation.recorded` loses its checklist. There is no
+  production data, so no reader for old entries is kept. This touches
+  `read-custody-timeline.ts`, `receipts-routes.ts`, `custody-timeline.tsx` and
+  its copy key, and the receipt guide.
+- **Console.** Admin screens show for `admin`; every other screen shows for
+  anyone with a role.
 
 Rejected: keeping the five roles and granting all to one person (every step
 still checks and re-claims); dropping the side-by-side view (it costs nothing
@@ -99,9 +141,9 @@ to show and makes an edited page easy to see).
 | 1 | Schema, migration, SQL functions, generators | Opus | Permissions and data migration | 120k |
 | 2 | Worker code, routes, console screens, copy keys | Opus | Same session | 110k |
 | 3 | Tests, API spec, SDKs, docs, runbook, plans 0001 and 0007 | Opus | Same session | 100k |
-| 4 | ASR rounds (1 expected) | Opus | Touches permissions | 60k |
-| 5 | Verification | Opus | Same trigger | 60k |
-| | **Total** | | | 450k |
+| 4 | ASR rounds (2 expected) | Opus | Touches permissions | 300k |
+| 5 | Verification | Opus | Same trigger | 170k |
+| | **Total** | | | 800k |
 
 ## Data model changes
 
@@ -109,9 +151,13 @@ to show and makes an edited page easy to see).
 |---|---|---|---|
 | `pickups` dropped; `intakes.pickup_id`, `postmark_text`, `postage_kind`, `return_address_sealed` dropped | `generate-pickup.ts` deleted; `generate-intake.ts` loses the fields | `0024` | Recreates the table and nullable columns, empty |
 | `intake_pages.crop_sha256`, `content_result`, `content_checked_by` dropped; `intake_pages_method` without the crop | `generate-intake.ts` | `0024` | Nullable columns back; old check `NOT VALID` |
+| `intake_reviews` added: `intake_id`, `request_id` (key), `answer`, `blank_fields`, `custody_seq`, `reviewed_by`, `reviewed_at`; all `internal` | `generate-intake-review.ts` | `0024` | Table dropped |
 | `attestations.checklist` dropped | `generate-attestation.ts` | `0024` | Column back with a default |
 | `signature_fields_result` without `alternative_method` (existing rows become `signed`) | `generate-signature-field.ts` | `0024` | Old check back |
-| `staff_roles.role` in `staff`, `admin`; other grants collapse to one `staff` grant per person | staff generator | `0024` | `staff` rows become `receiver`; the other roles are granted again by hand |
+| `staff_roles.role` in `staff`, `admin`. A person with at least one active grant of the four old roles gets one active `staff` row, dated from the earliest. All rows of the old roles, revoked ones too, are deleted; the audit log keeps the history. `admin` rows are untouched | staff generator and local seed | `0024` | `staff` rows become `receiver`; the other roles are granted again by hand |
+
+`src/deadlines/retention-functions.sql` loses the return-address clock. The
+image, upload and custody clocks do not change.
 
 ## Tests
 
@@ -119,15 +165,26 @@ All integration (vitest) unless noted. Tests of removed rules are deleted.
 
 - One person with only `admin` takes an envelope from opening to shredded
   without claiming twice. Alarms if a role or claim gate comes back.
-- A person with no role is refused every intake function (catalog test).
+- A person with no role is refused every intake function.
+- A person with only `staff` is refused every function that needs `admin`, and
+  cannot mail a release under legal hold. Alarms if the "admin holds staff"
+  rule ever works backwards.
+- The claim, frozen-account and request-reach tests are ported, not deleted.
+- An envelope of only test pages closes at its split. A reopened envelope with
+  no paper left closes when put back.
+- A failed split succeeds on a second finish.
 - An envelope with pages of two accounts splits at once, and each request's
   scan holds only its own pages. Alarms on a cross-customer leak.
-- Each review answer leads to its public status and field results.
+- Each row of the answer table leads to its status and field results; the same
+  answer twice fires no event; an older envelope is refused.
 - Changing an answer cures a `requires_action` request, logs old and new, and
   fires `signature_request.corrected`.
 - A closed envelope can be reopened and its answer changed.
-- Migration up, down, up on a database with old-role rows.
-- `staff-console.e2e.ts` (Playwright, smoke): the new screens end to end.
+- Migration up, down, up on a database holding a person with several roles
+  granted at one instant and a person whose roles are all revoked, who must end
+  with none.
+- `staff-console.e2e.ts` (Playwright, smoke): the new screens end to end, as an
+  admin-only user.
 
 ## Security and privacy
 
@@ -137,7 +194,7 @@ All integration (vitest) unless noted. Tests of removed rules are deleted.
 | Return address as typed text | no longer collected | | | | |
 
 Authorization is wider by design: any staff member may do any envelope step.
-Admin functions still need `admin`. Staff still see a document only while
+Admin functions still need `admin`, reopening a finished envelope included. Staff still see a document only while
 holding its envelope, and each view is still audited. Tenant isolation is
 unchanged: the split groups pages by request and account. No new input beyond
 the answer code and an integer list, both checked in the database. No secret or
@@ -163,6 +220,7 @@ here.
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED, 1 blocker, 6 majors, 5 minors; all folded in |
 
 ### Rebuttals
 
