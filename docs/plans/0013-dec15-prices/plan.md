@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Approved |
+| Status | Done |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.5 |
 | Date | 2026-12-29 |
