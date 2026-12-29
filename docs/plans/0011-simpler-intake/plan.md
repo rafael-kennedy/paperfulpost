@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In ASR |
+| Status | Executing |
 | Requested by | Rafael |
 | Author | Claude Code, Opus 5.6 |
 | Date | 2026-12-29 |
@@ -29,8 +29,9 @@ correction procedure. This plan cuts it to: open the envelope, look at each
 document once, say "all signed" or pick the problem, then file or shred.
 Customers still get the scan, the outcome, and which fields were blank. The
 public event timeline gets simpler: one "reviewed" entry per document in place
-of one per page and field, and two role names in place of five. No money cost.
-About 800k tokens, much of it the two review passes. Main risk: a wide change to
+of one per page and field, and two role names in place of five. The field result `alternative_method` goes, and
+`unreadable` marks every field on the envelope's pages `unclear`. No money cost.
+About 950k tokens, much of it the review passes. Main risk: a wide change to
 intake code, on a product that is not deployed.
 
 ## Goals
@@ -110,9 +111,11 @@ it. It no longer asks the clerk to prove each step.
   the new verdict. One in `missing_page` or `completed` keeps its status, as
   today. Refused with
   `ERR_TRANSITION_INVALID` when an envelope opened later brought a page of the
-  same request that is neither a duplicate nor a test page. The older
-  envelope's next step ignores a request that a later one is being checked for,
-  so its paper can still be filed.
+  same request that is neither a duplicate nor a test page. One SQL
+  predicate, `app_intake_superseded`, decides this for the review, the ink check
+  and the older envelope's next step, so its paper can be filed at once. A first
+  answer needs the request in `processing` / `received`; a canceled or expired
+  request takes none.
 - **Reopening.** `staff_reopen_intake(intake)` stays for `admin`, for the same
   states as today, and assigns the envelope to the admin who asks instead of a
   staff ID they type. The audit entry and the one-open-claim check stay. The
@@ -148,9 +151,9 @@ to show and makes an edited page easy to see).
 | 1 | Schema, migration, SQL functions, generators | Opus | Permissions and data migration | 120k |
 | 2 | Worker code, routes, console screens, copy keys | Opus | Same session | 110k |
 | 3 | Tests, API spec, SDKs, docs, runbook, plans 0001 and 0007 | Opus | Same session | 100k |
-| 4 | ASR rounds (2 expected) | Opus | Touches permissions | 300k |
+| 4 | ASR rounds (3 run) | Opus | Touches permissions | 450k |
 | 5 | Verification | Opus | Same trigger | 170k |
-| | **Total** | | | 800k |
+| | **Total** | | | 950k |
 
 ## Data model changes
 
@@ -183,6 +186,9 @@ All integration (vitest) unless noted. Tests of removed rules are deleted.
 - A failed split succeeds on a second finish.
 - An envelope with pages of two accounts splits at once, and each request's
   scan holds only its own pages. Alarms on a cross-customer leak.
+- Invalid `blank_fields` (empty, a page not brought, with another answer) are
+  refused. A canceled request takes no review (ported). Finish answers `closed`
+  when nothing is left.
 - The 7-year deletion test holds a reviewed request.
 - Correcting which field is blank is a change and fires the event.
 - Each row of the answer table leads to its status and field results; the same
@@ -200,7 +206,7 @@ All integration (vitest) unless noted. Tests of removed rules are deleted.
 
 | Data | Classification | Read by | Written by | Logged? | Retention |
 |---|---|---|---|---|---|
-| Review answer, blank field positions | `internal` | Owning account, staff | Staff | It is the log | 7 years |
+| Review answer, blank field positions | `internal` | Owning account, staff | Staff | On the request's log | 7 years |
 | Return address as typed text | no longer collected | | | | |
 
 Authorization is wider by design: any staff member may do any envelope step.
@@ -232,6 +238,7 @@ here.
 |---|---|---|
 | 1 | [asr-01.md](asr-01.md) | CHANGES REQUIRED, 1 blocker, 6 majors, 5 minors; all folded in |
 | 2 | [asr-02.md](asr-02.md) | CHANGES REQUIRED, 2 majors, 3 minors; all folded in |
+| 3 | [asr-03.md](asr-03.md) | APPROVED, 4 minors, folded in |
 
 ### Rebuttals
 
