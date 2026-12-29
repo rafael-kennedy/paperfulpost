@@ -70,6 +70,15 @@ export function readMailFromAddress(raw: unknown): PostalAddress | null {
   }
 }
 
+// What a test cover sheet prints where MAIL_FROM_ADDRESS is unset: test
+// pages carry the TEST watermark and are never mailed to us.
+export const TEST_RETURN_ADDRESS: PostalAddress = { name: 'TEST RETURN ADDRESS', line1: 'NOT FOR MAILING', city: 'Nowhere', state: 'KY', postal_code: '00000' };
+
+// The cover sheet's return address, one line per row as an envelope shows it.
+export function formatAddressLines(address: PostalAddress): string[] {
+  return [address.name, address.line1, ...(address.line2 === undefined || address.line2 === '' ? [] : [address.line2]), `${address.city}, ${address.state} ${address.postal_code}`];
+}
+
 export type MailProvider = {
   // Safe to repeat for a day: the request ID is the idempotency key, so a
   // retry gets the first letter back instead of printing a second one.

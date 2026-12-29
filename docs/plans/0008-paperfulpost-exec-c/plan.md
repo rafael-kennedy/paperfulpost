@@ -1838,6 +1838,15 @@ Verification round 2 fixes (`verify-02.md`):
   shortest `expires_in_days`), it puts a deadline marker for the current
   hour so the next pass expires it if it is due; a rejection cancels it
   with `lob_failure` as before.
+- Cover sheet return address: the cover sheet printed placeholder copy
+  (`COPY_COVER_ADDRESS`, now removed). It prints `MAIL_FROM_ADDRESS`, the
+  api Worker's var that provisioning already fills, which the API sends
+  to the pdf Worker as `returnAddress` in the stamp instructions, so the
+  pdf Worker keeps no vars and provisioning is unchanged. A live create
+  without it refuses with `ERR_CONFIG_INVALID` before any paid call; a
+  test create without it prints a synthetic address marked not for
+  mailing. `pnpm setup:local` writes a synthetic address to the api
+  Worker's `.dev.vars`. No other signer-facing page printed an address.
 
 ## Token actuals
 

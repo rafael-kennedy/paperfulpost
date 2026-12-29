@@ -155,6 +155,8 @@ const stampInstructionsSchema = z.object({
   requested: requestedFieldsSchema,
   codes: z.array(z.string().regex(PAGE_CODE_PATTERN)).max(MAX_PDF_PAGES + 1),
   reference: z.string().regex(PAGE_CODE_PATTERN).nullable(),
+  // Our return address on the cover sheet, one line per row.
+  returnAddress: z.array(z.string().min(1).max(80)).min(3).max(4),
   // The cover sheet's Intelligent Mail barcode, bar by bar; absent without one.
   imbBars: z.string().regex(/^[FADT]{65}$/u).optional(),
 });

@@ -6,8 +6,8 @@
 // until the account user confirms it in the dashboard within 10 minutes of
 // re-entering their password (or authenticator code, with MFA on): the
 // database function refuses otherwise, so a leaked key alone never sends
-// the paper anywhere. Confirming charges the release line, which settles
-// when staff mail it.
+// the paper anywhere. Confirming charges the release fee and its postage,
+// which settle when staff mail it.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chargeAccount, checkBalanceCovers, priceRelease, readAvailableBalance, readPriceList, takeSpendSlot } from '@/billing/billing-contract';

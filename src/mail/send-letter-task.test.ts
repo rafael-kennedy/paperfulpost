@@ -82,7 +82,7 @@ describe('the send_letter task', () => {
     await app.tasks.drain();
     expect(posts()).toHaveLength(1);
     expect(await readRequest(id)).toEqual({ status: 'canceled', status_detail: 'lob_failure', mail_tracking_id: null });
-    expect(await readMoney(accountID)).toEqual({ available: 10_000, refunds: 5, letter_slots: 0 });
+    expect(await readMoney(accountID)).toEqual({ available: 10_000, refunds: 3, letter_slots: 0 });
   });
 
   it('retries a refused key, 429, 5xx and a timeout with one idempotency key, then keeps the one letter Lob accepted', async () => {
@@ -99,7 +99,7 @@ describe('the send_letter task', () => {
     // A live letter waits at printing for Lob's letter.mailed, its lines settled.
     expect(await readRequest(id)).toEqual({ status: 'awaiting_signer', status_detail: 'printing', mail_tracking_id: 'ltr_synthetic' });
     expect(await app.sql(`select line, state from request_charges where request_id = $1 and settles_on = 'lob_accepted' order by line`, [id]))
-      .toEqual([{ line: 'outbound_letter', state: 'settled' }, { line: 'outbound_page', state: 'settled' }, { line: 'return_envelope', state: 'settled' }]);
+      .toEqual([{ line: 'outbound_letter', state: 'settled' }]);
     expect(await readMoney(accountID)).toMatchObject({ refunds: 0, letter_slots: 2 });
     // Delivered again (the ack was lost), the task posts nothing.
     await app.tasks.queue.sendBatch([{ body: { task: 'send_letter', taskID: crypto.randomUUID(), requestID: id } }]);
@@ -124,7 +124,7 @@ describe('the send_letter task', () => {
     const recorded = await client.post(`/v1/signature_requests/${id}/cancel`, { json: {} });
     expect(recorded.body).toMatchObject({ status: 'canceled', status_detail: 'by_caller' });
     expect(await app.sql(`select line, state from request_charges where request_id = $1 and settles_on = 'lob_accepted' order by line`, [id]))
-      .toEqual([{ line: 'outbound_letter', state: 'settled' }, { line: 'outbound_page', state: 'settled' }, { line: 'return_envelope', state: 'settled' }]);
+      .toEqual([{ line: 'outbound_letter', state: 'settled' }]);
     expect(await readMoney(accountID)).toMatchObject({ letter_slots: 2 });
   });
 

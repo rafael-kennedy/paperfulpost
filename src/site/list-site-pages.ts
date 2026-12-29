@@ -186,7 +186,7 @@ const EXAMPLES: readonly { readonly pages: number; readonly unbranded: boolean }
 ];
 
 // A worked example is a page-count request and nothing else: no add-ons.
-const EXAMPLE_OPTIONS = { mode: 'live', attestation: false, holdDays: null, mail: 'none' } as const;
+const EXAMPLE_OPTIONS = { mode: 'live', attestation: false, holdDays: null, mail: false } as const;
 
 function buildExamples(day: string): readonly SiteExampleRow[] {
   const list = selectPricesInEffect(LIST_PRICES, day);

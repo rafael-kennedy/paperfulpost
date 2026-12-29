@@ -10,7 +10,7 @@ function pricingSections() {
   return pricing?.sections ?? [];
 }
 
-const NO_ADD_ONS = { mode: 'live', attestation: false, holdDays: null, mail: 'none' } as const;
+const NO_ADD_ONS = { mode: 'live', attestation: false, holdDays: null, mail: false } as const;
 
 describe('pricing page', () => {
   it('shows worked examples equal to what billing charges, with the minimum applied', () => {

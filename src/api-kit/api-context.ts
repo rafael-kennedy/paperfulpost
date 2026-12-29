@@ -14,7 +14,7 @@ import type { RateLimiter } from '@/rate-limits/rate-limits-contract';
 import type { PDFWorkerClient } from '@/pdf-worker/pdf-worker-contract';
 import type { VaultClient } from '@/vault/vault-contract';
 import type { MarkerStore } from '@/events/events-contract';
-import type { AddressVerifier, MailProvider } from '@/mail/mail-contract';
+import type { AddressVerifier, MailProvider, PostalAddress } from '@/mail/mail-contract';
 import type { WebhookQueue } from '@/webhooks/webhooks-contract';
 import type { AppEnvName } from '@/env/env-contract';
 import type { AuthenticatedKey } from '@/api-kit/authenticate-api-key';
@@ -53,6 +53,9 @@ export type APIDeps = {
   // Outbound letters, per mode: Lob where its key is set, else the fake
   // for test mode. Only the send_letter task sends.
   readonly mail: MailProvider;
+  // MAIL_FROM_ADDRESS, our PO box, which every cover sheet prints; null
+  // when unset, which refuses live creates.
+  readonly returnAddress: PostalAddress | null;
   // The pfp-tasks queue: send_letter tasks after a mailed create commits.
   readonly tasks: TaskQueue;
   // Each mode's Lob webhook secret; null refuses that mode's events.

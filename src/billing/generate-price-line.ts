@@ -4,25 +4,24 @@ import { daysAfterSeed } from '@/seed/seed-instant';
 
 export type PriceLineRow = typeof priceListTable.$inferInsert;
 
-// The pricing thread's numbers ($0.50 a page, $2.00 minimum, $1.00
-// unbranded) and the 5 cent creation fee, carved out of the pages
-// line. TEST VALUES until Rafael sets the price list.
-// PENDING RAFAEL'S PRICE DECISION: attestation, hold (per year begun),
-// outbound_letter, outbound_page (per page of the caller's document) and
-// return_envelope are the proposed defaults, not approved prices, and are
-// placeholders for seeds and tests only. No release price is proposed, so
-// release is not listed and is not charged. Production rows come by
-// migration once he decides.
+// The production price list, the December 15 list Rafael chose on
+// 2026-12-29, exactly as migration drizzle/0025_dec15_prices.sql loads
+// it, so every test exercises the shipped prices. The 5 cent creation fee
+// is carved out of the pages line. release_postage is the USPS Priority
+// Mail Flat Rate Envelope Commercial price (Notice 123, 2026-10-04 to
+// 2027-01-17).
 export const TEST_PRICE_LINES: readonly { readonly line: string; readonly cents: number }[] = [
   { line: 'pages', cents: 50 },
   { line: 'minimum', cents: 200 },
   { line: 'unbranded', cents: 100 },
   { line: 'creation_fee', cents: 5 },
-  { line: 'attestation', cents: 300 },
-  { line: 'hold', cents: 500 },
-  { line: 'outbound_letter', cents: 250 },
+  { line: 'attestation', cents: 500 },
+  { line: 'hold', cents: 200 },
+  { line: 'hold_further_year', cents: 150 },
+  { line: 'outbound_letter', cents: 300 },
   { line: 'outbound_page', cents: 20 },
-  { line: 'return_envelope', cents: 50 },
+  { line: 'release', cents: 800 },
+  { line: 'release_postage', cents: 1197 },
 ];
 
 // A test price list line's cents, for generators that mirror priceRequest.

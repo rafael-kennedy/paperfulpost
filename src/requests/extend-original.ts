@@ -1,6 +1,6 @@
 // POST /v1/signature_requests/{id}/extend_original: moves a held
-// original's hold later, before it ends, charging the hold price for the
-// years begun as a hold_extension line, settled at once since the paper is
+// original's hold later, before it ends, charging the further-year price
+// for the years begun as a hold_extension line, settled at once since the paper is
 // already in its sleeve. The deadline marker for the new end is put before
 // the commit; a request with a receipt gets an addendum for the entry.
 import { sql } from 'drizzle-orm';

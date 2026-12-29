@@ -37,15 +37,15 @@ export async function readPriceList(tx: AppTransaction): Promise<ReadonlyMap<str
   }));
 }
 
-// What a request asks for that has a price. mail is the delivery's
-// letter: none, a letter, or a letter with a return envelope.
+// What a request asks for that has a price. mail is true for a mailed
+// delivery: the letter costs the same with or without a return envelope.
 export type PriceOptions = {
   readonly mode: Mode;
   readonly pageCount: number;
   readonly branding: 'standard' | 'unbranded';
   readonly attestation: boolean;
   readonly holdDays: number | null;
-  readonly mail: 'none' | 'letter' | 'letter_with_return_envelope';
+  readonly mail: boolean;
 };
 
 // The events a refundable line settles on. The staff paths fire
@@ -76,24 +76,25 @@ function pushPagesLines(lines: PriceLine[], list: ReadonlyMap<string, number>, p
 }
 
 const HOLD_DAYS_PER_YEAR = 365;
+const LETTER_PAGES_INCLUDED = 3;
 
-// The letter: one outbound_letter (Lob's letter with its address page and
-// our cover sheet), an outbound_page for each page of the caller's
-// document, and the return envelope when asked. Live mode refuses a letter
-// with no outbound_letter price in effect (the launch gate: no live letter
-// until postage is priced); test mode charges whatever lines the list has.
+// The letter: one outbound_letter, which covers the return envelope when
+// asked and the first 3 pages of the caller's document, and an
+// outbound_page for each page after those. Our own sheets (Lob's address
+// page, the cover sheet, an appended signature page, the unbranded return
+// sheet) are not counted, so a quote and its create agree.
 function pushMailLines(lines: PriceLine[], list: ReadonlyMap<string, number>, options: PriceOptions): void {
-  if (options.mail === 'none') return;
-  if (options.mode === 'live' && !list.has('outbound_letter')) throw createAppError('ERR_CONFIG_INVALID');
+  if (!options.mail) return;
   pushListedLine(lines, list, { code: 'outbound_letter', quantity: 1, settlesOn: 'lob_accepted' });
-  pushListedLine(lines, list, { code: 'outbound_page', quantity: options.pageCount, settlesOn: 'lob_accepted' });
-  if (options.mail === 'letter_with_return_envelope') pushListedLine(lines, list, { code: 'return_envelope', quantity: 1, settlesOn: 'lob_accepted' });
+  const extraPages = options.pageCount - LETTER_PAGES_INCLUDED;
+  if (extraPages > 0) pushListedLine(lines, list, { code: 'outbound_page', quantity: extraPages, settlesOn: 'lob_accepted' });
 }
 
 // Every line a create charges, each read from the price list and charged
 // only when the list has it: pages and the creation fee, unbranded,
-// attestation, the hold by the year begun (hold_days 400 is two years),
-// and the letter. Lines come back sorted by code, the order
+// attestation, the hold by the year begun (hold for the first year,
+// hold_further_year for each year begun after it, so hold_days 400 is one
+// of each), and the letter. Lines come back sorted by code, the order
 // readRequestPrices reads them, so a quote and its create agree.
 export function priceRequest(list: ReadonlyMap<string, number>, options: PriceOptions): Price {
   const lines: PriceLine[] = [];
@@ -101,27 +102,33 @@ export function priceRequest(list: ReadonlyMap<string, number>, options: PriceOp
   if (options.branding === 'unbranded') pushListedLine(lines, list, { code: 'unbranded', quantity: 1, settlesOn: 'first_return_received' });
   if (options.attestation) pushListedLine(lines, list, { code: 'attestation', quantity: 1, settlesOn: 'attestation_done' });
   if (options.holdDays !== null) {
-    pushListedLine(lines, list, { code: 'hold', quantity: Math.ceil(options.holdDays / HOLD_DAYS_PER_YEAR), settlesOn: 'hold_filed' });
+    pushListedLine(lines, list, { code: 'hold', quantity: 1, settlesOn: 'hold_filed' });
+    const furtherYears = Math.ceil(options.holdDays / HOLD_DAYS_PER_YEAR) - 1;
+    if (furtherYears > 0) pushListedLine(lines, list, { code: 'hold_further_year', quantity: furtherYears, settlesOn: 'hold_filed' });
   }
   pushMailLines(lines, list, options);
   return toPrice(lines);
 }
 
 // The release of a held original (charged through chargeAccount when the
-// account user confirms the release): the release line if the list has one,
-// settling when the release is accepted for mailing.
+// account user confirms the release): the release fee and its postage,
+// the published price of the USPS Priority Mail Flat Rate Envelope staff
+// ship it in, each if the list has it, settling when the release is
+// accepted for mailing.
 export function priceRelease(list: ReadonlyMap<string, number>): Price {
   const lines: PriceLine[] = [];
   pushListedLine(lines, list, { code: 'release', quantity: 1, settlesOn: 'release_accepted' });
+  pushListedLine(lines, list, { code: 'release_postage', quantity: 1, settlesOn: 'release_accepted' });
   return toPrice(lines);
 }
 
-// An extension of a held original: the hold price by the year begun, as
-// at create, on a hold_extension line of its own (a hold may be extended
-// more than once). It settles on hold_filed like the hold: the paper is
-// already in its sleeve, so the caller settles it at once.
+// An extension of a held original: the further-year price by the year
+// begun, on a hold_extension line of its own (a hold may be extended more
+// than once). Only a hold created with a first year can be extended, so
+// every extension year is a further year. It settles on hold_filed like
+// the hold: the paper is already in its sleeve, so it settles at once.
 export function priceHoldExtension(list: ReadonlyMap<string, number>, days: number): Price {
-  const unit = list.get('hold');
+  const unit = list.get('hold_further_year');
   if (unit === undefined) return toPrice([]);
   const quantity = Math.ceil(days / HOLD_DAYS_PER_YEAR);
   return toPrice([{ code: 'hold_extension', quantity, unitAmount: unit, amount: unit * quantity, state: 'refundable', settlesOn: 'hold_filed' }]);

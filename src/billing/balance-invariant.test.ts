@@ -47,7 +47,7 @@ async function create(world: World, mode: Mode, rng: Rng): Promise<void> {
   const charged = await asCaller(world, mode, async (tx) => {
     const price = priceRequest(await readPriceList(tx), {
       mode, pageCount: rng.integer(1, 30), branding: rng.pick(['standard', 'unbranded'] as const), attestation: rng.chance(0.5),
-      holdDays: rng.chance(0.5) ? rng.integer(30, 2555) : null, mail: rng.pick(['none', 'letter', 'letter_with_return_envelope'] as const),
+      holdDays: rng.chance(0.5) ? rng.integer(30, 2555) : null, mail: rng.chance(0.5),
     });
     await chargeAccount(tx, deps, { owner: { requestID: seeded.requestID, accountID: world.account.accountID, mode, now: app.clock.now() }, price });
     return true;

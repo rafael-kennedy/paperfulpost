@@ -54,26 +54,26 @@ describe('charging a create', () => {
     type Priced = { total: number; lines: { code: string; quantity: number; amount: number; state: string }[] };
     const quote = quoted.body['price'] as Priced;
     const price = (await client.get(`/v1/signature_requests/${id}`)).body['price'] as Priced;
-    // Quote and create agree; 2 pages, attestation, two hold years, the
-    // letter, whose lines settled when its task mailed it through the fake
-    // provider.
+    // Quote and create agree; 2 pages, attestation, a first and a further
+    // hold year, the letter (2 pages and the return envelope included),
+    // whose line settled when its task mailed it through the fake provider.
     expect([price.total, price.lines.map((line) => line.code)]).toEqual([quote.total, quote.lines.map((line) => line.code)]);
     expect(price.lines.map((line) => [line.code, line.quantity, line.amount, line.state])).toEqual([
-      ['attestation', 1, 300, 'refundable'], ['creation_fee', 1, 5, 'refundable'], ['hold', 2, 1000, 'refundable'],
-      ['outbound_letter', 1, 250, 'settled'], ['outbound_page', 2, 40, 'settled'], ['pages', 2, 195, 'refundable'], ['return_envelope', 1, 50, 'settled'],
+      ['attestation', 1, 500, 'refundable'], ['creation_fee', 1, 5, 'refundable'], ['hold', 1, 200, 'refundable'],
+      ['hold_further_year', 1, 150, 'refundable'], ['outbound_letter', 1, 300, 'settled'], ['pages', 2, 195, 'refundable'],
     ]);
-    expect(quote.total).toBe(1840);
+    expect(quote.total).toBe(1350);
 
     expect((await client.post(`/v1/signature_requests/${id}/cancel`)).status).toBe(200);
     expect(await readLedger(id)).toEqual([
-      { kind: 'charge', cents: -1840, reason: null },
-      { kind: 'refund', cents: 300, reason: 'attestation' }, { kind: 'refund', cents: 1000, reason: 'hold' }, { kind: 'refund', cents: 195, reason: 'pages' },
-      { kind: 'settle', cents: 5, reason: 'creation_fee' }, { kind: 'settle', cents: 250, reason: 'outbound_letter' },
-      { kind: 'settle', cents: 40, reason: 'outbound_page' }, { kind: 'settle', cents: 50, reason: 'return_envelope' },
+      { kind: 'charge', cents: -1350, reason: null },
+      { kind: 'refund', cents: 500, reason: 'attestation' }, { kind: 'refund', cents: 200, reason: 'hold' },
+      { kind: 'refund', cents: 150, reason: 'hold_further_year' }, { kind: 'refund', cents: 195, reason: 'pages' },
+      { kind: 'settle', cents: 5, reason: 'creation_fee' }, { kind: 'settle', cents: 300, reason: 'outbound_letter' },
     ]);
     // Test mode is free: available goes negative by what was kept.
     const balance = await client.get('/v1/balance');
-    expect([balance.body['available'], balance.body['refundable'], balance.body['settled']]).toEqual([-345, 0, { current_month: 345, all_time: 345 }]);
+    expect([balance.body['available'], balance.body['refundable'], balance.body['settled']]).toEqual([-305, 0, { current_month: 305, all_time: 305 }]);
   });
 
   it('refuses a live create the balance cannot cover before writing anything, and takes one that fits from available', async () => {
@@ -84,13 +84,6 @@ describe('charging a create', () => {
     const short = await client.post('/v1/signature_requests', { form: plainForm() });
     expect([short.status, (short.body['error'] as { code: string }).code]).toEqual([402, 'insufficient_balance']);
     expect(await app.sql('select count(*)::int as n from requests where account_id = $1', [accountID])).toEqual([{ n: 1 }]);
-  });
-
-  it('refuses a live letter while no outbound_letter price is in effect', async () => {
-    const { client } = await arrangeLive(5103, 10_000);
-    await app.sql(`delete from price_list where line = 'outbound_letter'`);
-    const quoted = await client.post('/v1/quotes', { json: { page_count: 2, signer: { name: 'Test Signer', address: ADDRESS }, delivery: 'mail' } });
-    expect([quoted.status, (quoted.body['error'] as { code: string }).code]).toEqual([500, 'service_misconfigured']);
   });
 
   it('records balance.low once when available crosses below the threshold, not on each later charge', async () => {

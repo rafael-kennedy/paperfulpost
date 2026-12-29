@@ -18,7 +18,7 @@ const confirmedSchema = z.object({
 
 const confirmRoute = createRoute({
   method: 'post', path: '/original_releases/{id}/confirm', tags: ['Originals'], operationId: 'confirmOriginalRelease', summary: 'Confirm a release',
-  description: 'Dashboard only, within 10 minutes of a step-up. Charges the release line; we then mail the original by USPS Priority Mail.',
+  description: 'Dashboard only, within 10 minutes of a step-up. Charges the release fee and its postage; we then mail the original by USPS Priority Mail.',
   request: { params: idParamsSchema('rel') },
   responses: { 200: jsonResponse('The confirmed release.', confirmedSchema), ...ERROR_RESPONSES },
 });

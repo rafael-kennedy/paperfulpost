@@ -33,7 +33,7 @@ import { assertEndpointExists, enqueueOutboxRows } from '@/webhooks/webhooks-con
 import { recordEvent, type RecordedEvent } from '@/events/events-contract';
 import { API_VERSION } from '@/events/events-shared';
 import { logEvent, METRIC_OUTBOUND_REFUSED } from '@/logging/logging-contract';
-import { checkReturnEnvelopeFits, verifyAddress, type OutboundLetter } from '@/mail/mail-contract';
+import { checkReturnEnvelopeFits, formatAddressLines, TEST_RETURN_ADDRESS, verifyAddress, type OutboundLetter } from '@/mail/mail-contract';
 import { ALERT_LETTER_BUDGET } from '@/ops-alerts/ops-alerts-shared';
 import { readRequestSnapshot, type TransitionDeps } from '@/requests/requests-contract';
 import type { BindClaim, IdempotentOutcome } from '@/idempotency/idempotency-contract';
@@ -46,7 +46,7 @@ import { enqueueTasks, insertSendLetterTask, type TaskMessage } from '@/tasks/ta
 import { planSignerEmail, readSignerEmailSender, sendSignerEmail, takeSignerEmailSlot, type SignerEmailPlan, type SignerEmailSender } from '@/requests/send-signer-email';
 
 // What this file reaches besides the database and the clock.
-type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'verifyAddress' | 'alertOperator' | 'queue' | 'tasks' | 'secrets' | 'deadlines' | 'email' | 'imb'>;
+type Scope = AccountScope<keyof UploadDeps | keyof TransitionDeps | 'verifyAddress' | 'alertOperator' | 'queue' | 'tasks' | 'secrets' | 'deadlines' | 'email' | 'imb' | 'returnAddress'>;
 
 // 50 test requests per account per UTC day.
 const TEST_DAILY_CREATE_LIMIT = 50;
@@ -251,10 +251,19 @@ async function takeReturnBarcode(scope: Scope): Promise<ReturnBarcode | null> {
   return buildReturnBarcode(imb, await runAccountTransaction(scope, takeImbSerial));
 }
 
+// The cover sheet's return address: MAIL_FROM_ADDRESS, or for a test
+// request without one the synthetic test address. A live create refuses
+// without it, before anything is checked or charged.
+function readReturnAddress(deps: Pick<APIDeps, 'returnAddress'>, mode: Mode): string[] {
+  const address = deps.returnAddress ?? (mode === 'test' ? TEST_RETURN_ADDRESS : null);
+  if (address === null) throw createAppError('ERR_CONFIG_INVALID');
+  return formatAddressLines(address);
+}
+
 // The stamped PDF, from the pdf Worker: the whole stamped PDF, or the tail
 // appended to the original. The pages returned are the document's and any
 // appended signature page.
-async function stampDocument(scope: Scope, request: { readonly requestID: string; readonly input: CreateRequestInput; readonly document: ResolvedDocument }) {
+async function stampDocument(scope: Scope, request: { readonly requestID: string; readonly input: CreateRequestInput; readonly document: ResolvedDocument; readonly returnAddress: readonly string[] }) {
   const deps = scope.deps;
   const key = scope.principal;
   const { input, document } = request;
@@ -262,7 +271,7 @@ async function stampDocument(scope: Scope, request: { readonly requestID: string
   const pageCodes = await issuePageCodes(deps, { requestID: request.requestID, accountID: key.accountID, mode: key.mode, branding: input.branding, returnedPages });
   const barcode = await takeReturnBarcode(scope);
   const instructions = {
-    mode: key.mode, branding: input.branding, requested: input.signature_fields ?? [], codes: pageCodes.codes, reference: pageCodes.reference,
+    mode: key.mode, branding: input.branding, requested: input.signature_fields ?? [], codes: pageCodes.codes, reference: pageCodes.reference, returnAddress: [...request.returnAddress],
     ...(barcode === null ? {} : { imbBars: barcode.bars }),
   };
   const { basis } = document;
@@ -309,6 +318,7 @@ async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) 
   const deps = scope.deps;
   const key = scope.principal;
   const { input } = body;
+  const returnAddress = readReturnAddress(deps, key.mode);
   const source = readPDFSource(input.file, body.upload, 'file');
   const preflight = await runAccountTransaction(scope, async (tx) => readPreflight(tx, key, { source, webhookEndpoint: input.webhook_endpoint, delivery: input.delivery }));
   checkRequestOptions(input, { mode: key.mode, features: preflight.features });
@@ -328,7 +338,7 @@ async function prepareRequest(scope: Scope, body: CreateBody, stored: string[]) 
   checkBalanceCovers(preflight.available, { mode: key.mode, price });
   await verifyLiveAddressee(scope, input);
   const requestID = createPublicID('sr');
-  const { pageCodes, stamped, imbDigits } = await stampDocument(scope, { requestID, input, document });
+  const { pageCodes, stamped, imbDigits } = await stampDocument(scope, { requestID, input, document, returnAddress });
   const subject = { accountID: key.accountID, mode: key.mode, subjectID: requestID };
   const sealing: SealingContext = { ...subject, ...(await deps.vault.createDataKey(subject)) };
   const signer = await sealSignerAndMetadata(deps.vault, { sealing, indexKey: preflight.indexKey }, input);

@@ -158,7 +158,8 @@ describe('receipts', () => {
 describe('the custody timeline', () => {
   it('shows the staff role, a changed answer beside the entry it replaces and the attestation, to the owning account and mode only', async () => {
     const { arrange, createStamped, callStaff, scan, reviewed } = intakeFixtures;
-    const { live, test, otherLive } = await arrange(711);
+    const { live, test, otherLive, account } = await arrange(711);
+    await app.sql(`update accounts set features = '{}' where id = $1`, [account.accountID]);
     const stamped = await createStamped(live, 1, { form: { attestation: 'true' } });
     const { intake } = await scan([stamped]);
     await reviewed(intake, stamped.id, { answer: 'blank_field', blankFields: [1] });
