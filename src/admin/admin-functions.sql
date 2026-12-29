@@ -18,7 +18,7 @@ declare
   v_staff text;
   v_granted boolean;
 begin
-  if p_role is null or p_role not in ('receiver', 'verifier', 'attester', 'custodian', 'admin')
+  if p_role is null or p_role not in ('staff', 'admin')
     or v_email is null or v_email !~ '^[^@[:space:]]+@[^@[:space:]]+$' or length(v_email) > 254 then
     perform app_raise('ERR_INVALID_REQUEST');
   end if;
@@ -215,7 +215,7 @@ $$;
 -- claims one (the claim rules of the work list: nobody else holds it and
 -- the admin holds no other), may view its upload and envelope image
 -- (staff_page_view), searches it, and sends it back to the scan step
--- once the request is known, where a receiver matches it by hint.
+-- once the request is known, where it is matched by hint.
 create or replace function staff_unmatched_list()
 returns table (intake_id text, created_at timestamptz, scan_page_count integer, held boolean, held_by_me boolean)
 language plpgsql stable security definer set search_path = public, pg_temp as $$
@@ -326,7 +326,7 @@ end
 $$;
 
 -- Sends the unmatched intake back to the scan step, unclaimed, so a
--- receiver can match its pages by hint with the request ID the search
+-- staff member can match its pages by hint with the request ID the search
 -- found. Its upload was kept for this.
 create or replace function staff_unmatched_reopen(p_intake_id text) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$

@@ -192,7 +192,6 @@
                     "signed",
                     "blank",
                     "unclear",
-                    "alternative_method",
                     null
                   ],
                   "description": "What staff found in the field on the returned page; null until it is checked. A correction may change it (signature_request.corrected)."
@@ -1418,7 +1417,7 @@
           },
           "type": {
             "type": "string",
-            "example": "content.checked"
+            "example": "request.reviewed"
           },
           "created": {
             "type": "string",
@@ -1439,7 +1438,7 @@
               "string",
               "null"
             ],
-            "description": "The staff role that acted (receiver, verifier, attester, custodian or admin); null for other actors."
+            "description": "The staff role that acted (staff or admin); null for other actors."
           },
           "corrects_seq": {
             "type": [
@@ -1489,25 +1488,36 @@
           "null"
         ],
         "properties": {
-          "field": {
-            "type": "string"
-          },
           "value": {
-            "type": "string"
+            "$ref": "#/components/schemas/CustodyReview"
           },
           "previous": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string",
-            "description": "miskeyed, wrong_page_match, wrong_field_result, wrong_postmark or other."
+            "$ref": "#/components/schemas/CustodyReview"
           }
         },
         "required": [
-          "field",
           "value",
-          "previous",
-          "reason"
+          "previous"
+        ]
+      },
+      "CustodyReview": {
+        "type": "object",
+        "properties": {
+          "answer": {
+            "type": "string",
+            "description": "signed, blank_field, content_mismatch, unreadable or refused."
+          },
+          "blank_fields": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "The positions of the blank fields, for blank_field; empty otherwise."
+          }
+        },
+        "required": [
+          "answer",
+          "blank_fields"
         ]
       },
       "File": {

@@ -3,7 +3,7 @@
 // and the upload caps. Browser-safe: no server import.
 import { z } from 'zod';
 import { MAX_SCAN_BYTES, MAX_SCAN_PAGES } from '@/files/files-shared';
-import { STAFF_API_PATH, type StaffRole } from '@/staff/staff-shared';
+import { STAFF_API_PATH } from '@/staff/staff-shared';
 
 export { MAX_SCAN_BYTES, MAX_SCAN_PAGES };
 
@@ -64,28 +64,10 @@ export type Crop = z.infer<typeof cropSchema>;
 
 const uploadSchema = z.object({ name: z.string().max(200), data_base64: z.string().min(1) });
 
-export const POSTAGE_KINDS = ['stamp', 'meter', 'permit', 'prepaid_label', 'other'] as const;
-
-export const pickupBodySchema = z.object({ box: z.string().trim().min(1).max(64), envelope_count: z.number().int().min(0).max(1000) });
-
-// The return address as keyed from the envelope, sealed under the intake's
-// key; null when there is none.
-const returnAddressSchema = z.object({
-  name: z.string().max(200).optional(), line1: z.string().min(1).max(200), line2: z.string().max(200).optional(),
-  city: z.string().min(1).max(100), state: z.string().min(2).max(40), postal_code: z.string().min(3).max(20),
-});
-
-export type ReturnAddress = z.infer<typeof returnAddressSchema>;
-export type PostageKind = (typeof POSTAGE_KINDS)[number];
-
 export const openBodySchema = z.object({
-  pickup_id: z.string().regex(/^pku_[A-Za-z0-9]{1,64}$/u),
   envelope: uploadSchema,
   files: z.array(uploadSchema).min(1).max(MAX_SCAN_PAGES),
   postmark_date: z.iso.date().nullable(),
-  postmark_text: z.string().max(200).nullable(),
-  postage_kind: z.enum(POSTAGE_KINDS).nullable(),
-  return_address: returnAddressSchema.nullable(),
 });
 export type OpenBody = z.infer<typeof openBodySchema>;
 
@@ -96,40 +78,23 @@ export const hintBodySchema = z.object({
   request_id: z.string().regex(/^sr_[A-Za-z0-9]{1,64}$/u).nullable(),
 });
 const requestIDSchema = z.string().regex(/^sr_[A-Za-z0-9]{1,64}$/u);
-export const outcomeBodySchema = z.object({ request_id: requestIDSchema, outcome: z.enum(['signed', 'refused']) });
 
-// The verifier's checks and the attester's look (intake-check-functions.sql).
-export const CONTENT_RESULTS = ['matches', 'differs'] as const;
-export const FIELD_RESULTS = ['signed', 'blank', 'unclear', 'alternative_method'] as const;
+// The one answer to a request's pages (staff_review); blank_fields names
+// the positions of the blank ones, for blank_field only.
+export const REVIEW_ANSWERS = ['signed', 'blank_field', 'content_mismatch', 'unreadable', 'refused'] as const;
+export const reviewBodySchema = z.object({
+  request_id: requestIDSchema, answer: z.enum(REVIEW_ANSWERS), blank_fields: z.array(z.number().int().min(1).max(100)).max(100),
+});
+export type ReviewBody = z.infer<typeof reviewBodySchema>;
+
+// The finding of the look at the ink.
 export const ATTESTATION_FINDINGS = ['no_sign_of_printing', 'printed', 'alternative_method'] as const;
-export const CORRECTION_REASONS = ['miskeyed', 'wrong_page_match', 'wrong_field_result', 'wrong_postmark', 'other'] as const;
-
-export const contentCheckBodySchema = z.object({ request_id: requestIDSchema, scan_page: z.number().int().min(1).max(MAX_SCAN_PAGES), result: z.enum(CONTENT_RESULTS) });
-export const fieldCheckBodySchema = z.object({ request_id: requestIDSchema, position: z.number().int().min(1).max(100), result: z.enum(FIELD_RESULTS) });
-// The fixed checklist; the attester must have examined the original.
-export const attestBodySchema = z.object({
-  request_id: requestIDSchema,
-  checklist: z.object({
-    pen_impression: z.boolean(), surface_ink: z.boolean(), varying_pressure: z.boolean(), no_toner_sheen: z.boolean(), examined_original: z.literal(true),
-  }).strict(),
-  outcome: z.enum(ATTESTATION_FINDINGS),
-});
+export const attestBodySchema = z.object({ request_id: requestIDSchema, outcome: z.enum(ATTESTATION_FINDINGS) });
 export type AttestBody = z.infer<typeof attestBodySchema>;
-export const correctionBodySchema = z.object({
-  request_id: requestIDSchema,
-  seq: z.number().int().min(1),
-  correction: z.discriminatedUnion('field', [
-    z.object({ field: z.literal('content_result'), scan_page: z.number().int().min(1).max(MAX_SCAN_PAGES), value: z.enum(CONTENT_RESULTS) }),
-    z.object({ field: z.literal('field_result'), position: z.number().int().min(1).max(100), value: z.enum(FIELD_RESULTS) }),
-  ]),
-  reason: z.enum(CORRECTION_REASONS),
-});
-export type CorrectionBody = z.infer<typeof correctionBodySchema>;
-export const reopenBodySchema = z.object({ staff_id: z.string().regex(/^stf_[A-Za-z0-9]{1,64}$/u) });
 
 const stampMatrixSchema = z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()]);
 
-// One request's check sheet: the pages this envelope brought, and the
+// One request's review sheet: its current answer from this envelope, the pages this envelope brought, and the
 // fields on them in the caller's page coordinates with their page's stamp
 // transform.
 export const checkSheetSchema = z.object({
@@ -137,10 +102,12 @@ export const checkSheetSchema = z.object({
   status: z.string(),
   status_detail: z.string().nullable(),
   attestation: z.boolean(),
-  pages: z.array(z.object({ scan_page: z.number().int(), page: z.number().int(), content_result: z.enum(CONTENT_RESULTS).nullable(), seq: z.number().int().nullable() })),
+  answer: z.enum(REVIEW_ANSWERS).nullable(),
+  blank_fields: z.array(z.number().int()),
+  pages: z.array(z.object({ scan_page: z.number().int(), page: z.number().int() })),
   fields: z.array(z.object({
     position: z.number().int(), page: z.number().int(), kind: z.enum(['sign', 'date']), x: z.number(), y: z.number(), width: z.number(), height: z.number(),
-    result: z.enum(FIELD_RESULTS).nullable(), seq: z.number().int().nullable(), stamp_matrix: stampMatrixSchema,
+    result: z.string().nullable(), stamp_matrix: stampMatrixSchema,
   })),
 });
 export type CheckSheet = z.infer<typeof checkSheetSchema>;
@@ -165,10 +132,7 @@ export const viewBodySchema = z.object({ scan_page: z.number().int().min(1).max(
 export type DocumentView = { readonly scanPage: number | null; readonly kind: z.infer<typeof viewBodySchema>['kind'] };
 
 export const INTAKE_STATES = ['open', 'split', 'unmatched', 'completed', 'missing_page', 'discarded'] as const;
-export const INTAKE_STEPS = ['scan', 'split_review', 'check', 'attest', 'file'] as const;
-
-// The role whose step each one is, as staff_claim_intake enforces it.
-export const STEP_ROLES = { scan: 'receiver', split_review: 'verifier', check: 'verifier', attest: 'attester', file: 'custodian' } as const satisfies Record<(typeof INTAKE_STEPS)[number], StaffRole>;
+export const INTAKE_STEPS = ['scan', 'check', 'attest', 'file'] as const;
 
 // The intake as its holder sees it: no key, no document, no signer data.
 export const intakeAnswerSchema = z.object({

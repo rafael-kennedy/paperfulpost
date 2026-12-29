@@ -1,6 +1,6 @@
 // The staff intake's guards: scan pages numbered by the server, claims
-// (the step's role, one open claim per staff member, none on an intake
-// someone else holds, and no step without one), the upload caps and the
+// (one open claim per staff member, none on an intake someone else holds,
+// and no step without one), the upload caps and the
 // crop size cap, the fake mail live refusal, and deleting a request's data
 // shredding its derived scan.
 import { describe, expect, it } from 'vitest';
@@ -12,7 +12,7 @@ import { createIntakeFixtures, cropsFor, STAFF, toBase64 } from '@/test-utils/cr
 import { useTestApp } from '@/test-utils/setup-app';
 
 const app = useTestApp();
-const { arrange, createStamped, callStaff, logPickup, open, scan, readRequest, eventTypes } = createIntakeFixtures(app);
+const { arrange, createStamped, callStaff, open, scan, review, reviewed, readRequest, eventTypes } = createIntakeFixtures(app);
 
 async function expectNothingStored(): Promise<void> {
   expect(await app.sql('select id from intakes')).toEqual([]);
@@ -20,11 +20,7 @@ async function expectNothingStored(): Promise<void> {
 }
 
 async function openRaw(files: readonly { readonly name: string; readonly data_base64: string }[]) {
-  const pickupID = await logPickup();
-  return callStaff(STAFF.receiver, '/intakes', {
-    pickup_id: pickupID, envelope: { name: 'envelope.pdf', data_base64: toBase64(makePlainPDF(1)) }, files,
-    postmark_date: null, postmark_text: null, postage_kind: null, return_address: null,
-  });
+  return callStaff(STAFF.clerk, '/intakes', { envelope: { name: 'envelope.pdf', data_base64: toBase64(makePlainPDF(1)) }, files, postmark_date: null });
 }
 
 describe('intake scan page numbers', () => {
@@ -33,7 +29,7 @@ describe('intake scan page numbers', () => {
     const stamped = await createStamped(live);
     const intake = await open([makePlainPDF(2), stamped.pdf]);
     const crops = await cropsFor(stamped, 1);
-    const matched = await callStaff(STAFF.receiver, `/intakes/${intake}/match`, { crops });
+    const matched = await callStaff(STAFF.clerk, `/intakes/${intake}/match`, { crops });
     expect(matched.body).toMatchObject({ requests: [{ request_id: stamped.id, missing_pages: 0 }] });
     expect((matched.body['pages'] as { scan_page: number }[]).map((page) => page.scan_page)).toEqual(stamped.codes.map((code) => code.scanPage + 2));
     const [crop] = crops;
@@ -41,47 +37,39 @@ describe('intake scan page numbers', () => {
     // Page 3 of the two-page first file would otherwise be the second
     // file's first page.
     for (const place of [{ source: 0, page: 3 }, { source: 1, page: 5 }, { source: 2, page: 1 }]) {
-      expect((await callStaff(STAFF.receiver, `/intakes/${intake}/match`, { crops: [{ ...crop, ...place }] })).body).toEqual({ error: 'ERR_INVALID_REQUEST' });
+      expect((await callStaff(STAFF.clerk, `/intakes/${intake}/match`, { crops: [{ ...crop, ...place }] })).body).toEqual({ error: 'ERR_INVALID_REQUEST' });
     }
   });
 });
 
 describe('intake claims', () => {
-  it('refuses a claim without the step\'s role, on an intake someone holds, or while holding another', async () => {
+  it('keep an envelope with whoever opened it to its end, refuse a second one, and pass on only when it is put back', async () => {
     const { live } = await arrange(552);
     const one = await createStamped(live);
     const two = await createStamped(live);
     const claim = async (email: string, intake: string) => (await callStaff(email, `/intakes/${intake}/claim`, {})).body;
-    // The receiver holds the envelope they opened, and cannot open another.
-    const held = await open([one.pdf]);
-    expect(await claim(STAFF.everyone, held)).toEqual({ error: 'ERR_STAFF_CLAIM_REFUSED' });
-    const pickupID = await logPickup();
-    const second = await callStaff(STAFF.receiver, '/intakes', {
-      pickup_id: pickupID, envelope: { name: 'e.pdf', data_base64: toBase64(makePlainPDF(1)) }, files: [{ name: 's.pdf', data_base64: toBase64(two.pdf) }],
-      postmark_date: null, postmark_text: null, postage_kind: null, return_address: null,
-    });
-    expect(second.body).toEqual({ error: 'ERR_STAFF_CLAIM_REFUSED' });
-    await callStaff(STAFF.receiver, `/intakes/${held}/match`, { crops: await cropsFor(one) });
-    await callStaff(STAFF.receiver, `/intakes/${held}/finish`, {});
-    const { intake: other } = await scan([two]);
-    // At the check step: not the receiver's role; one claim at a time.
-    expect(await claim(STAFF.receiver, held)).toEqual({ error: 'ERR_STAFF_CLAIM_REFUSED' });
-    expect(await claim(STAFF.verifier, held)).toMatchObject({ step: 'check' });
-    expect(await claim(STAFF.verifier, other)).toEqual({ error: 'ERR_STAFF_CLAIM_REFUSED' });
-    expect(await claim(STAFF.everyone, held)).toEqual({ error: 'ERR_STAFF_CLAIM_REFUSED' });
-    // An admin may release a claim; then another verifier may take it.
-    expect((await callStaff(STAFF.admin, `/intakes/${held}/release`, {})).status).toBe(200);
-    expect(await claim(STAFF.everyone, held)).toMatchObject({ step: 'check' });
-    const audit = await app.sql<{ action: string }>(`select action from audit_events where action in ($1, $2) order by at, action`, [AUDIT_STAFF_INTAKE_CLAIMED, AUDIT_STAFF_INTAKE_RELEASED]);
-    expect(audit.map((row) => row.action).toSorted()).toEqual([AUDIT_STAFF_INTAKE_CLAIMED, AUDIT_STAFF_INTAKE_CLAIMED, AUDIT_STAFF_INTAKE_RELEASED]);
+    const { intake: held } = await scan([one]);
+    expect(await claim(STAFF.colleague, held)).toEqual({ error: 'ERR_STAFF_CLAIM_REFUSED' });
+    expect((await openRaw([{ name: 's.pdf', data_base64: toBase64(two.pdf) }])).body).toEqual({ error: 'ERR_STAFF_CLAIM_REFUSED' });
+    await reviewed(held, one.id);
+    // Claiming one's own is a no-op.
+    expect(await claim(STAFF.clerk, held)).toMatchObject({ step: 'file' });
+    const { intake: other } = await scan([two], STAFF.colleague);
+    expect(await claim(STAFF.clerk, other)).toEqual({ error: 'ERR_STAFF_CLAIM_REFUSED' });
+    // Only the holder or an admin gives a claim back; then anyone may take it.
+    expect((await callStaff(STAFF.clerk, `/intakes/${other}/release`, {})).body).toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
+    expect((await callStaff(STAFF.admin, `/intakes/${other}/release`, {})).status).toBe(200);
+    expect(await claim(STAFF.admin, other)).toMatchObject({ step: 'check' });
+    const audit = await app.sql<{ action: string }>('select action from audit_events where action in ($1, $2) order by at, action', [AUDIT_STAFF_INTAKE_CLAIMED, AUDIT_STAFF_INTAKE_RELEASED]);
+    expect(audit.map((row) => row.action).toSorted()).toEqual([AUDIT_STAFF_INTAKE_CLAIMED, AUDIT_STAFF_INTAKE_RELEASED]);
   });
 
   it('refuses a step from a staff member who does not hold the intake, writing nothing', async () => {
     const { live } = await arrange(553);
     const stamped = await createStamped(live);
     const { intake } = await scan([stamped]);
-    expect((await callStaff(STAFF.verifier, `/intakes/${intake}/outcome`, { request_id: stamped.id, outcome: 'signed' })).body).toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
-    expect((await callStaff(STAFF.verifier, `/intakes/${intake}`)).body).toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
+    expect((await review(intake, stamped.id, { by: STAFF.colleague })).body).toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
+    expect((await callStaff(STAFF.colleague, `/intakes/${intake}`)).body).toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
     expect(await eventTypes(stamped.id)).toEqual(['signature_request.created', 'signature_request.updated']);
     expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'processing', status_detail: 'received' });
   });
@@ -113,9 +101,9 @@ describe('intake upload caps', () => {
     if (crop === undefined) throw new TypeError('a crop expected');
     const header = Uint8Array.from(atob(crop.png_base64), (character) => character.charCodeAt(0)).slice(0, 33);
     header.set([0, 0, 0x0b, 0xb8, 0, 0, 0x0b, 0xb8], 16);
-    const huge = await callStaff(STAFF.receiver, `/intakes/${intake}/match`, { crops: [{ ...crop, png_base64: toBase64(header) }] });
+    const huge = await callStaff(STAFF.clerk, `/intakes/${intake}/match`, { crops: [{ ...crop, png_base64: toBase64(header) }] });
     expect([huge.status, huge.body]).toEqual([400, { error: 'ERR_FILE_TOO_LARGE' }]);
-    const notPNG = await callStaff(STAFF.receiver, `/intakes/${intake}/match`, { crops: [{ ...crop, png_base64: toBase64(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])) }] });
+    const notPNG = await callStaff(STAFF.clerk, `/intakes/${intake}/match`, { crops: [{ ...crop, png_base64: toBase64(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])) }] });
     expect(notPNG.body).toEqual({ error: 'ERR_UNSUPPORTED_MEDIA_TYPE' });
   });
 });

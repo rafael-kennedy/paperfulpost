@@ -139,7 +139,7 @@ $$;
 -- delete_data. Refuses an open request with ERR_REQUEST_OPEN and one
 -- under legal hold with ERR_LEGAL_HOLD, and changes nothing; otherwise
 -- deletes the request's data (app_request_shred_data), which also puts a
--- held original on the custodian's shred list.
+-- held original on the shred list.
 -- Returns the object keys still stored (app_request_object_keys), which
 -- stay set until the API has removed each object and called
 -- request_object_removed, so a repeat call returns what a failed attempt

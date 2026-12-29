@@ -200,8 +200,7 @@ export const signatureFieldsTable = pgTable('signature_fields', {
   y: real('y').notNull(),
   width: real('width').notNull(),
   height: real('height').notNull(),
-  // Filled at the verifier's field check: signed, blank, unclear or
-  // alternative_method (a stamp, a mark, an assistive device).
+  // Filled by the staff review: signed, blank or unclear.
   result: text('result'),
   checkedBy: text('checked_by').references(() => staffTable.id),
   // Set by delete_data, which clears label and anchor_text.
@@ -215,7 +214,7 @@ export const signatureFieldsTable = pgTable('signature_fields', {
   check('signature_fields_anchor', sql`case when ${t.source} = 'anchor' then ${t.anchorText} is not null or ${t.dataDeletedAt} is not null else ${t.anchorText} is null end`),
   check('signature_fields_deleted_data', sql`${t.dataDeletedAt} is null or (${t.label} is null and ${t.anchorText} is null)`),
   check('signature_fields_rect', sql`${t.page} >= 1 and ${t.width} > 0 and ${t.height} > 0 and ${t.x} >= 0 and ${t.y} >= 0`),
-  check('signature_fields_result', sql`${t.result} is null or ${t.result} in ('signed', 'blank', 'unclear', 'alternative_method')`),
+  check('signature_fields_result', sql`${t.result} is null or ${t.result} in ('signed', 'blank', 'unclear')`),
   check('signature_fields_checked', sql`(${t.result} is null) = (${t.checkedBy} is null)`),
 ]);
 

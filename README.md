@@ -46,9 +46,9 @@ only live pages; a link request mails nothing.
 2. Download the stamped PDF from the request's `pdf_url` or signer page.
 3. `pnpm simulate:scan stamped.pdf scan.pdf sr_... [seed]` prints, signs and
    scans it (Playwright's Chromium; set `PLAYWRIGHT_CHROMIUM_PATH` if needed).
-4. Open `http://localhost:8792/intake` (signed in as the seeded staff member
-   with every role), log a pickup, choose an envelope image, then upload
-   `scan.pdf`. Finish the scan, claim the intake for its check, and accept.
+4. Open `http://localhost:8792/intake` (signed in as the seeded admin),
+   choose an envelope image, then upload `scan.pdf`. Finish the scan, answer
+   "all signed" and save.
    Webhooks arrive at `http://localhost:8790/received`.
 
 `pnpm test:e2e` runs the same loop (`e2e/prototype-loop.e2e.ts`).

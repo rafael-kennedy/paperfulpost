@@ -429,7 +429,7 @@ export interface components {
                  * @description What staff found in the field on the returned page; null until it is checked. A correction may change it (signature_request.corrected).
                  * @enum {string|null}
                  */
-                result: "signed" | "blank" | "unclear" | "alternative_method" | null;
+                result: "signed" | "blank" | "unclear" | null;
             }[];
             tracking: {
                 /** @description The outbound letter's journey, oldest first, for mail deliveries; null for others. Test mode letters report no events. */
@@ -715,7 +715,7 @@ export interface components {
         CustodyEvent: {
             /** @description Position in the request's chain, from 1. */
             seq: number;
-            /** @example content.checked */
+            /** @example request.reviewed */
             type: string;
             /** Format: date-time */
             created: string;
@@ -724,7 +724,7 @@ export interface components {
              * @enum {string}
              */
             actor: "account" | "staff" | "carrier" | "system";
-            /** @description The staff role that acted (receiver, verifier, attester, custodian or admin); null for other actors. */
+            /** @description The staff role that acted (staff or admin); null for other actors. */
             role: string | null;
             /** @description For a correction, the seq of the entry it corrects. That entry stays as it was. */
             corrects_seq: number | null;
@@ -738,12 +738,15 @@ export interface components {
             prev_hash: string | null;
         };
         CustodyCorrection: {
-            field: string;
-            value: string;
-            previous: string;
-            /** @description miskeyed, wrong_page_match, wrong_field_result, wrong_postmark or other. */
-            reason: string;
+            value: components["schemas"]["CustodyReview"];
+            previous: components["schemas"]["CustodyReview"];
         } | null;
+        CustodyReview: {
+            /** @description signed, blank_field, content_mismatch, unreadable or refused. */
+            answer: string;
+            /** @description The positions of the blank fields, for blank_field; empty otherwise. */
+            blank_fields: number[];
+        };
         File: {
             id: string;
             /** @enum {string} */

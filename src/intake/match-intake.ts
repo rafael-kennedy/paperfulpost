@@ -1,17 +1,15 @@
-// Match, the receiver's part of the scan step. Each crop is decoded here,
+// Match, the rest of the scan step. Each crop is decoded here,
 // and only a crop that decodes to exactly the text the browser claimed, a
 // page code, is looked up, in the mode its prefix names (PT test, PL
 // live); anything else is a failed page. A test-mode code is logged as a
 // test page and shredded; a page an earlier envelope brought is a
 // duplicate. A typed hint matches only within the sr_ ID typed with it or
 // the one request the intake's pages already name. Finishing the scan
-// sends an intake with no match to the unmatched list, one with pages of
-// more than one account or mode to a verifier's split review, and splits
-// any other at once.
+// sends an intake with no match to the unmatched list and splits any other
+// at once; finishing again retries a split that failed.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { DAY } from '@/clock/clock-contract';
-import { computeSHA256Hex } from '@/crypto/crypto-contract';
 import { queryRows } from '@/database/database-contract';
 import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
 import { createParamError } from '@/errors/app-error';
@@ -25,7 +23,7 @@ import { hashPageCode, hashPageHint } from '@/requests/requests-contract';
 import { runStaffTransaction, type StaffCall } from '@/staff/staff-contract';
 
 type CropPlace = { readonly source: number; readonly page: number };
-type DecodedCrop = CropPlace & { readonly mode: 'test' | 'live'; readonly codeHMAC: string; readonly cropSHA256: string };
+type DecodedCrop = CropPlace & { readonly mode: 'test' | 'live'; readonly codeHMAC: string };
 
 // The crop's code as the server decodes it, or null for a failed page. A
 // crop that is not a PNG within the size cap is refused.
@@ -38,7 +36,7 @@ async function decodeCrop(call: StaffCall, crop: Crop): Promise<DecodedCrop | nu
   if (found === null || text !== crop.claimed_text) return null;
   return {
     source: crop.source, page: crop.page, mode: found.mode,
-    codeHMAC: await hashPageCode(call.deps.secrets.pageCodePepper, found.code), cropSHA256: await computeSHA256Hex(png),
+    codeHMAC: await hashPageCode(call.deps.secrets.pageCodePepper, found.code),
   };
 }
 
@@ -65,7 +63,7 @@ export async function matchCrops(call: StaffCall, intakeID: string, crops: reado
   await runStaffTransaction(call.deps, call.login, async (tx) => {
     for (const crop of decoded) {
       const scanPage = numberScanPage(sourcePages, crop);
-      await queryRows(tx, sql`select * from staff_intake_match(${intakeID}, ${scanPage}, ${crop.codeHMAC}, ${crop.mode}, ${crop.cropSHA256})`);
+      await queryRows(tx, sql`select * from staff_intake_match(${intakeID}, ${scanPage}, ${crop.codeHMAC}, ${crop.mode})`);
     }
   });
   return { ...(await readIntake(call, intakeID)), failed };
@@ -86,18 +84,19 @@ export async function matchHint(call: StaffCall, intakeID: string, typed: TypedH
   return rows.length > 0;
 }
 
-const SCAN_OUTCOMES = ['split', 'split_review', 'unmatched'] as const;
+const SCAN_OUTCOMES = ['split', 'unmatched'] as const;
 
 // An envelope that matched no page keeps its scan 90 days from arrival.
 const UNMATCHED_RETENTION_MS = 90 * DAY;
 
-export async function finishScan(call: StaffCall, intakeID: string): Promise<(typeof SCAN_OUTCOMES)[number]> {
+// Answers closed when the envelope brought nothing to review or file.
+export async function finishScan(call: StaffCall, intakeID: string): Promise<(typeof SCAN_OUTCOMES)[number] | 'closed'> {
   const { outcome } = await runStaffTransaction(call.deps, call.login, async (tx) => {
     const finished = z.object({ outcome: z.enum(SCAN_OUTCOMES) }).parse((await queryRows(tx, sql`select staff_intake_finish_scan(${intakeID}) as outcome`))[0]);
     const now = call.deps.clock.now();
     if (finished.outcome === 'unmatched') await putDeadlineMarker(call.deps.deadlines, { dueAt: new Date(now.getTime() + UNMATCHED_RETENTION_MS), granularity: 'hour' }, now);
     return finished;
   });
-  if (outcome === 'split') await splitIntake(call, intakeID);
-  return outcome;
+  if (outcome === 'unmatched') return outcome;
+  return (await splitIntake(call, intakeID)) ? 'closed' : 'split';
 }

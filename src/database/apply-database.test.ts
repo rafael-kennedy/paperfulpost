@@ -82,4 +82,30 @@ describe('migrations', () => {
       await pg.close();
     }
   }, 60_000);
+
+  it('give each person holding one of the old work roles the one staff role, back and forth, and nothing to one whose grants were all revoked', async () => {
+    const pg = new PGlite();
+    const runner = createPGliteRunner(pg);
+    try {
+      await applyDatabase(runner, { local: false });
+      await rollbackMigration(runner, '0024_simpler_intake');
+      await runner.exec(`
+        insert into staff (id, email) values ('stf_several', 'several@example.com'), ('stf_revoked', 'revoked@example.com'), ('stf_owner', 'owner@example.com');
+        insert into staff_roles (staff_id, role, granted_at, revoked_at) values
+          ('stf_several', 'receiver', '2026-01-01', null), ('stf_several', 'verifier', '2026-01-01', null), ('stf_several', 'custodian', '2026-02-01', null),
+          ('stf_revoked', 'receiver', '2026-01-01', '2026-01-02'), ('stf_revoked', 'attester', '2026-01-01', '2026-01-02'),
+          ('stf_owner', 'admin', '2026-01-01', null);`);
+      const readRoles = async () => runner.query<{ staff_id: string; role: string; granted: string }>(
+        'select staff_id, role, granted_at::date::text as granted from staff_roles order by staff_id, role');
+      const migrated = [{ staff_id: 'stf_owner', role: 'admin', granted: '2026-01-01' }, { staff_id: 'stf_several', role: 'staff', granted: '2026-01-01' }];
+      await applyMigrations(runner);
+      expect(await readRoles()).toEqual(migrated);
+      await rollbackMigration(runner, '0024_simpler_intake');
+      expect((await readRoles()).map((row) => row.role)).toEqual(['admin', 'receiver']);
+      await applyMigrations(runner);
+      expect(await readRoles()).toEqual(migrated);
+    } finally {
+      await pg.close();
+    }
+  }, 60_000);
 });

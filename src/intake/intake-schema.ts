@@ -8,35 +8,8 @@ import { staffTable } from '@/staff/staff-schema';
 
 const timestamps = { withTimezone: true } as const;
 
-// One trip to the PO box: how many envelopes came back, logged by a
-// receiver. Each envelope opened from it is an intake naming it, so an
-// envelope counted here and never opened shows as a gap.
-export const pickupsTable = pgTable('pickups', {
-  id: text('id').primaryKey(),
-  box: text('box').notNull(),
-  pickedUpAt: timestamp('picked_up_at', timestamps).notNull(),
-  envelopeCount: integer('envelope_count').notNull(),
-  staffID: text('staff_id').notNull().references(() => staffTable.id),
-  createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
-}, (t) => [
-  check('pickups_id_prefix', sql`${t.id} like 'pku\\_%'`),
-  check('pickups_box', sql`length(${t.box}) between 1 and 64`),
-  check('pickups_envelope_count', sql`${t.envelopeCount} between 0 and 1000`),
-]);
-
-export const pickupsClassified = classifyTable(pickupsTable, {
-  id: { classification: 'internal' },
-  box: { classification: 'internal' },
-  pickedUpAt: { classification: 'internal' },
-  envelopeCount: { classification: 'internal' },
-  staffID: { classification: 'internal' },
-  createdAt: { classification: 'internal' },
-});
-
-export const POSTAGE_KINDS = ['stamp', 'meter', 'permit', 'prepaid_label', 'other'] as const;
-
-// One envelope from a pickup: its envelope image and its contents, uploaded
-// by the receiver who opened it. It arrives before anything is matched and
+// One returned envelope: its envelope image and its contents, uploaded by
+// the staff member who opened it. It arrives before anything is matched and
 // may hold pages of several requests, accounts and modes, so it has no
 // account and no mode: its files are sealed under a key of its own
 // (data_key_wrapped). The contents (sources) are deleted once the split
@@ -47,7 +20,6 @@ export const POSTAGE_KINDS = ['stamp', 'meter', 'permit', 'prepaid_label', 'othe
 export const intakesTable = pgTable('intakes', {
   id: text('id').primaryKey(),
   state: text('state').notNull().default('open'),
-  pickupID: text('pickup_id').references(() => pickupsTable.id),
   dataKeyWrapped: text('data_key_wrapped'),
   keyVersion: integer('key_version').notNull().default(1),
   // [{ "object_key", "kind": "pdf" | "jpeg" | "png", "pages" }], in upload
@@ -56,14 +28,10 @@ export const intakesTable = pgTable('intakes', {
   scanPageCount: integer('scan_page_count').notNull(),
   envelopeObjectKey: text('envelope_object_key'),
   postmarkDate: date('postmark_date', { mode: 'string' }),
-  // The postmark's plant line as printed.
-  postmarkText: text('postmark_text'),
-  postageKind: text('postage_kind'),
-  returnAddressSealed: text('return_address_sealed'),
   receivedBy: text('received_by').references(() => staffTable.id),
   assignedTo: text('assigned_to').references(() => staffTable.id),
   assignedAt: timestamp('assigned_at', timestamps),
-  // Set when the receiver submits the scan, matching done.
+  // Set when the scan is submitted, matching done.
   scannedAt: timestamp('scanned_at', timestamps),
   // Set when the upload is to be deleted (the split, or delete_data
   // reaching an intake not split yet); cleared once it is gone.
@@ -79,14 +47,11 @@ export const intakesTable = pgTable('intakes', {
   // The key goes only once nothing sealed under it is stored.
   check('intakes_key_held', sql`${t.dataKeyWrapped} is not null or (${t.envelopeObjectKey} is null and ${t.sources} = '[]'::jsonb)`),
   check('intakes_claim', sql`(${t.assignedTo} is null) = (${t.assignedAt} is null) and (${t.closedAt} is null or ${t.assignedTo} is null)`),
-  check('intakes_postage_kind', sql`${t.postageKind} is null or ${t.postageKind} in ('stamp', 'meter', 'permit', 'prepaid_label', 'other')`),
-  check('intakes_postmark_text', sql`${t.postmarkText} is null or length(${t.postmarkText}) <= 200`),
 ]);
 
 export const intakesClassified = classifyTable(intakesTable, {
   id: { classification: 'internal' },
   state: { classification: 'internal' },
-  pickupID: { classification: 'internal' },
   dataKeyWrapped: { classification: 'restricted' },
   keyVersion: { classification: 'internal' },
   // Object keys and file kinds; the objects themselves are restricted.
@@ -94,9 +59,6 @@ export const intakesClassified = classifyTable(intakesTable, {
   scanPageCount: { classification: 'internal' },
   envelopeObjectKey: { classification: 'internal' },
   postmarkDate: { classification: 'internal' },
-  postmarkText: { classification: 'internal' },
-  postageKind: { classification: 'internal' },
-  returnAddressSealed: { classification: 'confidential' },
   receivedBy: { classification: 'internal' },
   assignedTo: { classification: 'internal' },
   assignedAt: { classification: 'internal' },
@@ -117,28 +79,20 @@ export const intakePagesTable = pgTable('intake_pages', {
   requestID: text('request_id').notNull().references(() => requestsTable.id),
   page: integer('page').notNull(),
   matchMethod: text('match_method').notNull(),
-  // SHA-256 of the decoded crop, for the record; null for a typed hint.
-  cropSHA256: text('crop_sha256'),
   derivedScanFileID: text('derived_scan_file_id').references(() => filesTable.id),
   duplicate: boolean('duplicate').notNull().default(false),
   testPage: boolean('test_page').notNull().default(false),
   // When its paper is due for the shred list.
   shredDue: timestamp('shred_due', timestamps),
-  // When a custodian filed or shredded this page's paper.
+  // When staff filed or shredded this page's paper.
   disposedAt: timestamp('disposed_at', timestamps),
-  // The verifier's content check of the page against our stamped page:
-  // matches or differs, and who ticked it.
-  contentResult: text('content_result'),
-  contentCheckedBy: text('content_checked_by').references(() => staffTable.id),
   createdAt: timestamp('created_at', timestamps).notNull().defaultNow(),
 }, (t) => [
   primaryKey({ columns: [t.intakeID, t.scanPage] }),
   check('intake_pages_scan_page', sql`${t.scanPage} between 1 and 50`),
   check('intake_pages_page', sql`${t.page} >= 1`),
   check('intake_pages_kind', sql`not (${t.duplicate} and ${t.testPage}) and (${t.testPage} = false or ${t.derivedScanFileID} is null)`),
-  check('intake_pages_method', sql`(${t.matchMethod} = 'qr' and ${t.cropSHA256} is not null) or (${t.matchMethod} = 'manual_code' and ${t.cropSHA256} is null)`),
-  check('intake_pages_content_result', sql`(${t.contentResult} is null or ${t.contentResult} in ('matches', 'differs'))
-    and (${t.contentResult} is null) = (${t.contentCheckedBy} is null)`),
+  check('intake_pages_method', sql`${t.matchMethod} in ('qr', 'manual_code')`),
 ]);
 
 export const intakePagesClassified = classifyTable(intakePagesTable, {
@@ -147,21 +101,44 @@ export const intakePagesClassified = classifyTable(intakePagesTable, {
   requestID: { classification: 'internal' },
   page: { classification: 'internal' },
   matchMethod: { classification: 'internal' },
-  cropSHA256: { classification: 'internal' },
   derivedScanFileID: { classification: 'internal' },
   duplicate: { classification: 'internal' },
   testPage: { classification: 'internal' },
   shredDue: { classification: 'internal' },
   disposedAt: { classification: 'internal' },
-  contentResult: { classification: 'internal' },
-  contentCheckedBy: { classification: 'internal' },
   createdAt: { classification: 'internal' },
 });
 
-// The attester's second look at the paper of a request that ordered it:
-// the fixed checklist (pen impression, ink on the surface, varying
-// pressure, no toner sheen, the original examined) and one of three
-// outcomes. One per request, since the outcome it concludes is final.
+// The answer staff gave for the pages one envelope brought of one request:
+// signed, one problem (blank_field names the blank fields' positions), or
+// refused. A changed answer replaces it; the request's custody chain keeps
+// each one, custody_seq naming the entry of the current one.
+export const intakeReviewsTable = pgTable('intake_reviews', {
+  intakeID: text('intake_id').notNull().references(() => intakesTable.id),
+  requestID: text('request_id').notNull().references(() => requestsTable.id),
+  answer: text('answer').notNull(),
+  blankFields: integer('blank_fields').array().notNull(),
+  custodySeq: integer('custody_seq').notNull(),
+  reviewedBy: text('reviewed_by').notNull().references(() => staffTable.id),
+  reviewedAt: timestamp('reviewed_at', timestamps).notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.intakeID, t.requestID] }),
+  check('intake_reviews_answer', sql`${t.answer} in ('signed', 'blank_field', 'content_mismatch', 'unreadable', 'refused')`),
+  check('intake_reviews_blank_fields', sql`(${t.answer} = 'blank_field') = (cardinality(${t.blankFields}) > 0)`),
+]);
+
+export const intakeReviewsClassified = classifyTable(intakeReviewsTable, {
+  intakeID: { classification: 'internal' },
+  requestID: { classification: 'internal' },
+  answer: { classification: 'internal' },
+  blankFields: { classification: 'internal' },
+  custodySeq: { classification: 'internal' },
+  reviewedBy: { classification: 'internal' },
+  reviewedAt: { classification: 'internal' },
+});
+
+// The look at the ink of a request that ordered it: one finding. One per
+// request, since the outcome it concludes is final.
 export const attestationsTable = pgTable('attestations', {
   id: uuid('id').primaryKey().defaultRandom(),
   requestID: text('request_id').notNull(),
@@ -169,9 +146,6 @@ export const attestationsTable = pgTable('attestations', {
   mode: text('mode').notNull(),
   intakeID: text('intake_id').notNull().references(() => intakesTable.id),
   staffID: text('staff_id').notNull().references(() => staffTable.id),
-  // { pen_impression, surface_ink, varying_pressure, no_toner_sheen,
-  // examined_original }, each a boolean; examined_original is always true.
-  checklist: jsonb('checklist').notNull(),
   outcome: text('outcome').notNull(),
   attestedAt: timestamp('attested_at', timestamps).notNull(),
 }, (t) => [
@@ -179,7 +153,6 @@ export const attestationsTable = pgTable('attestations', {
   foreignKey({ name: 'attestations_request_owner_fk', columns: [t.requestID, t.accountID, t.mode], foreignColumns: [requestsTable.id, requestsTable.accountID, requestsTable.mode] }),
   check('attestations_mode', sql`${t.mode} in ('test', 'live')`),
   check('attestations_outcome', sql`${t.outcome} in ('no_sign_of_printing', 'printed', 'alternative_method')`),
-  check('attestations_checklist', sql`jsonb_typeof(${t.checklist}) = 'object' and (${t.checklist}->>'examined_original') = 'true'`),
 ]);
 
 export const attestationsClassified = classifyTable(attestationsTable, {
@@ -189,7 +162,6 @@ export const attestationsClassified = classifyTable(attestationsTable, {
   mode: { classification: 'internal' },
   intakeID: { classification: 'internal' },
   staffID: { classification: 'internal' },
-  checklist: { classification: 'internal' },
   outcome: { classification: 'internal' },
   attestedAt: { classification: 'internal' },
 });

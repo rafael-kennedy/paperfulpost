@@ -8,7 +8,10 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from typing import cast
 
+if TYPE_CHECKING:
+  from ..models.custody_review import CustodyReview
 
 
 
@@ -22,16 +25,12 @@ T = TypeVar("T", bound="CustodyCorrectionType0")
 class CustodyCorrectionType0:
     """ 
         Attributes:
-            field (str):
-            value (str):
-            previous (str):
-            reason (str): miskeyed, wrong_page_match, wrong_field_result, wrong_postmark or other.
+            value (CustodyReview):
+            previous (CustodyReview):
      """
 
-    field: str
-    value: str
-    previous: str
-    reason: str
+    value: CustodyReview
+    previous: CustodyReview
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -39,22 +38,17 @@ class CustodyCorrectionType0:
 
 
     def to_dict(self) -> dict[str, Any]:
-        field = self.field
+        from ..models.custody_review import CustodyReview # noqa: PLC0415
+        value = self.value.to_dict()
 
-        value = self.value
-
-        previous = self.previous
-
-        reason = self.reason
+        previous = self.previous.to_dict()
 
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
-            "field": field,
             "value": value,
             "previous": previous,
-            "reason": reason,
         })
 
         return field_dict
@@ -63,20 +57,21 @@ class CustodyCorrectionType0:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.custody_review import CustodyReview # noqa: PLC0415
         d = dict(src_dict)
-        field = d.pop("field")
+        value = CustodyReview.from_dict(d.pop("value"))
 
-        value = d.pop("value")
 
-        previous = d.pop("previous")
 
-        reason = d.pop("reason")
+
+        previous = CustodyReview.from_dict(d.pop("previous"))
+
+
+
 
         custody_correction_type_0 = cls(
-            field=field,
             value=value,
             previous=previous,
-            reason=reason,
         )
 
 

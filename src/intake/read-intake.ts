@@ -1,5 +1,5 @@
 // The intake as its holder sees it (staff_intake_read), the work list,
-// and claiming and releasing an intake for its next step.
+// and claiming, releasing and re-opening an intake.
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { queryRows } from '@/database/database-contract';
@@ -19,7 +19,6 @@ const intakeRowSchema = z.object({
 });
 
 const workRowSchema = z.object({ intake_id: z.string(), step: z.enum(INTAKE_STEPS), created_at: z.union([z.date(), z.string()]), held: z.boolean(), held_by_me: z.boolean() });
-const stepRowSchema = z.object({ step: z.enum(INTAKE_STEPS).nullable() });
 
 export async function readIntake(call: StaffCall, intakeID: string): Promise<IntakeAnswer> {
   const found = await runStaffTransaction(call.deps, call.login, async (tx) => queryRows(tx, sql`select * from staff_intake_read(${intakeID})`));
@@ -44,9 +43,7 @@ export async function releaseIntake(call: StaffCall, intakeID: string): Promise<
   await runStaffTransaction(call.deps, call.login, async (tx) => queryRows(tx, sql`select staff_release_intake(${intakeID})`));
 }
 
-// Submitting the step's form: the claim is released and the next step
-// answered.
-export async function submitIntakeStep(call: StaffCall, intakeID: string): Promise<string | null> {
-  const rows = await runStaffTransaction(call.deps, call.login, async (tx) => queryRows(tx, sql`select staff_intake_submit(${intakeID}) as step`));
-  return stepRowSchema.parse(rows[0]).step;
+// An admin takes back a finished envelope to change an answer.
+export async function reopenIntake(call: StaffCall, intakeID: string): Promise<void> {
+  await runStaffTransaction(call.deps, call.login, async (tx) => queryRows(tx, sql`select staff_reopen_intake(${intakeID})`));
 }

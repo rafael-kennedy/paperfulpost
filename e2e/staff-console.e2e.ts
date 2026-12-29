@@ -1,10 +1,11 @@
 // @smoke: the staff console's screens against the full local stack (pnpm
-// dev), one envelope from pickup to shred, with axe on each screen. The
-// admin grants a role and works a new test account; the verifier checks
-// each page beside the stamped one, its fields outlined, and corrects one
-// check; the attester records the attestation; the custodian shreds
-// the paper; an envelope that matches nothing is claimed, searched and
-// sent back. Each run makes its own request and leaves no claim.
+// dev), one envelope from opening to shred in one claim, signed in as an
+// admin with no other role, with axe on each screen. They grant a role and
+// work a new test account; look at the pages beside the stamped ones, the
+// fields outlined; answer, change the answer, record the look at the ink
+// and shred the paper; an envelope that matches nothing is claimed,
+// searched and sent back. Each run makes its own request and leaves no
+// claim.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
@@ -35,10 +36,7 @@ async function makeSamplePDF(): Promise<Uint8Array<ArrayBuffer>> {
 }
 
 async function openEnvelope(page: Page, scanPath: string): Promise<void> {
-  await page.goto(`${CONSOLE}#/pickup`);
-  await page.getByLabel(copy('mailbox')).fill('PO Box 100');
-  await page.getByRole('button', { name: copy('log the pickup') }).click();
-  await page.getByRole('link', { name: copy('new envelope') }).last().click();
+  await page.goto(`${CONSOLE}#/envelope`);
   writeFileSync('tmp/console-envelope.pdf', await makeSamplePDF());
   await page.getByLabel(copy('choose the envelope image (PDF, JPEG or PNG)')).setInputFiles('tmp/console-envelope.pdf');
   await page.getByLabel(copy('choose the scan files (PDF, JPEG or PNG)')).setInputFiles(scanPath);
@@ -83,7 +81,7 @@ async function workAdminScreen(page: Page): Promise<void> {
   await expectNoViolations(page);
 }
 
-test('@smoke the staff console takes one envelope from pickup to shred, each screen passing axe', async ({ page }) => {
+test('@smoke the staff console takes one envelope from opening to shred, each screen passing axe', async ({ page }) => {
   test.setTimeout(240_000);
   const { liveKey } = z.object({ liveKey: z.string() }).parse(JSON.parse(readFileSync('tmp/local-seed.json', 'utf8')));
   const id = await createSignedScan(page, liveKey);
@@ -92,45 +90,32 @@ test('@smoke the staff console takes one envelope from pickup to shred, each scr
   await openEnvelope(page, 'tmp/console-scan.pdf');
   await expectNoViolations(page);
   await page.getByRole('button', { name: copy('finish the scan') }).click();
-  await page.getByRole('button', { name: copy('claim for the next step') }).click();
 
-  // The check: the scanned page beside the stamped one, the field outlined
+  // The review: the scanned page beside the stamped one, the field outlined
   // on it, both drawn by the sandboxed renderer.
   const stamped = page.getByRole('img', { name: /as stamped/u });
   await expect(stamped).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('img', { name: /as received/u })).toBeVisible();
   await expect(stamped.locator('[data-field="1"] rect')).toHaveCount(1);
   await page.screenshot({ path: 'tmp/console-check.png', fullPage: true });
-  await page.getByRole('button', { name: copy('content matches') }).click();
-  await page.getByRole('button', { name: copy('signed'), exact: true }).click();
-  await expect(page.getByRole('button', { name: copy('tick again') })).toHaveCount(2);
+  const answer = page.getByLabel(copy('answer for these pages'));
+  const save = page.getByRole('button', { name: copy('save the answer') });
+  await answer.selectOption('blank_field');
+  await expect(save).toBeDisabled();
+  await page.getByLabel(copy('field 1 on page 1 is blank')).check();
   await expectNoViolations(page);
-  await page.getByRole('button', { name: copy('Accept and complete') }).click();
+  await save.click();
 
-  // One correction of a decided check, then the step is handed on.
-  await page.getByRole('button', { name: copy(`correct the checks of ${id}`) }).click();
-  const correction = page.getByRole('button', { name: copy('record the correction') }).last();
-  await page.getByLabel(copy('new value')).last().selectOption('alternative_method');
-  await page.getByLabel(copy('reason')).last().selectOption('miskeyed');
-  await correction.click();
-  await expect(page.getByText(copy('field 1 on page 1: [Placeholder: alternative method]'))).toBeVisible();
-  await page.getByRole('button', { name: copy('submit this step') }).click();
-  await expect(page.getByText(copy('step submitted, next step: attest'))).toBeVisible();
-
-  await page.goto(`${CONSOLE}#/`);
-  await page.getByRole('row').filter({ hasText: copy('attest') }).first().getByRole('button', { name: copy('claim') }).click();
-  await expect(page.getByRole('img', { name: /as stamped/u })).toBeVisible({ timeout: 60_000 });
-  await page.getByLabel(copy('I examined the original paper')).check();
-  await page.getByLabel(copy('pen impression in the paper')).check();
+  // The answer changed, which sends the request on to the look at the ink.
+  await page.getByRole('button', { name: copy(`change the answer for ${id}`) }).click();
+  await expect(answer).toHaveValue('blank_field');
+  await answer.selectOption('signed');
+  await save.click();
+  await expect(stamped).toBeVisible({ timeout: 60_000 });
   await page.getByLabel(copy('finding')).selectOption('no_sign_of_printing');
   await expectNoViolations(page);
   await page.getByRole('button', { name: copy('record the attestation') }).click();
-  await expect(page.getByRole('button', { name: copy('record the attestation') })).toHaveCount(0);
-  await page.getByRole('button', { name: copy('submit this step') }).click();
-  await expect(page.getByText(copy('step submitted, next step: file'))).toBeVisible();
 
-  await page.goto(`${CONSOLE}#/`);
-  await page.getByRole('row').filter({ hasText: copy('file') }).first().getByRole('button', { name: copy('claim') }).click();
   await expectNoViolations(page);
   await page.getByRole('button', { name: copy('shred'), exact: true }).click();
   await page.getByRole('button', { name: copy('shred now') }).click();

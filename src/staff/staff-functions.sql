@@ -9,7 +9,8 @@
 
 -- The acting staff member's ID, if they hold an unrevoked grant of any of
 -- p_roles; otherwise ERR_STAFF_ROLE_REQUIRED, so a disabled or unbound
--- staff member is refused everything. A role name outside the five is a
+-- staff member is refused everything. An admin holds staff too, never the
+-- other way round. A role name outside the two is a
 -- programming error.
 create or replace function app_require_staff_role(variadic p_roles text[]) returns text
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -18,11 +19,12 @@ declare
   v_role text;
 begin
   if cardinality(p_roles) = 0
-    or exists (select 1 from unnest(p_roles) r where r not in ('receiver', 'verifier', 'attester', 'custodian', 'admin')) then
+    or exists (select 1 from unnest(p_roles) r where r not in ('staff', 'admin')) then
     perform app_raise('ERR_INTERNAL');
   end if;
   select r.role into v_role from unnest(p_roles) with ordinality as r(role, position)
-  where v_staff is not null and exists (select 1 from staff_roles g where g.staff_id = v_staff and g.role = r.role and g.revoked_at is null)
+  where v_staff is not null and exists (select 1 from staff_roles g where g.staff_id = v_staff and g.revoked_at is null
+    and (g.role = r.role or (r.role = 'staff' and g.role = 'admin')))
   order by r.position limit 1;
   if v_role is null then
     perform app_raise('ERR_STAFF_ROLE_REQUIRED');

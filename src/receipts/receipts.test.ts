@@ -156,43 +156,32 @@ describe('receipts', () => {
 });
 
 describe('the custody timeline', () => {
-  it('shows each staff role, a correction beside the entry it corrects and the attestation, to the owning account and mode only', async () => {
-    const { arrange, createStamped, callStaff, scan, checkAll } = intakeFixtures;
-    const { live, test, otherLive, staffIDs } = await arrange(711);
+  it('shows the staff role, a changed answer beside the entry it replaces and the attestation, to the owning account and mode only', async () => {
+    const { arrange, createStamped, callStaff, scan, reviewed } = intakeFixtures;
+    const { live, test, otherLive } = await arrange(711);
     const stamped = await createStamped(live, 1, { form: { attestation: 'true' } });
     const { intake } = await scan([stamped]);
-    await callStaff(STAFF.verifier, `/intakes/${intake}/claim`, {});
-    const sheet = await checkAll(intake, stamped.id, { field: () => 'blank' });
-    await callStaff(STAFF.verifier, `/intakes/${intake}/outcome`, { request_id: stamped.id, outcome: 'signed' });
-    await callStaff(STAFF.verifier, `/intakes/${intake}/submit`, {});
-    await callStaff(STAFF.admin, `/intakes/${intake}/reopen`, { staff_id: staffIDs.get('verifier') });
-    const [checked] = await app.sql<{ seq: number }>(`select seq from custody_events where request_id = $1 and type = 'field.checked'`, [stamped.id]);
-    const corrected = await callStaff(STAFF.verifier, `/intakes/${intake}/correct`, {
-      request_id: stamped.id, seq: checked?.seq, correction: { field: 'field_result', position: sheet.fields[0]?.position, value: 'signed' }, reason: 'wrong_field_result',
-    });
-    expect(corrected.status, JSON.stringify(corrected.body)).toBe(200);
-    await callStaff(STAFF.verifier, `/intakes/${intake}/submit`, {});
-    await callStaff(STAFF.attester, `/intakes/${intake}/claim`, {});
-    const attested = await callStaff(STAFF.attester, `/intakes/${intake}/attest`, {
-      request_id: stamped.id, outcome: 'no_sign_of_printing',
-      checklist: { pen_impression: true, surface_ink: true, varying_pressure: true, no_toner_sheen: true, examined_original: true },
-    });
+    await reviewed(intake, stamped.id, { answer: 'blank_field', blankFields: [1] });
+    await callStaff(STAFF.clerk, `/intakes/${intake}/release`, {});
+    await callStaff(STAFF.admin, `/intakes/${intake}/claim`, {});
+    await reviewed(intake, stamped.id, { by: STAFF.admin });
+    const attested = await callStaff(STAFF.admin, `/intakes/${intake}/attest`, { request_id: stamped.id, outcome: 'no_sign_of_printing' });
     expect(attested.status, JSON.stringify(attested.body)).toBe(200);
 
     const timeline = await live.get(timelinePath(stamped.id));
     expect(timeline.status, JSON.stringify(timeline.body)).toBe(200);
     const events = timeline.body['events'] as { seq: number; type: string; actor: string; role: string | null; corrects_seq: number | null; correction: unknown; details: Record<string, unknown> }[];
     const roleOf = (type: string) => [...new Set(events.filter((event) => event.type === type).map((event) => `${event.actor}:${String(event.role)}`))];
-    expect(roleOf('intake.page_matched')).toEqual(['staff:receiver']);
-    expect(roleOf('field.checked')).toEqual(['staff:verifier']);
-    expect(roleOf('attestation.recorded')).toEqual(['staff:attester']);
+    expect(roleOf('intake.page_matched')).toEqual(['staff:staff']);
+    expect(roleOf('request.reviewed')).toEqual(['staff:staff']);
+    expect(roleOf('attestation.recorded')).toEqual(['staff:staff']);
     expect(roleOf('request.created')).toEqual(['account:null']);
-    const correction = events.find((event) => event.type === 'correction');
-    expect(correction).toMatchObject({
-      actor: 'staff', role: 'verifier', corrects_seq: checked?.seq,
-      correction: { field: 'field_result', value: 'signed', previous: 'blank', reason: 'wrong_field_result' },
+    const first = events.find((event) => event.type === 'request.reviewed');
+    expect(first).toMatchObject({ details: { answer: 'blank_field', blank_fields: [1] } });
+    expect(events.find((event) => event.type === 'correction')).toMatchObject({
+      actor: 'staff', role: 'staff', corrects_seq: first?.seq,
+      correction: { value: { answer: 'signed', blank_fields: [] }, previous: { answer: 'blank_field', blank_fields: [1] } },
     });
-    expect(events.find((event) => event.seq === checked?.seq)).toMatchObject({ type: 'field.checked', details: { result: 'blank' } });
     // No hashes without traceability: not even the split scan's.
     expect(events.find((event) => event.type === 'intake.split')?.details).not.toHaveProperty('sha256');
 

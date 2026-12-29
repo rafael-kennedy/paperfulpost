@@ -1,11 +1,11 @@
-// The original paper after the checks: the custodian files a hold in its
-// sleeve or shreds it, the request closes with its receipt
+// The original paper after its review: whoever holds the envelope files a
+// hold in its sleeve or shreds it, the request closes with its receipt
 // and the intake with it, the caller extends a hold before it ends and
 // asks for a release it confirms with a fresh sign-in, a legal hold keeps
 // a release for an admin, the shred list names what is due, later custody
-// entries get addenda, and an admin reopens a closed intake to correct it.
+// entries get addenda, and an admin reopens a closed intake to change its answer.
 import { describe, expect, it } from 'vitest';
-import { AUDIT_RELEASE_ADDRESS_VIEWED, AUDIT_STAFF_INTAKE_CLOSED, AUDIT_STAFF_RELEASE_ADDRESS_VIEWED } from '@/audit/audit-shared';
+import { AUDIT_RELEASE_ADDRESS_VIEWED, AUDIT_STAFF_INTAKE_CLAIMED, AUDIT_STAFF_INTAKE_CLOSED, AUDIT_STAFF_RELEASE_ADDRESS_VIEWED } from '@/audit/audit-shared';
 import { accountSessionsTable, accountUsersTable } from '@/auth/auth-schema';
 import { generateAccountSession } from '@/auth/generate-account-session';
 import { generateAccountUser } from '@/auth/generate-account-user';
@@ -24,7 +24,7 @@ import { TEST_API_SECRETS, useTestApp } from '@/test-utils/setup-app';
 import type { TestClient } from '@/test-utils/test-client';
 
 const app = useTestApp();
-const { arrange, createStamped, callStaff, scan, checkAll, readRequest, eventTypes } = createIntakeFixtures(app);
+const { arrange, createStamped, callStaff, scan, reviewed, readSheet, readRequest, eventTypes } = createIntakeFixtures(app);
 
 const HOLD = { 'original[disposition]': 'hold', 'original[hold_days]': '30' };
 const TO = { name: 'Avery Quinn', line1: '100 Example St', city: 'Springfield', state: 'IL', postal_code: '62701' };
@@ -45,16 +45,12 @@ async function chargeLines(id: string): Promise<{ line: string; state: string; a
     [id, 'hold', 'hold_extension', 'release']);
 }
 
-// Scanned, checked and signed, by a member per role or all by soleStaff:
-// the intake waits at its file step.
-async function checkedToFile(stamped: Stamped, results: Parameters<typeof checkAll>[2] = {}, soleStaff?: string): Promise<string> {
-  const verifier = soleStaff ?? STAFF.verifier;
-  const { intake } = await scan([stamped], soleStaff);
-  await callStaff(verifier, `/intakes/${intake}/claim`, {});
-  await checkAll(intake, stamped.id, { ...results, by: verifier });
-  await callStaff(verifier, `/intakes/${intake}/outcome`, { request_id: stamped.id, outcome: 'signed' });
-  expect((await callStaff(verifier, `/intakes/${intake}/submit`, {})).body).toEqual({ step: 'file' });
-  expect((await callStaff(soleStaff ?? STAFF.custodian, `/intakes/${intake}/claim`, {})).body).toMatchObject({ step: 'file' });
+// Scanned and answered, all signed if not given, by one person: the intake
+// waits at its file step.
+async function reviewedToFile(stamped: Stamped, given: Parameters<typeof reviewed>[2] = {}): Promise<string> {
+  const { intake } = await scan([stamped], given.by);
+  await reviewed(intake, stamped.id, given);
+  expect((await callStaff(given.by ?? STAFF.clerk, `/intakes/${intake}`)).body).toMatchObject({ step: 'file' });
   return intake;
 }
 
@@ -90,16 +86,16 @@ describe('filing and shredding at the file step', () => {
   it('files a hold, closing the request with its receipt and the intake, and extends it until it ends, when it joins the shred list', async () => {
     const { live } = await arrangeTraceable(701);
     const stamped = await createStamped(live, 1, { form: HOLD });
-    const intake = await checkedToFile(stamped);
+    const intake = await reviewedToFile(stamped);
     expect(await readAddenda(live, stamped.id)).toEqual({ receipt: null, addenda: 0 });
-    expect((await callStaff(STAFF.custodian, `/intakes/${intake}/file_sheet`)).body).toMatchObject({
+    expect((await callStaff(STAFF.clerk, `/intakes/${intake}/file_sheet`)).body).toMatchObject({
       data: [{ request_id: stamped.id, disposition: 'hold', to_dispose: true, may_shred: false }],
     });
     // A hold before it ends is never shredded.
-    expect((await callStaff(STAFF.custodian, `/intakes/${intake}/shred`, { request_id: stamped.id })).body)
+    expect((await callStaff(STAFF.clerk, `/intakes/${intake}/shred`, { request_id: stamped.id })).body)
       .toEqual({ error: 'ERR_TRANSITION_INVALID' });
 
-    const filed = await callStaff(STAFF.custodian, `/intakes/${intake}/file`, { request_id: stamped.id, sleeve: 'A-001' });
+    const filed = await callStaff(STAFF.clerk, `/intakes/${intake}/file`, { request_id: stamped.id, sleeve: 'A-001' });
     expect(filed.body).toEqual({ intake_state: 'completed' });
     const original = await readOriginal(live, stamped.id);
     expect(original).toMatchObject({ disposition: 'hold', state: 'held', release: null });
@@ -110,7 +106,7 @@ describe('filing and shredding at the file step', () => {
     expect((await eventTypes(stamped.id)).filter((type) => type === 'original.disposed')).toHaveLength(1);
     expect((await readAddenda(live, stamped.id)).receipt).not.toBeNull();
     expect(await chargeLines(stamped.id)).toEqual([{ line: 'hold', state: 'settled', amount: 500 }]);
-    expect((await callStaff(STAFF.custodian, '/originals/shred_list')).body).toEqual({ data: [] });
+    expect((await callStaff(STAFF.clerk, '/originals/shred_list')).body).toEqual({ data: [] });
 
     // Extended twice: a line of its own each time, settled at once, each
     // after a signed addendum.
@@ -129,21 +125,21 @@ describe('filing and shredding at the file step', () => {
     app.clock.advance(Date.parse(extended.held_until ?? '') - app.clock.now().getTime() + HOUR);
     expect((await live.post(`/v1/signature_requests/${stamped.id}/extend_original`, { json: { hold_days: 30 } })).body)
       .toMatchObject({ error: { code: 'hold_ended' } });
-    expect((await callStaff(STAFF.custodian, '/originals/shred_list')).body).toMatchObject({
+    expect((await callStaff(STAFF.clerk, '/originals/shred_list')).body).toMatchObject({
       data: [{ kind: 'original', reason: 'hold_expired', request_id: stamped.id, sleeve: 'A-001' }],
     });
-    expect((await callStaff(STAFF.custodian, '/originals/shred', { request_id: stamped.id })).status).toBe(200);
+    expect((await callStaff(STAFF.clerk, '/originals/shred', { request_id: stamped.id })).status).toBe(200);
     expect(await readOriginal(live, stamped.id)).toMatchObject({ state: 'destroyed' });
     expect((await eventTypes(stamped.id)).filter((type) => type === 'original.disposed')).toHaveLength(2);
     expect((await readAddenda(live, stamped.id)).addenda).toBe(3);
   });
 
-  it('lets one person holding every role take an envelope from pickup to shred, closing the request and the intake', async () => {
-    const { live, staffIDs } = await arrangeTraceable(702);
-    await app.sql('update staff set disabled_at = now() where id <> $1', [staffIDs.get('everyone')]);
+  it('lets an admin with no other role take an envelope from opening to shred in one claim, closing the request and the intake', async () => {
+    const { live } = await arrangeTraceable(702);
     const stamped = await createStamped(live, 1);
-    const intake = await checkedToFile(stamped, {}, STAFF.everyone);
-    const shredded = await callStaff(STAFF.everyone, `/intakes/${intake}/shred`, { request_id: stamped.id });
+    const intake = await reviewedToFile(stamped, { by: STAFF.admin });
+    expect(await app.sql('select id from audit_events where action = $1', [AUDIT_STAFF_INTAKE_CLAIMED])).toEqual([]);
+    const shredded = await callStaff(STAFF.admin, `/intakes/${intake}/shred`, { request_id: stamped.id });
     expect(shredded.body).toEqual({ intake_state: 'completed' });
     expect(await readOriginal(live, stamped.id)).toMatchObject({ disposition: 'destroy', state: 'destroyed', held_until: null });
     expect(await app.sql('select state, closed_at is not null as closed from intakes where id = $1', [intake])).toEqual([{ state: 'completed', closed: true }]);
@@ -157,17 +153,17 @@ describe('filing and shredding at the file step', () => {
 });
 
 describe('the file step without the claim', () => {
-  it('refuses filing and shredding at intake from a custodian who does not hold the intake, writing nothing', async () => {
+  it('refuses filing and shredding at intake from staff who do not hold the intake, writing nothing', async () => {
     const { live } = await arrangeTraceable(703);
     const held = await createStamped(live, 1, { form: HOLD });
     const shredded = await createStamped(live, 1);
-    const heldIntake = await checkedToFile(held);
+    const heldIntake = await reviewedToFile(held);
     expect((await callStaff(STAFF.admin, `/intakes/${heldIntake}/release`, {})).status).toBe(200);
-    const shredIntake = await checkedToFile(shredded);
+    const shredIntake = await reviewedToFile(shredded);
     expect((await callStaff(STAFF.admin, `/intakes/${shredIntake}/release`, {})).status).toBe(200);
-    expect((await callStaff(STAFF.custodian, `/intakes/${heldIntake}/file`, { request_id: held.id, sleeve: 'D-004' })).body)
+    expect((await callStaff(STAFF.clerk, `/intakes/${heldIntake}/file`, { request_id: held.id, sleeve: 'D-004' })).body)
       .toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
-    expect((await callStaff(STAFF.custodian, `/intakes/${shredIntake}/shred`, { request_id: shredded.id })).body)
+    expect((await callStaff(STAFF.clerk, `/intakes/${shredIntake}/shred`, { request_id: shredded.id })).body)
       .toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
     expect(await app.sql('select request_id from originals where request_id in ($1, $2)', [held.id, shredded.id])).toEqual([]);
     expect(await app.sql('select state from intakes where id in ($1, $2) and closed_at is not null', [heldIntake, shredIntake])).toEqual([]);
@@ -179,8 +175,8 @@ describe('a release', () => {
     const { live, account, liveKey } = await arrangeTraceable(711);
     await insertGeneratedRow(app.sql, priceListTable, generatePriceLine({ line: 'release', cents: 700, effectiveFrom: new Date(0) }, createRng(7110)));
     const stamped = await createStamped(live, 1, { form: HOLD });
-    const intake = await checkedToFile(stamped);
-    await callStaff(STAFF.custodian, `/intakes/${intake}/file`, { request_id: stamped.id, sleeve: 'B-002' });
+    const intake = await reviewedToFile(stamped);
+    await callStaff(STAFF.clerk, `/intakes/${intake}/file`, { request_id: stamped.id, sleeve: 'B-002' });
 
     app.fetcher.handlers.set('https://api.lob.com/v1/us_verifications', () => Response.json({ deliverability: 'deliverable' }));
     const asked = await live.post(`/v1/signature_requests/${stamped.id}/release_original`, { json: { to: TO } });
@@ -189,7 +185,7 @@ describe('a release', () => {
     expect(release).toMatchObject({ status: 'pending', tracking_number: null });
     // The dashboard's confirm button takes the release ID from this view.
     expect(requestViewSchema.parse(await readRequest(live, stamped.id)).result?.original.release?.id).toBe(release?.id);
-    expect((await callStaff(STAFF.custodian, '/originals/releases')).body).toEqual({ data: [] });
+    expect((await callStaff(STAFF.clerk, '/originals/releases')).body).toEqual({ data: [] });
 
     const confirmPath = { method: 'POST', path: `/live/original_releases/${release?.id ?? ''}/confirm` };
     const tokens = await signIn(account.accountID, 7111);
@@ -210,14 +206,14 @@ describe('a release', () => {
       .toMatchObject({ error: { code: 'original_release_exists' } });
 
     await app.sql('update requests set legal_hold = true where id = $1', [stamped.id]);
-    expect((await callStaff(STAFF.custodian, '/originals/releases')).body).toEqual({ data: [] });
-    expect((await callStaff(STAFF.everyone, '/originals/releases')).body).toMatchObject({ data: [{ request_id: stamped.id, legal_hold: true, sleeve: 'B-002' }] });
+    expect((await callStaff(STAFF.clerk, '/originals/releases')).body).toEqual({ data: [] });
+    expect((await callStaff(STAFF.admin, '/originals/releases')).body).toMatchObject({ data: [{ request_id: stamped.id, legal_hold: true, sleeve: 'B-002' }] });
     const mail = { request_id: stamped.id, tracking_number: '9400111899223344556677' };
-    expect((await callStaff(STAFF.custodian, '/originals/releases/mail', mail)).body).toEqual({ error: 'ERR_STAFF_ROLE_REQUIRED' });
-    const address = await callStaff(STAFF.everyone, `/originals/releases/${stamped.id}/address`, {});
+    expect((await callStaff(STAFF.clerk, '/originals/releases/mail', mail)).body).toEqual({ error: 'ERR_STAFF_ROLE_REQUIRED' });
+    const address = await callStaff(STAFF.admin, `/originals/releases/${stamped.id}/address`, {});
     expect(address.body).toEqual({ address: TO });
     expect(await app.sql('select subject_id from audit_events where action = $1', [AUDIT_STAFF_RELEASE_ADDRESS_VIEWED])).toEqual([{ subject_id: stamped.id }]);
-    expect((await callStaff(STAFF.everyone, '/originals/releases/mail', mail)).status).toBe(200);
+    expect((await callStaff(STAFF.admin, '/originals/releases/mail', mail)).status).toBe(200);
 
     expect(await readOriginal(live, stamped.id)).toMatchObject({ state: 'released', release: { id: release?.id, status: 'mailed', tracking_number: mail.tracking_number } });
     expect(await chargeLines(stamped.id)).toContainEqual({ line: 'release', state: 'settled', amount: 700 });
@@ -234,8 +230,8 @@ describe('an unconfirmed release', () => {
     const asked: Stamped[] = [];
     for (const sleeve of ['E-001', 'E-002']) {
       const stamped = await createStamped(live, 1, { form: HOLD });
-      const intake = await checkedToFile(stamped);
-      await callStaff(STAFF.custodian, `/intakes/${intake}/file`, { request_id: stamped.id, sleeve });
+      const intake = await reviewedToFile(stamped);
+      await callStaff(STAFF.clerk, `/intakes/${intake}/file`, { request_id: stamped.id, sleeve });
       expect((await live.post(`/v1/signature_requests/${stamped.id}/release_original`, { json: { to: TO } })).status).toBe(200);
       asked.push(stamped);
     }
@@ -254,24 +250,20 @@ describe('an unconfirmed release', () => {
   });
 });
 
-describe('a correction after the intake closed', () => {
-  it('reopens the closed intake for an admin-chosen verifier and closes the request once the correction completes it', async () => {
+describe('an answer changed after the intake closed', () => {
+  it('reopens the closed intake for the admin and closes the request once the new answer completes it', async () => {
     const { live, staffIDs } = await arrangeTraceable(721);
     const stamped = await createStamped(live, 1, { form: HOLD });
-    const intake = await checkedToFile(stamped, { field: () => 'blank' });
+    const intake = await reviewedToFile(stamped, { answer: 'blank_field', blankFields: [1] });
     expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'requires_action' });
-    expect((await callStaff(STAFF.custodian, `/intakes/${intake}/file`, { request_id: stamped.id, sleeve: 'C-003' })).body).toEqual({ intake_state: 'missing_page' });
+    expect((await callStaff(STAFF.clerk, `/intakes/${intake}/file`, { request_id: stamped.id, sleeve: 'C-003' })).body).toEqual({ intake_state: 'missing_page' });
     const [before] = await app.sql<{ closed: boolean }>('select closed_at is not null as closed from requests where id = $1', [stamped.id]);
     expect(before?.closed).toBe(false);
 
-    expect((await callStaff(STAFF.admin, `/intakes/${intake}/reopen`, { staff_id: staffIDs.get('verifier') })).status).toBe(200);
-    expect(await app.sql('select state, closed_at from intakes where id = $1', [intake])).toEqual([{ state: 'split', closed_at: null }]);
-    const [field] = await app.sql<{ seq: number; position: number }>(`select seq, (body->>'position')::int as position from custody_events
-      where request_id = $1 and type = 'field.checked' order by seq desc limit 1`, [stamped.id]);
-    const fixed = await callStaff(STAFF.verifier, `/intakes/${intake}/correct`, {
-      request_id: stamped.id, seq: field?.seq, correction: { field: 'field_result', position: field?.position, value: 'signed' }, reason: 'wrong_field_result',
-    });
-    expect(fixed.status, JSON.stringify(fixed.body)).toBe(200);
+    expect((await callStaff(STAFF.admin, `/intakes/${intake}/reopen`, {})).status).toBe(200);
+    expect(await app.sql('select state, closed_at, assigned_to from intakes where id = $1', [intake])).toEqual([{ state: 'split', closed_at: null, assigned_to: staffIDs.get('admin') }]);
+    expect(await readSheet(intake, stamped.id, STAFF.admin)).toMatchObject({ answer: 'blank_field', blank_fields: [1] });
+    await reviewed(intake, stamped.id, { by: STAFF.admin });
     expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'completed' });
     const [after] = await app.sql<{ closed: boolean }>('select closed_at is not null as closed from requests where id = $1', [stamped.id]);
     expect(after?.closed).toBe(true);

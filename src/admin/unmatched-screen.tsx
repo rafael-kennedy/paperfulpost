@@ -1,6 +1,6 @@
 // Unmatched mail, for an admin: claim an envelope, look at it, search for
 // the request by the signer's exact name and the page count, and send it
-// back to the scan step for a receiver to match by hint.
+// back to the scan step to be matched by hint.
 import { useState } from 'react';
 import { z } from 'zod';
 import { unmatchedIntakeSchema, unmatchedSearchResultSchema, type UnmatchedSearchResult } from '@/admin/admin-shared';

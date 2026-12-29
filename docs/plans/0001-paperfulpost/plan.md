@@ -556,6 +556,13 @@ so it is specified:
 
 ### Intake: modeling the manual steps (decision 4)
 
+> **Amended 2026-12-29 by [plan 0011](../0011-simpler-intake/plan.md).** One
+> role, `staff` (an `admin` holds it too), does every step under one claim.
+> The pickup log, split review, crop hashes, postmark plant, postage kind,
+> return address and ink checklist are gone. The content and signature block
+> checks are one answer per document. Where the text below differs, plan
+> 0011 wins.
+
 A person does the physical work; the software makes each step a small
 form that cannot be skipped and records who did it. Uploading and
 confirming are separate roles, and one person may hold both.

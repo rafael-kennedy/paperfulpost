@@ -30,11 +30,11 @@ export const BRANDING_STYLES = ['standard', 'unbranded'] as const;
 export const ORIGINAL_DISPOSITIONS = ['destroy', 'hold'] as const;
 export const SIGNATURE_FIELD_SOURCES = ['tag', 'anchor', 'rect', 'appended'] as const;
 export const SIGNATURE_FIELD_KINDS = ['sign', 'date'] as const;
-// A field's result at the verifier's field check.
-export const SIGNATURE_FIELD_RESULTS = ['signed', 'blank', 'unclear', 'alternative_method'] as const;
+// A field's result from the staff review.
+export const SIGNATURE_FIELD_RESULTS = ['signed', 'blank', 'unclear'] as const;
 // The shortest expires_in_days a request may have.
 export const MIN_EXPIRES_IN_DAYS = 7;
-// The attester's three outcomes.
+// What the look at the ink can find.
 export const ATTESTATION_OUTCOMES = ['no_sign_of_printing', 'printed', 'alternative_method'] as const;
 
 // A signature request as the dashboard reads it from the dashboard API:

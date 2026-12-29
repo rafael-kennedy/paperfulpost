@@ -1,6 +1,6 @@
--- The paper of each request once it arrives: the custodian files it in a
+-- The paper of each request once it arrives: staff file it in a
 -- numbered sleeve or shreds it at the end of an intake
--- (step file, under the custodian's claim), later shreds what the shred
+-- (step file, under the envelope's claim), later shreds what the shred
 -- list says is due, and mails the releases account users confirmed. The
 -- caller extends a hold and asks for a release; the account user confirms
 -- a release with a fresh step-up. A request is closed (requests.closed_at)
@@ -101,7 +101,7 @@ begin
 end
 $$;
 
--- The custodian's sheet at an intake's file step: each request whose
+-- The sheet at an intake's file step: each request whose
 -- paper this intake brought, with its disposition, whether its pages are
 -- still to be filed or shredded, its sleeve if already filed, and whether
 -- it may be shredded now. IDs and codes only.
@@ -111,7 +111,7 @@ language plpgsql volatile security definer set search_path = public, pg_temp as 
 declare
   v_intake intakes;
 begin
-  perform app_require_staff_role('custodian');
+  perform app_require_staff_role('staff');
   v_intake := app_intake_claimed(p_intake_id);
   perform app_intake_require_step(v_intake, 'file');
   return query
@@ -125,7 +125,7 @@ end
 $$;
 
 -- The request at an intake's file step whose paper this intake brought
--- and the custodian has not yet filed or shredded, locked.
+-- and nobody has filed or shredded yet, locked.
 create or replace function app_intake_paper_request(p_intake intakes, p_request_id text) returns requests
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -152,7 +152,7 @@ create or replace function staff_original_file(p_intake_id text, p_request_id te
 returns table (filed_for_hold boolean, closed boolean, hold_until timestamptz, frozen_received_at timestamptz, intake_state text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('custodian');
+  v_staff text := app_require_staff_role('staff');
   v_intake intakes;
   v_request requests;
   v_existing originals;
@@ -196,7 +196,7 @@ create or replace function staff_original_shred_at_intake(p_intake_id text, p_re
 returns table (closed boolean, intake_state text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('custodian');
+  v_staff text := app_require_staff_role('staff');
   v_intake intakes;
   v_request requests;
   v_existing originals;
@@ -230,7 +230,7 @@ create or replace function staff_shred_list()
 returns table (kind text, reason text, request_id text, intake_id text, scan_page integer, sleeve text, due timestamptz)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
-  perform app_require_staff_role('custodian');
+  perform app_require_staff_role('staff');
   return query
     select * from (
       select 'original'::text, d.reason, d.request_id, null::text, null::integer, d.sleeve, app_original_shred_due(d.request, d.reason, d.hold_until)
@@ -259,7 +259,7 @@ $$;
 create or replace function staff_original_shred(p_request_id text) returns boolean
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('custodian');
+  v_staff text := app_require_staff_role('staff');
   v_request requests;
   v_original originals;
   v_reason text;
@@ -289,7 +289,7 @@ create or replace function staff_page_shred(p_intake_id text, p_scan_page intege
 returns table (request_id text, bound boolean)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('custodian');
+  v_staff text := app_require_staff_role('staff');
   v_page intake_pages;
   v_request requests;
 begin
@@ -312,12 +312,12 @@ end
 $$;
 
 -- Shreds an unmatched envelope's paper 90 days after it arrived, logged
--- on the pickups chain. The intake closes as discarded; its upload goes
+-- in the audit log. The intake closes as discarded; its upload goes
 -- by the retention pass.
 create or replace function staff_unmatched_shred(p_intake_id text) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('custodian');
+  v_staff text := app_require_staff_role('staff');
   v_intake intakes;
 begin
   select * into v_intake from intakes i where i.id = p_intake_id for update;
@@ -325,7 +325,6 @@ begin
     perform app_raise('ERR_NOT_FOUND');
   end if;
   update intakes set state = 'discarded', closed_at = app_now(), assigned_to = null, assigned_at = null where id = v_intake.id;
-  perform app_custody_append_global('pickups', 'intake.shredded', jsonb_build_object('intake_id', v_intake.id));
   perform app_audit('AUDIT_STAFF_INTAKE_CLOSED', 'intake', v_intake.id, null, null, jsonb_build_object('state', 'discarded'));
 end
 $$;
@@ -336,7 +335,7 @@ create or replace function staff_release_list()
 returns table (request_id text, release_id text, sleeve text, legal_hold boolean, confirmed_at timestamptz)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('custodian', 'admin');
+  v_staff text := app_require_staff_role('staff', 'admin');
 begin
   return query
     select o.request_id, o.release_id, o.sleeve, r.legal_hold, o.release_confirmed_at
@@ -347,7 +346,7 @@ begin
 end
 $$;
 
--- The confirmed release of a held original, locked: a custodian's, or
+-- The confirmed release of a held original, locked: any staff member's, or
 -- only an admin's under legal hold.
 create or replace function app_release_confirmed(p_request_id text, p_staff_id text) returns requests
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -372,7 +371,7 @@ create or replace function staff_release_address(p_request_id text)
 returns table (account_id text, mode text, data_key_wrapped text, key_version integer, address_sealed text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('custodian', 'admin');
+  v_staff text := app_require_staff_role('staff', 'admin');
   v_request requests;
 begin
   v_request := app_release_confirmed(p_request_id, v_staff);
@@ -389,7 +388,7 @@ $$;
 create or replace function staff_release_mail(p_request_id text, p_tracking_number text) returns timestamptz
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  v_staff text := app_require_staff_role('custodian', 'admin');
+  v_staff text := app_require_staff_role('staff', 'admin');
   v_request requests;
   v_original originals;
   v_due timestamptz := app_now() + interval '90 days';
@@ -544,7 +543,7 @@ $$;
 create or replace function staff_request_close_if_done(p_request_id text) returns boolean
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
-  perform app_require_staff_role('verifier', 'attester', 'custodian');
+  perform app_require_staff_role('staff');
   if p_request_id is distinct from app_current_staff_request_id() then
     perform app_raise('ERR_NOT_FOUND');
   end if;

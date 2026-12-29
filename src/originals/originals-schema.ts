@@ -7,7 +7,7 @@ import { staffTable } from '@/staff/staff-schema';
 
 const timestamps = { withTimezone: true } as const;
 
-// The paper of one request once a custodian has it: held in a numbered
+// The paper of one request once staff filed it: held in a numbered
 // sleeve (until hold_until for a hold; until it is shredded for a destroy
 // disposition or a request that ended without an outcome), destroyed, or
 // released by tracked mail to an address the account gave and
@@ -27,7 +27,7 @@ export const originalsTable = pgTable('originals', {
   destroyedBy: text('destroyed_by').references(() => staffTable.id),
   releaseID: text('release_id'),
   // pending until the account user confirms with a fresh step-up,
-  // confirmed until a custodian mails it, then mailed.
+  // confirmed until staff mail it, then mailed.
   releaseStatus: text('release_status'),
   releaseAddressSealed: text('release_address_sealed'),
   releaseRequestedAt: timestamp('release_requested_at', timestamps),

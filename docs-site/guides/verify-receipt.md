@@ -2,7 +2,7 @@
 
 Accounts with traceability get a signed receipt for each signature request once it is final, in `result.receipt` and in [the custody timeline](/reference/signature-requests). You can check it offline, years later, without calling us.
 
-A receipt states only what our staff observed: that paper bearing this request's page codes came back by mail, which checks were made on it and by which staff role, and the attester's finding when attestation was ordered. It never says a signature was made by hand by a particular person.
+A receipt states only what our staff observed: that paper bearing this request's page codes came back by mail, what they found on review, and the ink finding when attestation was ordered. It never says a signature was made by hand by a particular person.
 
 ## What you get
 

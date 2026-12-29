@@ -77,7 +77,7 @@ function createTestStaffApp(page: string = PAGE) {
   return { request, queries, alerts };
 }
 
-async function grantDesk(role: 'receiver' | 'admin' = 'receiver'): Promise<string> {
+async function grantDesk(role: 'staff' | 'admin' = 'staff'): Promise<string> {
   const rng = createRng(11);
   const staff = generateStaff({ email: 'desk@example.com' }, rng);
   await insertGeneratedRow(app.sql, staffTable, staff);
@@ -122,7 +122,7 @@ describe('staff host', () => {
     const staff = createTestStaffApp();
     const token = await signAccessJWT();
     const first = await staff.request(token);
-    expect([first.status, await first.json()]).toEqual([200, { staff_id: staffID, email: 'desk@example.com', roles: ['receiver'] }]);
+    expect([first.status, await first.json()]).toEqual([200, { staff_id: staffID, email: 'desk@example.com', roles: ['staff'] }]);
     expect(first.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
     expect((await staff.request(token)).status).toBe(200);
     expect(await listAuditActions()).toEqual(['AUDIT_STAFF_SIGNED_IN', 'AUDIT_STAFF_SUBJECT_BOUND']);

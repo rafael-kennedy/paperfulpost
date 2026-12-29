@@ -17,10 +17,9 @@ export const AUDIT_STAFF_SUBJECT_BOUND = 'AUDIT_STAFF_SUBJECT_BOUND';
 export const AUDIT_STAFF_SIGNED_IN = 'AUDIT_STAFF_SIGNED_IN';
 export const AUDIT_STAFF_ACCESS_REFUSED = 'AUDIT_STAFF_ACCESS_REFUSED';
 
-// The staff intake (src/intake/intake-functions.sql): a pickup logged, an
-// envelope opened, a claim taken or released, a scan with no match sent
-// to the unmatched list, an intake split, and every document view.
-export const AUDIT_STAFF_PICKUP_LOGGED = 'AUDIT_STAFF_PICKUP_LOGGED';
+// The staff intake (src/intake/intake-functions.sql): an envelope opened,
+// a claim taken or released, a scan with no match sent to the unmatched
+// list, an intake split, and every document view.
 export const AUDIT_STAFF_INTAKE_OPENED = 'AUDIT_STAFF_INTAKE_OPENED';
 export const AUDIT_STAFF_INTAKE_CLAIMED = 'AUDIT_STAFF_INTAKE_CLAIMED';
 export const AUDIT_STAFF_INTAKE_RELEASED = 'AUDIT_STAFF_INTAKE_RELEASED';

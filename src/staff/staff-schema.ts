@@ -46,7 +46,7 @@ export const staffRolesTable = pgTable('staff_roles', {
 }, (t) => [
   primaryKey({ columns: [t.staffID, t.role, t.grantedAt] }),
   uniqueIndex('staff_roles_active_unique').on(t.staffID, t.role).where(sql`${t.revokedAt} is null`),
-  check('staff_roles_role', sql`${t.role} in ('receiver', 'verifier', 'attester', 'custodian', 'admin')`),
+  check('staff_roles_role', sql`${t.role} in ('staff', 'admin')`),
   check('staff_roles_revoked_after_grant', sql`${t.revokedAt} is null or ${t.revokedAt} >= ${t.grantedAt}`),
 ]);
 

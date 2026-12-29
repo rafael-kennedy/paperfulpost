@@ -1,5 +1,4 @@
-// Pickup and Open, the first two steps of an intake. A pickup is logged
-// with its box and envelope count. Opening one envelope takes its image
+// Open, the first step of an intake. Opening one envelope takes its image
 // and its contents: PDF, JPEG or PNG only, told apart by their first
 // bytes, never by name or declared type; at most MAX_SCAN_BYTES in all and
 // MAX_SCAN_PAGES pages or photos. A PDF's pages are counted by the pdf
@@ -9,7 +8,7 @@
 // refused upload stores nothing.
 import { sql } from 'drizzle-orm';
 import { DAY } from '@/clock/clock-contract';
-import { computeSHA256Hex, createPublicID } from '@/crypto/crypto-contract';
+import { createPublicID } from '@/crypto/crypto-contract';
 import { queryRows } from '@/database/database-contract';
 import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
 import { createParamError } from '@/errors/app-error';
@@ -38,14 +37,6 @@ export function intakeSealing(intake: IntakeKey, objectKey: string): DocumentSea
   return { ...intakeVaultContext(intake), document: { kind: 'intake_scan', objectID: objectKey } };
 }
 
-export async function logPickup(call: StaffCall, body: { readonly box: string; readonly envelope_count: number }): Promise<string> {
-  const pickupID = createPublicID('pku');
-  const pickedUpAt = call.deps.clock.now().toISOString();
-  await runStaffTransaction(call.deps, call.login, async (tx) => queryRows(tx,
-    sql`select staff_pickup_log(${pickupID}, ${body.box}, ${body.envelope_count}, ${pickedUpAt}::timestamptz)`));
-  return pickupID;
-}
-
 type CheckedFile = { readonly kind: ScanKind; readonly bytes: Uint8Array; readonly pages: number };
 
 async function checkFiles(call: StaffCall, files: readonly Uint8Array[]): Promise<CheckedFile[]> {
@@ -69,18 +60,10 @@ async function checkEnvelope(call: StaffCall, bytes: Uint8Array): Promise<void> 
   }
 }
 
-type Stored = { readonly objectKey: string; readonly sha256: string };
-
-async function sealAndStore(call: StaffCall, key: IntakeKey, file: { readonly objectKey: string; readonly bytes: Uint8Array }): Promise<Stored> {
+async function sealAndStore(call: StaffCall, key: IntakeKey, file: { readonly objectKey: string; readonly bytes: Uint8Array }): Promise<string> {
   const sealed = await sealBytes(call.deps.vault, intakeSealing(key, file.objectKey), file.bytes);
   await call.deps.blobs.put(file.objectKey, sealed, 'application/octet-stream');
-  return { objectKey: file.objectKey, sha256: await computeSHA256Hex(file.bytes) };
-}
-
-async function sealReturnAddress(call: StaffCall, key: IntakeKey, address: OpenBody['return_address']): Promise<string | null> {
-  if (address === null) return null;
-  const sealed = await call.deps.vault.sealFields(intakeVaultContext(key), { return_address: JSON.stringify(address) });
-  return sealed['return_address'] ?? null;
+  return file.objectKey;
 }
 
 const UNFINISHED_RETENTION_MS = 90 * DAY;
@@ -91,28 +74,24 @@ export async function openIntake(call: StaffCall, body: OpenBody): Promise<strin
   const checked = await checkFiles(call, body.files.map((file) => decodeUploadBase64(file.data_base64, 'files')));
   const intakeID = createPublicID('itk');
   const key = { intakeID, ...(await call.deps.vault.createDataKey({ accountID: 'intake', mode: 'none', subjectID: intakeID })) };
-  const stored: Stored[] = [];
+  const stored: string[] = [];
   try {
     const sources: IntakeSource[] = [];
     for (const [index, file] of checked.entries()) {
       stored.push(await sealAndStore(call, key, { objectKey: `intake/${intakeID}/${String(index)}`, bytes: file.bytes }));
       sources.push({ object_key: `intake/${intakeID}/${String(index)}`, kind: file.kind, pages: file.pages });
     }
-    const image = await sealAndStore(call, key, { objectKey: `intake/${intakeID}/envelope`, bytes: envelope });
-    stored.push(image);
-    const sealedEnvelope = {
-      object_key: image.objectKey, data_key_wrapped: key.dataKeyWrapped, key_version: key.keyVersion, postmark_date: body.postmark_date,
-      postmark_text: body.postmark_text, postage_kind: body.postage_kind, return_address_sealed: await sealReturnAddress(call, key, body.return_address),
-    };
-    const hashes = { envelope: image.sha256, sources: stored.slice(0, -1).map((file) => file.sha256) };
+    const envelopeKey = await sealAndStore(call, key, { objectKey: `intake/${intakeID}/envelope`, bytes: envelope });
+    stored.push(envelopeKey);
+    const sealedEnvelope = { object_key: envelopeKey, data_key_wrapped: key.dataKeyWrapped, key_version: key.keyVersion, postmark_date: body.postmark_date };
     // A scan never finished is deleted 90 days after arrival
     // (app_intake_upload_due).
     const now = call.deps.clock.now();
     await putDeadlineMarker(call.deps.deadlines, { dueAt: new Date(now.getTime() + UNFINISHED_RETENTION_MS), granularity: 'hour' }, now);
-    await runStaffTransaction(call.deps, call.login, async (tx) => queryRows(tx, sql`select staff_intake_open(${intakeID}, ${body.pickup_id},
-      ${JSON.stringify(sealedEnvelope)}::jsonb, ${JSON.stringify(sources)}::jsonb, ${JSON.stringify(hashes)}::jsonb)`));
+    await runStaffTransaction(call.deps, call.login, async (tx) => queryRows(tx, sql`select staff_intake_open(${intakeID},
+      ${JSON.stringify(sealedEnvelope)}::jsonb, ${JSON.stringify(sources)}::jsonb)`));
   } catch (error) {
-    for (const file of stored) await call.deps.blobs.remove(file.objectKey);
+    for (const file of stored) await call.deps.blobs.remove(file);
     throw error;
   }
   return intakeID;

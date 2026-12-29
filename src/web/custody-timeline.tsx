@@ -19,10 +19,14 @@ const ACTORS: Record<Entry['actor'], CopyKey> = {
   account: 'COPY_DASH_ACTOR_ACCOUNT', staff: 'COPY_DASH_ACTOR_STAFF', carrier: 'COPY_DASH_ACTOR_CARRIER', system: 'COPY_DASH_ACTOR_SYSTEM',
 };
 
+function describeReview(review: NonNullable<Entry['correction']>['value']): string {
+  return review.blank_fields.length === 0 ? review.answer : `${review.answer} (${review.blank_fields.join(', ')})`;
+}
+
 function describeEntry(entry: Entry): string {
   if (entry.correction === null) return entry.type;
-  const { field, value, previous, reason } = entry.correction;
-  return readCopy('COPY_DASH_CUSTODY_CORRECTION', { seq: entry.corrects_seq ?? 0, field, value, previous, reason });
+  const { value, previous } = entry.correction;
+  return readCopy('COPY_DASH_CUSTODY_CORRECTION', { seq: entry.corrects_seq ?? 0, value: describeReview(value), previous: describeReview(previous) });
 }
 
 function ReceiptDownloads({ requestID, timeline }: { requestID: string; timeline: CustodyTimelineView }) {

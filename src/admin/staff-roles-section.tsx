@@ -21,7 +21,7 @@ const clearedSchema = z.object({ cleared: z.boolean() });
 
 function GrantForm({ onGranted }: { readonly onGranted: () => void }) {
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<StaffRole>('receiver');
+  const [role, setRole] = useState<StaffRole>('staff');
   const { busy, error, run } = useStaffAction();
   const grant = async () => run(async () => staffAPI.post({ path: '/admin/staff/grant', body: { email: email.trim(), role } }, grantedSchema), onGranted);
   return (
@@ -29,7 +29,7 @@ function GrantForm({ onGranted }: { readonly onGranted: () => void }) {
       <Field label={readCopy('COPY_STAFF_MEMBER_EMAIL')}>{({ id }) => <TextInput id={id} type="email" autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)} />}</Field>
       <Field label={readCopy('COPY_STAFF_ROLE')}>
         {({ id }) => (
-          <SelectInput id={id} value={role} onChange={(event) => setRole(STAFF_ROLES.find((one) => one === event.target.value) ?? 'receiver')}>
+          <SelectInput id={id} value={role} onChange={(event) => setRole(STAFF_ROLES.find((one) => one === event.target.value) ?? 'staff')}>
             {STAFF_ROLES.map((one) => <option key={one} value={one}>{one}</option>)}
           </SelectInput>
         )}

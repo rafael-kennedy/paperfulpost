@@ -5,14 +5,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { readCopy, type CopyKey } from '@/copy/copy-shared';
 import { intakeAPI } from '@/intake/intake-api-client';
-import { STEP_ROLES, type INTAKE_STEPS, type WorkItem } from '@/intake/intake-shared';
+import type { INTAKE_STEPS, WorkItem } from '@/intake/intake-shared';
 import type { StaffRole } from '@/staff/staff-shared';
 import { Button } from '@/ui/button';
 import { DataTable } from '@/ui/data-table';
 import { Notice } from '@/ui/notice';
 
 const STEP_COPY = {
-  scan: 'COPY_STAFF_STEP_SCAN', split_review: 'COPY_STAFF_STEP_SPLIT_REVIEW', check: 'COPY_STAFF_STEP_CHECK',
+  scan: 'COPY_STAFF_STEP_SCAN', check: 'COPY_STAFF_STEP_CHECK',
   attest: 'COPY_STAFF_STEP_ATTEST', file: 'COPY_STAFF_STEP_FILE',
 } as const satisfies Record<(typeof INTAKE_STEPS)[number], CopyKey>;
 
@@ -43,7 +43,7 @@ function WorkActions({ work, roles, onFailed, onReleased }: ActionProps) {
   return (
     <span className="flex flex-wrap items-center gap-2">
       {work.held_by_me ? <Link className="underline" to={`/intakes/${work.intake_id}`}>{readCopy('COPY_STAFF_OPEN_INTAKE')}</Link> : null}
-      {!work.held && roles.includes(STEP_ROLES[work.step]) ? <Button size="small" onClick={() => void claim()}>{readCopy('COPY_STAFF_CLAIM')}</Button> : null}
+      {!work.held && roles.length > 0 ? <Button size="small" onClick={() => void claim()}>{readCopy('COPY_STAFF_CLAIM')}</Button> : null}
       {work.held && !work.held_by_me ? <span className="text-ink-soft">{readCopy('COPY_STAFF_HELD')}</span> : null}
       {releasable ? <Button tone="secondary" size="small" onClick={() => void release()}>{readCopy('COPY_STAFF_RELEASE')}</Button> : null}
     </span>
