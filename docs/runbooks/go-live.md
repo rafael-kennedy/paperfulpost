@@ -38,12 +38,11 @@ identity-check answer, and it never reveals or copies a secret.
   terminal (the production scripts refuse to run inside an agent session),
   or a step that shows a secret on screen from start to finish.
 
-## Part 1: decisions (answer in chat)
+## Part 1: decisions
 
-Recommended answer first. "Yes to all recommended" is a valid reply. The
-same decisions, with the draft docs wording you owe, are on one
-[decision page](https://claude.ai/artifact/5Zfgoc9xdzAFjDHosquqcW): answer
-them there or in chat.
+All settled on 2026-12-29 through the
+[decision page](https://claude.ai/artifact/5Zfgoc9xdzAFjDHosquqcW). Kept
+here as the record.
 
 1. ✅ **Processor approvals (B1, C2).** Settled: you approved all five
    (Cloudflare, Neon, GitHub, Stripe, Lob) on 2026-12-29; the rows are in
@@ -60,17 +59,14 @@ them there or in chat.
    2026-12-29.
 4. ✅ **Deploys only from your Mac (B6).** Settled: you said yes on
    2026-12-29.
-5. 👤 **Prices (C1).** $0.50 a page, $2.00 minimum, 5 cent creation fee,
-   $1.00 unbranded, attestation $3.00, hold $5.00 a year, outbound letter
-   $2.50, extra page $0.20, return envelope $0.50. Recommended: as listed.
-   Blocks live mode only.
-6. 👤 **Refund on close (C8).** Refund the balance minus the Stripe fee
-   Stripe keeps, or the full balance. Recommended: minus the fee. Blocks
-   live close only; counsel may overrule.
-7. 👤 **Accepted risks from verification.** (a) Turning on two-factor
-   sign-in does not first ask the user to sign in again. (b) A staff member
-   who is both custodian and verifier can view a document while filing
-   the original. Recommended: accept both for v1.
+5. ✅ **Prices (C1).** Settled 2026-12-29, as listed: $0.50 a page, $2.00
+   minimum, 5 cent creation fee, $1.00 unbranded, attestation $3.00, hold
+   $5.00 a year, outbound letter $2.50, extra page $0.20, return envelope
+   $0.50. They load into production at step 40.
+6. ✅ **Refund on close (C8).** Settled 2026-12-29: refund the balance
+   minus the Stripe fee Stripe keeps. Counsel may still overrule.
+7. ✅ **Two-factor setup without a fresh sign-in.** Settled 2026-12-29:
+   accepted for v1.
 
 ## Part 2: accounts and paperwork (any order, start early)
 
