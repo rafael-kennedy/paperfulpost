@@ -79,9 +79,11 @@ const perWorker: Record<WorkerName, (keyof typeof secrets)[]> = {
 // whatever URL an endpoint names, and local email goes to its mailbox, so
 // nothing leaves the machine. The
 // staff Worker signs every local request in as the seeded staff member
-// instead of checking an Access JWT.
+// instead of checking an Access JWT. MAIL_FROM_ADDRESS is a synthetic PO
+// box, so a local cover sheet prints a return address in either mode.
+const LOCAL_MAIL_FROM = JSON.stringify({ name: 'Local Returns', line1: 'PO Box 1', city: 'Testville', state: 'KY', postal_code: '40403' });
 const extra: Record<WorkerName, Record<string, string>> = {
-  api: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com', RECEIPT_PUBLIC_KEYS: publicReceiptKeys }, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790', DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
+  api: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com', RECEIPT_PUBLIC_KEYS: publicReceiptKeys, MAIL_FROM_ADDRESS: LOCAL_MAIL_FROM }, vault: {}, files: {}, webhooks: { DEV_WEBHOOK_RECEIVER_ORIGIN: 'http://localhost:8790', DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
   staff: { DEV_STAFF_EMAIL: LOCAL_STAFF_EMAIL, DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
   auth: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },
   deadlines: { DEV_MAILBOX_ORIGIN: 'http://localhost:8790', OPERATOR_ALERT_EMAIL: 'operator@example.com' },

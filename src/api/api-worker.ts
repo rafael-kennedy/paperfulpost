@@ -126,6 +126,7 @@ function readAPIDeps(env: WorkerEnv, onClose: (close: () => Promise<void>) => vo
     auth: async (request) => auth.fetch(request),
     blobs,
     mail: readMailProvider(lob, appEnv, { vault: vaultClient, blobs }),
+    returnAddress: readMailFromAddress(env['MAIL_FROM_ADDRESS']),
     verifyAddress: readAddressVerifier(lob, appEnv),
     email: readEmailProvider(env, async (request) => fetch(request)),
     tasks: createBindingQueue<TaskMessage>(readBinding(env, 'TASKS', hasMethods('sendBatch'))),

@@ -33,7 +33,7 @@ import type { DeadlinePassDeps } from '@/deadlines/deadline-pass-deps';
 import { runDeadlinePass } from '@/deadlines/run-deadline-pass';
 import { createMemoryMarkerStore } from '@/events/events-contract';
 import { createStripePaymentProvider, type PaymentsConfig } from '@/payments/payments-contract';
-import { createFakeMailProvider, createLobAddressVerifier, createLobMailProvider, routeMailByMode } from '@/mail/mail-contract';
+import { createFakeMailProvider, createLobAddressVerifier, createLobMailProvider, routeMailByMode, type PostalAddress } from '@/mail/mail-contract';
 import { consumeTask, TASK_MAX_RETRIES, readTaskRetryDelaySeconds, type TaskDeps } from '@/api/consume-task';
 import type { TaskMessage } from '@/tasks/tasks-contract';
 import { createQRDecoder } from '@/intake/intake-contract';
@@ -92,17 +92,18 @@ export const TEST_STRIPE_WEBHOOK_SECRETS = { test: `whsec_test_${'0'.repeat(24)}
 export const TEST_LOB_WEBHOOK_SECRETS = { test: `lob_whsec_test_${'0'.repeat(24)}`, live: `lob_whsec_live_${'0'.repeat(24)}` } as const;
 
 // Our PO box as the letters' sender in tests.
-const TEST_MAIL_FROM = { name: 'Synthetic Returns', line1: 'PO Box 1', city: 'Testville', state: 'KY', postal_code: '40403' } as const;
+// Also the cover sheet's return address, as MAIL_FROM_ADDRESS.
+export const TEST_MAIL_FROM = { name: 'Synthetic Returns', line1: 'PO Box 1', city: 'Testville', state: 'KY', postal_code: '40403' } as const;
 
 // The provider deps of an API app that never takes a payment or sends a
 // letter: the concurrency suite's apps.
-export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'providerDatabase' | 'payments' | 'deadlines' | 'alertOperator' | 'tasks' | 'lobWebhookSecrets' | 'receiptKeySets' | 'email' | 'imb'> {
+export function createUnusedPaymentDeps(database: AppDatabase): Pick<APIDeps, 'providerDatabase' | 'payments' | 'deadlines' | 'alertOperator' | 'tasks' | 'lobWebhookSecrets' | 'receiptKeySets' | 'email' | 'imb' | 'returnAddress'> {
   return {
     email: createCapturingEmailProvider(),
     receiptKeySets: { live: [], test: [] },
     providerDatabase: database, deadlines: createMemoryMarkerStore(), alertOperator: async () => false,
     payments: { providers: { test: null, live: null }, webhookSecrets: { test: null, live: null } },
-    tasks: { sendBatch: async () => undefined }, lobWebhookSecrets: { test: null, live: null }, imb: null,
+    tasks: { sendBatch: async () => undefined }, lobWebhookSecrets: { test: null, live: null }, imb: null, returnAddress: TEST_MAIL_FROM,
   };
 }
 
@@ -257,6 +258,8 @@ async function setupApp() {
   const receiptKeySets = await readTestReceiptKeySets();
   // Null, as before USPS gives us a Mailer ID, unless a test sets it.
   const imb: { settings: ImbSettings | null } = { settings: null };
+  // MAIL_FROM_ADDRESS; a test sets it to null to see a live create refuse.
+  const returnAddress: { address: PostalAddress | null } = { address: TEST_MAIL_FROM };
   const api = createAPIApp({
     resolveDeps: () => ({
       receiptKeySets,
@@ -265,7 +268,7 @@ async function setupApp() {
       queue, outboxMarker, secrets: TEST_API_SECRETS, mail, tasks, lobWebhookSecrets: TEST_LOB_WEBHOOK_SECRETS,
       verifyAddress: createLobAddressVerifier('live_fake', fetcher.fetch), email: apiEmail,
       providerDatabase: db, deadlines, alertOperator: async (code) => operatorAlerts.push(code),
-      payments, imb: imb.settings,
+      payments, imb: imb.settings, returnAddress: returnAddress.address,
     }),
   });
   // The webhooks Worker's database, counting every query it sends, so a
@@ -418,6 +421,7 @@ async function setupApp() {
     // markers to, and the deadlines Worker's hourly pass over it.
     deadlines,
     imb,
+    returnAddress,
     deadlinePass: { deps: deadlinePassDeps, opens: deadlineOpens, run: async () => runDeadlinePass(deadlinePassDeps) },
     rateLimiter,
     fetcher,
@@ -498,6 +502,7 @@ async function setupApp() {
       deadlines.refuseWrites = false;
       deadlines.failWrites = false;
       imb.settings = null;
+      returnAddress.address = TEST_MAIL_FROM;
       authEmail.sent.length = 0;
       apiEmail.sent.length = 0;
       operatorAlerts.length = 0;

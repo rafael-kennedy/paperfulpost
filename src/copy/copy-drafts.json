@@ -47,7 +47,6 @@
     "COPY_AUTH_SIGN_UP_TITLE": "Create your paperfulpost account",
     "COPY_AUTH_WELCOME_KEY_ONCE": "Here is your test API key. Copy it now; it is shown only once. Test keys never send real mail.",
     "COPY_AUTH_WELCOME_TITLE": "Your account is ready",
-    "COPY_COVER_ADDRESS": "[Placeholder: return address line 1]\n[Placeholder: return address line 2]\n[Placeholder: return address line 3]",
     "COPY_COVER_CUT_LINE": "Cut along this line",
     "COPY_COVER_INSTRUCTIONS": "Put this sheet on top so the address shows in a #10 window envelope, or cut out the address and tape it to a plain envelope. Fold the pages in thirds. Add one Forever stamp. Send one request per envelope.",
     "COPY_COVER_TITLE": "Return these pages by mail",

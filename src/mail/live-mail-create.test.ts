@@ -2,15 +2,19 @@
 // address verification answered by a mocked fetch. Breaks when a paid
 // verification is made for a create that cannot go through, when an
 // undeliverable address or a spent budget still creates or charges, when
-// a letter the return envelope cannot hold is accepted, or when a Lob
-// tracking event is kept twice or under the wrong account.
+// a letter the return envelope cannot hold is accepted, when a Lob
+// tracking event is kept twice or under the wrong account, or when the
+// cover sheet prints anything but MAIL_FROM_ADDRESS (or a live create goes
+// through without one).
+import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { recordOutboundEvent } from '@/mail/mail-contract';
 import { seedAccount, seedAPIKey, seedPriceList } from '@/seed/scenarios/scenario-builders';
 import { seedLiveReadiness } from '@/seed/scenarios/seed-live-readiness';
 import { makePlainPDF, pdfBlob } from '@/test-utils/make-documents';
 import { startScenario } from '@/test-utils/scenario';
-import { useTestApp } from '@/test-utils/setup-app';
+import { readPageContents } from '@/test-utils/read-stamped-pdf';
+import { TEST_MAIL_FROM, TEST_ORIGINS, useTestApp } from '@/test-utils/setup-app';
 import { createTestClient, type TestClient } from '@/test-utils/test-client';
 
 const app = useTestApp();
@@ -18,14 +22,14 @@ const app = useTestApp();
 const VERIFY_URL = 'https://api.lob.com/v1/us_verifications';
 const SIGNATURE_PLACED = { 'signature_fields[0][page]': '1', 'signature_fields[0][x]': '72', 'signature_fields[0][y]': '72', 'signature_fields[0][width]': '180', 'signature_fields[0][height]': '36' };
 
-async function arrangeLive(seed: number, topUpCents = 10_000): Promise<{ client: TestClient; accountID: string }> {
+async function arrangeLive(seed: number, topUpCents = 10_000): Promise<{ client: TestClient; accountID: string; testClient: TestClient }> {
   await app.sql('update platform_settings set live_mode_enabled = true where id = 1');
   const context = startScenario(app, seed);
   await seedPriceList(context);
   const account = await seedAccount(context);
   const liveKey = await seedAPIKey(context, account, 'live');
   await seedLiveReadiness(context, account, { topUpCents });
-  return { client: createTestClient(app, liveKey.raw), accountID: account.accountID };
+  return { client: createTestClient(app, liveKey.raw), accountID: account.accountID, testClient: createTestClient(app, account.testKey.raw) };
 }
 
 // The verification calls made, each answered with deliverability.
@@ -46,7 +50,7 @@ async function createMailed(client: TestClient, mailing: Mailing = {}) {
   for (const [key, value] of Object.entries(fields)) form.set(key, value);
   const response = await client.post('/v1/signature_requests', { form });
   const error = response.body['error'] as { code: string; param?: string } | undefined;
-  return { status: response.status, code: error?.code ?? null, id: String(response.body['id']) };
+  return { status: response.status, code: error?.code ?? null, id: String(response.body['id']), pdfURL: String(response.body['pdf_url']) };
 }
 
 async function readCounters(accountID: string): Promise<unknown[]> {
@@ -123,5 +127,26 @@ describe('Lob tracking events', () => {
       app.transact({ role: 'pfp_provider', apiKeyHMAC: null }, async (tx) => recordOutboundEvent(tx, { ...event, ...change }));
     expect([await record(), await record(), await record({ mode: 'live', lobEventID: 'evt_other_mode' })]).toEqual([true, false, false]);
     expect(await app.sql('select account_id, request_id, type from outbound_events')).toEqual([{ account_id: account.accountID, request_id: id, type: 'letter.mailed' }]);
+  });
+});
+
+// pdf-lib writes standard-font text as hex strings.
+const toHex = (text: string): string => Array.from(text, (character) => character.charCodeAt(0).toString(16).padStart(2, '0')).join('').toUpperCase();
+
+describe('the cover sheet return address', () => {
+  it('prints MAIL_FROM_ADDRESS, and refuses a live create without it before any paid call while test mode still works', async () => {
+    const calls = answerVerification('deliverable');
+    const { client, accountID, testClient } = await arrangeLive(7707);
+    const created = await createMailed(client);
+    expect(created.status).toBe(201);
+    const served = await app.files.request(`${TEST_ORIGINS.files}${new URL(created.pdfURL).pathname}`);
+    const stamped = await PDFDocument.load(new Uint8Array(await served.arrayBuffer()));
+    const cover = readPageContents(stamped, stamped.getPage(0)).join('\n').toUpperCase();
+    expect([TEST_MAIL_FROM.line1, 'Testville, KY 40403', 'Placeholder'].map((text) => cover.includes(toHex(text)))).toEqual([true, true, false]);
+    app.returnAddress.address = null;
+    expect(await createMailed(client)).toMatchObject({ status: 500, code: 'service_misconfigured' });
+    expect(calls()).toBe(1);
+    expect(await countRows(accountID)).toEqual({ requests: 1, charges: 1 });
+    expect((await createMailed(testClient)).status).toBe(201);
   });
 });

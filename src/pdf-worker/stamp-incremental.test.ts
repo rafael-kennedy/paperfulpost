@@ -18,6 +18,9 @@ const encodeLatin1 = (text: string): Uint8Array => Uint8Array.from(text, (charac
 const pdfApp = createPDFApp();
 const client = createPDFWorkerClient(async (request) => pdfApp.fetch(request));
 
+// The cover sheet's return address, as the API sends it.
+const TEST_RETURN_LINES = ['Synthetic Returns', 'PO Box 1', 'Testville, KY 40403'];
+
 function codes(count: number): string[] {
   return Array.from({ length: count }, () => createPageCode());
 }
@@ -43,7 +46,7 @@ async function survey(bytes: Uint8Array): Promise<SurveyAnswer> {
 async function stampAppended(bytes: Uint8Array, instructions: Partial<StampInstructions> & { readonly codes: string[] }): Promise<Uint8Array> {
   const answer = await survey(bytes);
   if (answer.verdict !== 'incremental') throw new TypeError(`expected an incremental verdict, got ${answer.reason}`);
-  const { bytes: tail } = await client.stampSkeleton(answer.bundle, { instructions: { mode: 'test', branding: 'standard', requested: [], reference: null, ...instructions }, param: 'file' });
+  const { bytes: tail } = await client.stampSkeleton(answer.bundle, { instructions: { mode: 'test', branding: 'standard', requested: [], reference: null, returnAddress: TEST_RETURN_LINES, ...instructions }, param: 'file' });
   const whole = new Uint8Array(bytes.length + tail.length);
   whole.set(bytes);
   whole.set(tail, bytes.length);
@@ -423,7 +426,7 @@ describe('the incremental stamp', () => {
     const tail = await Promise.all([chrome('softMasked'), chrome('stencil'), libreOffice('')].map(async (bytes) => stamped(await stampAppended(bytes, { codes: codes(2) }))));
     const withAction = libreOffice(' /OpenAction << /S /JavaScript /JS (app.alert\\(1\\)) >>');
     const answer = await survey(withAction);
-    const instructions: StampInstructions = { mode: 'test', branding: 'standard', requested: [], reference: null, codes: codes(2) };
+    const instructions: StampInstructions = { mode: 'test', branding: 'standard', requested: [], reference: null, returnAddress: TEST_RETURN_LINES, codes: codes(2) };
     const { pushes } = await client.resolvePDFFields(withAction, { requested: [], param: 'file' });
     const rewritten = await stamped((await client.stampPDF(withAction, { instructions, pushes, param: 'file' })).bytes);
     expect({ tail, rewrite: answer.verdict === 'rewrite' ? answer.reason : answer.verdict, pushes, rewritten }).toEqual({ tail: [true, true, true], rewrite: 'active_content', pushes: [0], rewritten: true });

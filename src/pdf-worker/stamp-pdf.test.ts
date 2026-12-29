@@ -17,13 +17,16 @@ import { decodePageQRCodes, hasWatermark, readPageContents, readPageForms } from
 const pdfApp = createPDFApp();
 const client = createPDFWorkerClient(async (request) => pdfApp.fetch(request));
 
+// The cover sheet's return address, as the API sends it.
+const TEST_RETURN_LINES = ['Synthetic Returns', 'PO Box 1', 'Testville, KY 40403'];
+
 function codes(count: number): string[] {
   return Array.from({ length: count }, () => createPageCode());
 }
 
 // As the API stamps: /fields first, whose pushes go to /stamp.
 async function stampBytes(bytes: Uint8Array, instructions: Partial<StampInstructions> & { readonly codes: string[] }): Promise<Uint8Array> {
-  const full: StampInstructions = { mode: 'test', branding: 'standard', requested: [], reference: null, ...instructions };
+  const full: StampInstructions = { mode: 'test', branding: 'standard', requested: [], reference: null, returnAddress: TEST_RETURN_LINES, ...instructions };
   const { pushes } = await client.resolvePDFFields(bytes, { requested: full.requested, param: 'file' });
   return (await client.stampPDF(bytes, { instructions: full, pushes, param: 'file' })).bytes;
 }

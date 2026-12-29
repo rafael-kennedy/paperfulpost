@@ -1,7 +1,7 @@
 // The pages stamping adds around the caller's: the cover sheet, the appended signature page, the unbranded
 // return sheet, and the test-mode watermark on every page.
 // Every word is a copy key (src/copy/copy-shared.ts) except the
-// watermark, whose text is fixed. US Letter, since only the fake mail
+// watermark, whose text is fixed, and the return address, which the API sends. US Letter, since only the fake mail
 // provider exists and the cover sheet's address window is a US #10 envelope's.
 import { degrees, grayscale, type PDFFont, type PDFImage, type PDFPage, type PDFDocument } from 'pdf-lib';
 import { readCopy } from '@/copy/copy-shared';
@@ -74,9 +74,10 @@ function drawImb(page: PDFPage, bars: string, at: { readonly x: number; readonly
   }
 }
 
-type CoverSheet = { readonly fonts: StampFonts; readonly logo: PDFImage | null; readonly imbBars: string | null };
+type CoverSheet = { readonly fonts: StampFonts; readonly logo: PDFImage | null; readonly imbBars: string | null; readonly returnAddress: readonly string[] };
 
 // The cover sheet: the logo in black (not when unbranded), our address
+// (MAIL_FROM_ADDRESS, from the stamp instructions)
 // where a #10 window shows it, inside a cut line for a plain envelope, and
 // the mailing instructions. The Intelligent Mail barcode sits above the
 // address once there is a Mailer ID.
@@ -90,7 +91,7 @@ export function addCoverSheet(document: PDFDocument, sheet: CoverSheet): PDFPage
   page.drawText(toWinAnsi(readCopy('COPY_COVER_CUT_LINE')), { x: window.x, y: window.y + window.height + 4, size: 7, font: fonts.regular, color: grayscale(0.4) });
   if (sheet.imbBars !== null) drawImb(page, sheet.imbBars, { x: window.x + 18, y: window.y + window.height - 6 - IMB.full });
   const addressDrop = sheet.imbBars === null ? 22 : 30;
-  drawLines(page, readCopy('COPY_COVER_ADDRESS').split('\n').map(toWinAnsi), { x: window.x + 18, y: window.y + window.height - addressDrop, font: fonts.regular, size: 11 });
+  drawLines(page, sheet.returnAddress.map(toWinAnsi), { x: window.x + 18, y: window.y + window.height - addressDrop, font: fonts.regular, size: 11 });
   drawLines(page, wrapText(readCopy('COPY_COVER_INSTRUCTIONS'), fonts.regular, { size: 11, width: LETTER.width - 2 * INCH }), {
     x: INCH, y: window.y - 0.6 * INCH, font: fonts.regular, size: 11,
   });
