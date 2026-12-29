@@ -11,7 +11,8 @@ import { parseArgs } from 'node:util';
 import { PaperfulError } from './paperful-error.ts';
 import type { Paperful, PaperfulEvent } from './paperful-client.ts';
 import { createWebhookHeaders } from './verify-webhook.ts';
-import { CONNECTION_OPTIONS, isFailure, isLoopbackURL, resolveClient } from './cli-client.ts';
+import { CONNECTION_OPTIONS, isFailure, resolveClient } from './cli-client.ts';
+import { isLoopbackURL } from './cli-config.ts';
 import type { CLIEnvironment, CLIFailure } from './cli-environment.ts';
 import { decidePoll } from './poll-schedule.ts';
 

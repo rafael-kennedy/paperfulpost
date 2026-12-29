@@ -6,6 +6,7 @@
 // the dated version, key auth by HMAC, a rate limit by key, and a request
 // log row for every authenticated call.
 import { API_KEY_PREFIXES } from '@/accounts/accounts-shared';
+import { createKeyApprovalStartRoutes } from '@/accounts/key-approval-routes';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
 import { createBillingRoutes } from '@/billing/billing-routes';
@@ -86,8 +87,8 @@ function authenticate(): MiddlewareHandler<APIHonoEnv> {
   };
 }
 
-// The API host (api.paperfulpost.com) serves key-authenticated calls only,
-// with the signed provider webhooks, the receipt key sets and the docs: no
+// The API host (api.paperfulpost.com) serves key-authenticated calls and
+// the call that asks for a key, with the signed provider webhooks, the receipt key sets and the docs: no
 // sign in, dashboard call, page or signer session, so a session cookie is
 // never set or accepted there and stays on the app host.
 const API_HOST_PATHS = ['/v1/', '/.well-known/', '/docs', '/webhooks/stripe/', '/webhooks/lob/'] as const;
@@ -124,6 +125,8 @@ export function createAPIApp(options: { readonly resolveDeps: (c: APIContext) =>
   app.route('/', createDocsRoutes());
   app.use(securityHeaders());
   app.use(refuseOffAppHost());
+  // The one /v1 call that needs no key: it asks for one.
+  app.route('/', createKeyApprovalStartRoutes());
   app.use('/v1/*', authenticate());
   // The dashboard's calls, as its signed-in session (its own shell).
   app.route('/dashboard/api', createDashboardAPIApp());

@@ -4,11 +4,12 @@
 import { useState } from 'react';
 import { readCopy } from '@/copy/copy-shared';
 import { completePasswordReset, confirmEmailChange, passSecondFactor, requestPasswordReset, signIn } from '@/auth/auth-api-client';
-import { AFTER_SIGN_IN_PATH, AUTH_STATUS_SECOND_FACTOR, type AuthConfig } from '@/auth/auth-shared';
+import { AUTH_STATUS_SECOND_FACTOR, type AuthConfig } from '@/auth/auth-shared';
 import { AuthFrame, BotCheckBox, ErrorNotice, PageLink, useAuthConfig, useLinkToken, useSubmit } from '@/auth/auth-page-kit';
 import { Button } from '@/ui/button';
 import { Field, TextInput } from '@/ui/form-controls';
 import { Notice } from '@/ui/notice';
+import { readAfterSignInPath } from '@/web/after-sign-in-browser';
 
 function EmailInput({ email, setEmail }: { email: string; setEmail: (email: string) => void }) {
   return (
@@ -23,7 +24,7 @@ function SecondFactorForm() {
   const { busy, error, submit } = useSubmit(async () => {
     const call = await passSecondFactor(code);
     if (call.kind === 'error') return call.code;
-    window.location.assign(AFTER_SIGN_IN_PATH);
+    window.location.assign(readAfterSignInPath());
     return null;
   });
   return (
@@ -45,7 +46,7 @@ function SignInForm({ config, onSecondFactor }: { config: AuthConfig; onSecondFa
     const call = await signIn(email, password, botToken);
     if (call.kind === 'error') return call.code;
     if (call.value.status === AUTH_STATUS_SECOND_FACTOR) onSecondFactor();
-    else window.location.assign(AFTER_SIGN_IN_PATH);
+    else window.location.assign(readAfterSignInPath());
     return null;
   });
   return (

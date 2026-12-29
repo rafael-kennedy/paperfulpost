@@ -4,11 +4,12 @@
 import { useState } from 'react';
 import { readCopy, type CopyKey } from '@/copy/copy-shared';
 import { completeSignUp, requestSignUp } from '@/auth/auth-api-client';
-import { AFTER_SIGN_IN_PATH, type AuthConfig } from '@/auth/auth-shared';
+import type { AuthConfig } from '@/auth/auth-shared';
 import { AuthFrame, BotCheckBox, ErrorNotice, PageLink, useAuthConfig, useLinkToken, useSubmit } from '@/auth/auth-page-kit';
 import { Button } from '@/ui/button';
 import { CheckboxField, Field, TextInput } from '@/ui/form-controls';
 import { Notice } from '@/ui/notice';
+import { readAfterSignInPath } from '@/web/after-sign-in-browser';
 
 const LEGAL_COPY: Readonly<Record<AuthConfig['legalDocuments'][number]['kind'], CopyKey>> = {
   terms: 'COPY_AUTH_LEGAL_TERMS',
@@ -72,7 +73,7 @@ function Welcome({ testKey }: { testKey: string }) {
     <div className="grid gap-4">
       <Notice tone="success" title={readCopy('COPY_AUTH_WELCOME_TITLE')}>{readCopy('COPY_AUTH_WELCOME_KEY_ONCE')}</Notice>
       <code className="break-all bg-paper-deep p-3">{testKey}</code>
-      <PageLink href={AFTER_SIGN_IN_PATH} label="COPY_AUTH_CONTINUE" />
+      <PageLink href={readAfterSignInPath()} label="COPY_AUTH_CONTINUE" />
     </div>
   );
 }
