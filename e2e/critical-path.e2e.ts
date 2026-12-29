@@ -165,3 +165,18 @@ test('@critical a new developer signs up, goes live and gets a mailed request ba
     await callAPI(liveKey, `/v1/webhook_endpoints/${endpointID}`, { method: 'DELETE' });
   }
 });
+
+// vitest cannot cover this: the link crosses the dashboard's page, the auth
+// pages, the mailbox and the browser's storage.
+test('@critical a new developer opens an agent\'s key link signed out, signs up and approves it', async ({ page }) => {
+  const started = await fetch(`${APP}/v1/api_key_approvals`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'agent project' }) });
+  const { key, approval_url: link } = z.object({ key: z.string(), approval_url: z.string() }).parse(await started.json());
+  await page.goto(link);
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await signUp(page, `key-link-${String(Date.now())}@example.com`);
+  await expect(page.getByText('agent project')).toBeVisible();
+  expect((await callAPI(key, '/v1/balance')).status).toBe(401);
+  await page.getByRole('button', { name: 'Approve key' }).click();
+  await expect(page.getByText('Approved. The key works now.')).toBeVisible();
+  expect((await callAPI(key, '/v1/balance')).status).toBe(200);
+});

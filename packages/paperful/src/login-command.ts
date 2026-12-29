@@ -5,8 +5,7 @@ import { parseArgs } from 'node:util';
 import { createPaperful } from './paperful-client.ts';
 import { DEFAULT_BASE_URL } from './http-transport.ts';
 import { PaperfulError } from './paperful-error.ts';
-import { writeConfig } from './cli-config.ts';
-import { checkAPIURL } from './cli-client.ts';
+import { checkAPIURL, writeConfig } from './cli-config.ts';
 import type { CLIEnvironment, CLIFailure } from './cli-environment.ts';
 
 const TEST_KEY = /^pfp_test_[A-Za-z0-9_-]{8,}$/u;

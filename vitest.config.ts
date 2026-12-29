@@ -12,6 +12,7 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, 'src'),
       'paperfulpost/errors': path.resolve(import.meta.dirname, 'packages/paperful/src/paperful-error.ts'),
       'paperfulpost/webhooks': path.resolve(import.meta.dirname, 'packages/paperful/src/verify-webhook.ts'),
+      'paperfulpost/cli-config': path.resolve(import.meta.dirname, 'packages/paperful/src/cli-config.ts'),
       'paperfulpost/node': path.resolve(import.meta.dirname, 'packages/paperful/src/upload-from-path.ts'),
       paperfulpost: path.resolve(import.meta.dirname, 'packages/paperful/src/paperful-client.ts'),
     },

@@ -22,8 +22,7 @@
       "environmentVariables": [
         {
           "name": "PAPERFUL_KEY",
-          "description": "A paperfulpost test key (pfp_test_...).",
-          "isRequired": true,
+          "description": "A paperfulpost test key (pfp_test_...). Unset, the agent can create one with create_api_key.",
           "isSecret": true
         },
         {

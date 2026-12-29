@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import type { Mode } from '@/accounts/accounts-shared';
 import { AUTH_API_PATH, AUTH_PAGE_PATH } from '@/auth/auth-shared';
+import { rememberKeyApproval } from '@/web/after-sign-in-browser';
 
 export type APICall<T> =
   | { readonly kind: 'ok'; readonly value: T }
@@ -24,7 +25,10 @@ function readFailure(body: unknown): APICall<never> {
   if (!parsed.success) return UNREADABLE;
   const { error } = parsed.data;
   const failure = typeof error === 'string' ? { code: error, param: null } : { code: error.code, param: error.param ?? null };
-  if (SIGNED_OUT_CODES.includes(failure.code)) window.location.assign(SIGN_IN_PAGE);
+  if (SIGNED_OUT_CODES.includes(failure.code)) {
+    rememberKeyApproval();
+    window.location.assign(SIGN_IN_PAGE);
+  }
   return { kind: 'error', ...failure };
 }
 

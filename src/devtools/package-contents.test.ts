@@ -89,8 +89,8 @@ describe('the packed npm packages', () => {
     await client.connect(new StdioClientTransport({
       command: join(project, 'node_modules/.bin/paperfulpost-mcp'),
       cwd: project,
-      // Listing tools calls no API; the server only insists on a test key.
-      env: { PATH: process.env['PATH'] ?? '', PAPERFUL_KEY: 'pfp_test_smoke' },
+      // No key: the server must start without one.
+      env: { PATH: process.env['PATH'] ?? '', PAPERFUL_CONFIG_DIR: join(work, 'no-config') },
     }));
     const { tools } = await client.listTools();
     await client.close();

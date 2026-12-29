@@ -58,6 +58,17 @@ export const apiKeyViewSchema = z.object({
 });
 export type APIKeyView = z.infer<typeof apiKeyViewSchema>;
 
+// A key an agent asked for, waiting for a signed-in person to approve it.
+export const KEY_APPROVAL_PATH = '/keys/approve';
+export const KEY_APPROVAL_MINUTES = 30;
+// The link's signed value (createSignedValue).
+export const KEY_APPROVAL_SHAPE = /^[A-Za-z0-9_-]{1,2000}\.[A-Za-z0-9_-]{43}$/u;
+export const keyApprovalViewSchema = z.object({ name: z.string(), hint: z.string() });
+
+export function buildKeyApprovalPath(approval: string): string {
+  return `${KEY_APPROVAL_PATH}#approval=${approval}`;
+}
+
 // The business profile as the dashboard API answers it.
 export const accountProfileViewSchema = z.object({
   name: z.string(), website: z.string().nullable(), support_contact: z.string().nullable(), use_case: z.string().nullable(),
