@@ -1,5 +1,5 @@
 // A filed hold whose hold_until has passed: its end is logged on the
-// request's custody chain (the custodian's shred list already shows the
+// request's custody chain (the staff shred list already shows the
 // paper), and the request's receipt gets an addendum for it. An extended
 // hold is due at its new hold_until.
 import { sql } from 'drizzle-orm';

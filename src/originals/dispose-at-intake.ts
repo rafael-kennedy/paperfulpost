@@ -1,4 +1,4 @@
-// The custodian's file step at the end of an intake, under their claim:
+// The file step at the end of an intake, under their claim:
 // each request's paper the envelope brought goes into a numbered sleeve
 // or, when nothing keeps it, into the shredder. Filing a
 // hold puts the deadline marker for its end; filing for a frozen account
@@ -27,7 +27,7 @@ const filedRowSchema = z.object({
   intake_state: z.string().nullable(),
 });
 
-const shreddedRowSchema = z.object({ closed: z.boolean(), intake_state: z.string().nullable() });
+const shreddedRowSchema = z.object({ disposed: z.boolean(), closed: z.boolean(), intake_state: z.string().nullable() });
 
 export type Disposed = { readonly intakeState: string | null };
 
@@ -54,7 +54,7 @@ export async function shredAtIntake(call: StaffCall, intakeID: string, shredded:
     await queryRows(tx, sql`select staff_request_bind(${intakeID}, ${shredded.requestID})`);
     const row = shreddedRowSchema.parse((await queryRows(tx,
       sql`select * from staff_original_shred_at_intake(${intakeID}, ${shredded.requestID})`))[0]);
-    const recorded = await finishOriginalChange(tx, deps, { requestID: shredded.requestID, disposed: true, closed: row.closed });
+    const recorded = await finishOriginalChange(tx, deps, { requestID: shredded.requestID, disposed: row.disposed, closed: row.closed });
     return { recorded, intakeState: row.intake_state };
   });
   if (done.recorded !== null) await enqueueOutboxRows(deps.queue, [done.recorded.outboxID]);

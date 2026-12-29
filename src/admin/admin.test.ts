@@ -41,6 +41,9 @@ describe('admin', () => {
     const { staffIDs } = await arrange(801);
     expect(await callStaff(STAFF.clerk, '/admin/staff/grant', { email: 'new.member@example.com', role: 'staff' }))
       .toEqual({ status: 403, body: { error: 'ERR_STAFF_ROLE_REQUIRED' } });
+    for (const [path, body] of [['revoke', { staff_id: staffIDs.get('colleague'), role: 'staff' }], ['clear_subject', { staff_id: staffIDs.get('colleague') }]] as const) {
+      expect((await callStaff(STAFF.clerk, `/admin/staff/${path}`, body)).status, path).toBe(403);
+    }
     const granted = await callStaff(STAFF.admin, '/admin/staff/grant', { email: 'New.Member@example.com', role: 'staff' });
     expect(granted.body).toMatchObject({ granted: true });
     const newID = String(granted.body['staff_id']);
@@ -128,7 +131,10 @@ describe('admin', () => {
     const intake = await openUnmatched();
     const search = { signer_name: 'Test Signer', page_count: 2 };
 
-    expect((await callStaff(STAFF.clerk, `/admin/unmatched/${intake}/search`, search)).status).toBe(403);
+    expect((await callStaff(STAFF.clerk, '/admin/unmatched')).status).toBe(403);
+    for (const [path, body] of [['search', search], ['claim', {}], ['reopen', {}]] as const) {
+      expect((await callStaff(STAFF.clerk, `/admin/unmatched/${intake}/${path}`, body)).status, path).toBe(403);
+    }
     expect((await callStaff(STAFF.admin, `/admin/unmatched/${intake}/search`, search)).body).toEqual({ error: 'ERR_STAFF_CLAIM_REQUIRED' });
     expect((await callStaff(STAFF.admin, '/admin/unmatched')).body['data']).toMatchObject([{ intake_id: intake, held: false }]);
     expect((await callStaff(STAFF.admin, `/admin/unmatched/${intake}/claim`, {})).body).toEqual({ claimed: true });

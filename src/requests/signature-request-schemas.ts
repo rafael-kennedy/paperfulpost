@@ -187,7 +187,7 @@ export const signatureRequestSchema = z.object({
         tracking_number: z.string().nullable().openapi({ description: 'USPS Priority Mail tracking, once mailed.' }),
       }).nullable().openapi({ description: 'The release asked for with release_original, if any.' }),
     }),
-    attestation: z.enum(ATTESTATION_OUTCOMES).nullable().openapi({ description: 'The attester\'s finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.' }),
+    attestation: z.enum(ATTESTATION_OUTCOMES).nullable().openapi({ description: 'What staff found on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.' }),
   }).nullable(),
   webhook_endpoint: z.string().nullable(),
   expires_at: z.string(),

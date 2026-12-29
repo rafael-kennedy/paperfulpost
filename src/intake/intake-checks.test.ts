@@ -197,6 +197,29 @@ describe('a changed answer', () => {
     await reviewed(later, stamped.id);
     expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'completed' });
   });
+
+  it('is decided by the envelope split last, not the one opened last, and the other\'s paper is shredded once the original is gone', async () => {
+    const { live } = await arrange(616);
+    const stamped = await createStamped(live, 1);
+    const first = await open([stamped.pdf]);
+    await putBack(first);
+    app.clock.advance(1000);
+    const { intake: second } = await scan([stamped]);
+    await reviewed(second, stamped.id, { answer: 'unreadable' });
+    await putBack(second);
+    app.clock.advance(1000);
+    await callStaff(STAFF.clerk, `/intakes/${first}/claim`, {});
+    await callStaff(STAFF.clerk, `/intakes/${first}/match`, { crops: await cropsFor(stamped) });
+    await callStaff(STAFF.clerk, `/intakes/${first}/finish`, {});
+    expect((await callStaff(STAFF.clerk, `/intakes/${first}`)).body).toMatchObject({ step: 'check', requests: [{ superseded: false }] });
+    await reviewed(first, stamped.id);
+    expect(await readRequest(live, stamped.id)).toMatchObject({ status: 'completed' });
+    const shred = async (intake: string) => (await callStaff(STAFF.clerk, `/intakes/${intake}/shred`, { request_id: stamped.id })).body;
+    expect(await shred(first)).toEqual({ intake_state: 'completed' });
+    expect((await callStaff(STAFF.clerk, `/intakes/${second}/claim`, {})).body).toMatchObject({ step: 'file', requests: [{ superseded: true }] });
+    expect(await shred(second)).toEqual({ intake_state: 'completed' });
+    expect((await eventTypes(stamped.id)).filter((type) => type === 'original.disposed')).toHaveLength(1);
+  });
 });
 
 describe('a refusal', () => {

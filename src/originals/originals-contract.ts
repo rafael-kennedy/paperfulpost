@@ -1,4 +1,4 @@
-// The originals' door for other features: the custodian's staff routes,
+// The originals' door for other features: the staff routes,
 // and the close of a request a correction completed after its paper was
 // filed.
 import { sql } from 'drizzle-orm';
@@ -8,7 +8,7 @@ import { finishOriginalChange } from '@/originals/finish-original-change';
 import { createOriginalsStaffRoutes } from '@/originals/originals-staff-routes';
 import type { TransitionDeps } from '@/requests/requests-contract';
 
-// The custodian's routes as a sub-app for the staff app to mount with
+// The staff routes as a sub-app for the staff app to mount with
 // app.route('/', ...), after its own checks.
 export function createStaffOriginalsRoutes() {
   return createOriginalsStaffRoutes();

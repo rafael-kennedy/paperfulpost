@@ -35,14 +35,15 @@ language sql stable set search_path = public, pg_temp as $$
       or (p_request.status = 'processing' and p_request.status_detail = 'received'))
 $$;
 
--- Whether an envelope opened later has been split with a page of the
--- request that is not a duplicate. The later one then decides the request:
+-- Whether an envelope whose scan was submitted later has been split with a
+-- page of the request that is not a duplicate: the order requests are
+-- marked received in, whichever envelope was opened first. The later one then decides the request:
 -- the older takes no review or ink check, and its paper can be filed.
 create or replace function app_intake_superseded(p_intake_id text, p_request_id text) returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
   select exists (
     select 1 from intakes i join intake_pages p on p.request_id = p_request_id join intakes o on o.id = p.intake_id
-    where i.id = p_intake_id and (o.created_at, o.id) > (i.created_at, i.id)
+    where i.id = p_intake_id and (o.scanned_at, o.id) > (i.scanned_at, i.id)
       and p.derived_scan_file_id is not null and not p.duplicate and not p.test_page)
 $$;
 
@@ -226,6 +227,7 @@ begin
         from intake_pages p where p.intake_id = v_intake.id),
       (select coalesce(jsonb_agg(jsonb_build_object(
           'request_id', r.id, 'status', r.status, 'status_detail', r.status_detail, 'derived_scan', d.file_id,
+          'superseded', app_intake_superseded(v_intake.id, r.id),
           'missing_pages', (select count(*) from page_codes c
             where c.request_id = r.id and c.account_id = r.account_id and c.mode = r.mode
               and not exists (select 1 from intake_pages q where q.intake_id = v_intake.id and q.request_id = r.id and q.page = c.page and not q.test_page)))
@@ -361,7 +363,7 @@ begin
   perform app_require_staff_role('staff');
   v_intake := app_intake_claimed(p_intake_id);
   perform app_intake_require_step(v_intake, 'scan');
-  update intakes set scanned_at = coalesce(scanned_at, app_now()) where id = v_intake.id;
+  update intakes set scanned_at = app_now() where id = v_intake.id;
   if not exists (select 1 from intake_pages p where p.intake_id = v_intake.id) then
     update intakes set state = 'unmatched', assigned_to = null, assigned_at = null where id = v_intake.id;
     perform app_audit('AUDIT_STAFF_INTAKE_UNMATCHED', 'intake', v_intake.id, null, null, '{}'::jsonb);

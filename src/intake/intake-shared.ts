@@ -150,7 +150,9 @@ export const intakeAnswerSchema = z.object({
     test_page: z.boolean(), duplicate: z.boolean(),
   })),
   requests: z.array(z.object({
-    request_id: z.string(), status: z.string(), status_detail: z.string().nullable(), derived_scan: z.string().nullable(), missing_pages: z.number().int(),
+    request_id: z.string(), status: z.string(), status_detail: z.string().nullable(), derived_scan: z.string().nullable(),
+    // A later envelope decides this request; this one only files its paper.
+    superseded: z.boolean(), missing_pages: z.number().int(),
   })),
 });
 export type IntakeAnswer = z.infer<typeof intakeAnswerSchema>;

@@ -539,8 +539,6 @@ pub enum ErrorErrorCode {
     StaffClaimRefused,
     #[serde(rename = "staff_claim_required")]
     StaffClaimRequired,
-    #[serde(rename = "checks_incomplete")]
-    ChecksIncomplete,
     #[serde(rename = "link_invalid")]
     LinkInvalid,
     #[serde(rename = "mfa_state_invalid")]
@@ -648,7 +646,6 @@ impl ::std::fmt::Display for ErrorErrorCode {
             Self::StaffRoleRequired => f.write_str("staff_role_required"),
             Self::StaffClaimRefused => f.write_str("staff_claim_refused"),
             Self::StaffClaimRequired => f.write_str("staff_claim_required"),
-            Self::ChecksIncomplete => f.write_str("checks_incomplete"),
             Self::LinkInvalid => f.write_str("link_invalid"),
             Self::MfaStateInvalid => f.write_str("mfa_state_invalid"),
             Self::NotSignedIn => f.write_str("not_signed_in"),
@@ -723,7 +720,6 @@ impl ::std::str::FromStr for ErrorErrorCode {
             "staff_role_required" => Ok(Self::StaffRoleRequired),
             "staff_claim_refused" => Ok(Self::StaffClaimRefused),
             "staff_claim_required" => Ok(Self::StaffClaimRequired),
-            "checks_incomplete" => Ok(Self::ChecksIncomplete),
             "link_invalid" => Ok(Self::LinkInvalid),
             "mfa_state_invalid" => Ok(Self::MfaStateInvalid),
             "not_signed_in" => Ok(Self::NotSignedIn),
@@ -3490,7 +3486,7 @@ impl ::std::str::FromStr for SignatureRequestOptionsOriginal {
     PartialOrd
 )]
 pub struct SignatureRequestResult {
-    ///The attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
+    ///What staff found on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub attestation: ::std::option::Option<SignatureRequestResultAttestation>,
     pub original: SignatureRequestResultOriginal,
@@ -3509,7 +3505,7 @@ impl SignatureRequestResult {
         ::std::default::Default::default()
     }
 }
-///The attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
+///What staff found on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,

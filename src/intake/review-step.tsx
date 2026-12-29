@@ -62,7 +62,7 @@ function RequestAnswer({ intake, requestID, waiting, onChange }: StepProps & { r
 }
 
 export function ReviewStep({ intake, onChange }: StepProps) {
-  const brought = intake.requests.filter((request) => intake.pages.some((page) => page.request_id === request.request_id && !page.test_page && !page.duplicate));
+  const brought = intake.requests.filter((request) => !request.superseded && intake.pages.some((page) => page.request_id === request.request_id && !page.test_page && !page.duplicate));
   return (
     <div className="grid gap-3">
       {brought.map((request) => (

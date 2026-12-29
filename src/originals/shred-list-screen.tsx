@@ -1,4 +1,4 @@
-// The custodian's shred list, computed by the database when the screen
+// The shred list, computed by the database when the screen
 // opens: held originals whose time has come, test pages, duplicates and
 // old unmatched mail.
 import { z } from 'zod';

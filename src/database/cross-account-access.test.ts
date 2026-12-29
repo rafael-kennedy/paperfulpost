@@ -77,12 +77,12 @@ async function fillMode(context: ScenarioContext, account: SeededAccount, mode: 
   await insertGeneratedRow(context.sql, postalEventsTable, generatePostalEvent({ ...owner, requestID: request.requestID }, context.rng));
   await insertGeneratedRow(context.sql, taskOutboxTable, generateTaskRow({ ...owner, requestID: request.requestID }, context.rng));
   await insertGeneratedRow(context.sql, accountExportsTable, generateAccountExport(owner, context.rng));
-  const attester = generateStaff({}, context.rng);
-  await insertGeneratedRow(context.sql, staffTable, attester);
+  const inspector = generateStaff({}, context.rng);
+  await insertGeneratedRow(context.sql, staffTable, inspector);
   const intake = generateSplitIntake({}, context.rng);
   await insertGeneratedRow(context.sql, intakesTable, intake);
-  await insertGeneratedRow(context.sql, attestationsTable, generateAttestation({ ...owner, requestID: request.requestID, intakeID: intake.id, staffID: attester.id }, context.rng));
-  await insertGeneratedRow(context.sql, originalsTable, generateOriginal({ ...owner, requestID: request.requestID, filedBy: attester.id }, context.rng));
+  await insertGeneratedRow(context.sql, attestationsTable, generateAttestation({ ...owner, requestID: request.requestID, intakeID: intake.id, staffID: inspector.id }, context.rng));
+  await insertGeneratedRow(context.sql, originalsTable, generateOriginal({ ...owner, requestID: request.requestID, filedBy: inspector.id }, context.rng));
   await insertGeneratedRow(context.sql, receiptsTable, generateReceipt({ ...owner, requestID: request.requestID }, context.rng));
   await insertGeneratedRow(context.sql, receiptAddendaTable, generateReceiptAddendum({ ...owner, requestID: request.requestID }, context.rng));
   return request.requestID;

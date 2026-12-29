@@ -39,7 +39,7 @@ function AttestationForm({ intake, requestID, onChange }: StepProps & { readonly
 }
 
 export function AttestStep({ intake, onChange }: StepProps) {
-  const waiting = intake.requests.filter((request) => request.status === 'processing' && request.status_detail === 'attesting');
+  const waiting = intake.requests.filter((request) => !request.superseded && request.status === 'processing' && request.status_detail === 'attesting');
   return (
     <div className="grid gap-3">
       {waiting.map((request) => (

@@ -1,4 +1,4 @@
-// The custodian's JSON routes: the file step of a claimed intake, the shred
+// The staff's JSON routes: the file step of a claimed intake, the shred
 // list, and confirmed releases. Roles, claims and legal holds are checked
 // by the staff_* functions, never here.
 import { Hono, type Context } from 'hono';

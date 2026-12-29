@@ -8,6 +8,9 @@ import { describe, expect, it } from 'vitest';
 import { DAY, HOUR } from '@/clock/clock-contract';
 import { generateCustodyEntry } from '@/custody/generate-custody-entry';
 import { putDeadlineMarker } from '@/deadlines/deadlines-contract';
+import { generateClosedIntake, generateIntakePage } from '@/intake/generate-intake';
+import { generateIntakeReview } from '@/intake/generate-intake-review';
+import { intakePagesTable, intakeReviewsTable, intakesTable } from '@/intake/intake-schema';
 import { generateDestroyedOriginal, generateOriginal, generateReleasedOriginal } from '@/originals/generate-original';
 import { originalsTable } from '@/originals/originals-schema';
 import { insertGeneratedRow } from '@/seed/insert-generated-row';
@@ -148,6 +151,13 @@ describe('row retention', () => {
     const client = createTestClient(app, account.testKey.raw);
     const id = await createRequestThroughAPI(client);
     expect((await client.post(`/v1/test_helpers/signature_requests/${id}/advance`, { json: { status: 'completed' } })).status).toBe(200);
+    // A return staff reviewed.
+    const staff = generateStaff({}, context.rng);
+    await insertGeneratedRow(app.sql, staffTable, staff);
+    const intake = generateClosedIntake({}, context.rng);
+    await insertGeneratedRow(app.sql, intakesTable, intake);
+    await insertGeneratedRow(app.sql, intakePagesTable, generateIntakePage({ intakeID: intake.id, requestID: id }, context.rng));
+    await insertGeneratedRow(app.sql, intakeReviewsTable, generateIntakeReview({ intakeID: intake.id, requestID: id, reviewedBy: staff.id }, context.rng));
     const closed = app.clock.now();
     await app.sql(`update accounts set close_state = 'closed', closing_at = $2, closed_at = $2 where id = $1`, [account.accountID, closed]);
     await putDeadlineMarker(app.deadlines, { dueAt: closed, granularity: 'hour' }, closed);
@@ -158,7 +168,7 @@ describe('row retention', () => {
 
     // The pass after the close renewed the 7-year classes' markers.
     await passAt(new Date(closed.getTime() + 7 * 366 * DAY));
-    for (const table of ['receipts', 'signature_fields', 'custody_events', 'page_codes', 'events']) expect(await count(`${table} where request_id = $1`, [id])).toBe(0);
+    for (const table of ['receipts', 'signature_fields', 'custody_events', 'page_codes', 'events', 'intake_pages', 'intake_reviews']) expect(await count(`${table} where request_id = $1`, [id])).toBe(0);
     expect(await count('requests where id = $1', [id])).toBe(0);
     expect(await count('ledger_entries where account_id = $1', [account.accountID])).toBe(0);
     expect(await count('accounts where id = $1', [account.accountID])).toBe(0);

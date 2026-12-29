@@ -110,7 +110,7 @@ it. It no longer asks the clerk to prove each step.
   `blank_field`, `unreadable` or `content_mismatch`, or in `attesting`, moves to
   the new verdict. One in `missing_page` or `completed` keeps its status, as
   today. Refused with
-  `ERR_TRANSITION_INVALID` when an envelope opened later brought a page of the
+  `ERR_TRANSITION_INVALID` when an envelope split later brought a page of the
   same request that is neither a duplicate nor a test page. One SQL
   predicate, `app_intake_superseded`, decides this for the review, the ink check
   and the older envelope's next step, so its paper can be filed at once. A first
@@ -248,6 +248,7 @@ None yet.
 
 | Round | File | Verdict |
 |---|---|---|
+| 1 | [verify-01.md](verify-01.md) | FINDINGS, 2 majors, 5 minors; all fixed |
 
 ## Concerns
 
@@ -257,6 +258,11 @@ None.
 
 - ASR round 2 was written by the round 1 reviewer, not a new one. Round 3 uses a
   new reviewer.
+- An older envelope is one split earlier, not opened earlier, as first written.
+- Reopening takes a finished envelope only. An unclaimed split one is claimed
+  from the work list, so it needs no reopening.
+- Paper left in an older envelope after the original was shredded or released
+  can be shredded; it could not before this plan.
 
 ## Token actuals
 

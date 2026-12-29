@@ -47,7 +47,7 @@ export function generateSignatureFieldWithDeletedData(
 
 const FIELD_RESULTS = ['signed', 'signed', 'signed', 'blank', 'unclear'] as const;
 
-// Checked by a verifier at intake, mostly signed.
+// Checked by staff at intake, mostly signed.
 export function generateCheckedSignatureField(
   overrides: Partial<SignatureFieldRow> & { readonly requestID: string; readonly accountID: string; readonly checkedBy: string },
   rng: Rng,

@@ -374,7 +374,7 @@
                   "alternative_method",
                   null
                 ],
-                "description": "The attester's finding on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise."
+                "description": "What staff found on the paper when attestation was ordered and done: no_sign_of_printing, printed (outcome rejected) or alternative_method (a stamp, a mark, an assistive device); null otherwise."
               }
             },
             "required": [
@@ -564,7 +564,6 @@
                   "staff_role_required",
                   "staff_claim_refused",
                   "staff_claim_required",
-                  "checks_incomplete",
                   "link_invalid",
                   "mfa_state_invalid",
                   "not_signed_in",

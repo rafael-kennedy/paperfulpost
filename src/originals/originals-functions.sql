@@ -116,7 +116,7 @@ begin
   perform app_intake_require_step(v_intake, 'file');
   return query
     select r.id, r.status, r.disposition, r.legal_hold, d.pending, o.sleeve, o.status,
-      app_original_shred_reason(r, o.hold_until, o.release_status) is not null
+      case when o.status in ('destroyed', 'released') then not r.legal_hold else app_original_shred_reason(r, o.hold_until, o.release_status) is not null end
     from (select p.request_id as id, bool_or(p.disposed_at is null) as pending from app_intake_paper_pages(v_intake.id) p group by p.request_id) d
     join requests r on r.id = d.id
     left join originals o on o.request_id = r.id and o.account_id = r.account_id and o.mode = r.mode
@@ -190,10 +190,12 @@ $$;
 
 -- Shred at the file step: the paper this intake brought of one request
 -- (and any of it already in a sleeve) goes into the shredder, when the
--- shred list would allow it. Answers whether the request closed and the
--- intake's state if it closed.
+-- shred list would allow it. Paper left in an older envelope, once the
+-- original itself was shredded or released, is logged as shredded pages.
+-- Answers whether the original was disposed now, whether the request closed
+-- and the intake's state if it closed.
 create or replace function staff_original_shred_at_intake(p_intake_id text, p_request_id text)
-returns table (closed boolean, intake_state text)
+returns table (disposed boolean, closed boolean, intake_state text)
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_staff text := app_require_staff_role('staff');
@@ -204,19 +206,26 @@ begin
   v_intake := app_intake_claimed(p_intake_id);
   v_request := app_intake_paper_request(v_intake, p_request_id);
   select * into v_existing from originals o where o.request_id = v_request.id for update;
-  if (v_existing.request_id is not null and v_existing.status <> 'held')
-    or app_original_shred_reason(v_request, v_existing.hold_until, v_existing.release_status) is null then
+  disposed := v_existing.request_id is null or v_existing.status = 'held';
+  if v_request.legal_hold
+    or (disposed and app_original_shred_reason(v_request, v_existing.hold_until, v_existing.release_status) is null) then
     perform app_raise('ERR_TRANSITION_INVALID');
   end if;
-  insert into originals (request_id, account_id, mode, status, filed_at, filed_by, destroyed_at, destroyed_by, updated_at)
-  values (v_request.id, v_request.account_id, v_request.mode, 'destroyed', app_now(), v_staff, app_now(), v_staff, app_now())
-  on conflict (request_id) do update set status = 'destroyed', destroyed_at = excluded.destroyed_at, destroyed_by = excluded.destroyed_by,
-    updated_at = excluded.updated_at;
+  if disposed then
+    insert into originals (request_id, account_id, mode, status, filed_at, filed_by, destroyed_at, destroyed_by, updated_at)
+    values (v_request.id, v_request.account_id, v_request.mode, 'destroyed', app_now(), v_staff, app_now(), v_staff, app_now())
+    on conflict (request_id) do update set status = 'destroyed', destroyed_at = excluded.destroyed_at, destroyed_by = excluded.destroyed_by,
+      updated_at = excluded.updated_at;
+  end if;
   perform app_original_bind(v_request.id, v_staff);
   update intake_pages p set disposed_at = app_now()
   where p.intake_id = v_intake.id and p.request_id = v_request.id and not p.test_page and not p.duplicate and p.disposed_at is null;
-  perform app_custody_append_request(v_request, 'original.destroyed', jsonb_strip_nulls(jsonb_build_object(
-    'intake_id', v_intake.id, 'sleeve', v_existing.sleeve)));
+  if disposed then
+    perform app_custody_append_request(v_request, 'original.destroyed', jsonb_strip_nulls(jsonb_build_object(
+      'intake_id', v_intake.id, 'sleeve', v_existing.sleeve)));
+  else
+    perform app_custody_append_request(v_request, 'page.shredded', jsonb_build_object('intake_id', v_intake.id, 'reason', 'superseded'));
+  end if;
   closed := app_request_close_if_done(v_request.id);
   intake_state := app_intake_close_if_done(v_intake.id);
   return next;
